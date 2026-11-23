@@ -7,6 +7,9 @@
 //! - `single/demo-single.pcap`: one capture file;
 //!
 //! then imports each one as a `ready` session of the data directory.
+//!
+//! The traffic of each view comes from its own module (`demo/<view>.rs`, a [`Showcase`]),
+//! registered by one line of [`showcases!`].
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -15,10 +18,10 @@ use anyhow::{Context, Result, bail};
 use clap::Args;
 use netsift_engine::{CancelToken, IngestOptions, ingest};
 use netsift_fixtures::scenario::{Scenario, SmbNtlm};
-use netsift_fixtures::scenarios::{Kind, generate, hosts, tls_showcase_from_port};
+use netsift_fixtures::scenarios::{Kind, generate, hosts};
 use netsift_fixtures::time::NS_PER_SEC;
 use netsift_fixtures::writer::{Encoding, encode};
-use netsift_fixtures::{Naming, Packet, SplitBy, SplitOptions, http_mix, split_to_dir};
+use netsift_fixtures::{Naming, Packet, SplitBy, SplitOptions, split_to_dir};
 use netsift_store::Catalog;
 
 /// Demo rounds plus one `NTLMv2` authentication over SMB, so the SMB view shows an announced-OS
@@ -53,13 +56,6 @@ const MISSING_CHUNK: usize = 20;
 /// The capture pauses after this many seconds, for `PAUSE_SECONDS`.
 const PAUSE_AFTER_SECONDS: i64 = 121;
 const PAUSE_SECONDS: i64 = 600;
-/// Gap between two rounds of varied HTTP traffic.
-const HTTP_MIX_EVERY_SECONDS: i64 = 6;
-/// Gap between two rounds of ARP cache refreshes.
-const ARP_EVERY_SECONDS: i64 = 7;
-/// Gap between two rounds of the link-layer showcase (Ethernet view).
-const ETHERNET_EVERY_SECONDS: i64 = 10;
-
 #[derive(Debug, Args)]
 pub struct DemoArgs {
     /// Data directory (catalog and sessions); created if needed.
@@ -70,172 +66,48 @@ pub struct DemoArgs {
     pub force: bool,
 }
 
-/// Rounds of the TLS showcase (versions, weak suites, certificates) merged into the chunked
-/// capture, one every `TLS_SHOWCASE_EVERY_SECONDS` from the fifth second.
-const TLS_SHOWCASE_ROUNDS: u16 = 8;
-const TLS_SHOWCASE_EVERY_SECONDS: i64 = 20;
-
-fn add_tls_showcase(packets: &mut Vec<netsift_fixtures::Packet>, start: i64) {
-    for round in 0..TLS_SHOWCASE_ROUNDS {
-        let at = start + (5 + i64::from(round) * TLS_SHOWCASE_EVERY_SECONDS) * NS_PER_SEC;
-        let mut sc = Scenario::starting_at(at).with_seed(u64::from(round) + 100);
-        tls_showcase_from_port(&mut sc, 40_000 + round * 10);
-        packets.extend(sc.into_packets());
-    }
-    packets.sort_by_key(|p| p.ts_ns);
+/// Traffic of one view merged into the demo captures (one module per view).
+struct Showcase {
+    /// Merge position: packets with the same timestamp keep the order of the ranks (then of
+    /// [`showcases!`]), so a new showcase takes a rank above the others and the existing captures
+    /// stay byte for byte the same.
+    rank: u16,
+    /// Merges the traffic of the `seconds` following `start` into `packets` (sorted by time).
+    add: fn(&mut Vec<Packet>, i64, i64),
+    /// Also in the single-file capture (20 seconds), not only in the chunked one.
+    single: bool,
+    /// Checks the chunked demo session (unit test of this module).
+    #[cfg(test)]
+    check: fn(&netsift_store::Session),
 }
 
-/// Gap between two periodic SSDP rounds; every third round carries a search.
-const SSDP_EVERY_SECONDS: i64 = 10;
-const SSDP_SEARCH_EVERY: usize = 3;
-
-/// SSDP traffic of the SSDP view (`netsift_fixtures::ssdp`): the showcase once (every message
-/// kind, IPv6, malformed datagrams), then periodic announcements over the `seconds` following
-/// `start`, merged into `packets` (sorted by time).
-fn add_ssdp(packets: &mut Vec<Packet>, start: i64, seconds: i64) {
-    let mut sc = Scenario::starting_at(start + 2 * NS_PER_SEC).with_seed(0x5353_4450);
-    netsift_fixtures::ssdp::ssdp_showcase(&mut sc);
-    let mut round = 0;
-    loop {
-        sc.advance(SSDP_EVERY_SECONDS * NS_PER_SEC);
-        if sc.now() >= start + seconds * NS_PER_SEC {
-            break;
-        }
-        netsift_fixtures::ssdp::ssdp_round(&mut sc, round, SSDP_SEARCH_EVERY);
-        round += 1;
-    }
-    packets.extend(sc.into_packets());
-    packets.sort_by_key(|p| p.ts_ns);
+/// Declares the showcase modules and [`SHOWCASES`].
+macro_rules! showcases {
+    ($($module:ident),* $(,)?) => {
+        $(mod $module;)*
+        /// Every showcase, in the order of the list (see [`merge_order`]).
+        const SHOWCASES: &[&Showcase] = &[$(&$module::SHOWCASE),*];
+    };
 }
 
-/// Gap between two periodic SIP rounds (a short call, and a registration refresh every other round).
-const SIP_EVERY_SECONDS: i64 = 9;
-
-/// SIP traffic of the SIP view (`netsift_fixtures::sip`): the showcase once (complete, rejected,
-/// cancelled and TCP calls with RTP, a Digest registration, a scanner sweep), then periodic calls
-/// over the `seconds` following `start`, merged into `packets` (sorted by time).
-fn add_sip(packets: &mut Vec<Packet>, start: i64, seconds: i64) {
-    let mut sc = Scenario::starting_at(start + 3 * NS_PER_SEC).with_seed(0x5349_5000);
-    netsift_fixtures::sip::sip_showcase(&mut sc);
-    let mut round = 0;
-    loop {
-        sc.advance(SIP_EVERY_SECONDS * NS_PER_SEC);
-        if sc.now() >= start + seconds * NS_PER_SEC {
-            break;
-        }
-        netsift_fixtures::sip::sip_round(&mut sc, round);
-        round += 1;
-    }
-    packets.extend(sc.into_packets());
-    packets.sort_by_key(|p| p.ts_ns);
+// REGISTRATION POINT: one line per view module, sorted.
+showcases! {
+    arp,
+    ethernet,
+    ftp,
+    http_mix,
+    mqtt,
+    sip,
+    ssdp,
+    telnet,
+    tls,
 }
 
-/// Gap between two periodic Telnet logins on the switch.
-const TELNET_EVERY_SECONDS: i64 = 30;
-
-/// Telnet sessions of the Telnet view (`netsift_fixtures::telnet`): the showcase once (logins
-/// accepted and rejected, rich negotiation, truncated transcript), then a switch login every
-/// `TELNET_EVERY_SECONDS` over the `seconds` following `start`, merged into `packets`.
-fn add_telnet(packets: &mut Vec<Packet>, start: i64, seconds: i64) {
-    let mut sc = Scenario::starting_at(start + 3 * NS_PER_SEC).with_seed(0x5445_4c4e);
-    netsift_fixtures::telnet::telnet_showcase(&mut sc);
-    let mut round = 0;
-    loop {
-        sc.advance(TELNET_EVERY_SECONDS * NS_PER_SEC);
-        if sc.now() >= start + seconds * NS_PER_SEC {
-            break;
-        }
-        netsift_fixtures::telnet::telnet_round(&mut sc, round);
-        round += 1;
-    }
-    packets.extend(sc.into_packets());
-    packets.sort_by_key(|p| p.ts_ns);
-}
-
-/// Gap between two periodic MQTT rounds (sensor report, PLC by topic alias every other round).
-const MQTT_EVERY_SECONDS: i64 = 20;
-
-/// MQTT connections of the MQTT view (`netsift_fixtures::mqtt`): the showcase once (every `QoS`,
-/// 5.0 aliases, anonymous public broker, `#` subscription, rejected logins, large message,
-/// connection picked up in the middle), then a round every `MQTT_EVERY_SECONDS` over the
-/// `seconds` following `start`, merged into `packets`.
-fn add_mqtt(packets: &mut Vec<Packet>, start: i64, seconds: i64) {
-    let mut sc = Scenario::starting_at(start + 4 * NS_PER_SEC).with_seed(0x4d51_5454);
-    netsift_fixtures::mqtt::mqtt_showcase(&mut sc);
-    let mut round = 0;
-    loop {
-        sc.advance(MQTT_EVERY_SECONDS * NS_PER_SEC);
-        if sc.now() >= start + seconds * NS_PER_SEC {
-            break;
-        }
-        netsift_fixtures::mqtt::mqtt_round(&mut sc, round);
-        round += 1;
-    }
-    packets.extend(sc.into_packets());
-    packets.sort_by_key(|p| p.ts_ns);
-}
-
-/// Varied HTTP traffic (`netsift_fixtures::http_mix`), one round every few seconds over the
-/// `seconds` following `start`, merged into `packets` (sorted by time).
-fn add_http_mix(packets: &mut Vec<Packet>, start: i64, seconds: i64) {
-    let mut sc = Scenario::starting_at(start + NS_PER_SEC).with_seed(0x4854_5450);
-    // Images of the Pictures view (generated by `netsift_fixtures::images`), once.
-    netsift_fixtures::images::gallery(&mut sc);
-    while sc.now() < start + seconds * NS_PER_SEC {
-        http_mix::round(&mut sc);
-        sc.advance(HTTP_MIX_EVERY_SECONDS * NS_PER_SEC);
-    }
-    packets.extend(sc.into_packets());
-    packets.sort_by_key(|p| p.ts_ns);
-}
-
-/// ARP showcase (probe, gratuitous ARP, cache poisoning) at the start, then cache refreshes
-/// and repeated poisoning every few seconds for `seconds`, so that the ARP view has rows under
-/// any time range.
-fn add_arp(packets: &mut Vec<Packet>, start: i64, seconds: i64) {
-    let mut sc = Scenario::starting_at(start + 2 * NS_PER_SEC).with_seed(0x4152);
-    netsift_fixtures::arp::arp_showcase(&mut sc);
-    netsift_fixtures::arp::arp_background(
-        &mut sc,
-        start + seconds * NS_PER_SEC,
-        ARP_EVERY_SECONDS * NS_PER_SEC,
-    );
-    packets.extend(sc.into_packets());
-    packets.sort_by_key(|p| p.ts_ns);
-}
-
-/// Link-layer showcase (`netsift_fixtures::ethernet`: vendors, VLAN and Q-in-Q tags, EtherTypes),
-/// one round every few seconds over the `seconds` following `start`, merged into `packets`.
-fn add_ethernet_showcase(packets: &mut Vec<Packet>, start: i64, seconds: i64) {
-    let mut sc = Scenario::starting_at(start + 2 * NS_PER_SEC);
-    while sc.now() < start + seconds * NS_PER_SEC {
-        netsift_fixtures::ethernet::ethernet_showcase(&mut sc);
-        sc.advance(ETHERNET_EVERY_SECONDS * NS_PER_SEC);
-    }
-    packets.extend(sc.into_packets());
-    packets.sort_by_key(|p| p.ts_ns);
-}
-
-/// Gap between two small FTP sessions (login, download of a text file).
-const FTP_EVERY_SECONDS: i64 = 9;
-
-/// FTP sessions of the FTP view (`netsift_fixtures::ftp`): the showcase once (passive, active,
-/// EPSV over IPv6, refused login, interrupted download, AUTH TLS), then a small session every few
-/// seconds over the `seconds` following `start`, merged into `packets` (sorted by time).
-fn add_ftp(packets: &mut Vec<Packet>, start: i64, seconds: i64) {
-    let mut sc = Scenario::starting_at(start + 3 * NS_PER_SEC).with_seed(0x4654_5000);
-    netsift_fixtures::ftp::ftp_showcase(&mut sc);
-    let mut round = 0;
-    loop {
-        sc.advance(FTP_EVERY_SECONDS * NS_PER_SEC);
-        if sc.now() >= start + seconds * NS_PER_SEC {
-            break;
-        }
-        netsift_fixtures::ftp::ftp_round(&mut sc, round);
-        round += 1;
-    }
-    packets.extend(sc.into_packets());
-    packets.sort_by_key(|p| p.ts_ns);
+/// The showcases by rank (stable: equal ranks keep the order of the list).
+fn merge_order() -> Vec<&'static Showcase> {
+    let mut all = SHOWCASES.to_vec();
+    all.sort_by_key(|s| s.rank);
+    all
 }
 
 fn write_chunked(dir: &Path) -> Result<usize> {
@@ -243,15 +115,10 @@ fn write_chunked(dir: &Path) -> Result<usize> {
     let start = packets.first().map_or(0, |p| p.ts_ns);
     let end = packets.last().map_or(0, |p| p.ts_ns);
     // Stops a few seconds before the end: the chunk count stays the same.
-    add_http_mix(&mut packets, start, (end - start) / NS_PER_SEC - 5);
-    add_tls_showcase(&mut packets, start);
-    add_ssdp(&mut packets, start, (end - start) / NS_PER_SEC - 5);
-    add_sip(&mut packets, start, (end - start) / NS_PER_SEC - 5);
-    add_arp(&mut packets, start, (end - start) / NS_PER_SEC - 5);
-    add_ethernet_showcase(&mut packets, start, (end - start) / NS_PER_SEC - 5);
-    add_ftp(&mut packets, start, (end - start) / NS_PER_SEC - 5);
-    add_telnet(&mut packets, start, (end - start) / NS_PER_SEC - 5);
-    add_mqtt(&mut packets, start, (end - start) / NS_PER_SEC - 5);
+    let seconds = (end - start) / NS_PER_SEC - 5;
+    for showcase in merge_order() {
+        (showcase.add)(&mut packets, start, seconds);
+    }
     let pause_at = start + PAUSE_AFTER_SECONDS * NS_PER_SEC;
     for p in &mut packets {
         if p.ts_ns >= pause_at {
@@ -278,14 +145,9 @@ fn write_single(dir: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
     let mut packets = demo_packets(30, 11);
     let start = packets.first().map_or(0, |p| p.ts_ns);
-    add_http_mix(&mut packets, start, 20);
-    add_ssdp(&mut packets, start, 20);
-    add_sip(&mut packets, start, 20);
-    add_arp(&mut packets, start, 20);
-    add_ethernet_showcase(&mut packets, start, 20);
-    add_ftp(&mut packets, start, 20);
-    add_telnet(&mut packets, start, 20);
-    add_mqtt(&mut packets, start, 20);
+    for showcase in merge_order().into_iter().filter(|s| s.single) {
+        (showcase.add)(&mut packets, start, 20);
+    }
     let bytes = encode(&packets, &Encoding::pcap())?;
     let path = dir.join("demo-single.pcap");
     std::fs::write(&path, bytes).with_context(|| format!("cannot write {}", path.display()))?;
@@ -349,71 +211,6 @@ mod tests {
     use netsift_store::query::get_meta;
     use netsift_store::{OpenMode, SessionState};
 
-    /// FTP view: the showcase sessions, then periodic ones; files stored as objects.
-    fn assert_ftp(session: &netsift_store::Session) {
-        let (sessions, stored): (i64, i64) = session
-            .conn()
-            .query_row(
-                "SELECT count(*), (SELECT count(*) FROM objects WHERE source = 'ftp') \
-                 FROM ftp_sessions",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .unwrap();
-        assert!(sessions > 10, "{sessions}");
-        assert!(stored > 3, "{stored}");
-    }
-
-    /// Telnet view: the showcase, periodic logins, and their credentials.
-    fn assert_telnet(conn: &netsift_store::Connection) {
-        let (sessions, truncated, logins): (i64, i64, i64) = conn
-            .query_row(
-                "SELECT count(*), sum(truncated), (SELECT count(*) FROM credentials \
-                 WHERE protocol = 'telnet') FROM telnet_sessions",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .unwrap();
-        assert!(sessions > 6, "{sessions}");
-        assert_eq!(truncated, 1);
-        assert!(logins >= 9, "{logins}");
-    }
-
-    /// MQTT view: the showcase, periodic rounds, signals and credentials.
-    fn assert_mqtt(conn: &netsift_store::Connection) {
-        let (connections, rejected, creds, topics): (i64, i64, i64, i64) = conn
-            .query_row(
-                "SELECT count(*), sum(login = 'rejected'), (SELECT count(*) FROM credentials \
-                 WHERE protocol = 'mqtt'), (SELECT count(*) FROM mqtt_topics WHERE is_topic = 1) \
-                 FROM mqtt_connections",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )
-            .unwrap();
-        assert!(connections > 20, "{connections}");
-        assert_eq!(rejected, 6);
-        assert_eq!(creds, 11);
-        assert!(topics > 15, "{topics}");
-    }
-
-    /// SIP view: calls in every final state over the whole capture, registrations, a scanner.
-    fn assert_sip_view(session: &netsift_store::Session) {
-        let (states, registrations, scanners): (i64, i64, i64) = session
-            .conn()
-            .query_row(
-                "SELECT count(DISTINCT state) FILTER (WHERE method = 'INVITE' \
-                 AND state IN ('completed', 'rejected', 'cancelled')), \
-                 count(*) FILTER (WHERE method = 'REGISTER'), \
-                 (SELECT count(*) FROM sip_messages WHERE scanner IS NOT NULL) FROM sip_dialogs",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .unwrap();
-        assert_eq!(states, 3, "completed, rejected, cancelled");
-        assert!(registrations > 3, "{registrations}");
-        assert_eq!(scanners, 4);
-    }
-
     #[test]
     fn creates_two_ready_sessions_with_continuity_anomalies() {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -452,19 +249,6 @@ mod tests {
             .parse()
             .unwrap();
         assert!(packets > 1000);
-        // Varied TLS sessions for the TLS view: TLS 1.0 to 1.3, weak suites, certificates.
-        let (versions, weak, certs): (i64, i64, i64) = session
-            .conn()
-            .query_row(
-                "SELECT count(DISTINCT version), sum(cipher_weak IS NOT NULL), \
-                 (SELECT count(*) FROM tls_certificates) FROM tls_sessions",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .unwrap();
-        assert_eq!(versions, 3);
-        assert!(weak >= 24, "{weak}");
-        assert!(certs >= 5, "{certs}");
         // Infrastructure roles for the Servers view: DNS, DHCP, LDAP, NTP, Kerberos, SMB.
         let roles: Vec<String> = session
             .conn()
@@ -477,34 +261,10 @@ mod tests {
         for role in ["dhcp", "dns", "kerberos", "ldap", "ntp", "smb"] {
             assert!(roles.iter().any(|r| r == role), "{role} missing: {roles:?}");
         }
-        // SSDP view: every message kind, and devices announced over the whole capture.
-        let (kinds, devices): (i64, i64) = session
-            .conn()
-            .query_row(
-                "SELECT count(DISTINCT kind), (SELECT count(*) FROM ssdp_devices) \
-                 FROM ssdp_messages",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .unwrap();
-        assert_eq!(kinds, 4);
-        assert_eq!(devices, 5);
-        assert_ftp(&session);
-        assert_sip_view(&session);
-        // ARP view: refreshes over the whole capture and two conflicting addresses.
-        let (messages, conflicts): (i64, i64) = session
-            .conn()
-            .query_row(
-                "SELECT count(*), (SELECT count(*) FROM (SELECT ip FROM arp_bindings \
-                 GROUP BY ip HAVING count(*) > 1)) FROM arp_messages",
-                [],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .unwrap();
-        assert!(messages > 100, "{messages}");
-        assert_eq!(conflicts, 2);
-        assert_telnet(session.conn());
-        assert_mqtt(session.conn());
+        // One check per view module.
+        for showcase in SHOWCASES {
+            (showcase.check)(&session);
+        }
 
         // Populated: refused without --force, replaced with it.
         assert!(run(&args, &mut Vec::new()).is_err());

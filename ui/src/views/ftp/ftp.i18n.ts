@@ -1,5 +1,7 @@
-// Strings of the FTP view (`views.ftp`), kept apart so that the analyzer branches developed in
-// parallel each add one line to en.ts and fr.ts. Same keys in both languages (i18n.test.ts).
+// Strings of the FTP view: sidebar label, Overview module card and view strings
+// (`nav.items.ftp`, `nav.modules.ftp`, `views.ftp`). Same keys in both languages (i18n.test.ts).
+
+import { defineTexts } from '../../i18n/types';
 
 export const ftpEn = {
   subtitle: 'FTP sessions, transcripts and transferred files',
@@ -254,3 +256,16 @@ export const ftpFr: typeof ftpEn = {
     thumbnail: 'Miniature de {{name}}',
   },
 };
+
+export const texts = defineTexts(
+  {
+    nav: 'FTP',
+    module: 'FTP sessions, commands and transferred files',
+    view: ftpEn,
+  },
+  {
+    nav: 'FTP',
+    module: 'Sessions FTP, commandes et fichiers transférés',
+    view: ftpFr,
+  },
+);

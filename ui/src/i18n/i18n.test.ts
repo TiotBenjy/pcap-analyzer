@@ -45,34 +45,34 @@ const placeholders = (v: string) => [...v.matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)].m
 /**
  * Words spelled the same in French and English: a French value equal to the English one is
  * accepted when it is made only of these, of acronyms and code-like names (`DNS`, `NetNTLMv2`,
- * `SSL/TLS`), of the names below and of placeholders.
+ * `SSL/TLS`), of the names below and of placeholders. A view adds its own words with an export
+ * `sameInFrench` of its `<id>.i18n.ts`, and its names with an export `names`.
  */
 const SAME_IN_FRENCH = new Set(
   [
-    'actions', 'agent', 'alias', 'anomalies', 'bits', 'broker', 'brokers', 'captures', 'chunk', 'chunks', 'client', 'clients', 'code', 'communications', 'contact',
-    'conversation', 'conversations', 'destination', 'destinations', 'dimensions', 'documents', 'ethertype', 'ethertypes', 'extensions',
+    'actions', 'agent', 'alias', 'anomalies', 'bits', 'captures', 'chunk', 'chunks', 'client', 'clients', 'code', 'communications', 'contact',
+    'conversation', 'conversations', 'destination', 'destinations', 'dimensions', 'documents', 'extensions',
     'dup', 'format', 'images', 'import', 'local', 'message', 'messages', 'mode', 'modules', 'multicast', 'navigation', 'observations', 'occurrences', 'ports', 'position', 'public',
-    'retain', 'scanner', 'scanners', 'secret', 'session', 'sessions', 'source', 'sources', 'topic', 'topics', 'total', 'transactions', 'transport', 'type', 'unicast',
+    'scanner', 'scanners', 'secret', 'session', 'sessions', 'source', 'sources', 'total', 'transactions', 'transport', 'type', 'unicast',
     'version', 'versions', 'volume',
   ],
 );
 
 /** Product, tool and language names, written the same in every language. */
-const NAMES = [
-  // Field names of the MQTT specifications, longest first (a shorter one is part of a longer one).
-  'Subscription Identifier Available', 'Wildcard Subscription Available', 'Shared Subscription Available',
-  'Request Problem Information', 'Request Response Information', 'Assigned Client Identifier', 'Payload Format Indicator',
-  'Session Expiry Interval', 'Message Expiry Interval', 'Subscription Identifier', 'Authentication Method', 'Maximum Packet Size',
-  'Topic Alias Maximum', 'Will Delay Interval', 'Response Information', 'Server Keep Alive', 'Retain Available', 'Correlation Data',
-  'Server Reference', 'Receive Maximum', 'Session Present', 'Session Expiry', 'Response Topic', 'Reason String', 'User Property',
-  'Content Type', 'Clean Session', 'Clean Start', 'Maximum QoS', 'Topic Alias', 'Keep Alive',
-  'Windows for Workgroups', 'Client Hello', 'Server Hello', 'tcpdump', 'English', 'Français', 'NetSift', 'Telnet', 'Ethernet', 'Kerberos', 'Novell', 'Apple', 'Xenix', 'GeoIP', 'Call-ID'];
+const NAMES = ['Windows for Workgroups', 'Client Hello', 'Server Hello', 'tcpdump', 'English', 'Français', 'NetSift', 'Kerberos', 'GeoIP'];
+
+/** Words and names declared by the strings of each view (`sameInFrench`, `names`). */
+const VIEW_LISTS = import.meta.glob<readonly string[]>('../views/**/*.i18n.ts', { import: 'sameInFrench', eager: true });
+const VIEW_NAMES = import.meta.glob<readonly string[]>('../views/**/*.i18n.ts', { import: 'names', eager: true });
+for (const words of Object.values(VIEW_LISTS)) for (const w of words ?? []) SAME_IN_FRENCH.add(w);
+/** Every name, longest first: a shorter one can be part of a longer one. */
+const ALL_NAMES = [...NAMES, ...Object.values(VIEW_NAMES).flatMap((n) => n ?? [])].sort((a, b) => b.length - a.length);
 
 /** True for a value that reads the same in every language (see `SAME_IN_FRENCH`), or a URL. */
 function isLanguageNeutral(value: string): boolean {
   if (/^https?:\/\//.test(value)) return true;
   let text = value.replace(/\{\{[^}]*\}\}/g, ' ');
-  for (const name of NAMES) text = text.replaceAll(name, ' ');
+  for (const name of ALL_NAMES) text = text.replaceAll(name, ' ');
   const words = text.match(/\p{L}[\p{L}\d]*/gu) ?? [];
   // A word without three lowercase letters in a row is an acronym or a code (`SSL`, `mDNS`, `JA3`).
   return words.every((w) => !/\p{Ll}{3,}/u.test(w) || SAME_IN_FRENCH.has(w.toLowerCase()));

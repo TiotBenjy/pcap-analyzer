@@ -1,5 +1,7 @@
-// Strings of the Telnet view (`views.telnet`), kept apart so that the analyzer branches developed
-// in parallel each add one line to en.ts and fr.ts. Same keys in both languages (i18n.test.ts).
+// Strings of the Telnet view: sidebar label, Overview module card and view strings
+// (`nav.items.telnet`, `nav.modules.telnet`, `views.telnet`). Same keys in both languages (i18n.test.ts).
+
+import { defineTexts } from '../../i18n/types';
 
 export const telnetEn = {
   subtitle: 'Telnet sessions, transcripts and logins',
@@ -132,3 +134,21 @@ export const telnetFr: typeof telnetEn = {
     empty: 'Aucun texte échangé',
   },
 };
+
+export const texts = defineTexts(
+  {
+    nav: 'Telnet',
+    module: 'Telnet sessions',
+    view: telnetEn,
+    credentials: { kind: { telnet: 'Login prompt' } },
+  },
+  {
+    nav: 'Telnet',
+    module: 'Sessions Telnet',
+    view: telnetFr,
+    credentials: { kind: { telnet: 'Invite de connexion' } },
+  },
+);
+
+/** Protocol name, written as it is in every language (i18n.test.ts). */
+export const names = ['Telnet'];

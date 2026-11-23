@@ -11,7 +11,7 @@ export const MODULE_ITEMS: readonly NavItem[] = NAV_ITEMS.filter(
 );
 
 /** Views with a module description (every session view but Overview and Sources). */
-export type ModuleId = keyof (typeof en)['views']['overview']['modules'];
+export type ModuleId = keyof (typeof en)['nav']['modules'];
 
 interface ModuleState {
   count: number | null;

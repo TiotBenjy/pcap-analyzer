@@ -1,5 +1,7 @@
-// Strings of the SIP view (`views.sip`), kept apart so that the analyzer branches developed in
-// parallel each add one line to en.ts and fr.ts. Same keys in both languages (i18n.test.ts).
+// Strings of the SIP view: sidebar label, Overview module card and view strings
+// (`nav.items.sip`, `nav.modules.sip`, `views.sip`). Same keys in both languages (i18n.test.ts).
+
+import { defineTexts } from '../../i18n/types';
 
 export const sipEn = {
   subtitle: 'Calls, registrations and user agents',
@@ -288,3 +290,21 @@ export const sipFr: typeof sipEn = {
     removeFilter: 'Retirer le filtre : {{label}}',
   },
 };
+
+export const texts = defineTexts(
+  {
+    nav: 'SIP',
+    module: 'SIP calls and registrations',
+    view: sipEn,
+    credentials: { kind: { 'sip-digest': 'SIP Digest' }, detailKey: { uri: 'URI', algorithm: 'Algorithm', qop: 'Quality of protection (qop)' } },
+  },
+  {
+    nav: 'SIP',
+    module: 'Appels et enregistrements SIP',
+    view: sipFr,
+    credentials: { kind: { 'sip-digest': 'Digest SIP' }, detailKey: { uri: 'URI', algorithm: 'Algorithme', qop: 'Qualité de protection (qop)' } },
+  },
+);
+
+/** Header name, written as it is in every language (i18n.test.ts). */
+export const names = ['Call-ID'];

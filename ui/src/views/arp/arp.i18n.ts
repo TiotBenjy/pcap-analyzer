@@ -1,6 +1,7 @@
-// Strings of the ARP view (`views.arp`, docs/specs/arp.md), kept apart so that the branches
-// developed in parallel each add one line to en.ts and fr.ts. Same keys in both languages
-// (i18n.test.ts).
+// Strings of the ARP view: sidebar label, Overview module card and view strings
+// (`nav.items.arp`, `nav.modules.arp`, `views.arp`). Same keys in both languages (i18n.test.ts).
+
+import { defineTexts } from '../../i18n/types';
 
 export const arpEn = {
   subtitle: 'ARP requests, replies and address conflicts',
@@ -247,3 +248,16 @@ export const arpFr: typeof arpEn = {
     },
   },
 };
+
+export const texts = defineTexts(
+  {
+    nav: 'ARP',
+    module: 'ARP requests, answers and conflicts',
+    view: arpEn,
+  },
+  {
+    nav: 'ARP',
+    module: 'Requêtes, réponses et conflits ARP',
+    view: arpFr,
+  },
+);

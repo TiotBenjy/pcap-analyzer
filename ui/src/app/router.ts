@@ -8,7 +8,6 @@ import {
   redirect,
   retainSearchParams,
 } from '@tanstack/react-router';
-import type { ComponentType } from 'react';
 import { AppShell } from '../components/AppShell';
 import { RootRouteError, RouteError } from '../components/RouteError';
 import { NotFoundView } from '../views/NotFoundView';
@@ -73,39 +72,15 @@ const sessionIndexRoute = createRoute({
   },
 });
 
-// REGISTRATION POINT (ADR-010): one line per implemented session view, sorted by path, so that
-// views developed in parallel merge without conflicts. A session nav item (src/app/nav.ts) without
-// an entry gets the shared placeholder module. Every module stays code-split.
-const SESSION_VIEWS: Partial<Record<string, () => Promise<{ default: ComponentType }>>> = {
-  '/arp': () => import('../views/arp/ArpView'),
-  '/connections': () => import('../views/connections/ConnectionsView'),
-  '/credentials': () => import('../views/credentials/CredentialsView'),
-  '/dns': () => import('../views/dns/DnsView'),
-  '/ethernet': () => import('../views/ethernet/EthernetView'),
-  '/ftp': () => import('../views/ftp/FtpView'),
-  '/http': () => import('../views/http/HttpView'),
-  '/http-headers': () => import('../views/http/HttpHeadersView'),
-  '/mqtt': () => import('../views/mqtt/MqttView'),
-  '/network': () => import('../views/network/NetworkView'),
-  '/open-ports': () => import('../views/openPorts/OpenPortsView'),
-  '/overview': () => import('../views/overview/OverviewView'),
-  '/pictures': () => import('../views/pictures/PicturesView'),
-  '/servers': () => import('../views/servers/ServersView'),
-  '/sip': () => import('../views/sip/SipView'),
-  '/smb': () => import('../views/smb/SmbView'),
-  '/sources': () => import('../views/sessions/SourcesView'),
-  '/ssdp': () => import('../views/ssdp/SsdpView'),
-  '/telnet': () => import('../views/telnet/TelnetView'),
-  '/tls': () => import('../views/tls/TlsView'),
-};
-
+// Every session view of the sidebar gets a route: its own code-split module (`load` of its
+// `views/<folder>/<id>.view.ts`, ADR-035), or the shared placeholder.
 const loadPlaceholder = () => import('../views/PlaceholderView');
 const SESSION_ITEMS = NAV_ITEMS.filter((i) => i.scope === 'session');
 const sessionViewRoutes = SESSION_ITEMS.map((item) =>
   createRoute({
     getParentRoute: () => sessionRoute,
     path: item.path,
-    component: lazyRouteComponent(SESSION_VIEWS[item.path] ?? loadPlaceholder),
+    component: lazyRouteComponent(item.load ?? loadPlaceholder),
   }),
 );
 

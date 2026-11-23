@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { parseRange, type TimeRange } from '../lib/timeRange';
 import { findNavItem } from './nav';
 import { parseSessionPath } from './session';
-import { TIME_FILTER_VIEWS } from './timeFilterViews';
 
 /**
  * Session that the range of the URL belongs to, per router (tests create several). The session
@@ -88,11 +87,11 @@ export function useRangeGuard(sessionId: string): void {
   }, [router, sessionId, urlRange, isLeaked, navigate, pathname]);
 }
 
-/** True when the view of `pathname` applies the time range (registry `timeFilterViews.ts`). */
+/** True when the view of `pathname` applies the time range (`timeRange` of its manifest). */
 export function appliesTimeRange(pathname: string): boolean {
   if (parseSessionPath(pathname) === null) return false;
   const item = findNavItem(pathname);
-  return item !== undefined && TIME_FILTER_VIEWS.has(item.id);
+  return item?.timeRange === true;
 }
 
 /**

@@ -1,5 +1,7 @@
-// Strings of the Credentials view (`views.credentials`), kept apart so that the branches developed
-// in parallel each add one line to en.ts and fr.ts. Same keys in both languages (i18n.test.ts).
+// Strings of the Credentials view: sidebar label, Overview module card and view strings
+// (`nav.items.credentials`, `nav.modules.credentials`, `views.credentials`). Same keys in both languages (i18n.test.ts).
+
+import { defineTexts, type Widen } from '../../i18n/types';
 
 export const credentialsEn = {
   subtitle: 'Authentication data seen in the capture',
@@ -59,9 +61,6 @@ export const credentialsEn = {
     mail: 'Mail login',
     ldap: 'Simple bind',
     snmp: 'Community string',
-    telnet: 'Login prompt',
-    'sip-digest': 'SIP Digest',
-    mqtt: 'CONNECT login',
   },
   card: {
     from: 'From',
@@ -111,9 +110,6 @@ export const credentialsEn = {
     secret_field: 'Password field',
     server_challenge: 'Server challenge',
     dialect: 'Dialect',
-    uri: 'URI',
-    algorithm: 'Algorithm',
-    qop: 'Quality of protection (qop)',
   },
   result: {
     accepted: 'Accepted',
@@ -135,8 +131,6 @@ export const credentialsEn = {
     dismiss: 'Dismiss',
   },
 } as const;
-
-type Widen<T> = { readonly [K in keyof T]: T[K] extends string ? string : Widen<T[K]> };
 
 export const credentialsFr: Widen<typeof credentialsEn> = {
   subtitle: "Données d'authentification vues dans la capture",
@@ -197,9 +191,6 @@ export const credentialsFr: Widen<typeof credentialsEn> = {
     mail: 'Connexion mail',
     ldap: 'Bind simple',
     snmp: 'Communauté',
-    telnet: 'Invite de connexion',
-    'sip-digest': 'Digest SIP',
-    mqtt: 'Connexion CONNECT',
   },
   card: {
     from: 'De',
@@ -249,9 +240,6 @@ export const credentialsFr: Widen<typeof credentialsEn> = {
     secret_field: 'Champ de mot de passe',
     server_challenge: 'Défi du serveur',
     dialect: 'Dialecte',
-    uri: 'URI',
-    algorithm: 'Algorithme',
-    qop: 'Qualité de protection (qop)',
   },
   result: {
     accepted: 'Accepté',
@@ -275,3 +263,16 @@ export const credentialsFr: Widen<typeof credentialsEn> = {
     dismiss: 'Fermer',
   },
 };
+
+export const texts = defineTexts(
+  {
+    nav: 'Credentials',
+    module: 'Clear-text credentials and authentication hashes',
+    view: credentialsEn,
+  },
+  {
+    nav: 'Identifiants',
+    module: "Identifiants en clair et empreintes d'authentification",
+    view: credentialsFr,
+  },
+);

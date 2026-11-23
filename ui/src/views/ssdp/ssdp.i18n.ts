@@ -1,5 +1,7 @@
-// Strings of the SSDP view (`views.ssdp`), kept apart so that the analyzer branches developed in
-// parallel each add one line to en.ts and fr.ts. Same keys in both languages (i18n.test.ts).
+// Strings of the SSDP view: sidebar label, Overview module card and view strings
+// (`nav.items.ssdp`, `nav.modules.ssdp`, `views.ssdp`). Same keys in both languages (i18n.test.ts).
+
+import { defineTexts } from '../../i18n/types';
 
 export const ssdpEn = {
   subtitle: 'UPnP announcements, searches and devices',
@@ -186,3 +188,16 @@ export const ssdpFr: typeof ssdpEn = {
     },
   },
 };
+
+export const texts = defineTexts(
+  {
+    nav: 'SSDP',
+    module: 'SSDP announcements of network devices',
+    view: ssdpEn,
+  },
+  {
+    nav: 'SSDP',
+    module: 'Annonces SSDP des équipements réseau',
+    view: ssdpFr,
+  },
+);

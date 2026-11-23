@@ -1,6 +1,7 @@
-// Strings of the Ethernet view (`views.ethernet`), kept apart so that the branches developed in
-// parallel each add one line to en.ts and fr.ts. Same keys in both languages (i18n.test.ts).
-// docs/specs/ethernet.md.
+// Strings of the Ethernet view: sidebar label, Overview module card and view strings
+// (`nav.items.ethernet`, `nav.modules.ethernet`, `views.ethernet`). Same keys in both languages (i18n.test.ts).
+
+import { defineTexts } from '../../i18n/types';
 
 export const ethernetEn = {
   subtitle: 'MAC addresses, vendors, VLANs and EtherTypes',
@@ -235,3 +236,22 @@ export const ethernetFr: typeof ethernetEn = {
     vlanChip: 'VLAN {{vlan}}',
   },
 };
+
+export const texts = defineTexts(
+  {
+    nav: 'Ethernet',
+    module: 'Ethernet addresses and vendors',
+    view: ethernetEn,
+  },
+  {
+    nav: 'Ethernet',
+    module: 'Adresses Ethernet et constructeurs',
+    view: ethernetFr,
+  },
+);
+
+/** Words spelled the same in French (i18n.test.ts). */
+export const sameInFrench = ['ethertype', 'ethertypes'];
+
+/** Protocol and vendor names, written as they are in every language (i18n.test.ts). */
+export const names = ['Ethernet', 'Novell', 'Apple', 'Xenix'];

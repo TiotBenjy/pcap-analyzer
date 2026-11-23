@@ -1,5 +1,7 @@
-// Strings of the Pictures view (`views.pictures`), kept apart so that the branches developed in
-// parallel each add one line to en.ts and fr.ts. Same keys in both languages (i18n.test.ts).
+// Strings of the Pictures view: sidebar label, Overview module card and view strings
+// (`nav.items.pictures`, `nav.modules.pictures`, `views.pictures`). Same keys in both languages (i18n.test.ts).
+
+import { defineTexts } from '../../i18n/types';
 
 export const picturesEn = {
   subtitle: 'Images transferred over plain HTTP',
@@ -112,3 +114,16 @@ export const picturesFr: typeof picturesEn = {
     unknown: 'Inconnu',
   },
 };
+
+export const texts = defineTexts(
+  {
+    nav: 'Pictures',
+    module: 'Images extracted from HTTP and FTP traffic',
+    view: picturesEn,
+  },
+  {
+    nav: 'Images',
+    module: 'Images extraites du trafic HTTP et FTP',
+    view: picturesFr,
+  },
+);

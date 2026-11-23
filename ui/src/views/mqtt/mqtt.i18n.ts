@@ -1,5 +1,7 @@
-// Strings of the MQTT view (`views.mqtt`), kept apart so that the analyzer branches developed in
-// parallel each add one line to en.ts and fr.ts. Same keys in both languages (i18n.test.ts).
+// Strings of the MQTT view: sidebar label, Overview module card and view strings
+// (`nav.items.mqtt`, `nav.modules.mqtt`, `views.mqtt`). Same keys in both languages (i18n.test.ts).
+
+import { defineTexts } from '../../i18n/types';
 
 export const mqttEn = {
   subtitle: 'MQTT connections, clients, brokers and topics',
@@ -872,3 +874,31 @@ export const mqttFr: typeof mqttEn = {
     properties_error: 'Propriété inconnue : liste coupée',
   },
 };
+
+export const texts = defineTexts(
+  {
+    nav: 'MQTT',
+    module: 'MQTT connections, clients, brokers and topics',
+    view: mqttEn,
+    credentials: { kind: { mqtt: 'CONNECT login' } },
+  },
+  {
+    nav: 'MQTT',
+    module: 'Connexions MQTT, clients, brokers et topics',
+    view: mqttFr,
+    credentials: { kind: { mqtt: 'Connexion CONNECT' } },
+  },
+);
+
+/** Words spelled the same in French (i18n.test.ts). */
+export const sameInFrench = ['broker', 'brokers', 'retain', 'topic', 'topics'];
+
+/** Field names of the MQTT specifications, written as they are in every language (i18n.test.ts). */
+export const names = [
+  'Subscription Identifier Available', 'Wildcard Subscription Available', 'Shared Subscription Available',
+  'Request Problem Information', 'Request Response Information', 'Assigned Client Identifier', 'Payload Format Indicator',
+  'Session Expiry Interval', 'Message Expiry Interval', 'Subscription Identifier', 'Authentication Method', 'Maximum Packet Size',
+  'Topic Alias Maximum', 'Will Delay Interval', 'Response Information', 'Server Keep Alive', 'Retain Available', 'Correlation Data',
+  'Server Reference', 'Receive Maximum', 'Session Present', 'Session Expiry', 'Response Topic', 'Reason String', 'User Property',
+  'Content Type', 'Clean Session', 'Clean Start', 'Maximum QoS', 'Topic Alias', 'Keep Alive',
+];

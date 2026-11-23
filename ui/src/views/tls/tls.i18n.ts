@@ -1,5 +1,7 @@
-// Strings of the TLS view (`views.tls`), kept apart so that the analyzer branches developed in
-// parallel each add one line to en.ts and fr.ts. Same keys in both languages (i18n.test.ts).
+// Strings of the SSL/TLS view: sidebar label, Overview module card and view strings
+// (`nav.items.tls`, `nav.modules.tls`, `views.tls`). Same keys in both languages (i18n.test.ts).
+
+import { defineTexts, type Widen } from '../../i18n/types';
 
 export const tlsEn = {
   subtitle: 'TLS sessions, cipher suites and certificates',
@@ -195,8 +197,6 @@ export const tlsEn = {
   },
 } as const;
 
-type Widen<T> = { readonly [K in keyof T]: T[K] extends string ? string : Widen<T[K]> };
-
 export const tlsFr: Widen<typeof tlsEn> = {
   subtitle: 'Sessions TLS, suites de chiffrement et certificats',
   loadError: "Les données TLS n'ont pas pu être chargées",
@@ -390,3 +390,16 @@ export const tlsFr: Widen<typeof tlsEn> = {
     unavailable: "Le fichier du certificat n'a pas été conservé",
   },
 };
+
+export const texts = defineTexts(
+  {
+    nav: 'SSL/TLS',
+    module: 'TLS handshakes, server names and certificates',
+    view: tlsEn,
+  },
+  {
+    nav: 'SSL/TLS',
+    module: 'Négociations TLS, noms de serveur et certificats',
+    view: tlsFr,
+  },
+);

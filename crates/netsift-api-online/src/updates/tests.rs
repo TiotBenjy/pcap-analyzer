@@ -723,12 +723,18 @@ async fn the_shutdown_waits_for_the_download_to_remove_its_temporary_file() {
     env.reply(&Env::asset_path(DEB), Reply::Stall(vec![1_u8; 100], 1_000));
     std::fs::create_dir_all(env.tmp.path().join("downloads")).unwrap();
     env.download(DEB, env.dest("x.deb").to_str().unwrap()).await;
+    // First bytes written: the download holds its temporary file. Its mere presence on disk is
+    // not enough: the blocking thread may create it before the download task gets it, and a
+    // shutdown in between leaves it behind (the case this test is not about).
+    let updates = env.state.online.get::<Updates>();
     tokio::time::timeout(Duration::from_secs(10), async {
-        while !env.downloads().iter().any(|n| {
-            std::path::Path::new(n)
-                .extension()
-                .is_some_and(|e| e == "part")
-        }) {
+        while updates.download.lock().unwrap().received_bytes < 100
+            || !env.downloads().iter().any(|n| {
+                std::path::Path::new(n)
+                    .extension()
+                    .is_some_and(|e| e == "part")
+            })
+        {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })

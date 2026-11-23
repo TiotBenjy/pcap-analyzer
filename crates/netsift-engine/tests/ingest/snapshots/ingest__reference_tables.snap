@@ -1,5 +1,5 @@
 ---
-source: crates/netsift-engine/tests/ingest.rs
+source: crates/netsift-engine/tests/ingest/main.rs
 expression: expected.render()
 ---
 # timeseries (48 rows)

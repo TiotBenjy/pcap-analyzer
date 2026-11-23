@@ -1,68 +1,38 @@
-//! HTTP API (axum) routes and DTOs exported to TypeScript.
+//! HTTP API (axum): assembly of the router, sessions, imports and exports, and the server.
 //!
 //! The same router serves the desktop app (bound to `127.0.0.1:<random port>`) and the
 //! containerized dev mode. Every route except `GET /api/v1/health` requires
 //! `Authorization: Bearer <token>`. Errors are `application/problem+json` (RFC 9457).
 //! Mutating routes are additionally refused in read-only mode and for cross-site requests
 //! (`guard`). The sessions and import routes follow the frozen [`contract`].
+//!
+//! The routes live in several crates (ADR-033): the shared base `netsift-api-core`, the online
+//! features `netsift-api-online` and one crate of views per group of tabs
+//! (`netsift-api-<group>`); [`build`] merges them, one line per crate.
 
-mod arp;
-mod auth;
-mod connections;
-pub mod contract;
-mod convert;
-mod credentials;
-mod dns;
-mod dto;
-mod endpoint;
-mod error;
-mod ethernet;
 mod exports;
-mod extract;
-mod fs;
-mod ftp;
-mod geoip;
-mod guard;
-mod http;
 mod imports;
-mod mqtt;
-mod network;
-mod objects;
-mod online;
-mod outbound;
-mod overview;
-mod ports;
-mod range;
-mod servers;
 mod sessions;
-mod settings;
-mod sip;
-mod smb;
-mod ssdp;
-mod telnet;
-mod tls;
-mod updates;
 
 use std::future::{Future, IntoFuture};
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use axum::Router;
-use axum::http::{HeaderName, HeaderValue, Method, header};
-use axum::routing::get;
+use netsift_api_core::AppState;
+use netsift_api_online::OnlineState;
 use netsift_engine::IngestOptions;
 use netsift_store::{Catalog, StoreError};
 use tokio::net::TcpListener;
-use tokio::sync::watch;
-use tower_http::cors::{AllowOrigin, CorsLayer};
 
-pub use dto::{GeoipInfo, GeoipSource, GeoipStatus, HealthResponse};
-pub use error::ApiError;
+pub use netsift_api_core::{ApiConfig, ApiError, DEFAULT_MAX_IMPORTS, HealthResponse, contract};
+/// Package format the desktop app was installed from ([`Server::with_install_format`]).
+pub use netsift_api_online::PackageFormat;
+pub use netsift_api_online::{GeoipInfo, GeoipSource, GeoipStatus};
 /// Location of the country database: the desktop app resolves it, the server reports it.
 pub use netsift_geo::{DB_FILE_NAME as GEOIP_FILE_NAME, default_path as default_geoip_path};
-/// Package format the desktop app was installed from ([`Server::with_install_format`]).
-pub use updates::PackageFormat;
 
 /// Crate name, used by smoke tests and diagnostics.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
@@ -75,144 +45,40 @@ pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 /// as `incomplete` by `netsift_engine::recover_interrupted` at the next start.
 pub const IMPORT_GRACE: Duration = Duration::from_secs(10);
 
-/// Runtime configuration of the API server. `Debug` never prints the token.
-#[derive(Clone)]
-pub struct ApiConfig {
-    /// Bearer token required on every authenticated route. Must be long and random.
-    pub token: String,
-    /// Application data directory (catalog, sessions).
-    pub data_dir: PathBuf,
-    /// Roots that the folder browser may list (dev web mode only). Scan and import are limited
-    /// to them unless `allow_any_path` is set.
-    pub captures_roots: Vec<PathBuf>,
-    /// Refuse every mutating route (preview and screenshot sessions).
-    pub read_only: bool,
-    /// Extra origins allowed by CORS (the desktop webview origin). Same-origin needs none.
-    pub cors_origins: Vec<HeaderValue>,
-    /// Accept any absolute path for scan and import (desktop: the path comes from the native
-    /// folder dialog). False in dev web mode: only paths inside `captures_roots`.
-    pub allow_any_path: bool,
-    /// Imports allowed to run at the same time (at least 1; [`DEFAULT_MAX_IMPORTS`]). Beyond,
-    /// `POST /sessions/import` answers 409 `urn:netsift:problem:too-many-imports`.
-    pub max_imports: usize,
-    /// Fallback country database, never written: read when the user copy
-    /// `<data_dir>/geoip/dbip-country-lite.mmdb` is missing or unusable (desktop: the copy shipped
-    /// in the bundle). The user copy is always read first; it is the file written by the updates
-    /// of Settings (`POST /geoip/download`, `POST /geoip/import`) and by `./x.sh geoip` in dev.
-    pub geoip_fallback_path: Option<PathBuf>,
-}
-
-/// Default of [`ApiConfig::max_imports`]: each import already uses every core.
-pub const DEFAULT_MAX_IMPORTS: usize = 2;
-
-impl std::fmt::Debug for ApiConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ApiConfig")
-            .field("token", &"<redacted>")
-            .field("data_dir", &self.data_dir)
-            .field("captures_roots", &self.captures_roots)
-            .field("read_only", &self.read_only)
-            .field("cors_origins", &self.cors_origins)
-            .field("allow_any_path", &self.allow_any_path)
-            .field("max_imports", &self.max_imports)
-            .field("geoip_fallback_path", &self.geoip_fallback_path)
-            .finish()
-    }
-}
-
-/// Shared state handed to handlers.
-pub(crate) struct AppState {
-    pub(crate) config: ApiConfig,
-    /// `captures_roots`, canonicalized (roots that do not exist are dropped).
-    pub(crate) roots: Vec<PathBuf>,
-    /// Catalog of the request handlers, opened on first use. Imports open their own.
-    catalog: Mutex<Option<Catalog>>,
+/// State of the server: the shared state (to which it dereferences), the online features, and
+/// the imports and exports of this crate.
+pub(crate) struct ServerState {
+    core: Arc<AppState>,
+    pub(crate) online: Arc<OnlineState>,
     pub(crate) imports: imports::Registry,
     /// Save PCAP jobs.
     pub(crate) exports: exports::Registry,
     /// Options of every import (name, selection and recursion are set per request).
     pub(crate) ingest_template: IngestOptions,
-    /// Country database of the imports (hot-swapped by the updates).
-    pub(crate) geoip: geoip::Geoip,
-    /// Settings of `<data_dir>/settings.json`, read when the server is built.
-    pub(crate) settings: settings::SettingsStore,
-    /// States of the online features (ADR-025), one per type: `online.get::<T>()`.
-    pub(crate) online: online::OnlineStates,
-    /// Range databases of the aggregated views (P5.2b, ADR-030).
-    pub(crate) ranges: netsift_store::ranges::RangeCache,
-    /// Their directory on a read-only server (created on first use, removed at exit).
-    pub(crate) range_scratch: std::sync::OnceLock<Option<tempfile::TempDir>>,
-    shutdown: watch::Sender<bool>,
 }
 
-impl AppState {
+impl ServerState {
     fn new(config: ApiConfig, mut ingest_template: IngestOptions) -> Self {
-        let roots = fs::canonical_roots(&config.captures_roots);
-        let user_geoip = netsift_geo::default_path(&config.data_dir);
-        // Imports get the database loaded by `geoip` (`AnalyzerConfig::geo`); the engine reads
-        // this path only when none is usable.
-        ingest_template.geoip_path = Some(user_geoip.clone());
-        if !config.read_only {
-            let removed = netsift_geo::remove_orphan_temp_files(&user_geoip)
-                + netsift_geo::remove_orphan_temp_files(&geoip::month_record_path(&user_geoip));
-            if removed > 0 {
-                tracing::info!(removed, "interrupted GeoIP update files removed");
-            }
-            exports::remove_orphans(&config.data_dir);
+        let core = Arc::new(AppState::new(config));
+        // Imports get the database loaded by the online state (`AnalyzerConfig::geo`); the engine
+        // reads this path only when none is usable.
+        ingest_template.geoip_path = Some(netsift_geo::default_path(&core.config.data_dir));
+        let online = Arc::new(OnlineState::new(Arc::clone(&core)));
+        if !core.config.read_only {
+            exports::remove_orphans(&core.config.data_dir);
         }
-        let geoip = geoip::Geoip::new(user_geoip, config.geoip_fallback_path.clone());
-        let settings = settings::SettingsStore::load(&config.data_dir);
         Self {
-            config,
-            roots,
-            catalog: Mutex::new(None),
+            core,
+            online,
             imports: imports::Registry::new(),
             exports: exports::Registry::new(),
             ingest_template,
-            geoip,
-            settings,
-            online: online::OnlineStates::default(),
-            ranges: netsift_store::ranges::RangeCache::new(),
-            range_scratch: std::sync::OnceLock::new(),
-            shutdown: watch::Sender::new(false),
-        }
-    }
-
-    /// Runs `f` with the shared catalog (blocking: call it from [`blocking`]).
-    pub(crate) fn with_catalog<R>(
-        &self,
-        f: impl FnOnce(&Catalog) -> Result<R, ApiError>,
-    ) -> Result<R, ApiError> {
-        let mut guard = self.catalog.lock().unwrap_or_else(PoisonError::into_inner);
-        if guard.is_none() {
-            let catalog = Catalog::open(&self.config.data_dir).map_err(|e| {
-                tracing::error!("cannot open the catalog: {e}");
-                ApiError::Internal
-            })?;
-            *guard = Some(catalog);
-        }
-        match guard.as_ref() {
-            Some(catalog) => f(catalog),
-            None => Err(ApiError::Internal),
-        }
-    }
-
-    pub(crate) fn is_shutting_down(&self) -> bool {
-        *self.shutdown.borrow()
-    }
-
-    /// Resolves once the server starts shutting down.
-    pub(crate) fn shutdown_signal(&self) -> impl Future<Output = ()> + Send + 'static {
-        let mut rx = self.shutdown.subscribe();
-        async move {
-            // An error means the state is gone: shutting down as well.
-            let _ = rx.wait_for(|down| *down).await;
         }
     }
 
     /// Ends the SSE streams and cancels the running imports and exports.
     pub(crate) fn begin_shutdown(&self) {
-        self.shutdown.send_replace(true);
+        self.core.signal_shutdown();
         self.imports.cancel_all();
         self.exports.cancel_all();
     }
@@ -223,21 +89,18 @@ impl AppState {
         let idle = async {
             self.imports.wait_idle().await;
             self.exports.wait_idle().await;
-            updates::wait_download(self).await;
+            netsift_api_online::wait_download(&self.online).await;
         };
         tokio::time::timeout(limit, idle).await.is_ok()
     }
 }
 
-/// Runs blocking work (SQLite, file system) on the blocking thread pool.
-pub(crate) async fn blocking<R: Send + 'static>(
-    state: &Arc<AppState>,
-    f: impl FnOnce(&AppState) -> Result<R, ApiError> + Send + 'static,
-) -> Result<R, ApiError> {
-    let state = Arc::clone(state);
-    tokio::task::spawn_blocking(move || f(&state))
-        .await
-        .map_err(|_| ApiError::Internal)?
+impl Deref for ServerState {
+    type Target = AppState;
+
+    fn deref(&self) -> &AppState {
+        &self.core
+    }
 }
 
 /// Import options used by the server: progress at most 4 times per second.
@@ -253,83 +116,35 @@ pub fn router(config: ApiConfig) -> Router {
     build(config, default_ingest_options()).0
 }
 
-pub(crate) fn build(config: ApiConfig, ingest: IngestOptions) -> (Router, Arc<AppState>) {
-    let cors = cors_layer(&config.cors_origins);
-    let state = Arc::new(AppState::new(config, ingest));
+pub(crate) fn build(config: ApiConfig, ingest: IngestOptions) -> (Router, Arc<ServerState>) {
+    let state = Arc::new(ServerState::new(config, ingest));
 
     let protected = Router::new()
-        // Registration point: one `.merge(<module>::routes())` line per feature, sorted.
-        .merge(arp::routes())
-        .merge(connections::routes())
-        .merge(credentials::routes())
-        .merge(dns::routes())
-        .merge(ethernet::routes())
-        .merge(exports::routes())
-        .merge(fs::routes())
-        .merge(ftp::routes())
-        .merge(geoip::routes())
-        .merge(http::routes())
-        .merge(imports::routes())
-        .merge(mqtt::routes())
-        .merge(network::routes())
-        .merge(objects::routes())
-        .merge(overview::routes())
-        .merge(ports::routes())
-        .merge(servers::routes())
-        .merge(sessions::routes())
-        .merge(settings::routes())
-        .merge(sip::routes())
-        .merge(smb::routes())
-        .merge(ssdp::routes())
-        .merge(telnet::routes())
-        .merge(tls::routes())
-        .merge(updates::routes())
-        .route("/server-info", get(dto::server_info))
-        .route_layer(axum::middleware::from_fn_with_state(
-            Arc::clone(&state),
-            guard::mutations,
-        ))
-        .route_layer(axum::middleware::from_fn_with_state(
-            Arc::clone(&state),
-            auth::require_bearer,
-        ));
+        // Registration point: one `.merge(<crate>::routes())` line per crate of views, sorted.
+        .merge(netsift_api_files::routes())
+        .merge(netsift_api_local::routes())
+        .merge(netsift_api_messaging::routes())
+        .merge(netsift_api_traffic::routes())
+        .merge(netsift_api_web::routes())
+        .merge(netsift_api_core::fs::routes())
+        .with_state(Arc::clone(&state.core))
+        .merge(netsift_api_online::routes().with_state(Arc::clone(&state.online)))
+        .merge(
+            Router::new()
+                .merge(exports::routes())
+                .merge(imports::routes())
+                .merge(sessions::routes())
+                .with_state(Arc::clone(&state)),
+        );
 
-    let api = Router::new()
-        .route("/health", get(dto::health))
-        .merge(protected)
-        .method_not_allowed_fallback(error::method_not_allowed)
-        .fallback(error::not_found);
-
-    let app = Router::new()
-        .nest("/api/v1", api)
-        .fallback(error::not_found)
-        .layer(cors)
-        .with_state(Arc::clone(&state));
-    (app, state)
-}
-
-fn cors_layer(origins: &[HeaderValue]) -> CorsLayer {
-    CorsLayer::new()
-        .allow_origin(AllowOrigin::list(origins.iter().cloned()))
-        .allow_methods([
-            Method::GET,
-            Method::POST,
-            Method::PUT,
-            Method::PATCH,
-            Method::DELETE,
-        ])
-        .allow_headers([
-            header::AUTHORIZATION,
-            header::CONTENT_TYPE,
-            HeaderName::from_static("last-event-id"),
-        ])
+    (netsift_api_core::app(&state.core, protected), state)
 }
 
 /// A server ready to run. Use it instead of [`serve`] when the embedding application needs a
 /// [`ServerMonitor`] (the desktop app asks for confirmation before closing during an import).
 pub struct Server {
     app: Router,
-    state: Arc<AppState>,
+    state: Arc<ServerState>,
 }
 
 impl Server {
@@ -342,7 +157,7 @@ impl Server {
     /// so that a new release offers the matching installer first. Unknown by default.
     #[must_use]
     pub fn with_install_format(self, format: Option<PackageFormat>) -> Self {
-        updates::set_install_format(&self.state, format);
+        self.state.online.set_install_format(format);
         self
     }
 
@@ -363,7 +178,7 @@ impl Server {
 
 /// Read-only view of a [`Server`], valid while the server exists.
 #[derive(Clone)]
-pub struct ServerMonitor(Weak<AppState>);
+pub struct ServerMonitor(Weak<ServerState>);
 
 impl ServerMonitor {
     /// Number of imports running now (0 once the server is gone).
@@ -413,7 +228,7 @@ pub async fn serve(
 
 pub(crate) async fn serve_with(
     listener: TcpListener,
-    (app, state): (Router, Arc<AppState>),
+    (app, state): (Router, Arc<ServerState>),
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
     let on_signal = Arc::clone(&state);
@@ -423,7 +238,7 @@ pub(crate) async fn serve_with(
         on_signal.begin_shutdown();
     };
     // Online checks enabled by the user (ADR-025), in the background, stopped by the shutdown.
-    online::spawn_startup_checks(&state);
+    netsift_api_online::spawn_startup_checks(&state.online);
     let shutting_down = state.shutdown_signal();
     let forced = async move {
         shutting_down.await;
@@ -446,6 +261,8 @@ pub(crate) async fn serve_with(
     Ok(())
 }
 
+#[cfg(test)]
+mod range;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

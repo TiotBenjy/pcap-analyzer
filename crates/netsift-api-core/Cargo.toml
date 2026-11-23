@@ -1,0 +1,25 @@
+[package]
+name = "netsift-api-core"
+description = "Shared base of the HTTP API crates: errors, extractors, authentication, time ranges, session helpers, common DTOs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+axum.workspace = true
+netsift-geo.workspace = true
+netsift-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3.27.0"
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "time"] }
+tower-http.workspace = true
+tracing.workspace = true
+ts-rs.workspace = true
+
+[lints]
+workspace = true

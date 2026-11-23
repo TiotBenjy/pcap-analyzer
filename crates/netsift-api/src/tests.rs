@@ -1,8 +1,8 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{HeaderValue, Request, StatusCode, header};
 use netsift_capture::source::{CaptureError, CaptureInfo, PacketSource, RawPacket, ReadWarning};
 use netsift_fixtures::scenarios::{Kind, generate};
 use netsift_fixtures::{Encoding, Naming, SplitBy, SplitOptions, split_to_dir};
@@ -77,7 +77,7 @@ fn req(method: &str, uri: &str, body: &Value) -> Request<Body> {
 struct Env {
     tmp: tempfile::TempDir,
     app: Router,
-    state: Arc<AppState>,
+    state: Arc<ServerState>,
 }
 
 impl Env {

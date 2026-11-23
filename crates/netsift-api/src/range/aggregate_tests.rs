@@ -25,7 +25,7 @@ fn range_files(env: &Env) -> Vec<PathBuf> {
                 .path()
                 .join("data/sessions")
                 .join(&env.id)
-                .join(super::RANGES_DIR),
+                .join(netsift_api_core::range::RANGES_DIR),
         )
     };
     let Some(dir) = dir else {

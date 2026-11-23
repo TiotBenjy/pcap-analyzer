@@ -2755,15 +2755,118 @@ name = "netsift-api"
 version = "0.1.1"
 dependencies = [
  "axum",
- "flate2",
  "futures-util",
- "image",
  "insta",
+ "netsift-api-core",
+ "netsift-api-files",
+ "netsift-api-local",
+ "netsift-api-messaging",
+ "netsift-api-online",
+ "netsift-api-traffic",
+ "netsift-api-web",
  "netsift-capture",
  "netsift-engine",
  "netsift-fixtures",
  "netsift-geo",
  "netsift-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tracing",
+ "ts-rs",
+]
+
+[[package]]
+name = "netsift-api-core"
+version = "0.1.1"
+dependencies = [
+ "axum",
+ "netsift-geo",
+ "netsift-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower-http",
+ "tracing",
+ "ts-rs",
+]
+
+[[package]]
+name = "netsift-api-files"
+version = "0.1.1"
+dependencies = [
+ "axum",
+ "image",
+ "insta",
+ "netsift-api-core",
+ "netsift-api-testkit",
+ "netsift-api-traffic",
+ "netsift-engine",
+ "netsift-fixtures",
+ "netsift-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tower",
+ "tracing",
+ "ts-rs",
+]
+
+[[package]]
+name = "netsift-api-local"
+version = "0.1.1"
+dependencies = [
+ "axum",
+ "insta",
+ "netsift-api-core",
+ "netsift-api-testkit",
+ "netsift-api-traffic",
+ "netsift-engine",
+ "netsift-fixtures",
+ "netsift-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tower",
+ "ts-rs",
+]
+
+[[package]]
+name = "netsift-api-messaging"
+version = "0.1.1"
+dependencies = [
+ "axum",
+ "insta",
+ "netsift-api-core",
+ "netsift-api-testkit",
+ "netsift-api-traffic",
+ "netsift-engine",
+ "netsift-fixtures",
+ "netsift-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tower",
+ "ts-rs",
+]
+
+[[package]]
+name = "netsift-api-online"
+version = "0.1.1"
+dependencies = [
+ "axum",
+ "flate2",
+ "futures-util",
+ "netsift-api-core",
+ "netsift-geo",
  "reqwest",
  "rustls",
  "rustls-platform-verifier",
@@ -2775,7 +2878,52 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tower",
- "tower-http",
+ "tracing",
+ "ts-rs",
+]
+
+[[package]]
+name = "netsift-api-testkit"
+version = "0.1.1"
+dependencies = [
+ "axum",
+ "netsift-api-core",
+]
+
+[[package]]
+name = "netsift-api-traffic"
+version = "0.1.1"
+dependencies = [
+ "axum",
+ "netsift-api-core",
+ "netsift-api-testkit",
+ "netsift-engine",
+ "netsift-fixtures",
+ "netsift-geo",
+ "netsift-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tower",
+ "ts-rs",
+]
+
+[[package]]
+name = "netsift-api-web"
+version = "0.1.1"
+dependencies = [
+ "axum",
+ "netsift-api-core",
+ "netsift-api-testkit",
+ "netsift-engine",
+ "netsift-fixtures",
+ "netsift-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tower",
  "tracing",
  "ts-rs",
 ]

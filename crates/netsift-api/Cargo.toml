@@ -1,6 +1,6 @@
 [package]
 name = "netsift-api"
-description = "HTTP API (axum) routes and DTOs exported to TypeScript."
+description = "HTTP API (axum): router assembly, sessions, imports, exports and the server."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,30 +11,29 @@ repository.workspace = true
 [dependencies]
 axum.workspace = true
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+netsift-api-core.workspace = true
+netsift-api-files.workspace = true
+netsift-api-local.workspace = true
+netsift-api-messaging.workspace = true
+netsift-api-online.workspace = true
+netsift-api-traffic.workspace = true
+netsift-api-web.workspace = true
 netsift-engine.workspace = true
 netsift-geo.workspace = true
 netsift-store.workspace = true
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
-rustls-platform-verifier = "0.7.1"
-semver = "1.0.28"
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.11.1"
-tempfile = "3.27.0"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "time"] }
-tower-http.workspace = true
 tracing.workspace = true
 ts-rs.workspace = true
 
 [dev-dependencies]
-flate2 = "1.1.11"
-image = { version = "0.25.10", default-features = false, features = ["png"] }
 insta = { version = "1.49.0", features = ["json"] }
 netsift-capture.workspace = true
 netsift-fixtures.workspace = true
 netsift-geo = { workspace = true, features = ["test-util"] }
+tempfile = "3.27.0"
 tokio = { workspace = true, features = ["io-util"] }
 tower.workspace = true
 

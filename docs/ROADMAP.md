@@ -648,9 +648,9 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       (agrégats de topics relus à chaque requête ; passer par la base des plages de P5.2b) ; brokers absents des onglets
       Servers et Open Ports ; jeton passé en nom d'utilisateur affiché en clair ; ajout additif de
       `mqtt.connections_unfollowed` dans `meta` à rendre idempotent si une reprise d'import apparaît (P5.13).
-      Suivi transverse : avis RUSTSEC-2026-0594 (`cookie` 0.18.2, tiré par tauri/wry) signalé par `cargo deny`, présent
-      sur `main` avant MQTT, non bloquant dans le gate ; à traiter (mise à jour de tauri ou exception motivée dans
-      `deny.toml`).
+      Avis RUSTSEC-2026-0594 (`cookie` 0.18.2, tiré par tauri/wry), publié après la CI précédente, a fait échouer le job
+      « Licences et avis de sécurité » de 42a9576 : corrigé par `cookie` 0.18.3 (97e6958, `fix/cookie-advisory`).
+      Suivi : `./x.sh check` ne fait pas échouer le gate sur un avis de sécurité alors que la CI le fait.
 - [~] **P5.21** `refactor/api-split` — Demande de l'utilisateur le 2026-11-23 : `netsift-api` (environ 28 000 lignes
       dont 12 000 de tests, 33 modules) se compile d'un bloc sur un seul cœur et chaque worktree la recompile en entier.
       Découpage en crates : `netsift-api-core` (erreurs, extracteurs, authentification, garde, plages et filtre temporel,

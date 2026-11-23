@@ -406,7 +406,7 @@ case "$CMD" in
       cargo check -q --locked --manifest-path fuzz/Cargo.toml --all-targets
       cargo test -q --locked --manifest-path fuzz/Cargo.toml --lib
       echo "== bindings TS =="
-      cargo test -q -p netsift-api export_bindings >/dev/null
+      cargo test -q --workspace --lib export_bindings >/dev/null
       # worktree : .git hors du montage, pas de diff possible
       if git rev-parse --git-dir >/dev/null 2>&1 && ! git diff --quiet -- ui/src/api/types; then
         echo "ATTENTION : bindings TS regeneres, a committer (ui/src/api/types)"

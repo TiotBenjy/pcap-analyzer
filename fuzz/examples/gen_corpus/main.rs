@@ -6,27 +6,79 @@
 //! The scenarios are run once through a flow table; what it reports (TCP stream data per
 //! direction, UDP payloads) is cut into the inputs of each target with the framings of
 //! `netsift_fuzz`, so that every seed decodes exactly as its target reads it.
+//!
+//! The seeds that depend on a protocol (its scenarios, the ports of its flows, inputs written by
+//! hand) are in one module per protocol or target ([`Seeds`]), registered by one line of
+//! [`protocols!`]; this file keeps the inputs of every source (capture files, frames, flows).
 
 #![allow(clippy::print_stdout)]
 
 use std::collections::{BTreeMap, HashSet};
 use std::error::Error;
 use std::fs;
-use std::io::Write as _;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 
 use netsift_analyze::dissect::{Decoded, linktype};
 use netsift_analyze::flow::{
     Direction, FlowConfig, FlowCtx, FlowId, FlowKey, FlowSink, FlowTable, PacketCtx, StreamCtx,
 };
-use netsift_fixtures::proto::{smb, x509};
+use netsift_fixtures::Packet;
 use netsift_fixtures::scenario::Scenario;
 use netsift_fixtures::scenarios::{self, Kind};
 use netsift_fixtures::writer::{Encoding, encode};
-use netsift_fixtures::{Packet, credentials, http_mix, images, mqtt, servers, sip, ssdp, telnet};
 use netsift_fuzz::{Conversation, conversation_head, push_frame, push_segment};
-use netsift_geo::test_util::MmdbBuilder;
+
+/// Result of a seed writer.
+type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
+
+/// Seeds of one protocol or target (one module each).
+struct Seeds {
+    /// Source scenarios: name and packets, cut into the inputs of every target.
+    sources: fn() -> Vec<(String, Vec<Packet>)>,
+    /// Seeds of this protocol cut from one flow of any source (by transport and server port).
+    flow: fn(&mut Out, &str, &Flow) -> Result,
+    /// Seeds written by hand.
+    handmade: fn(&mut Out) -> Result,
+}
+
+impl Seeds {
+    /// Nothing: the base of a module that only fills some fields.
+    const NONE: Seeds = Seeds {
+        sources: Vec::new,
+        flow: |_, _, _| Ok(()),
+        handmade: |_| Ok(()),
+    };
+}
+
+/// Declares the protocol modules and [`PROTOCOLS`].
+macro_rules! protocols {
+    ($($module:ident),* $(,)?) => {
+        $(mod $module;)*
+        /// Every protocol, in the order of the list.
+        const PROTOCOLS: &[&Seeds] = &[$(&$module::SEEDS),*];
+    };
+}
+
+// REGISTRATION POINT: one line per protocol or target module, sorted.
+protocols! {
+    credentials,
+    dns,
+    http,
+    ldap,
+    lineproto,
+    mmdb,
+    mqtt,
+    ntlmssp,
+    servers,
+    sip,
+    smb,
+    snmp,
+    ssdp,
+    telnet,
+    thumbs,
+    tls,
+    udp_services,
+}
 
 /// Largest capture-file seed.
 const MAX_FILE: usize = 64 * 1024;
@@ -92,7 +144,7 @@ struct Out {
 }
 
 impl Out {
-    fn put(&mut self, target: &str, name: &str, data: &[u8]) -> Result<(), Box<dyn Error>> {
+    fn put(&mut self, target: &str, name: &str, data: &[u8]) -> Result {
         if data.is_empty() || !self.seen.insert((target.to_owned(), data.to_vec())) {
             return Ok(());
         }
@@ -105,44 +157,27 @@ impl Out {
     }
 }
 
+/// A scenario built from an empty [`Scenario`].
+fn scenario(name: &str, build: &dyn Fn(&mut Scenario)) -> (String, Vec<Packet>) {
+    let mut sc = Scenario::new();
+    build(&mut sc);
+    (name.to_owned(), sc.into_packets())
+}
+
 fn sources() -> Vec<(String, Vec<Packet>)> {
     let mut out: Vec<(String, Vec<Packet>)> = Kind::ALL
         .iter()
         .map(|k| (k.name().to_owned(), scenarios::generate(*k, 1, 7)))
         .collect();
-    let build = |f: &dyn Fn(&mut Scenario)| {
-        let mut sc = Scenario::new();
-        f(&mut sc);
-        sc.into_packets()
-    };
-    out.push((
-        "credentials".into(),
-        build(&credentials::credentials_showcase),
-    ));
-    out.push(("servers".into(), build(&servers::servers_showcase)));
-    out.push((
-        "ssdp".into(),
-        build(&|sc: &mut Scenario| {
-            ssdp::ssdp_showcase(sc);
-        }),
-    ));
-    out.push(("telnet".into(), build(&telnet::telnet_showcase)));
-    out.push(("mqtt".into(), build(&mqtt::mqtt_showcase)));
-    out.push((
-        "sip".into(),
-        build(&|sc: &mut Scenario| {
-            sip::sip_showcase(sc);
-        }),
-    ));
-    out.push(("httpmix".into(), build(&http_mix::round)));
-    out.push(("images".into(), build(&images::gallery)));
-    out.push(("tlsshow".into(), build(&scenarios::tls_showcase)));
+    for protocol in PROTOCOLS {
+        out.extend((protocol.sources)());
+    }
     out.push(("frag".into(), scenarios::fragmentation().0.into_packets()));
     out
 }
 
 /// The first packets of `packets` whose encoding stays under [`MAX_FILE`].
-fn bounded_file(packets: &[Packet], encoding: &Encoding) -> Result<Vec<u8>, Box<dyn Error>> {
+fn bounded_file(packets: &[Packet], encoding: &Encoding) -> Result<Vec<u8>> {
     let mut n = packets.len();
     loop {
         let file = encode(packets.get(..n).unwrap_or_default(), encoding)?;
@@ -200,27 +235,15 @@ fn linktype_index(lt: u32) -> u8 {
     u8::try_from(i).unwrap_or(0)
 }
 
-/// `GET /x HTTP/1.1\r\nA: b\r\n\r\nbody` -> `/x\nA: b\n\nbody` (input of `http_auth`).
-fn http_auth_input(request: &[u8]) -> Option<Vec<u8>> {
-    let text = String::from_utf8_lossy(request);
-    let (head, body) = text.split_once("\r\n\r\n")?;
-    let mut lines = head.split("\r\n");
-    let target = lines.next()?.split(' ').nth(1)?;
-    let mut out = format!("{target}\n");
-    for l in lines {
-        out.push_str(l);
-        out.push('\n');
-    }
-    out.push('\n');
-    out.push_str(body);
-    Some(out.into_bytes())
+/// The payloads of a UDP flow, at most [`MAX_PER_SOURCE`].
+fn udp_payloads(flow: &Flow) -> impl Iterator<Item = &[u8]> {
+    flow.pieces
+        .iter()
+        .take(MAX_PER_SOURCE)
+        .map(|(_, _, payload)| payload.as_slice())
 }
 
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
-}
-
-fn from_scenario(out: &mut Out, name: &str, packets: &[Packet]) -> Result<(), Box<dyn Error>> {
+fn from_scenario(out: &mut Out, name: &str, packets: &[Packet]) -> Result {
     // Whole files: capture readers and the end-to-end pipeline.
     let encodings = [
         ("pcap", Encoding::pcap()),
@@ -283,175 +306,14 @@ fn from_scenario(out: &mut Out, name: &str, packets: &[Packet]) -> Result<(), Bo
             d.extend_from_slice(&segs);
             out.put("analyzers", name, &d)?;
         }
-        for (_, _, payload) in &flow.pieces {
-            if let Some(at) = find(payload, b"NTLMSSP\0") {
-                out.put("ntlmssp", name, payload.get(at..).unwrap_or_default())?;
-            }
-        }
-        if flow.udp {
-            for (_, _, payload) in flow.pieces.iter().take(MAX_PER_SOURCE) {
-                let target = match sport {
-                    53 | 137 | 5353 | 5355 => "dns",
-                    67 | 68 | 88 | 123 | 1900 | 5060 => "udp_services",
-                    138 => "smb",
-                    161 | 162 => "snmp",
-                    _ => continue,
-                };
-                out.put(target, name, payload)?;
-            }
-            continue;
-        }
-        match sport {
-            80 | 8080 => {
-                out.put("http", name, &segs)?;
-                let request = side(flow, true);
-                if let Some(input) = http_auth_input(&request) {
-                    out.put("http_auth", name, &input)?;
-                }
-            }
-            389 | 3268 => out.put("ldap", name, &segs)?,
-            21 | 25 | 110 | 143 | 587 | 2525 => {
-                let sel = match sport {
-                    21 => 0u8,
-                    25 | 587 | 2525 => 1,
-                    110 => 2,
-                    _ => 3,
-                };
-                let mut d = vec![sel];
-                d.extend_from_slice(&segs);
-                out.put("lineproto", name, &d)?;
-            }
-            23 | 2323 => {
-                for sel in [u8::from(sport == 2323), 0x80] {
-                    let mut d = vec![sel];
-                    d.extend_from_slice(&segs);
-                    out.put("telnet", name, &d)?;
-                }
-            }
-            1883 | 11883 => {
-                for sel in [u8::from(sport == 11883), 0x80] {
-                    let mut d = vec![sel];
-                    d.extend_from_slice(&segs);
-                    out.put("mqtt", name, &d)?;
-                }
-            }
-            443 | 8443 => {
-                let mut stream = vec![1u8];
-                stream.extend_from_slice(&segs);
-                out.put("tls", name, &stream)?;
-                for to_server in [true, false] {
-                    let mut records = vec![0u8];
-                    records.extend_from_slice(&side(flow, to_server));
-                    out.put("tls", name, &records)?;
-                }
-            }
-            139 | 445 => {
-                out.put("smb", name, &side(flow, true))?;
-                out.put("smb", name, &side(flow, false))?;
-            }
-            88 | 5060 => out.put("udp_services", name, &side(flow, true))?,
-            _ => {}
+        for protocol in PROTOCOLS {
+            (protocol.flow)(out, name, flow)?;
         }
     }
     Ok(())
 }
 
-fn handmade(out: &mut Out) -> Result<(), Box<dyn Error>> {
-    // NTLMSSP messages, bare and as a Negotiate header.
-    let auth = smb::ntlmssp_authenticate("CORP", "alice", "WS01", &[1; 24], &[2; 48]);
-    out.put("ntlmssp", "negotiate", &smb::ntlmssp_negotiate())?;
-    out.put(
-        "ntlmssp",
-        "challenge",
-        &smb::ntlmssp_challenge([7; 8], "CORP"),
-    )?;
-    out.put("ntlmssp", "authenticate", &auth)?;
-    out.put(
-        "smb",
-        "session-setup",
-        &smb::nbss(&smb::smb2_session_setup_request(&auth)),
-    )?;
-    out.put(
-        "smb",
-        "smb1-setup",
-        &smb::nbss(&smb::smb1_session_setup_andx_request(&auth)),
-    )?;
-    out.put(
-        "smb",
-        "negotiate",
-        &smb::nbss(&smb::smb2_negotiate_response(0x0311, 1, [3; 16])),
-    )?;
-
-    // HTTP credentials.
-    let b64 = credentials::base64(&auth);
-    let challenge = credentials::base64(&smb::ntlmssp_challenge([9; 8], "CORP"));
-    for input in [
-        "/login\nAuthorization: Basic YWxpY2U6c2VjcmV0\n\n".to_owned(),
-        "/proxy\nProxy-Authorization: Basic Ym9iOnB3ZA==\n\n".to_owned(),
-        format!("/ntlm\nWWW-Authenticate: NTLM {challenge}\nAuthorization: NTLM {b64}\n\n"),
-        format!(
-            "/neg\nWWW-Authenticate: Negotiate {challenge}\nAuthorization: Negotiate {b64}\n\n"
-        ),
-        "/form\nContent-Type: application/x-www-form-urlencoded\n\nuser=alice&password=s%3Acr+t"
-            .to_owned(),
-        "/q?username=bob&passwd=hunter2&x=%zz\nHost: example.test\n\n".to_owned(),
-    ] {
-        out.put("http_auth", "handmade", input.as_bytes())?;
-    }
-
-    // Certificates (bare DER, TLS pure mode).
-    for (i, cn) in ["example.test", "ca.example.test"].iter().enumerate() {
-        let mut spec = x509::CertSpec::new(*cn);
-        spec.dns_names = vec![(*cn).to_owned(), format!("www.{cn}")];
-        spec.ca = i == 1;
-        let mut d = vec![0u8];
-        d.extend_from_slice(&x509::self_signed_certificate(&spec));
-        out.put("tls", "cert", &d)?;
-    }
-
-    // Country databases, raw and gzip.
-    let dbs = [
-        MmdbBuilder::new()
-            .database_type("DBIP-Country-Lite")
-            .network(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 0)), 24, "AU")
-            .network(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 0)), 24, "US")
-            .build(),
-        MmdbBuilder::new()
-            .database_type("GeoLite2-Country")
-            .network(
-                IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0, 0, 0, 0, 0, 0)),
-                32,
-                "US",
-            )
-            .network(IpAddr::V4(Ipv4Addr::new(81, 2, 69, 0)), 24, "GB")
-            .build(),
-    ];
-    for db in &dbs {
-        out.put("mmdb", "db", db)?;
-        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-        gz.write_all(db)?;
-        out.put("mmdb", "dbgz", &gz.finish()?)?;
-    }
-
-    // Images of every decoded format, plus truncated and oversized ones.
-    let imgs = [
-        ("png", images::png(24, 16, 0)),
-        ("jpeg", images::jpeg(24, 16, 1)),
-        ("gif", images::gif(24, 16, 2)),
-        ("webp", images::webp(24, 16, 3)),
-        ("bmp", images::bmp(24, 16, 4)),
-        ("ico", images::ico(16)),
-        ("pixel", images::pixel_gif()),
-        ("truncated", images::truncated_jpeg(24, 16, 200)),
-        ("bomb", images::dimension_bomb_png(100_000, 100_000)),
-    ];
-    for (name, img) in &imgs {
-        out.put("thumbs", name, img)?;
-    }
-    Ok(())
-}
-
-fn main() -> Result<(), Box<dyn Error>> {
+fn main() -> Result {
     let root = std::env::args_os()
         .nth(1)
         .map(PathBuf::from)
@@ -465,13 +327,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     for (name, packets) in sources() {
         from_scenario(&mut out, &name, &packets)?;
     }
-    handmade(&mut out)?;
+    for protocol in PROTOCOLS {
+        (protocol.handmade)(&mut out)?;
+    }
     report(&out.root, out.count)?;
     Ok(())
 }
 
-fn report(root: &Path, total: usize) -> Result<(), Box<dyn Error>> {
-    let mut dirs: Vec<_> = fs::read_dir(root)?.filter_map(Result::ok).collect();
+fn report(root: &Path, total: usize) -> Result {
+    let mut dirs: Vec<_> = fs::read_dir(root)?
+        .filter_map(std::result::Result::ok)
+        .collect();
     dirs.sort_by_key(fs::DirEntry::file_name);
     for d in dirs {
         let n = fs::read_dir(d.path())?.count();

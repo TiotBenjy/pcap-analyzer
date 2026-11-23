@@ -22,7 +22,7 @@ netsift-engine = { path = "../crates/netsift-engine" }
 netsift-geo = { path = "../crates/netsift-geo" }
 
 [dev-dependencies]
-# Seed generator (examples/gen_corpus.rs) only.
+# Seed generator (examples/gen_corpus/) only.
 flate2 = "1.1.11"
 netsift-fixtures = { path = "../crates/netsift-fixtures" }
 netsift-geo = { path = "../crates/netsift-geo", features = ["test-util"] }

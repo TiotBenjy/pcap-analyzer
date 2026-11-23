@@ -1,0 +1,37 @@
+import { expect } from '@playwright/test';
+import { mockImportProgress } from '../support/anomalyMocks';
+import { expectGeoipNotice, mockGeoipNotice } from '../support/geoip';
+import { defineShots, demoSessionId, filled, NO_SESSION } from '../support/shots';
+
+defineShots({
+  captures: {
+    path: '/captures',
+    check: async ({ page, D }) => {
+      if ((await demoSessionId(page)) === NO_SESSION) return;
+      await expect(
+        page.getByRole('table', { name: D.views.captures.tableLabel }).or(page.getByRole('list', { name: D.views.captures.tableLabel })),
+      ).toBeVisible();
+    },
+    beforeCapture: async ({ page, D, width }) => {
+      if (width >= 1280 && (await demoSessionId(page)) !== NO_SESSION) {
+        await expect(page.getByRole('columnheader', { name: D.views.captures.col.actions })).toBeInViewport({ ratio: 1 });
+      }
+    },
+  },
+  'captures-geoip-missing': {
+    path: '/captures',
+    mock: async (page) => mockGeoipNotice(page, 'missing'),
+    check: async (ctx) => expectGeoipNotice(ctx, 'missing'),
+  },
+  'import-progress': {
+    path: '/captures',
+    mock: mockImportProgress,
+    check: async ({ page, D }) => {
+      // Grouped warnings of a finished import, reopened from the importing row (mocked stream).
+      await page.getByRole('button', { name: filled(D.views.captures.progress, { name: 'office-ring-buffer' }) }).click();
+      const dialog = page.getByRole('dialog', { name: D.views.import.titleProgress });
+      await expect(dialog.getByText(D.views.import.done, { exact: true })).toBeVisible();
+      await expect(dialog.getByRole('region', { name: D.views.import.warnings }).getByRole('listitem')).toHaveCount(6);
+    },
+  },
+});

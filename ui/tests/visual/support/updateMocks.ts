@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import type { UpdateState } from '../../src/api/types/UpdateState';
+import type { UpdateState } from '../../../src/api/types/UpdateState';
 
 // Update check of the `settings-update*` views: the screenshot server never contacts GitHub, so
 // `GET /api/v1/updates` answers a newer release with a title and long notes (banner and

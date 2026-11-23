@@ -1,8 +1,8 @@
 import type { Page } from '@playwright/test';
-import type { AnomalyInfo } from '../../src/api/types/AnomalyInfo';
-import type { ChunkInfo } from '../../src/api/types/ChunkInfo';
-import type { ImportEvent } from '../../src/api/types/ImportEvent';
-import type { SessionSummary } from '../../src/api/types/SessionSummary';
+import type { AnomalyInfo } from '../../../src/api/types/AnomalyInfo';
+import type { ChunkInfo } from '../../../src/api/types/ChunkInfo';
+import type { ImportEvent } from '../../../src/api/types/ImportEvent';
+import type { SessionSummary } from '../../../src/api/types/SessionSummary';
 
 // Timestamps going backwards, as a real multi-day import reports them: the demo sessions have none.
 //  - `import-progress`: an importing session in the Captures list whose event stream sends a burst

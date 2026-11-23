@@ -1,0 +1,42 @@
+import { expect } from '@playwright/test';
+import { defineShots, NO_SESSION, pattern, rangedPath, sessionView } from '../support/shots';
+
+defineShots({
+  overview: {
+    path: sessionView('overview'),
+    check: async ({ page, D, path }) => {
+      await expect(page.getByTestId('overview-summary')).toBeVisible();
+      await expect(page.getByRole('img', { name: pattern(D.views.overview.traffic.chartLabel) })).toBeVisible();
+      // The demo session must show at least DNS, HTTP and TLS in the series.
+      const id = path.split('/')[2] ?? NO_SESSION;
+      const res = await page.request.get(`/api/v1/sessions/${id}/timeseries?points=200`);
+      expect(res.ok()).toBe(true);
+      const body = (await res.json()) as { series: { protocol: string }[] };
+      const protocols = body.series.map((s) => s.protocol);
+      for (const p of ['dns', 'http', 'tls']) expect(protocols).toContain(p);
+    },
+  },
+  'overview-export': {
+    path: sessionView('overview'),
+    check: async ({ page, D }) => {
+      // Save PCAP dialog with the time range: left open for the capture (read-only server:
+      // the Save button stays disabled, nothing is written).
+      await page.getByRole('button', { name: D.views.exportPcap.action, exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: D.views.exportPcap.dialog.title });
+      await expect(dialog).toBeVisible();
+      // The radio is visually hidden behind its label (segmented control): click the label.
+      await dialog.getByText(D.views.exportPcap.dialog.range, { exact: true }).click();
+      await expect(dialog.getByRole('radio', { name: D.views.exportPcap.dialog.range })).toBeChecked();
+      await expect(dialog.getByRole('textbox', { name: D.views.exportPcap.dialog.from })).toBeVisible();
+      await expect(dialog.getByRole('button', { name: D.views.exportPcap.dialog.start, exact: true })).toBeDisabled();
+    },
+  },
+  'overview-range': { path: async (page) => rangedPath(page, 'overview') },
+  'overview-range-dialog': {
+    path: async (page) => rangedPath(page, 'overview'),
+    check: async ({ page, D }) => {
+      await page.getByRole('button', { name: D.timeRange.controls.edit, exact: true }).click();
+      await expect(page.getByRole('dialog', { name: D.timeRange.dialog.title })).toBeVisible();
+    },
+  },
+});

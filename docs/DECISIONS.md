@@ -148,6 +148,7 @@ acceptée : la remplacer par une nouvelle qui la référence.
   registre `SESSION_VIEWS` (`chemin -> import()` paresseux, `src/app/router.ts`) ; une entrée de
   navigation sans vue enregistrée reçoit le module d'attente partagé. La vue lit l'identifiant via
   `getRouteApi('/sessions/$sessionId')` ; ses filtres sont des paramètres de recherche sous ce chemin.
+  Depuis ADR-035, `NAV_ITEMS` et les routes sont construits depuis le manifeste de chaque vue.
 
 ## ADR-011 — Publication des versions : version unique, notes git-cliff, release en trois temps
 
@@ -672,7 +673,7 @@ acceptée : la remplacer par une nouvelle qui la référence.
     pilotent les analyseurs par leur interface publique `Analyzer`, comme le moteur (`on_stream` direct
     ou table de flux alimentée par des trames forgées), et une cible de bout en bout sans SQLite. Il
     dépend de `analyze`, `capture`, `engine`, `geo` ; `fixtures` en dépendance de développement pour le
-    générateur de graines (`examples/gen_corpus.rs`), qui reproduit les formats d'entrée des cibles :
+    générateur de graines (`examples/gen_corpus.rs`, depuis ADR-035 `examples/gen_corpus/`), qui reproduit les formats d'entrée des cibles :
     aucun corpus binaire n'est commité. `./x.sh check` n'est pas concerné ;
   - **feature `fuzzing` comme seule porte** vers les parseurs privés : `netsift_analyze::fuzz`, module
     `#[doc(hidden)]` compilé seulement avec la feature (et en test), qui enveloppe chaque parseur
@@ -1161,7 +1162,7 @@ acceptée : la remplacer par une nouvelle qui la référence.
     entier ; les statistiques, totaux et compteurs d'une vue suivent la plage de sa liste ; détails par
     identifiant, fichiers, chunks et anomalies non filtrés ;
   - **convention transverse** : toute nouvelle route de données d'une session accepte la plage ou dit
-    dans sa spec pourquoi elle ne l'accepte pas ; toute vue s'inscrit dans `ui/src/app/timeFilterViews.ts`
+    dans sa spec pourquoi elle ne l'accepte pas ; toute vue s'inscrit dans `ui/src/app/timeFilterViews.ts` (depuis ADR-035 : `timeRange: true` dans son manifeste)
     ou ignore la plage, ce que la pastille d'en-tête signale ;
   - **coût** : un agrégat filtrable est servi par un index couvrant terminé par la colonne horodatée, la
     plage écrite `+ts` dans les agrégats (choix de l'index couvrant sans `INDEXED BY`), plan des pages
@@ -1192,7 +1193,7 @@ acceptée : la remplacer par une nouvelle qui la référence.
   `GET /sessions/{id}/modules`, qui attend la base ; `/summary` ne l'attend jamais (compteurs `pending`) et
   garde ses temps de P5.2a à chaque zoom. Un test compare, sur des sessions importées, la base d'une plage
   couvrante et la session table par table. Suivi : construire les tables du graphe seulement à la première
-  requête Network (non retenu en l'état : le fichier publié est immuable). Mesures : `docs/PERFORMANCE.md`,
+  requête Network (non retenu en l'état : le fichier publié est immuable). Mesures : `docs/perf/time-filter.md`,
   « Filtre temporel (P5.2b) ».
 
 ## ADR-031 — Constructeurs des adresses MAC : listes publiques de l'IEEE, table générée et commitée
@@ -1286,3 +1287,57 @@ acceptée : la remplacer par une nouvelle qui la référence.
     par shard), budget mémoire partagé épuisé (comme le budget des blobs) ;
   - FTPS implicite (990) et contrôle après `AUTH TLS` : chiffrés, non analysés (la note « suite chiffrée »
     l'indique) ; leurs flux de données ne sont pas associés.
+
+## ADR-035 — Points d'assemblage : un fichier par vue ou protocole, une ligne triée au plus
+
+- Contexte : P5.24. Chaque vague parallèle (5.A, 5.B) éditait les mêmes listes centrales (navigation et
+  routeur, registre du filtre temporel, dictionnaires `en.ts` / `fr.ts` et `credentials.ts`, fichier unique de
+  captures de 1 000 lignes, `demo.rs`, test d'équivalence `ingest.rs`, graines de fuzz, table des plages et liste
+  des migrations, documents de mesures et de fuzzing) : l'orchestrateur résolvait les conflits à la main.
+- Décision : ajouter un onglet ou un protocole ajoute des fichiers, plus au plus **une ligne triée** dans une
+  liste d'assemblage ; un conflit sur une telle liste se résout en gardant les deux lignes, à leur place.
+  - **vues (UI)** : chaque vue déclare son entrée dans `ui/src/views/<dossier>/<id>.view.ts` (`view` :
+    portée, chemin, icône, groupe, **ordre explicite** de la barre latérale, `enabled`, `timeRange`, module
+    chargé à la demande) et ses chaînes dans `<id>.i18n.ts` (`texts` : libellé `nav.items.<id>`, carte de
+    l'Overview `nav.modules.<id>`, chaînes `views.<id>`, libellés des types d'identifiants et des clés de
+    détail qu'émet le protocole, fusionnés dans `views.credentials`). Une ligne par vue dans
+    `ui/src/views/registry.ts` (`export * as <id> from ...`), dont la clé est l'identifiant de la vue ;
+    `nav.ts`, `router.ts`, `timeRange.ts` et `i18n/views.ts` en dérivent tout. Le registre est statique (et non
+    `import.meta.glob`) pour garder le typage des clés de traduction ; un test vérifie que chaque manifeste
+    du disque y est inscrit. Le manifeste exporte `texts` et `view` séparément : le type des dictionnaires ne
+    dépend que des chaînes, jamais des modules de vue (pas de cycle de typage). Le registre des vues du
+    filtre temporel (`timeFilterViews.ts`) disparaît ; les clés `views.overview.modules.<id>` deviennent
+    `nav.modules.<id>` (mêmes textes). Mots et noms identiques en français : exports `sameInFrench` et
+    `names` du fichier de chaînes de la vue, lus par `i18n.test.ts`.
+  - **captures** : un fichier par vue, `ui/tests/visual/views/<vue>.spec.ts`, qui déclare ses captures et
+    ses secrets par `defineShots` ; le déroulé commun (largeurs, thèmes, langues, assertions anti-débordement
+    et anti-chevauchement, vérification des secrets, puce de plage des captures `*-range`) est dans
+    `ui/tests/visual/support/shots.ts`. Mêmes noms de tests et de fichiers d'images ; `scripts/ct/shots.sh`
+    refuse un nom de capture qu'aucun fichier ne déclare (liste par `playwright test --list`).
+  - **démo** : un module par vue, `crates/netsift-cli/src/demo/<vue>.rs` (`SHOWCASE` : trafic ajouté, capture
+    unique ou non, vérification de la session de démo), une ligne triée dans `showcases!`. L'ordre de fusion
+    des paquets de même horodatage est fixé par un **rang** explicite (`rank`) : l'ordre alphabétique changeait
+    les captures de démonstration ; avec les rangs, elles restent identiques octet pour octet (vérifié par
+    empreintes). Un nouveau module prend un rang supérieur aux autres.
+  - **tests d'équivalence** : un binaire `crates/netsift-engine/tests/ingest/` avec ses aides
+    (`support.rs`) et un module par protocole dont l'état traverse flux, shards ou chunks, une ligne `mod`
+    triée. Mesure (22 threads) : après une modification de `netsift-engine`, `cargo test --no-run` des 13
+    binaires de test prend 13 à 15 s, celui du seul binaire `ingest` aussi (éditions de liens en parallèle) ;
+    chaque binaire pèse environ 43 Mo. Les protocoles qui avaient déjà leur binaire (`dns.rs`, `ftp.rs`...)
+    le gardent ; un nouveau peut faire l'un ou l'autre.
+  - **graines de fuzz** : `fuzz/examples/gen_corpus/` avec un module par protocole ou cible (`Seeds` :
+    scénarios, découpage des flux de ses ports, entrées écrites à la main), une ligne triée dans
+    `protocols!` ; même ensemble de graines qu'avant (contenus comparés par empreinte).
+  - **migrations** : `crates/netsift-store/build.rs` liste `migrations/NNNN_<nom>.sql` (et `catalog/`) et
+    génère les registres triés (`include_str!`) : ajouter une migration, c'est ajouter son fichier. La table
+    des plages disparaît : le propriétaire d'une plage est le nom de sa première migration (`NN00_<nom>.sql`),
+    et un test vérifie l'ordre, le préfixe des noms de chaque plage et l'ouverture des plages en `NN00` ; un
+    autre fige la liste des migrations fusionnées avant cette décision (versions et noms inscrits dans
+    `schema_migrations`, donc schéma et sessions inchangés).
+  - **docs** : mesures par sujet dans `docs/perf/<sujet>.md` (index trié dans `PERFORMANCE.md`), cibles de
+    fuzz en tableau trié dans `FUZZING.md`, index des specs en liste triée.
+- Conséquences : points d'assemblage restants listés dans `docs/GIT_WORKFLOW.md` et le skill `parallel`.
+  Restent hors de cette décision : les listes centrales de `netsift-api` et `netsift-analyze` (`lib.rs`, routes,
+  registre des analyseurs, enum `Record`), traitées par P5.21 et P5.23, les étapes de fin d'import
+  (`SESSION_FINALIZERS`, ordonnées par dépendance, non triées) et les blocs `[[bin]]` de `fuzz/Cargo.toml`
+  (exigés par cargo-fuzz, triés).

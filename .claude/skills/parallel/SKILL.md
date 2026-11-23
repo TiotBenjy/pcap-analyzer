@@ -14,7 +14,10 @@ Référence complète : `docs/GIT_WORKFLOW.md`.
 - Lis la vague demandée dans `docs/ROADMAP.md`. Vérifie que **toutes les dépendances** (tâches d'une
   vague précédente) sont `[x]` fusionnées dans `main`. Sinon, fais-les d'abord.
 - Confirme que les tâches de la vague ont des **périmètres disjoints** (crates/modules/vues différents).
-  Si deux tâches se disputent un fichier partagé, découpe ou séquence.
+  Si deux tâches se disputent un fichier partagé, découpe ou séquence. Les points d'assemblage
+  (une ligne triée chacun, liste dans `docs/GIT_WORKFLOW.md`) ne comptent pas comme fichiers disputés.
+- Attribue dans les consignes de chaque tâche les numéros réservés dont elle a besoin : plage de
+  migrations (`NN00`, centaine libre suivante), rang de démo, `order` de la barre latérale, numéro d'ADR.
 - Assure-toi que le checkout racine est sur `main` et propre, et que l'image est construite
   (`./x.sh image` en arrière-plan si besoin — voir skill `dev-env`).
 
@@ -49,7 +52,13 @@ Quand un implementer signale avoir fini :
 scripts/wt.sh merge feat/dns --cleanup        # sync(rebase) + check + merge --no-ff
 ```
 En cas de conflit au rebase, résous-le dans le worktree (`.worktrees/<branche>`), relance le check,
-puis refais `merge`. Après chaque fusion, coche `[x]` la tâche dans `docs/ROADMAP.md` (commit sur `main`).
+puis refais `merge`. Sur un point d'assemblage (`ui/src/views/registry.ts`, `showcases!` de
+`netsift-cli/src/demo/mod.rs`, `mod` de `netsift-engine/tests/ingest/main.rs`, `protocols!` de
+`fuzz/examples/gen_corpus/main.rs`, blocs `[[bin]]` de `fuzz/Cargo.toml`, tableau de `docs/FUZZING.md`,
+index de `docs/PERFORMANCE.md` et `docs/specs/README.md`, listes de `netsift-api` / `netsift-analyze`) :
+garde les deux lignes, chacune à sa place triée (à la fin pour `SESSION_FINALIZERS` et les ADR), rien
+d'autre. Une plage de migrations prise deux fois fait échouer le gate (`ranges_have_one_owner`) :
+renumérote la migration de la branche en cours de fusion. Après chaque fusion, coche `[x]` la tâche dans `docs/ROADMAP.md` (commit sur `main`).
 Les branches suivantes se rebasent sur le `main` à jour (le `merge` le fait), donc fusionne d'abord la
 plus structurante.
 

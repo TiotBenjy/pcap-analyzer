@@ -48,27 +48,30 @@ interface publique (`Analyzer`), comme le moteur les appelle. Les parseurs priv�
 sont atteints par `netsift_analyze::fuzz` (feature `fuzzing`, `#[doc(hidden)]`, jamais activée
 par l'application) : l'API publique n'est pas élargie.
 
+Une ligne par cible, triée par nom : une nouvelle cible ajoute sa ligne à sa place (et son bloc `[[bin]]`,
+trié, dans `fuzz/Cargo.toml`).
+
 | Cible | Entrée | Couvre |
 |---|---|---|
+| `analyzers` | protocole + ports + conversation | tous les analyseurs derrière une table de flux, trames IPv4 forgées (handshake, numéros de séquence cohérents, pertes), puis traduction en lignes du store |
 | `capture` | fichier de capture | lecteurs pcap / pcapng et décompression gzip / zstd / LZ4 frame (`netsift_capture::reader`) |
 | `dissect` | linktype + trame | Ethernet, VLAN, SLL/SLL2, raw IP, loopback, radiotap + 802.11, IPv4/IPv6 et extensions, TCP/UDP/ICMP |
-| `flow_table` | linktype + trames horodatées | défragmentation IP, table de flux (expiration, LRU), réassemblage TCP, bornes réduites |
 | `dns` | message | DNS / mDNS / LLMNR et NBNS (`netsift_dissect::dns`) |
-| `udp_services` | message | DHCP, NTP, Kerberos (UDP et préfixe TCP), SSDP (`ssdp::parser`), SIP et SDP (`sip`, `sdp` : datagramme et découpage TCP) |
+| `flow_table` | linktype + trames horodatées | défragmentation IP, table de flux (expiration, LRU), réassemblage TCP, bornes réduites |
 | `http` | conversation, port 80 | analyseur HTTP : têtes, corps (longueur, chunked, fermeture), gzip / deflate / brotli, objets, identifiants |
 | `http_auth` | cible + en-têtes + corps | `http::auth` : Basic, NTLM / Negotiate, formulaires et chaînes de requête (`url_decode`) |
-| `tls` | mode + octets | pur : couche record, ClientHello / ServerHello, JA3 / JA4, X.509 ; ou analyseur TLS sur une conversation |
-| `ntlmssp` | message | NTLMSSP et lignes hashcat 5500 / 5600 |
-| `smb` | octets | SMB1 / SMB2 sur NBSS, datagrammes NetBIOS du navigateur (UDP 138) |
-| `snmp` | datagramme | communautés SNMP v1 / v2c (`snmp-parser`) |
 | `ldap` | conversation, port 389 | `BerStream` + `ldap-parser` (simple bind) via l'analyseur credentials |
 | `lineproto` | port + conversation | `LineFlow` : FTP, SMTP AUTH, POP3, IMAP via l'analyseur credentials ; sur le port 21, analyseur `ftp` et parseurs `netsift_dissect::ftp` |
-| `telnet` | sélecteur + conversation | décodeur `IAC` pur et sous-négociations (`netsift_dissect::telnet`), ou analyseur `telnet` (transcription, échos, identifiants), ports 23 / 2323 |
-| `mqtt` | sélecteur + conversation | parseur pur des paquets MQTT 3.1 / 3.1.1 / 5.0 (`netsift_dissect::mqtt`, en-tête fixe, propriétés, détection du CONNECT), ou analyseur `mqtt` (détection, découpage, alias, accusés, resynchronisation), ports 1883 / 11883 |
 | `mmdb` | fichier `.mmdb` ou `.mmdb.gz` | `netsift_geo` (décodage borné, décodeur `maxminddb`, recherches) |
-| `thumbs` | fichier image | `netsift_engine::thumbs::render` (PNG, JPEG, GIF, WebP, BMP, ICO, limites de décodage) |
-| `analyzers` | protocole + ports + conversation | tous les analyseurs derrière une table de flux, trames IPv4 forgées (handshake, numéros de séquence cohérents, pertes), puis traduction en lignes du store |
+| `mqtt` | sélecteur + conversation | parseur pur des paquets MQTT 3.1 / 3.1.1 / 5.0 (`netsift_dissect::mqtt`, en-tête fixe, propriétés, détection du CONNECT), ou analyseur `mqtt` (détection, découpage, alias, accusés, resynchronisation), ports 1883 / 11883 |
+| `ntlmssp` | message | NTLMSSP et lignes hashcat 5500 / 5600 |
 | `pipeline` | fichier de capture | lecteur, table de flux, tous les analyseurs, traduction en lignes du store (tout sauf SQLite) |
+| `smb` | octets | SMB1 / SMB2 sur NBSS, datagrammes NetBIOS du navigateur (UDP 138) |
+| `snmp` | datagramme | communautés SNMP v1 / v2c (`snmp-parser`) |
+| `telnet` | sélecteur + conversation | décodeur `IAC` pur et sous-négociations (`netsift_dissect::telnet`), ou analyseur `telnet` (transcription, échos, identifiants), ports 23 / 2323 |
+| `thumbs` | fichier image | `netsift_engine::thumbs::render` (PNG, JPEG, GIF, WebP, BMP, ICO, limites de décodage) |
+| `tls` | mode + octets | pur : couche record, ClientHello / ServerHello, JA3 / JA4, X.509 ; ou analyseur TLS sur une conversation |
+| `udp_services` | message | DHCP, NTP, Kerberos (UDP et préfixe TCP), SSDP (`ssdp::parser`), SIP et SDP (`sip`, `sdp` : datagramme et découpage TCP) |
 
 Formats d'entrée (`fuzz/src/lib.rs`, partagés avec le générateur de graines) :
 
@@ -84,13 +87,14 @@ Formats d'entrée (`fuzz/src/lib.rs`, partagés avec le générateur de graines)
 
 ## Graines
 
-`./x.sh fuzz corpus` (`fuzz/examples/gen_corpus.rs`) rejoue les scénarios de `netsift-fixtures`
-(démo, DNS, HTTP, TLS, NBNS, SMB, SNMP, FTP, vitrines credentials / servers / TLS / Telnet, mélange HTTP,
-galerie d'images, fragmentation) dans une table de flux et découpe ce qu'elle rapporte en entrées de
-chaque cible : fichiers pcap / pcapng / gzip / zstd / LZ4, trames, charges UDP, conversations TCP par port,
-messages NTLMSSP, en-têtes HTTP d'authentification, certificats, bases mmdb (écrites par
-`netsift_geo::test_util`), images de chaque format. Rien de binaire n'est commité ; le générateur
-est déterministe.
+`./x.sh fuzz corpus` (`fuzz/examples/gen_corpus/`) rejoue les scénarios de `netsift-fixtures`
+dans une table de flux et découpe ce qu'elle rapporte en entrées de chaque cible : fichiers pcap / pcapng /
+gzip / zstd / LZ4, trames et conversations de toutes les sources (`main.rs`), puis, par protocole ou par
+cible, un module (`<protocole>.rs`, une valeur `Seeds`) qui donne ses scénarios (vitrines, mélange HTTP,
+galerie d'images...), découpe les flux de ses ports (charges UDP, conversations TCP avec leur sélecteur) et
+écrit ses entrées à la main (messages NTLMSSP, en-têtes HTTP d'authentification, certificats, bases mmdb
+écrites par `netsift_geo::test_util`, images de chaque format). Un nouveau protocole ajoute son module et une
+ligne triée dans `protocols!` de `main.rs`. Rien de binaire n'est commité ; le générateur est déterministe.
 
 ## Quand une cible plante
 

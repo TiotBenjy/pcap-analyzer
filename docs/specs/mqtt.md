@@ -350,7 +350,7 @@ ni loopback, link-local, multicast, broadcast).
 
 ## Filtre temporel (ADR-030)
 
-La vue est dans `timeFilterViews.ts` dès sa création ; ses routes passent par `ApiRange`.
+La vue a `timeRange: true` de son manifeste (`ui/src/views/<vue>/<id>.view.ts`) dès sa création ; ses routes passent par `ApiRange`.
 
 | Route | Règle |
 |---|---|
@@ -604,8 +604,8 @@ Ordre des blocs (une colonne sous 768 px) :
   par nom) ; au-delà, la réponse le signale (`partial`) et la vue l'indique.
 - Textes nettoyés (U+FFFD sur 3 octets) recoupés à la longueur du champ lu, sur une frontière de caractère.
 - Fixtures : `netsift_fixtures::mqtt` (encodeur `wire`, `mqtt_showcase`, `mqtt_round`) ; session de démonstration :
-  vitrine puis une ronde toutes les 20 s (`add_mqtt` dans `demo.rs`).
-- Mesure : voir `docs/PERFORMANCE.md` (`mqtt::tests::timings`, ignoré, mode release).
+  vitrine puis une ronde toutes les 20 s (`crates/netsift-cli/src/demo/mqtt.rs`).
+- Mesure : voir `docs/perf/mqtt.md` (`mqtt::tests::timings`, ignoré, mode release).
 
 ## Découpage
 
@@ -615,7 +615,7 @@ six sous-onglets). Découpage retenu (décision 9) :
 - **P5.15a `feat/mqtt`** : parseur MQTT, moteur de connexion, analyseur TCP (1883 et détection
   heuristique), identifiants, libellé `mqtt`, migration `1600_mqtt.sql`, étape `mqtt`, API (sans
   `/mqtt/tls`), vue avec bandeau, signalements et sous-onglets Connexions, Clients, Brokers, Topics,
-  Messages ; fixtures 1 à 8 et 10, cible de fuzz `mqtt`, démonstration (`add_mqtt` dans `demo.rs`),
+  Messages ; fixtures 1 à 8 et 10, cible de fuzz `mqtt`, démonstration (`demo/mqtt.rs`),
   shots. Taille comparable à SIP.
 - **P5.15b `feat/mqtt-ws-tls`** (après P5.15a, en parallèle de P5.16 et P5.17) : décodeur WebSocket,
   phase WebSocket de l'analyseur `http` qui alimente le moteur MQTT, colonnes `ws_*` déjà prévues par

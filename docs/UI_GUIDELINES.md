@@ -147,7 +147,9 @@ moyen de diagnostiquer un bug du desktop.
 
 L'interface existe en anglais et en français ; la langue se change à chaud dans Paramètres (sans
 rechargement : vues montées, graphiques et données déjà en cache suivent). Toute chaîne visible passe
-par les dictionnaires `ui/src/i18n/` (clés identiques en `en` et `fr`, mêmes paramètres `{{…}}`).
+par les dictionnaires `ui/src/i18n/` (clés identiques en `en` et `fr`, mêmes paramètres `{{…}}`) ; les
+chaînes d'une vue sont à côté d'elle, dans `ui/src/views/<dossier>/<id>.i18n.ts`, et rassemblées dans les
+dictionnaires par le registre des vues (ADR-035).
 
 Tout formatage passe par `ui/src/lib/format.ts`, jamais par `Intl`, `toFixed` ou `toLocale*` dans
 une vue :
@@ -206,6 +208,10 @@ Chaque vue est aussi capturée en français (`.artifacts/screens/fr/<vue>-<large
 seulement : la longueur des textes ne dépend pas du thème) avec les mêmes vérifications : la vue est
 ouverte en anglais, la langue changée dans Paramètres sans rechargement, puis la vue rouverte par
 l'historique. `./x.sh shots <vue> en|fr` limite à une langue (défaut : les deux).
+
+Les captures d'une vue sont déclarées dans `ui/tests/visual/views/<vue>.spec.ts` (`defineShots` : chemin,
+réponses simulées, vérifications propres à la vue, secrets jamais affichés) ; le déroulé commun et ces
+assertions sont dans `ui/tests/visual/support/shots.ts`. Une nouvelle vue ajoute son fichier, rien d'autre.
 
 L'agent `ui-reviewer` relit ensuite les captures produites.
 

@@ -167,7 +167,7 @@ sessions qui chevauchent la plage.
 
 ## Filtre temporel (ADR-030)
 
-La vue est dans `timeFilterViews.ts` ; les routes passent par l'extracteur `ApiRange`.
+La vue a `timeRange: true` de son manifeste (`ui/src/views/<vue>/<id>.view.ts`) ; les routes passent par l'extracteur `ApiRange`.
 
 | Route | Règle |
 |---|---|
@@ -245,7 +245,7 @@ aucune session (« Aucune session Telnet »), plage vide (état vide commun « R
   (vitrine puis une connexion au commutateur toutes les 30 s).
 - Mesure (`telnet::tests::timings`, ignoré, mode release, 100 000 sessions de 2 Kio de transcription) : statistiques
   142 ms au pire, pages 2 à 23 ms, recherche dans les transcriptions 252 ms au pire, détail 0,5 ms
-  (`docs/PERFORMANCE.md`).
+  (`docs/perf/telnet.md`).
 - Limites : une session reprise en cours (sans les invites) n'a pas d'identifiant ; l'écho n'est fusionné que s'il
   suit la frappe dans l'ordre (une frappe anticipée pendant une sortie du serveur peut apparaître deux fois) ;
   les écrans plein écran (éditeurs, `top`) ne sont pas rejoués, seul leur texte reste, séquences retirées ;

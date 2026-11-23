@@ -335,8 +335,9 @@ Aucune référence : proposition.
   filtrées. La plage entre dans **toutes** les clés TanStack Query des routes filtrées (dernier élément
   de la clé, `null` sans plage) : changer de plage refait les requêtes, revenir à une plage déjà vue
   relit le cache. Les clés des routes non filtrées n'en dépendent pas.
-- Registre des vues qui appliquent la plage : `ui/src/app/timeFilterViews.ts`, une ligne triée par vue
-  (point d'enregistrement, `GIT_WORKFLOW.md`). Une vue absente du registre ignore la plage.
+- Vues qui appliquent la plage : `timeRange: true` dans le manifeste de chaque vue
+  (`ui/src/views/<vue>/<id>.view.ts`, ADR-035 ; à l'origine le registre `timeFilterViews.ts`). Une vue
+  sans ce champ ignore la plage.
 - La validation et la saisie réutilisent le code de Save PCAP : `ui/src/views/exports/range.ts` devient
   `ui/src/lib/timeRange.ts` (`parseTimestamp`, contrôle « fin avant début », bornes incluses, fin sans
   fraction = toute sa seconde), utilisé par le dialogue d'export et par celui de la plage.
@@ -476,7 +477,7 @@ ADR-030 (`docs/DECISIONS.md`).
   10 min d'intervalle, une connexion de plus de deux heures), snapshot `middle_burst` ;
   `upgrade_tests::a_session_of_the_previous_build_answers_time_ranges_after_its_opening`.
 - UI : `ui/src/lib/timeRange.ts` (type, analyse, `withRange`, `rangeKey`, saisie commune avec Save PCAP),
-  `ui/src/app/timeRange.ts` (`useTimeRange`, `useViewRange`), registre `ui/src/app/timeFilterViews.ts`,
+  `ui/src/app/timeRange.ts` (`useTimeRange`, `useViewRange`), champ `timeRange` des manifestes de vue (`ui/src/views/<vue>/<id>.view.ts`, ADR-035),
   `components/TimeRangeChip.tsx`, `components/TimeRangeDialog.tsx`. Les hooks de requête des vues filtrées
   lisent eux-mêmes la plage (`useViewRange`) : les vues ne la manipulent pas. Un état vide sans action propre
   affiche « Rien n'a été enregistré entre ces heures » et « Effacer la plage » sous plage.
@@ -487,7 +488,7 @@ ADR-030 (`docs/DECISIONS.md`).
   SMB), « Vu 296 fois (session entière) » (cartes et détail Credentials).
 - Un agrégat fixe qui reçoit une plage sans porter ses bornes `?98` / `?99` est une erreur, jamais une
   réponse non filtrée.
-- Mesures : `docs/PERFORMANCE.md`, section « Filtre temporel (P5.2a) ».
+- Mesures : `docs/perf/time-filter.md`, section « Filtre temporel (P5.2a) ».
 
 ## Notes d'implémentation (P5.2b)
 
@@ -561,7 +562,7 @@ ADR-030 (`docs/DECISIONS.md`).
   table par table (les 17 tables copiées, `meta` hors marqueurs d'étapes) ; jambe relais DHCP dans les tests
   du store ; `AppProto::ALL` tient dans le masque de libellés (`netsift-engine`). Aucune migration : pas de
   test d'upgrade propre (l'empreinte couvre une session migrée).
-- **Mesures** : `docs/PERFORMANCE.md`, section « Filtre temporel (P5.2b) ».
+- **Mesures** : `docs/perf/time-filter.md`, section « Filtre temporel (P5.2b) ».
 
 ## Décisions (2026-11-22)
 

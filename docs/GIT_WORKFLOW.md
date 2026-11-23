@@ -55,14 +55,39 @@ de ce nettoyage n'est qu'un avertissement : il ne fait jamais échouer la comman
 ## Éviter les conflits entre agents parallèles
 
 - Une tâche = un périmètre de fichiers clair (une crate, un module d'analyseur, un dossier de vue).
-- Fichiers partagés « points d'enregistrement » (liste des analyseurs, enum `Record`, routes, sidebar,
-  migrations) : chaque branche ajoute **une ligne** dans une zone dédiée, triée alphabétiquement,
-  pour que les conflits soient triviaux. Les migrations sont nommées `NNNN_<analyseur>.sql` avec un
-  numéro réservé par analyseur (dns 0100, http 0200, tls 0300, flows 0400, smb 0500, creds 0600,
-  objects 0700, servers 0800, network 0900, ...).
-- Étapes de fin d'import (`netsift-store/src/finalize.rs`, `SESSION_FINALIZERS`, ADR-014) : une ligne par
-  analyseur, **dans l'ordre d'exécution** (après les étapes citées dans `after`, sinon à la fin), jamais
-  triée alphabétiquement.
+- Règle (ADR-035) : ajouter un onglet ou un protocole, c'est **ajouter des fichiers**, plus au plus
+  **une ligne triée** dans une liste d'assemblage. Ce qu'un nouvel onglet ou protocole crée :
+  - `ui/src/views/<dossier>/<id>.view.ts` (entrée : barre latérale avec son `order`, route, `timeRange`,
+    module chargé à la demande) et `<id>.i18n.ts` (libellé, carte de l'Overview, chaînes de la vue, types
+    d'identifiants émis, mots identiques en français), puis ses composants dans le même dossier ;
+  - `ui/tests/visual/views/<vue>.spec.ts` (captures et secrets de la vue, `defineShots`) ;
+  - `crates/netsift-cli/src/demo/<vue>.rs` (trafic de démonstration, `rank` supérieur aux autres) ;
+  - `crates/netsift-engine/tests/ingest/<proto>.rs` (équivalence fichier unique / chunks / shards) ou un
+    binaire `crates/netsift-engine/tests/<proto>.rs` ;
+  - `fuzz/examples/gen_corpus/<proto>.rs` (graines) et, pour une cible, `fuzz/fuzz_targets/<cible>.rs` ;
+  - `crates/netsift-store/migrations/NN00_<proto>.sql` (aucune liste à éditer : `build.rs` les découvre) ;
+  - `docs/specs/<onglet>.md`, `docs/perf/<sujet>.md` pour ses mesures.
+- Points d'assemblage restants, une ligne triée chacun (sauf mention) :
+  - `ui/src/views/registry.ts` : `export * as <id> from './<dossier>/<id>.view';` ;
+  - `crates/netsift-cli/src/demo/mod.rs` : `showcases!` ;
+  - `crates/netsift-engine/tests/ingest/main.rs` : `mod <proto>;` (aucun pour un binaire à part) ;
+  - `fuzz/examples/gen_corpus/main.rs` : `protocols!` ;
+  - `fuzz/Cargo.toml` : un bloc `[[bin]]` par cible, trié ; `docs/FUZZING.md` : une ligne du tableau des cibles ;
+  - `docs/PERFORMANCE.md` (index de `docs/perf/`) et `docs/specs/README.md` : une ligne ;
+  - côté Rust, les listes de `netsift-api` et `netsift-analyze` (routes, registre des analyseurs, enum
+    `Record`, `mod` de `lib.rs`) : une ligne triée chacune, en attendant leur découpage (P5.21, P5.23) ;
+  - étapes de fin d'import (`netsift-store/src/finalize.rs`, `SESSION_FINALIZERS`, ADR-014) : une ligne par
+    analyseur, **dans l'ordre d'exécution** (après les étapes citées dans `after`, sinon à la fin), jamais
+    triée alphabétiquement ;
+  - `docs/DECISIONS.md` : un ADR à la fin, numéro réservé par l'orchestrateur.
+- Résoudre un conflit sur un point d'assemblage : **garder les deux lignes**, chacune à sa place triée
+  (à la fin pour les étapes de fin d'import et les ADR), puis relancer le gate. Aucun autre arbitrage.
+- Numéros réservés : plages de migrations par centaine (`0001-0099` au cœur ; le propriétaire d'une plage
+  est le nom de sa première migration `NN00_<nom>.sql`, les suivantes s'appellent `<nom>_<quoi>`, test
+  `ranges_have_one_owner`), rangs de démo, ordre de la barre latérale (pas de dix) et numéros d'ADR : quand
+  deux tâches parallèles en ont besoin, l'orchestrateur les attribue dans les consignes. Deux branches qui
+  prennent la même plage échouent au gate de la seconde fusion, qui renumérote ; un rang ou un ordre égal
+  n'échoue pas (départage par nom) mais ne fixe pas l'ordre voulu.
 - Personne ne modifie `docs/ROADMAP.md` hors orchestrateur.
 - Les types ts-rs générés sont regénérés après rebase (`./x.sh cargo test -p netsift-api export_bindings`).
 

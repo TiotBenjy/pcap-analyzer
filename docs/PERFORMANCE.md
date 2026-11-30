@@ -3,7 +3,6 @@
 Mesures des tâches P4.2 (`perf/large-sessions`) puis P4.8 (`perf/followups`, section
 « Suite P4.8 ») face aux cibles de `docs/ARCHITECTURE.md`
 (section « Performance » et règle « toute requête d'une vue < 300 ms sur 10 M paquets »).
-Temps de compilation du workspace (découpage des crates) : [`docs/perf/build.md`](perf/build.md).
 
 ## Outillage
 
@@ -314,6 +313,7 @@ par sujet (nom de la spec ou du protocole), écrite par la branche qui le mesure
 n'ajoute qu'une ligne ci-dessous, à sa place alphabétique. Une branche qui mesure à nouveau un sujet
 complète sa page.
 
+- [`build.md`](perf/build.md) : temps de compilation, découpage des crates (P5.21)
 - [`ftp.md`](perf/ftp.md) : FTP (P5.8)
 - [`mqtt.md`](perf/mqtt.md) : MQTT (P5.15a)
 - [`sip.md`](perf/sip.md) : SIP (P5.6)

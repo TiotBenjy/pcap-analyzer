@@ -120,7 +120,7 @@ Fonctions pures, sans I/O, sans panique, fuzzées (cible `lineproto`) :
 - Index (différés pendant l'import, ADR-023) : `ftp_sessions (first_ts, last_ts)` (liste et plage),
   `ftp_transfers (ts)`, `(flow_id, seq)` (clé), `(sha256, ts)` (objets sous plage), `(direction, ts)`.
 
-### API (`crates/netsift-api/src/ftp.rs`)
+### API (`crates/netsift-api-files/src/ftp.rs`)
 
 | Méthode | Route | Réponse |
 |---|---|---|
@@ -209,7 +209,7 @@ aucune session FTP (« Aucune session FTP »), plage vide (état vide commun « 
 - Parseurs : `crates/netsift-dissect/src/ftp.rs` (cible de fuzz `lineproto`, avec l'analyseur) ;
   analyseur : `crates/netsift-analyze/src/ftp/` (`analyzer.rs`, `text.rs`) ; store :
   `crates/netsift-store/src/ftp.rs`, migration `1400_ftp.sql`, étape `objects` étendue
-  (`crates/netsift-store/src/objects.rs`) ; API : `crates/netsift-api/src/ftp.rs` ; UI : `ui/src/views/ftp/`.
+  (`crates/netsift-store/src/objects.rs`) ; API : `crates/netsift-api-files/src/ftp.rs` ; UI : `ui/src/views/ftp/`.
 - Fixtures : `netsift_fixtures::ftp` (`ftp_showcase`, `ftp_round`), avec `TcpSession::park` et
   `Scenario::resume` pour entrelacer contrôle et données ; ajoutées à la session de démonstration (vitrine
   puis une petite session toutes les 9 s).

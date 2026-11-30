@@ -303,7 +303,7 @@ parcours ordonné par topic (préfixes communs cumulés à la volée, mémoire b
 Rejouée à l'ouverture si elle manque (ADR-014). Une session sans connexion MQTT la marque faite sans
 rien écrire.
 
-### API (`crates/netsift-api/src/mqtt.rs`)
+### API (`crates/netsift-api-messaging/src/mqtt.rs`)
 
 | Méthode | Route | Réponse |
 |---|---|---|
@@ -575,7 +575,7 @@ Ordre des blocs (une colonne sous 768 px) :
 - Parseur : `crates/netsift-dissect/src/mqtt.rs` ; analyseur : `crates/netsift-analyze/src/mqtt/` (`mod.rs` :
   détection et analyseur TCP, `conn.rs` : moteur de connexion indépendant du transport, que P5.15b alimentera avec
   les charges WebSocket) ; store : `crates/netsift-store/src/mqtt.rs` (lignes, étape `mqtt`) et `mqtt/queries.rs` ;
-  API : `crates/netsift-api/src/mqtt.rs` ; UI : `ui/src/views/mqtt/`. Fuzz : cible `mqtt`.
+  API : `crates/netsift-api-messaging/src/mqtt.rs` ; UI : `ui/src/views/mqtt/`. Fuzz : cible `mqtt`.
 - Bornes globales, réparties entre les shards par le moteur (au moins 16 connexions et 1 Mio par shard, ADR-023) :
   - 65 536 connexions suivies ;
   - 32 Mio de paquets en attente d'accusé (au-delà, le paquet est stocké sans attendre son accusé) ;

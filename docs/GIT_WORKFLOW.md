@@ -74,8 +74,11 @@ de ce nettoyage n'est qu'un avertissement : il ne fait jamais échouer la comman
   - `fuzz/examples/gen_corpus/main.rs` : `protocols!` ;
   - `fuzz/Cargo.toml` : un bloc `[[bin]]` par cible, trié ; `docs/FUZZING.md` : une ligne du tableau des cibles ;
   - `docs/PERFORMANCE.md` (index de `docs/perf/`) et `docs/specs/README.md` : une ligne ;
-  - côté Rust, les listes de `netsift-api` et `netsift-analyze` (routes, registre des analyseurs, enum
-    `Record`, `mod` de `lib.rs`) : une ligne triée chacune, en attendant leur découpage (P5.21, P5.23) ;
+  - routes de l'API (ADR-033) : un onglet vit dans la crate de vues de son groupe
+    (`crates/netsift-api-<groupe>/`) : son module, plus une ligne `mod` et une ligne `.merge` triées dans le
+    `lib.rs` du groupe ; un nouveau groupe ajoute une ligne triée dans `build` de `crates/netsift-api/src/lib.rs` ;
+  - côté Rust, les listes de `netsift-analyze` (registre des analyseurs, enum `Record`, `mod` de `lib.rs`) :
+    une ligne triée chacune, en attendant son découpage (P5.23) ;
   - étapes de fin d'import (`netsift-store/src/finalize.rs`, `SESSION_FINALIZERS`, ADR-014) : une ligne par
     analyseur, **dans l'ordre d'exécution** (après les étapes citées dans `after`, sinon à la fin), jamais
     triée alphabétiquement ;
@@ -89,7 +92,7 @@ de ce nettoyage n'est qu'un avertissement : il ne fait jamais échouer la comman
   prennent la même plage échouent au gate de la seconde fusion, qui renumérote ; un rang ou un ordre égal
   n'échoue pas (départage par nom) mais ne fixe pas l'ordre voulu.
 - Personne ne modifie `docs/ROADMAP.md` hors orchestrateur.
-- Les types ts-rs générés sont regénérés après rebase (`./x.sh cargo test -p netsift-api export_bindings`).
+- Les types ts-rs générés sont regénérés après rebase (`./x.sh cargo test --workspace --lib export_bindings`).
 
 ## Conteneurs et parallélisme
 

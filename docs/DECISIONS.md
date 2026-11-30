@@ -1288,6 +1288,64 @@ acceptée : la remplacer par une nouvelle qui la référence.
   - FTPS implicite (990) et contrôle après `AUTH TLS` : chiffrés, non analysés (la note « suite chiffrée »
     l'indique) ; leurs flux de données ne sont pas associés.
 
+## ADR-033 — Découpage de l'API en crates : socle, fonctions en ligne, vues par groupe d'onglets
+
+- Contexte : P5.21. `netsift-api` (environ 28 000 lignes dont 12 000 de tests, 33 modules) se compilait
+  d'un bloc, sur un seul cœur pour l'essentiel (une crate = une unité de compilation pour le front-end de
+  rustc), et toute modification d'une vue la recompilait en entier, tests compris, dans chaque worktree
+  (sccache ne met pas en cache les crates incrémentales du workspace). Les branches parallèles éditaient
+  toutes `lib.rs` (liste des `mod` et des `.merge`). Mesures : `docs/perf/build.md`.
+- Décision :
+  - **crates** :
+    - `netsift-api-core` : erreurs problem+json (`ApiError`), extracteurs (`ApiQuery`, `ApiJson`),
+      authentification, garde des mutations, plages temporelles (ADR-030, `range`), aides de session
+      (`session` : `parse_id`, `open_ready`, `Stats`, limites de pagination), politique des chemins et
+      navigateur de dossiers (`fs`), DTO communs (`contract`, `endpoint`), conversions, configuration
+      (`ApiConfig`), état partagé (`AppState` : configuration, catalogue, bases des plages, signal d'arrêt),
+      `blocking`, et `app()` qui entoure des routes des couches servies (préfixe `/api/v1`, `/health`,
+      jeton, garde, repli problem+json, CORS) ;
+    - `netsift-api-online` : client sortant (`outbound`), GeoIP (état, téléchargement, import, fraîcheur,
+      `GET /server-info` qui l'affiche), réglages, mises à jour GitHub, vérifications au démarrage ;
+      reqwest et rustls ne sont compilés que là. État `OnlineState` (base GeoIP, réglages, états des
+      fonctions en ligne) qui enveloppe l'`AppState` du socle ;
+    - une crate de vues par **groupe d'onglets**, `netsift-api-<groupe>`, chacune exposant
+      `routes() -> Router<Arc<AppState>>` ; groupes canoniques, repris tels quels par le découpage du store
+      (P5.22) et des analyseurs (P5.23) :
+      `local` (ARP, Ethernet, SSDP, puis WiFi), `web` (DNS, HTTP et en-têtes, TLS),
+      `files` (SMB, FTP, objets : images, documents), `messaging` (SIP, Telnet, MQTT, puis MQTT-SN et IBM MQ),
+      `traffic` (Overview, Connections, Servers, Network, ports ouverts, Credentials) ;
+    - `netsift-api` : assemblage du routeur, sessions, imports, exports, `Server` et API publique
+      inchangée pour `netsift-cli` et `apps/desktop` (`ApiConfig`, `Server`, `serve`, `router`,
+      `recover_interrupted`, `contract`... réexportés), tests de bout en bout par le routeur complet
+      (`tests.rs`, `upgrade_tests.rs`, tests du filtre temporel sur toutes les vues `range/`) ;
+    - `netsift-api-testkit` (dev-dependency seulement) : `app(config, routes)` sert les routes d'une crate
+      avec les couches de `app()`, et la configuration usuelle des tests ;
+  - **état** : `AppState` (socle) est l'état des routes des vues. `OnlineState` et l'état du serveur
+    (registres des imports et exports, options d'import, état en ligne) le contiennent et le
+    déréférencent (`Deref<Target = AppState>`), pour que les aides du socle (`open_ready`, `fs`,
+    `blocking`, générique) s'appliquent à tous. Chaque groupe de routes reçoit son état par
+    `Router::with_state` avant la fusion : le routeur final est un `Router<()>` ;
+  - **dépendances** (graphe sans cycle) : `api-core` <- `api-online`, crates de vues, `api` ;
+    une crate de vues ne dépend que d'`api-core`, de `netsift-store` et, si besoin, de `netsift-geo`,
+    jamais d'une autre crate de vues ni de `netsift-api`, ni d'`api-online`. Exception : `files` dépend de
+    `netsift-engine` pour les miniatures (`netsift_engine::thumbs`, rendu à la demande). En
+    dev-dependency seulement, une crate de vues peut ajouter `netsift-api-traffic` quand ses tests lisent
+    les compteurs de `/summary` ou les identifiants de `/credentials` (`local`, `files`, `messaging`) ;
+  - **points d'assemblage** : un nouvel onglet ajoute son module dans la crate de son groupe (un `mod` et
+    une ligne `.merge` triée dans le `lib.rs` du groupe) ; un nouveau groupe ajoute une ligne triée dans
+    `netsift-api/src/lib.rs` (`build`) et sa dépendance dans `crates/netsift-api/Cargo.toml` et le
+    `Cargo.toml` du workspace. Les listes centrales restantes sont celles du store (modules du résumé,
+    `ModuleRows`) et `ApiError` (variante `Feature` pour une erreur propre à une fonction) ;
+  - **types TypeScript** : chaque crate exporte ses types (`#[ts(export)]`, même dossier
+    `ui/src/api/types/` par `.cargo/config.toml`) ; le gate et la CI lancent `export_bindings` sur toutes
+    les crates du workspace (`cargo test --workspace --lib export_bindings`), plus seulement sur
+    `netsift-api`.
+- Conséquences : routes, DTO et réponses inchangés (types générés identiques octet pour octet) ; les
+  tests d'une vue ne voient que les routes de sa crate (plus `traffic` s'il le faut) : un test qui
+  traverse plusieurs groupes va dans `netsift-api`. Modifier une vue recompile sa crate, `netsift-api`
+  (petite) et ses dépendants, plus les crates de tests qui dépendent de `traffic` quand c'est `traffic`
+  qui change. Les instantanés `insta` des tests déplacés changent de nom (préfixe de la crate).
+
 ## ADR-035 — Points d'assemblage : un fichier par vue ou protocole, une ligne triée au plus
 
 - Contexte : P5.24. Chaque vague parallèle (5.A, 5.B) éditait les mêmes listes centrales (navigation et
@@ -1338,6 +1396,6 @@ acceptée : la remplacer par une nouvelle qui la référence.
     fuzz en tableau trié dans `FUZZING.md`, index des specs en liste triée.
 - Conséquences : points d'assemblage restants listés dans `docs/GIT_WORKFLOW.md` et le skill `parallel`.
   Restent hors de cette décision : les listes centrales de `netsift-api` et `netsift-analyze` (`lib.rs`, routes,
-  registre des analyseurs, enum `Record`), traitées par P5.21 et P5.23, les étapes de fin d'import
+  registre des analyseurs, enum `Record`), traitées par P5.21 (ADR-033) et P5.23, les étapes de fin d'import
   (`SESSION_FINALIZERS`, ordonnées par dépendance, non triées) et les blocs `[[bin]]` de `fuzz/Cargo.toml`
   (exigés par cargo-fuzz, triés).

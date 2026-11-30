@@ -29,7 +29,7 @@ statistiques, reste visible hors de l'Overview, se partage par l'URL et s'efface
 - Type commun : `netsift_store::TimeRange { from_ns, to_ns }` (semi-ouvert), avec deux fragments de
   [`Conditions`] constants : `point(col)` (`col >= ? AND col < ?`) et `overlap(first, last)`
   (`first < ? AND last >= ?`), plus le cas particulier des flux (« Index »). Côté API, un extracteur
-  unique (`crates/netsift-api/src/range.rs`) lit, valide et normalise la plage pour toutes les routes ; aucune
+  unique (`crates/netsift-api-core/src/range.rs`) lit, valide et normalise la plage pour toutes les routes ; aucune
   route ne relit `from_us` / `to_us` elle-même (sauf `timeseries`, qui garde sa sémantique de
   période du graphique).
 
@@ -469,7 +469,7 @@ ADR-030 (`docs/DECISIONS.md`).
 
 ## Notes d'implémentation (P5.2a)
 
-- API : `crates/netsift-api/src/range.rs` (extracteur `ApiRange`, `RangeParams::resolve`), store :
+- API : `crates/netsift-api-core/src/range.rs` (extracteur `ApiRange`, `RangeParams::resolve`), store :
   `crates/netsift-store/src/range.rs` (`TimeRange`, fragments de `Conditions`, `PointSql` pour le plan des
   agrégats, `ModuleRows` pour les compteurs du résumé, flux et hôtes actifs). Les agrégats fixes lient la
   plage aux indices réservés `?98` / `?99` (un paramètre nommé écrit avant `?1` en prendrait l'indice).

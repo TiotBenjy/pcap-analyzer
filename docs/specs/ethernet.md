@@ -49,7 +49,7 @@ l'import (ADR-023) : tris de la liste des adresses (trames, octets, dates), barr
 (`kind, local, vendor, first_ts, last_ts`), tris et filtre par destination des paires. Pas d'étape de fin
 d'import : les tables sont petites (une ligne par adresse ou paire) et lues directement.
 
-### API (`crates/netsift-api/src/ethernet.rs`)
+### API (`crates/netsift-api-local/src/ethernet.rs`)
 
 | Route | Réponse |
 |---|---|

@@ -41,7 +41,11 @@ crates/
   netsift-store/           schéma SQLite, migrations, writer par lots, requêtes
   netsift-geo/             GeoIP (mmdb DB-IP Lite), classification d'adresses
   netsift-engine/          orchestration du pipeline (threads, progression, annulation)
-  netsift-api/             routes axum + DTO (ts-rs -> ui/src/api/types/)
+  netsift-api-core/        socle de l'API : erreurs, extracteurs, jeton, garde, plages (ADR-030), sessions, DTO communs
+  netsift-api-online/      fonctions en ligne de l'API : client sortant, GeoIP, réglages, mises à jour
+  netsift-api-<groupe>/    routes et DTO d'un groupe d'onglets : local, web, files, messaging, traffic (ADR-033)
+  netsift-api/             assemblage du routeur, sessions, imports, exports, serveur (DTO ts-rs -> ui/src/api/types/)
+  netsift-api-testkit/     aides de test des crates de l'API (dev-dependency seulement)
   netsift-cli/             binaire `netsift` : ingest, query, serve, export
   netsift-fixtures/        générateur de pcaps synthétiques + découpeur en chunks (dev only)
 apps/desktop/              crate Tauri (tauri.conf.json, icônes, capabilities)
@@ -57,6 +61,16 @@ Dépendances autorisées entre crates (pas de cycle, pas de raccourci) :
 réexports d'`analyze`); `capture` <- `engine`; `store` <- `engine`, `api`; `geo` <- `analyze`, `api`;
 `engine` + `store` <- `api` <- `cli`, `desktop`; `engine` + `store` <- `cli` (`netsift ingest`); `fixtures` <- `cli`
 uniquement derrière la feature `demo` (`netsift demo-session`, jamais dans les builds de release).
+L'API est découpée en crates (ADR-033) : `store` + `geo` <- `api-core` <- `api-online`, crates de vues
+`api-<groupe>`, `api`; une crate de vues ne dépend que d'`api-core`, de `store` et de `geo`, jamais d'une autre
+crate de vues, d'`api-online` ni d'`api` (exception : `engine` <- `api-files`, miniatures à la demande) ;
+`api-online` (seule à tirer reqwest et rustls) ne dépend que d'`api-core` et de `geo`; `api` assemble tout
+(`api-core`, `api-online`, crates de vues, `engine`, `store`, `geo`). En dev-dependency : `api-testkit`
+(qui ne dépend que d'`api-core`) pour les crates de vues, et `api-traffic` pour les tests qui lisent
+`/summary` ou `/credentials` (`api-local`, `api-files`, `api-messaging`). Groupes canoniques, partagés avec
+le découpage du store et des analyseurs : `local` (ARP, Ethernet, SSDP, WiFi), `web` (DNS, HTTP, TLS),
+`files` (SMB, FTP, objets), `messaging` (SIP, Telnet, MQTT, MQTT-SN, IBM MQ), `traffic` (Overview,
+Connections, Servers, Network, ports, Credentials).
 Le crate `fuzz/` (hors workspace) dépend de `analyze` (feature `fuzzing`), `capture`, `engine` et `geo`,
 et de `fixtures` pour son générateur de graines seulement.
 `dissect` ne dépend d'aucune autre crate interne.
@@ -187,7 +201,7 @@ jusqu'à un réimport (ADR-013).
 - CSP stricte : `default-src 'self'; connect-src http://127.0.0.1:*; img-src 'self' http://127.0.0.1:* data:`,
   plus `style-src 'self' 'unsafe-inline'` pour le SVG d'ECharts et des directives fermées (détail : ADR-006).
 - Aucune autre fenêtre, aucun accès réseau sortant, sauf, toujours par l'API Rust et non par la webview,
-  avec le client partagé `netsift-api/src/outbound.rs` (HTTPS, hôtes en liste blanche revérifiée à chaque
+  avec le client partagé `netsift-api-online/src/outbound.rs` (HTTPS, hôtes en liste blanche revérifiée à chaque
   redirection, délais et tailles bornés, `User-Agent` générique) : le téléchargement de la base GeoIP sur
   clic (ADR-015), et, sur option désactivée par défaut, les vérifications au démarrage d'une nouvelle base
   DB-IP (ADR-026) et d'une nouvelle release GitHub, la seconde aussi sur clic, avec téléchargement d'un
@@ -197,7 +211,7 @@ jusqu'à un réimport (ADR-013).
   (vérification), `github.com` et son stockage d'assets (téléchargement).
 - Réglages côté serveur : `<données>/settings.json` (vérifications en ligne, bandeaux masqués), lu au
   démarrage de l'API, défauts sûrs si absent ou invalide, écriture atomique, `GET`/`PUT /settings`.
-  Les vérifications au démarrage sont lancées par l'API (`online::STARTUP_CHECKS`, jamais en
+  Les vérifications au démarrage sont lancées par l'API (`netsift_api_online` : `checks::STARTUP_CHECKS`, jamais en
   `--read-only`) : même comportement en desktop et en mode web dev. Leurs résultats s'affichent dans
   des bandeaux discrets sous l'en-tête (`ui/src/notices/`), masquables jusqu'au changement de leur clé.
 - Bundles publiés par `release.yml` sur tag `vX.Y.Z` (ADR-011, procédure dans `docs/GIT_WORKFLOW.md`) :
@@ -220,7 +234,7 @@ jusqu'à un réimport (ADR-013).
   HTTPS, tailles bornées) ou `POST /geoip/import { path }` ; validation (`netsift_geo::install`) puis
   renommage atomique dans `<données>/geoip/` et rechargement à chaud. Les sessions déjà importées gardent
   leurs pays (ADR-009).
-- Fraîcheur (`GET /geoip/status`, `netsift-api/src/geoip/freshness.rs`, ADR-026) : vérification locale, sans
+- Fraîcheur (`GET /geoip/status`, `netsift-api-online/src/geoip/freshness.rs`, ADR-026) : vérification locale, sans
   réseau, du mois de la base utilisée (copie utilisateur, sinon bundle) contre le mois courant UTC : mois DB-IP
   du dernier téléchargement (`<données>/geoip/dbip-country-lite.month`) tant qu'il correspond au fichier
   installé, sinon mois du `build_epoch` ; base absente ou illisible -> bandeau « Télécharger », mois antérieur

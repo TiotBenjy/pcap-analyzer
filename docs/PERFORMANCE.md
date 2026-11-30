@@ -3,6 +3,7 @@
 Mesures des tâches P4.2 (`perf/large-sessions`) puis P4.8 (`perf/followups`, section
 « Suite P4.8 ») face aux cibles de `docs/ARCHITECTURE.md`
 (section « Performance » et règle « toute requête d'une vue < 300 ms sur 10 M paquets »).
+Temps de compilation du workspace (découpage des crates) : [`docs/perf/build.md`](perf/build.md).
 
 ## Outillage
 

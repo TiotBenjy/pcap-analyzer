@@ -131,7 +131,7 @@ ports des flux RTP de la voix, sans qu'il soit besoin de lire l'audio.
   compteurs sous plage, couvrant), `(method, first_ts)` (liste d'un type), `(method, state, duration_ns)`
   (compteurs sans plage, couvrant) ; `sip_media (dialog_id, ...)` (contrainte d'unicité).
 
-### API (`crates/netsift-api/src/sip.rs`)
+### API (`crates/netsift-api-messaging/src/sip.rs`)
 
 | Méthode | Route | Réponse |
 |---|---|---|
@@ -245,7 +245,7 @@ aucune donnée SIP (« Aucun message SIP »), plage vide (« Rien dans la plage 
 
 - Parseur : `crates/netsift-dissect/src/sip.rs` (+ `sdp.rs`), fuzzé par la cible `udp_services` ;
   analyseur : `crates/netsift-analyze/src/sip/` ; store : `crates/netsift-store/src/sip.rs` (étape
-  `sip`) ; API : `crates/netsift-api/src/sip.rs` ; UI : `ui/src/views/sip/`.
+  `sip`) ; API : `crates/netsift-api-messaging/src/sip.rs` ; UI : `ui/src/views/sip/`.
 - Démonstration : `crates/netsift-cli/src/demo/sip.rs` (vitrine puis un appel toutes les
   `SIP_EVERY_SECONDS`, et un renouvellement d'enregistrement un tour sur deux).
 - Mesure (`sip::tests::timings`, ignoré, mode release, 1 M de messages et 325 000 flux UDP, machine de

@@ -32,7 +32,7 @@ export LC_ALL=C
 
 RELEASE_COAUTHOR="${RELEASE_COAUTHOR-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>}"
 # Caractères d'un titre de release au plus (le nom « NetSift vX.Y.Z — titre » reste sous les
-# 120 caractères gardés par l'application, netsift-api/src/updates/release.rs).
+# 120 caractères gardés par l'application, netsift-api-online/src/updates/release.rs).
 TITLE_MAX=80
 SEMVER_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
 
@@ -79,7 +79,7 @@ semver_gt() {
 #   - caractère de contrôle C0, DEL ou C1, ni séparateur de ligne ou de paragraphe U+2028-U+2029 ;
 #   - mise en forme bidirectionnelle U+061C, U+200E-U+200F, U+202A-U+202E, U+2066-U+2069 ;
 #   - caractère invisible U+180E, U+200B, U+2060-U+2064, U+FEFF.
-# Mêmes caractères que ceux que l'application retire (netsift-api/src/updates/release.rs).
+# Mêmes caractères que ceux que l'application retire (netsift-api-online/src/updates/release.rs).
 release_title_error() {
   local title="$1" bad chars
   bad=$'[\x01-\x1f\x7f]|\xc2[\x80-\x9f]|\xd8\x9c|\xe1\xa0\x8e|\xe2\x80[\x8b\x8e\x8f\xa8-\xae]'

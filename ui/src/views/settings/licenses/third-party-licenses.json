@@ -1169,7 +1169,7 @@
   },
   {
    "name": "etherparse",
-   "version": "0.21.0",
+   "version": "0.21.1",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",

@@ -9,7 +9,7 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
-etherparse = "0.21.0"
+etherparse = "0.21.1"
 thiserror.workspace = true
 
 [lints]

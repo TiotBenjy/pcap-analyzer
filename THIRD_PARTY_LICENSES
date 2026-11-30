@@ -134,7 +134,7 @@ enumflags2_derive 0.7.12 (Rust crate) - MIT OR Apache-2.0 - [62]
 equivalent 1.0.3 (Rust crate) - Apache-2.0 OR MIT - [63]
 erased-serde 0.4.11 (Rust crate) - MIT OR Apache-2.0 - [9]
 errno 0.3.14 (Rust crate) - MIT OR Apache-2.0 - [64]
-etherparse 0.21.0 (Rust crate) - MIT OR Apache-2.0 - [8]
+etherparse 0.21.1 (Rust crate) - MIT OR Apache-2.0 - [8]
 event-listener 5.4.2 (Rust crate) - Apache-2.0 OR MIT - [9]
 event-listener-strategy 0.5.4 (Rust crate) - Apache-2.0 OR MIT - [9]
 events 3.3.0 (npm package) - MIT - [65]
@@ -1004,7 +1004,7 @@ SOFTWARE.
 
 ==============================================================================
 [8] MIT License
-Used by: @tauri-apps/plugin-dialog 2.8.4, asn1-rs-impl 0.2.0, block2 0.6.2, brotli-decompressor 6.3.0, dispatch2 0.3.1, dlopen2 0.8.2, dlopen2_derive 0.4.3, dpi 0.1.2, etherparse 0.21.0, nom-derive-impl 0.10.1, objc2 0.6.5, objc2-app-kit 0.3.2, objc2-core-foundation 0.3.2, objc2-core-graphics 0.3.2, objc2-encode 4.1.0, objc2-exception-helper 0.1.1, objc2-foundation 0.3.2, objc2-quartz-core 0.3.2, objc2-web-kit 0.3.2, tauri-plugin-dialog 2.8.4, tauri-plugin-fs 2.7.1, tauri-plugin-opener 2.7.2, tauri-plugin-single-instance 2.5.5, ts-rs 12.0.1, ts-rs-macros 12.0.1, webview2-com 0.39.1, webview2-com-macros 0.8.1, webview2-com-sys 0.39.1, windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-numerics 0.3.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.61.2, windows-threading 0.2.1, windows-version 0.1.7
+Used by: @tauri-apps/plugin-dialog 2.8.4, asn1-rs-impl 0.2.0, block2 0.6.2, brotli-decompressor 6.3.0, dispatch2 0.3.1, dlopen2 0.8.2, dlopen2_derive 0.4.3, dpi 0.1.2, etherparse 0.21.1, nom-derive-impl 0.10.1, objc2 0.6.5, objc2-app-kit 0.3.2, objc2-core-foundation 0.3.2, objc2-core-graphics 0.3.2, objc2-encode 4.1.0, objc2-exception-helper 0.1.1, objc2-foundation 0.3.2, objc2-quartz-core 0.3.2, objc2-web-kit 0.3.2, tauri-plugin-dialog 2.8.4, tauri-plugin-fs 2.7.1, tauri-plugin-opener 2.7.2, tauri-plugin-single-instance 2.5.5, ts-rs 12.0.1, ts-rs-macros 12.0.1, webview2-com 0.39.1, webview2-com-macros 0.8.1, webview2-com-sys 0.39.1, windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-numerics 0.3.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.61.2, windows-threading 0.2.1, windows-version 0.1.7
 ==============================================================================
 
 MIT License

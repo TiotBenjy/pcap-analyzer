@@ -670,6 +670,10 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       dans `api-online` » à imposer par `deny.toml` (`[bans]`, `wrappers`) ; fichier `.part` d'un téléchargement de
       mise à jour laissé dans le dossier choisi si l'arrêt tombe entre sa création et la prise du garde (déjà sur
       `main` avant le découpage, décrit dans `netsift-api-online/src/updates/tests.rs`).
+      Avis RUSTSEC-2026-0596 (`etherparse` 0.21.0, itération des extensions IPv6 d'un paquet lu en mode « lax »),
+      publié après la CI précédente, a fait échouer le job « Licences et avis de sécurité » de 41edd18 : NetSift n'est pas
+      touché (extensions parcourues par `netsift-dissect/src/ipext.rs`), corrigé par `etherparse` 0.21.1 dans les deux
+      lockfiles (842096a, `fix/etherparse-advisory`).
 - [ ] **P5.22** `refactor/store-split` — Demande de l'utilisateur le 2026-11-23, après P5.21 : même découpage pour
       `netsift-store` (environ 28 000 lignes dont 9 000 de tests ; toute modification recompile aussi l'API). Socle
       (connexion, pragmas, migrations et plages de `schema.rs`, writer par lots, `meta`, étapes de fin d'import, plages

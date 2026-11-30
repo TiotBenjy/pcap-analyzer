@@ -12,7 +12,7 @@ repository.workspace = true
 anyhow.workspace = true
 clap = { workspace = true, features = ["derive"] }
 crc32fast = "1.5.4"
-etherparse = "0.21.0"
+etherparse = "0.21.1"
 flate2 = "1.1.11"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
 lz4_flex = "0.14.2"

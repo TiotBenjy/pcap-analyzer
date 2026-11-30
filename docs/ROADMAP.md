@@ -651,7 +651,7 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       Avis RUSTSEC-2026-0594 (`cookie` 0.18.2, tiré par tauri/wry), publié après la CI précédente, a fait échouer le job
       « Licences et avis de sécurité » de 42a9576 : corrigé par `cookie` 0.18.3 (97e6958, `fix/cookie-advisory`).
       Suivi : `./x.sh check` ne fait pas échouer le gate sur un avis de sécurité alors que la CI le fait.
-- [~] **P5.21** `refactor/api-split` — Demande de l'utilisateur le 2026-11-23 : `netsift-api` (environ 28 000 lignes
+- [x] **P5.21** `refactor/api-split` — Demande de l'utilisateur le 2026-11-23 : `netsift-api` (environ 28 000 lignes
       dont 12 000 de tests, 33 modules) se compile d'un bloc sur un seul cœur et chaque worktree la recompile en entier.
       Découpage en crates : `netsift-api-core` (erreurs, extracteurs, authentification, garde, plages et filtre temporel,
       pagination, DTO communs), `netsift-api-online` (outbound, mises à jour, GeoIP, réglages, vérifications en ligne),
@@ -660,6 +660,16 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       n'édite que sa crate de vues, plus une ligne dans l'assemblage du routeur (pas de liste centrale à modifier ailleurs). Mesure `cargo build --timings` et
       durée de `./x.sh check` avant/après dans `docs/PERFORMANCE.md`, ADR pour les règles de dépendances
       (`docs/ARCHITECTURE.md`), types ts-rs inchangés, aucune route modifiée. Après P5.15a, avant P5.22.
+      Fusionné le 2026-11-30 (41edd18, ADR-033) : `netsift-api-core` (erreurs, extracteurs, jeton, garde, plages,
+      `AppState`, `app()` qui pose les couches), `netsift-api-online` (seule à tirer reqwest et rustls), crates de vues
+      `local`, `web`, `files`, `messaging`, `traffic`, `netsift-api` réduite à l'assemblage, aux sessions, imports et
+      exports, `netsift-api-testkit` ; mêmes 100 routes et mêmes couches, 223 types ts-rs identiques, 276 tests
+      déplacés sans perte, `export_bindings` sur tout le workspace. Après modification d'une vue (`docs/perf/build.md`) :
+      lib de l'API 5,6 -> 1,8 s, tests de la vue 9,1 -> 1,9 s, `./x.sh check` 274 -> 196 s.
+      Suivis : `tokio` en dépendance normale des crates de vues pour leurs seuls tests ; règle « reqwest seulement
+      dans `api-online` » à imposer par `deny.toml` (`[bans]`, `wrappers`) ; fichier `.part` d'un téléchargement de
+      mise à jour laissé dans le dossier choisi si l'arrêt tombe entre sa création et la prise du garde (déjà sur
+      `main` avant le découpage, décrit dans `netsift-api-online/src/updates/tests.rs`).
 - [ ] **P5.22** `refactor/store-split` — Demande de l'utilisateur le 2026-11-23, après P5.21 : même découpage pour
       `netsift-store` (environ 28 000 lignes dont 9 000 de tests ; toute modification recompile aussi l'API). Socle
       (connexion, pragmas, migrations et plages de `schema.rs`, writer par lots, `meta`, étapes de fin d'import, plages

@@ -24,6 +24,9 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use netsift_api_core::extract::ApiJson;
+use netsift_api_core::session::{open_ready, parse_id};
+use netsift_api_core::{ApiError, blocking};
 use netsift_engine::{
     CancelToken, ExportError, ExportPlan, ExportProgress, ExportSelection, plan_export,
 };
@@ -33,10 +36,7 @@ use tokio::io::AsyncReadExt;
 use tokio::sync::watch;
 use ts_rs::TS;
 
-use crate::extract::ApiJson;
-use crate::overview::open_ready;
-use crate::sessions::parse_id;
-use crate::{ApiError, AppState, blocking};
+use crate::ServerState;
 
 /// Folder of the exported files under the data directory (the desktop opener scope).
 pub const EXPORTS_DIR: &str = "exports";
@@ -47,7 +47,7 @@ const MAX_FINISHED: usize = 32;
 /// Read size of the download stream.
 const STREAM_CHUNK: usize = 256 * 1024;
 
-pub(crate) fn routes() -> Router<Arc<AppState>> {
+pub(crate) fn routes() -> Router<Arc<ServerState>> {
     Router::new()
         .route("/sessions/{id}/exports", get(list))
         .route("/sessions/{id}/exports/pcap", post(start))
@@ -214,12 +214,12 @@ impl Registry {
 
 /// Counts a live export thread; removed when dropped.
 struct Running {
-    state: Arc<AppState>,
+    state: Arc<ServerState>,
     key: u64,
 }
 
 impl Running {
-    fn new(state: &Arc<AppState>, cancel: &CancelToken) -> Result<Self, ApiError> {
+    fn new(state: &Arc<ServerState>, cancel: &CancelToken) -> Result<Self, ApiError> {
         let registry = &state.exports;
         let key = registry.next.fetch_add(1, Ordering::Relaxed);
         {
@@ -252,7 +252,7 @@ impl Drop for Running {
 // ---------------------------------------------------------------------------------------------
 // Routes
 
-pub(crate) fn exports_dir(state: &AppState) -> PathBuf {
+pub(crate) fn exports_dir(state: &ServerState) -> PathBuf {
     state.config.data_dir.join(EXPORTS_DIR)
 }
 
@@ -328,7 +328,7 @@ fn failure(e: &ApiError) -> ExportFailure {
 }
 
 async fn start(
-    State(state): State<Arc<AppState>>,
+    State(state): State<Arc<ServerState>>,
     UrlPath(id): UrlPath<String>,
     ApiJson(request): ApiJson<ExportRequest>,
 ) -> Result<(StatusCode, Json<ExportJob>), ApiError> {
@@ -434,14 +434,14 @@ fn run(job: &Job, plan: ExportPlan, running: Running) {
     });
 }
 
-fn job(state: &AppState, raw: &str) -> Result<Arc<Job>, ApiError> {
+fn job(state: &ServerState, raw: &str) -> Result<Arc<Job>, ApiError> {
     // Same alphabet and length as session ids: anything else is unknown.
     let id: SessionId = raw.parse().map_err(|_| ApiError::NotFound)?;
     state.exports.get(id.as_str()).ok_or(ApiError::NotFound)
 }
 
 async fn list(
-    State(state): State<Arc<AppState>>,
+    State(state): State<Arc<ServerState>>,
     UrlPath(id): UrlPath<String>,
 ) -> Result<Json<Vec<ExportJob>>, ApiError> {
     let id = parse_id(&id)?;
@@ -455,7 +455,7 @@ async fn list(
 }
 
 async fn status(
-    State(state): State<Arc<AppState>>,
+    State(state): State<Arc<ServerState>>,
     UrlPath(raw): UrlPath<String>,
 ) -> Result<Json<ExportJob>, ApiError> {
     Ok(Json(job(&state, &raw)?.snapshot()))
@@ -464,7 +464,7 @@ async fn status(
 /// Asks a running export to stop (it ends `cancelled`, its partial file removed); no effect on
 /// a finished one.
 async fn cancel(
-    State(state): State<Arc<AppState>>,
+    State(state): State<Arc<ServerState>>,
     UrlPath(raw): UrlPath<String>,
 ) -> Result<Json<ExportJob>, ApiError> {
     let job = job(&state, &raw)?;
@@ -474,7 +474,7 @@ async fn cancel(
 
 /// The exported file (web mode download), streamed: never loaded in memory.
 async fn file(
-    State(state): State<Arc<AppState>>,
+    State(state): State<Arc<ServerState>>,
     UrlPath(raw): UrlPath<String>,
 ) -> Result<Response, ApiError> {
     let job = job(&state, &raw)?;

@@ -69,7 +69,7 @@ sous plage, filtre de type), `(ts) WHERE unsolicited = 1` (filtre « non sollici
 et la clé `(ip, mac)` (conflits, `EXISTS` par IP). Pas d'étape de fin d'import : la table des
 correspondances est tenue par le writer.
 
-### API (`crates/netsift-api/src/arp.rs`)
+### API (`crates/netsift-api-local/src/arp.rs`)
 
 | Méthode | Route | Réponse |
 |---|---|---|

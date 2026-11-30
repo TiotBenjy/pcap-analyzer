@@ -5,7 +5,7 @@ import { describeError } from './errors';
 /** Host contacted by the download and the startup check (ADR-015, ADR-025). */
 export const DB_IP_HOST = 'download.db-ip.com';
 
-/** Problem types of the GeoIP routes (`netsift-api/src/error.rs`). */
+/** Problem types of the GeoIP routes (`netsift-api-core/src/error.rs`). */
 const GEOIP_PROBLEMS = {
   'urn:netsift:problem:geoip-download-failed': 'views.settings.geoip.errors.downloadFailed',
   'urn:netsift:problem:geoip-invalid': 'views.settings.geoip.errors.invalid',

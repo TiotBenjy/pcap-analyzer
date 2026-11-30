@@ -1,4 +1,4 @@
-// Typed client of the ARP routes (crates/netsift-api/src/arp.rs).
+// Typed client of the ARP routes (crates/netsift-api-local/src/arp.rs).
 
 import { withRange, type TimeRange } from '../lib/timeRange';
 import { apiGet } from './client';

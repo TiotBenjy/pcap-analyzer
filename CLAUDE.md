@@ -106,7 +106,7 @@ porté (Wireshark, NetworkMiner, etc.) : on s'appuie sur les RFC et specs publiq
 - Les captures sont des **entrées hostiles** : parsing défensif, fuzzing (`./x.sh fuzz`).
 - Les identifiants extraits sont sensibles : masqués par défaut dans l'UI, jamais logués,
   aucune télémétrie, aucun appel réseau sortant de l'application, sauf ces exceptions, toutes
-  faites par l'API Rust (jamais la webview) via le client `netsift-api/src/outbound.rs`, vers des
+  faites par l'API Rust (jamais la webview) via le client `netsift-api-online/src/outbound.rs`, vers des
   hôtes en liste blanche et sans aucune donnée utilisateur :
   - téléchargement de la base GeoIP sur clic de l'utilisateur (ADR-015) ;
   - vérification DB-IP d'une nouvelle base au démarrage, si l'utilisateur l'a activée (désactivée

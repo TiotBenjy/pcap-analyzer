@@ -1,4 +1,4 @@
-// Typed client of the Servers route (crates/netsift-api/src/servers.rs).
+// Typed client of the Servers route (crates/netsift-api-traffic/src/servers.rs).
 
 import { withRange, type TimeRange } from '../lib/timeRange';
 import { apiGet } from './client';

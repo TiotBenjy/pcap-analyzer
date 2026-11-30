@@ -16,6 +16,14 @@ repository = "https://github.com/TiotBenjy/pcap-analyzer"
 # Internal crates (allowed dependency graph: see docs/ARCHITECTURE.md).
 netsift-analyze = { path = "crates/netsift-analyze" }
 netsift-api = { path = "crates/netsift-api" }
+netsift-api-core = { path = "crates/netsift-api-core" }
+netsift-api-files = { path = "crates/netsift-api-files" }
+netsift-api-local = { path = "crates/netsift-api-local" }
+netsift-api-messaging = { path = "crates/netsift-api-messaging" }
+netsift-api-online = { path = "crates/netsift-api-online" }
+netsift-api-testkit = { path = "crates/netsift-api-testkit" }
+netsift-api-traffic = { path = "crates/netsift-api-traffic" }
+netsift-api-web = { path = "crates/netsift-api-web" }
 netsift-capture = { path = "crates/netsift-capture" }
 netsift-dissect = { path = "crates/netsift-dissect" }
 netsift-engine = { path = "crates/netsift-engine" }

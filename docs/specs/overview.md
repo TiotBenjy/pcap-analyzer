@@ -42,7 +42,7 @@ Vue d'ensemble d'une session : volume de trafic dans le temps par protocole, ré
 
 ## Notes d'implémentation (P2.4)
 
-- Routes : `crates/netsift-api/src/overview.rs`, requêtes : `crates/netsift-store/src/traffic.rs`.
+- Routes : `crates/netsift-api-traffic/src/overview.rs`, requêtes : `crates/netsift-store/src/traffic.rs`.
   `timeseries?from_us&to_us&points&metric&protocols` : `points` vaut 1000 par défaut, borné à 1..=2000 ;
   intervalles « ronds » (1 s, 2 s, 5 s ... 1 min, 2 min ... 1 h ... jours) alignés sur l'horloge ;
   `metric=bytes|packets` omet l'autre mesure ; `protocols=` vide = aucun ; 409 pendant l'import ou après échec.

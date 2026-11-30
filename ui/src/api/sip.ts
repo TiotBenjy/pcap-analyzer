@@ -1,4 +1,4 @@
-// Typed client of the SIP routes (crates/netsift-api/src/sip.rs).
+// Typed client of the SIP routes (crates/netsift-api-messaging/src/sip.rs).
 
 import { withRange, type TimeRange } from '../lib/timeRange';
 import { apiGet } from './client';

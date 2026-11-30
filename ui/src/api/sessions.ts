@@ -1,4 +1,4 @@
-// Typed client for the sessions / import API (contract: crates/netsift-api/src/contract.rs, ADR-008).
+// Typed client for the sessions / import API (contract: crates/netsift-api-core/src/contract.rs, ADR-008).
 //
 // FROZEN SIGNATURES shared by the backend task (P2.1, which implements the bodies) and the
 // Captures view (P2.3, which consumes them and mocks this module in its tests). Change a

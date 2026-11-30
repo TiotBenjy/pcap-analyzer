@@ -1,4 +1,4 @@
-// Typed client of the SMB routes (crates/netsift-api/src/smb.rs).
+// Typed client of the SMB routes (crates/netsift-api-files/src/smb.rs).
 
 import { withRange, type TimeRange } from '../lib/timeRange';
 import { apiGet } from './client';

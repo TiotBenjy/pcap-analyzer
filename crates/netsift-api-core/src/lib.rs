@@ -1,0 +1,220 @@
+//! Shared base of the HTTP API crates (ADR-033): problem+json errors, extractors,
+//! authentication, guard of the mutating routes, time ranges (ADR-030), session helpers, common
+//! DTOs ([`contract`], [`endpoint`]) and the state every crate of views reads ([`AppState`]).
+//!
+//! The crates of views (`netsift-api-<group>`) depend on this crate only (plus `netsift-store`
+//! and `netsift-geo`), never on each other nor on `netsift-api`, which assembles the router
+//! ([`app`] wraps the routes of every crate in the same layers).
+
+mod auth;
+pub mod contract;
+pub mod convert;
+pub mod endpoint;
+mod error;
+pub mod extract;
+pub mod fs;
+mod guard;
+pub mod range;
+pub mod session;
+
+use std::future::Future;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use axum::http::{HeaderName, HeaderValue, Method, header};
+use axum::routing::get;
+use axum::{Json, Router};
+use netsift_store::Catalog;
+use serde::Serialize;
+use tokio::sync::watch;
+use tower_http::cors::{AllowOrigin, CorsLayer};
+use ts_rs::TS;
+
+pub use error::ApiError;
+
+/// Runtime configuration of the API server. `Debug` never prints the token.
+#[derive(Clone)]
+pub struct ApiConfig {
+    /// Bearer token required on every authenticated route. Must be long and random.
+    pub token: String,
+    /// Application data directory (catalog, sessions).
+    pub data_dir: PathBuf,
+    /// Roots that the folder browser may list (dev web mode only). Scan and import are limited
+    /// to them unless `allow_any_path` is set.
+    pub captures_roots: Vec<PathBuf>,
+    /// Refuse every mutating route (preview and screenshot sessions).
+    pub read_only: bool,
+    /// Extra origins allowed by CORS (the desktop webview origin). Same-origin needs none.
+    pub cors_origins: Vec<HeaderValue>,
+    /// Accept any absolute path for scan and import (desktop: the path comes from the native
+    /// folder dialog). False in dev web mode: only paths inside `captures_roots`.
+    pub allow_any_path: bool,
+    /// Imports allowed to run at the same time (at least 1; [`DEFAULT_MAX_IMPORTS`]). Beyond,
+    /// `POST /sessions/import` answers 409 `urn:netsift:problem:too-many-imports`.
+    pub max_imports: usize,
+    /// Fallback country database, never written: read when the user copy
+    /// `<data_dir>/geoip/dbip-country-lite.mmdb` is missing or unusable (desktop: the copy shipped
+    /// in the bundle). The user copy is always read first; it is the file written by the updates
+    /// of Settings (`POST /geoip/download`, `POST /geoip/import`) and by `./x.sh geoip` in dev.
+    pub geoip_fallback_path: Option<PathBuf>,
+}
+
+/// Default of [`ApiConfig::max_imports`]: each import already uses every core.
+pub const DEFAULT_MAX_IMPORTS: usize = 2;
+
+impl std::fmt::Debug for ApiConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ApiConfig")
+            .field("token", &"<redacted>")
+            .field("data_dir", &self.data_dir)
+            .field("captures_roots", &self.captures_roots)
+            .field("read_only", &self.read_only)
+            .field("cors_origins", &self.cors_origins)
+            .field("allow_any_path", &self.allow_any_path)
+            .field("max_imports", &self.max_imports)
+            .field("geoip_fallback_path", &self.geoip_fallback_path)
+            .finish()
+    }
+}
+
+/// State shared by every route: the crates of views use it as is (`Router<Arc<AppState>>`);
+/// the online features and the server wrap it in their own state, which dereferences to it.
+pub struct AppState {
+    pub config: ApiConfig,
+    /// `captures_roots`, canonicalized (roots that do not exist are dropped).
+    pub roots: Vec<PathBuf>,
+    /// Catalog of the request handlers, opened on first use. Imports open their own.
+    catalog: Mutex<Option<Catalog>>,
+    /// Range databases of the aggregated views (P5.2b, ADR-030).
+    pub ranges: netsift_store::ranges::RangeCache,
+    /// Their directory on a read-only server (created on first use, removed at exit).
+    pub range_scratch: OnceLock<Option<tempfile::TempDir>>,
+    shutdown: watch::Sender<bool>,
+}
+
+impl AppState {
+    pub fn new(config: ApiConfig) -> Self {
+        let roots = fs::canonical_roots(&config.captures_roots);
+        Self {
+            config,
+            roots,
+            catalog: Mutex::new(None),
+            ranges: netsift_store::ranges::RangeCache::new(),
+            range_scratch: OnceLock::new(),
+            shutdown: watch::Sender::new(false),
+        }
+    }
+
+    /// Runs `f` with the shared catalog (blocking: call it from [`blocking`]).
+    pub fn with_catalog<R>(
+        &self,
+        f: impl FnOnce(&Catalog) -> Result<R, ApiError>,
+    ) -> Result<R, ApiError> {
+        let mut guard = self.catalog.lock().unwrap_or_else(PoisonError::into_inner);
+        if guard.is_none() {
+            let catalog = Catalog::open(&self.config.data_dir).map_err(|e| {
+                tracing::error!("cannot open the catalog: {e}");
+                ApiError::Internal
+            })?;
+            *guard = Some(catalog);
+        }
+        match guard.as_ref() {
+            Some(catalog) => f(catalog),
+            None => Err(ApiError::Internal),
+        }
+    }
+
+    pub fn is_shutting_down(&self) -> bool {
+        *self.shutdown.borrow()
+    }
+
+    /// Resolves once the server starts shutting down.
+    pub fn shutdown_signal(&self) -> impl Future<Output = ()> + Send + 'static {
+        let mut rx = self.shutdown.subscribe();
+        async move {
+            // An error means the state is gone: shutting down as well.
+            let _ = rx.wait_for(|down| *down).await;
+        }
+    }
+
+    /// Starts the shutdown: ends the SSE streams and the tasks waiting on [`Self::shutdown_signal`].
+    /// The server also cancels its imports and exports (`netsift-api`).
+    pub fn signal_shutdown(&self) {
+        self.shutdown.send_replace(true);
+    }
+}
+
+/// Runs blocking work (SQLite, file system) on the blocking thread pool.
+pub async fn blocking<S, R>(
+    state: &Arc<S>,
+    f: impl FnOnce(&S) -> Result<R, ApiError> + Send + 'static,
+) -> Result<R, ApiError>
+where
+    S: Send + Sync + 'static,
+    R: Send + 'static,
+{
+    let state = Arc::clone(state);
+    tokio::task::spawn_blocking(move || f(&state))
+        .await
+        .map_err(|_| ApiError::Internal)?
+}
+
+/// `GET /api/v1/health` (unauthenticated): liveness probe used by scripts and the UI.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct HealthResponse {
+    /// Always `"ok"` when the server answers.
+    pub status: String,
+    /// Backend version (`CARGO_PKG_VERSION`).
+    pub version: String,
+}
+
+async fn health() -> Json<HealthResponse> {
+    Json(HealthResponse {
+        status: "ok".to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+    })
+}
+
+/// The served application around `protected`, the authenticated routes with their state
+/// applied: `/api/v1` prefix, `GET /api/v1/health`, bearer authentication, guard of the mutating
+/// routes, problem+json fallbacks and CORS. Used by the server and by the tests of every crate.
+pub fn app(state: &Arc<AppState>, protected: Router) -> Router {
+    let protected = protected
+        .route_layer(axum::middleware::from_fn_with_state(
+            Arc::clone(state),
+            guard::mutations,
+        ))
+        .route_layer(axum::middleware::from_fn_with_state(
+            Arc::clone(state),
+            auth::require_bearer,
+        ));
+
+    let api = Router::new()
+        .route("/health", get(health))
+        .merge(protected)
+        .method_not_allowed_fallback(error::method_not_allowed)
+        .fallback(error::not_found);
+
+    Router::new()
+        .nest("/api/v1", api)
+        .fallback(error::not_found)
+        .layer(cors_layer(&state.config.cors_origins))
+}
+
+fn cors_layer(origins: &[HeaderValue]) -> CorsLayer {
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::list(origins.iter().cloned()))
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+        ])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            HeaderName::from_static("last-event-id"),
+        ])
+}

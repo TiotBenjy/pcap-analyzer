@@ -1,31 +1,27 @@
 //! Session routes: list, details, rename, delete, chunks and anomalies.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use netsift_store::catalog::SESSIONS_DIR;
-use netsift_store::query::{anomalies_page, chunks_page, get_meta};
-use netsift_store::{
-    OpenMode, PageRequest, Session, SessionId, SessionInfo, SessionState as StoreState, Upgrade,
+use netsift_api_core::contract::{AnomalyInfo, ChunkInfo, Page, RenameRequest, SessionSummary};
+use netsift_api_core::extract::{ApiJson, ApiQuery};
+use netsift_api_core::session::{
+    DEFAULT_LIMIT, MAX_LIMIT, Stats, count, info, open_db, parse_id, session_dir,
 };
+use netsift_api_core::{ApiError, blocking, convert};
+use netsift_store::query::{anomalies_page, chunks_page};
+use netsift_store::{PageRequest, Session, SessionId, SessionInfo, SessionState as StoreState};
 use serde::Deserialize;
 
-use crate::contract::{AnomalyInfo, ChunkInfo, Page, RenameRequest, SessionSummary};
-use crate::convert;
-use crate::extract::{ApiJson, ApiQuery};
-use crate::{ApiError, AppState, blocking};
+use crate::ServerState;
 
-/// Default and largest page sizes of the list routes.
-pub(crate) const DEFAULT_LIMIT: u32 = 100;
-pub(crate) const MAX_LIMIT: u32 = 1000;
 /// Longest accepted cursor of the sessions list.
 const MAX_CURSOR_LEN: usize = 128;
 
-pub(crate) fn routes() -> Router<Arc<AppState>> {
+pub(crate) fn routes() -> Router<Arc<ServerState>> {
     Router::new()
         .route("/sessions", get(list))
         .route("/sessions/{id}", get(details).patch(rename).delete(delete))
@@ -55,24 +51,8 @@ impl PageQuery {
     }
 }
 
-/// Unknown or malformed ids are 404, like missing sessions.
-pub(crate) fn parse_id(raw: &str) -> Result<SessionId, ApiError> {
-    raw.parse().map_err(|_| ApiError::NotFound)
-}
-
-pub(crate) fn session_dir(state: &AppState, id: &SessionId) -> PathBuf {
-    state.config.data_dir.join(SESSIONS_DIR).join(id.as_str())
-}
-
-/// Catalog entry, or 404.
-pub(crate) fn info(state: &AppState, id: &SessionId) -> Result<SessionInfo, ApiError> {
-    state
-        .with_catalog(|c| Ok(c.get(id)?))?
-        .ok_or(ApiError::NotFound)
-}
-
 /// Opens a session read-only (404 if it or its files are gone).
-fn open(state: &AppState, id: &SessionId) -> Result<Session, ApiError> {
+fn open(state: &ServerState, id: &SessionId) -> Result<Session, ApiError> {
     let info = info(state, id)?;
     let dir = session_dir(state, id);
     if !dir.join(netsift_store::session::SESSION_DB).is_file() {
@@ -81,85 +61,7 @@ fn open(state: &AppState, id: &SessionId) -> Result<Session, ApiError> {
     Ok(open_db(state, dir, info.state)?)
 }
 
-/// Upgrades of older sessions are applied, except on a read-only server: an upgrade cannot be
-/// undone, so a mere read would make the session unreadable by the previous version (ADR-013).
-pub(crate) fn upgrade_policy(state: &AppState) -> Upgrade {
-    if state.config.read_only {
-        Upgrade::Refuse
-    } else {
-        Upgrade::Apply
-    }
-}
-
-/// Opens a session database for reading. Finished sessions (`ready`, `incomplete`) created by an
-/// older build are upgraded first (ADR-013); one being imported, or failed, is never written.
-pub(crate) fn open_db(
-    state: &AppState,
-    dir: PathBuf,
-    session_state: StoreState,
-) -> netsift_store::Result<Session> {
-    match session_state {
-        StoreState::Ready | StoreState::Incomplete => {
-            Session::open_finished(dir, upgrade_policy(state))
-        }
-        StoreState::Importing | StoreState::Failed => Session::open(dir, OpenMode::ReadOnly),
-    }
-}
-
-/// Figures of a session database (zero when it cannot be opened).
-#[derive(Debug, Default)]
-pub(crate) struct Stats {
-    pub(crate) packets: u64,
-    pub(crate) first_ts: Option<i64>,
-    pub(crate) last_ts: Option<i64>,
-    pub(crate) chunks: u32,
-    pub(crate) anomalies: u32,
-    pub(crate) flows: u64,
-    pub(crate) duration_ms: Option<u64>,
-}
-
-fn count(session: &Session, table: &str) -> u32 {
-    session
-        .conn()
-        .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| {
-            r.get::<_, i64>(0)
-        })
-        .ok()
-        .and_then(|n| u32::try_from(n).ok())
-        .unwrap_or(0)
-}
-
-impl Stats {
-    pub(crate) fn read(state: &AppState, dir: PathBuf, session_state: StoreState) -> Self {
-        open_db(state, dir, session_state).map_or_else(|_| Self::default(), |s| Self::of(&s))
-    }
-
-    /// Figures of an already open session.
-    pub(crate) fn of(session: &Session) -> Self {
-        let conn = session.conn();
-        let meta = |key: &str| get_meta(conn, key).ok().flatten();
-        let meta_i64 = |key: &str| meta(key).and_then(|v| v.parse::<i64>().ok());
-        // Written at the end of the import; during it, the chunk rows give the period.
-        let (chunk_first, chunk_last) = conn
-            .query_row("SELECT min(first_ts), max(last_ts) FROM chunks", [], |r| {
-                Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?))
-            })
-            .unwrap_or((None, None));
-        Self {
-            packets: meta("stats.packets")
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0),
-            first_ts: meta_i64("stats.first_ts").or(chunk_first),
-            last_ts: meta_i64("stats.last_ts").or(chunk_last),
-            chunks: count(session, "chunks"),
-            anomalies: count(session, "anomalies"),
-            flows: netsift_store::query::count_flows(conn).unwrap_or(0),
-            duration_ms: meta("stats.duration_ms").and_then(|v| v.parse().ok()),
-        }
-    }
-}
-
-pub(crate) fn summary(state: &AppState, info: &SessionInfo) -> SessionSummary {
+pub(crate) fn summary(state: &ServerState, info: &SessionInfo) -> SessionSummary {
     let stats = Stats::read(state, session_dir(state, &info.id), info.state);
     let live = state.imports.live_progress(&info.id);
     SessionSummary {
@@ -212,7 +114,7 @@ fn decode_cursor(raw: &str) -> Result<(i64, String), ApiError> {
 }
 
 async fn list(
-    State(state): State<Arc<AppState>>,
+    State(state): State<Arc<ServerState>>,
     ApiQuery(query): ApiQuery<PageQuery>,
 ) -> Result<Json<Page<SessionSummary>>, ApiError> {
     blocking(&state, move |s| {
@@ -243,7 +145,7 @@ async fn list(
 }
 
 async fn details(
-    State(state): State<Arc<AppState>>,
+    State(state): State<Arc<ServerState>>,
     UrlPath(id): UrlPath<String>,
 ) -> Result<Json<SessionSummary>, ApiError> {
     let id = parse_id(&id)?;
@@ -253,7 +155,7 @@ async fn details(
 }
 
 async fn rename(
-    State(state): State<Arc<AppState>>,
+    State(state): State<Arc<ServerState>>,
     UrlPath(id): UrlPath<String>,
     ApiJson(req): ApiJson<RenameRequest>,
 ) -> Result<Json<SessionSummary>, ApiError> {
@@ -269,7 +171,7 @@ async fn rename(
 /// Removes the session directory (database, blobs, thumbnails) and its catalog entry. The
 /// source captures are only referenced, never touched.
 async fn delete(
-    State(state): State<Arc<AppState>>,
+    State(state): State<Arc<ServerState>>,
     UrlPath(id): UrlPath<String>,
 ) -> Result<StatusCode, ApiError> {
     let id = parse_id(&id)?;
@@ -294,7 +196,7 @@ fn total(session: &Session, table: &str) -> u64 {
 }
 
 async fn chunks(
-    State(state): State<Arc<AppState>>,
+    State(state): State<Arc<ServerState>>,
     UrlPath(id): UrlPath<String>,
     ApiQuery(query): ApiQuery<PageQuery>,
 ) -> Result<Json<Page<ChunkInfo>>, ApiError> {
@@ -313,7 +215,7 @@ async fn chunks(
 }
 
 async fn anomalies(
-    State(state): State<Arc<AppState>>,
+    State(state): State<Arc<ServerState>>,
     UrlPath(id): UrlPath<String>,
     ApiQuery(query): ApiQuery<PageQuery>,
 ) -> Result<Json<Page<AnomalyInfo>>, ApiError> {

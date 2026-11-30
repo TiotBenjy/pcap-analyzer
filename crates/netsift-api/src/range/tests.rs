@@ -15,7 +15,7 @@ use netsift_store::Catalog;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use crate::{ApiConfig, AppState, DEFAULT_MAX_IMPORTS, build};
+use crate::{ApiConfig, DEFAULT_MAX_IMPORTS, ServerState, build};
 
 const TOKEN: &str = "range-token";
 
@@ -24,7 +24,7 @@ pub(super) struct Env {
     app: Router,
     pub(super) id: String,
     pub(super) spread: Spread,
-    pub(super) state: Arc<AppState>,
+    pub(super) state: Arc<ServerState>,
 }
 
 /// The filtered routes (paths relative to the session): P5.2a, then the aggregated views (P5.2b).

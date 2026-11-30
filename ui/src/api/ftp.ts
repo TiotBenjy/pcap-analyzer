@@ -1,4 +1,4 @@
-// Typed client of the FTP routes (crates/netsift-api/src/ftp.rs).
+// Typed client of the FTP routes (crates/netsift-api-files/src/ftp.rs).
 
 import { withRange, type TimeRange } from '../lib/timeRange';
 import { apiGet } from './client';

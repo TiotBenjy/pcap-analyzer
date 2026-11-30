@@ -1,4 +1,4 @@
-// Typed client of the TLS routes (crates/netsift-api/src/tls/mod.rs).
+// Typed client of the TLS routes (crates/netsift-api-web/src/tls/mod.rs).
 
 import { withRange, type TimeRange } from '../lib/timeRange';
 import { apiFetch, apiGet } from './client';

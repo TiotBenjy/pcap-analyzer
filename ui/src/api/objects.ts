@@ -1,4 +1,4 @@
-// Typed client of the objects routes (crates/netsift-api/src/objects.rs).
+// Typed client of the objects routes (crates/netsift-api-files/src/objects.rs).
 //
 // Security: the webview only displays PNG files re-encoded by the backend (`thumb`, `preview`),
 // fetched with the token and turned into `data:` URLs (allowed by the desktop CSP `img-src`;

@@ -1,4 +1,4 @@
-// Typed client of the Telnet routes (crates/netsift-api/src/telnet.rs).
+// Typed client of the Telnet routes (crates/netsift-api-messaging/src/telnet.rs).
 
 import { withRange, type TimeRange } from '../lib/timeRange';
 import { apiGet } from './client';

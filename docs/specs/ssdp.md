@@ -69,7 +69,7 @@ passerelles d'un réseau local, et les clients qui les découvrent.
   d'un appareil ; `ssdp_devices (message_count)` pour l'ordre de la liste et `(first_ts, last_ts)` pour
   la plage.
 
-### API (`crates/netsift-api/src/ssdp.rs`)
+### API (`crates/netsift-api-local/src/ssdp.rs`)
 
 | Méthode | Route | Réponse |
 |---|---|---|
@@ -88,7 +88,7 @@ messages dont `ts` est dans la plage (`scope: "range"`).
 ## Filtre temporel (ADR-030)
 
 Le manifeste de la vue (`ui/src/views/<vue>/<id>.view.ts`) déclare `timeRange: true` dès sa création ; ses trois routes passent par l'extracteur
-`ApiRange` (`crates/netsift-api/src/range.rs`) et la normalisation commune (plage couvrant la session
+`ApiRange` (`crates/netsift-api-core/src/range.rs`) et la normalisation commune (plage couvrant la session
 -> réponse identique à celle sans plage).
 
 | Route | Règle |
@@ -165,7 +165,7 @@ dans la plage » avec « Effacer la plage »).
 
 - Analyseur : `crates/netsift-analyze/src/ssdp/` (`parser.rs` pur et fuzzé par la cible `udp_services`,
   `analyzer.rs` sans état) ; store : `crates/netsift-store/src/ssdp.rs` (upsert commutatif des appareils
-  avec un horodatage par valeur texte) ; API : `crates/netsift-api/src/ssdp.rs` ; UI :
+  avec un horodatage par valeur texte) ; API : `crates/netsift-api-local/src/ssdp.rs` ; UI :
   `ui/src/views/ssdp/` (listes dépliables de `components/ExpandableList`).
 - Fixture : `netsift_fixtures::ssdp` (`ssdp_showcase`, `ssdp_round`), aussi ajoutée à la session de
   démonstration (vitrine puis annonces toutes les 10 s) pour les captures.

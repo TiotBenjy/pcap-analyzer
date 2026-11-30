@@ -1,0 +1,32 @@
+[package]
+name = "netsift-api-files"
+description = "HTTP API routes of the file tabs: SMB, FTP, objects."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+axum.workspace = true
+netsift-api-core.workspace = true
+netsift-engine.workspace = true
+netsift-store.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+ts-rs.workspace = true
+
+[dev-dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+insta = { version = "1.49.0", features = ["json"] }
+netsift-api-testkit.workspace = true
+netsift-api-traffic.workspace = true
+netsift-fixtures.workspace = true
+tempfile = "3.27.0"
+tower.workspace = true
+
+[lints]
+workspace = true

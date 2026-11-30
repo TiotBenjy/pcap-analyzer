@@ -83,9 +83,9 @@ jobs:
           cargo test --locked --manifest-path fuzz/Cargo.toml --lib
       - name: Bindings TS à jour (générés par ts-rs, jamais édités à la main)
         run: |
-          cargo test --locked -p netsift-api export_bindings
+          cargo test --locked --workspace --lib export_bindings
           git diff --exit-code -- ui/src/api/types || {
-            echo "::error::Bindings TS obsolètes : ./x.sh cargo test -p netsift-api export_bindings, puis committer ui/src/api/types"
+            echo "::error::Bindings TS obsolètes : ./x.sh cargo test --workspace --lib export_bindings, puis committer ui/src/api/types"
             exit 1
           }
 

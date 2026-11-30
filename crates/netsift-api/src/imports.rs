@@ -21,6 +21,13 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::Stream;
+use netsift_api_core::contract::{
+    AnomalyInfo, GroupPattern, ImportEvent, ImportProgress, ImportRequest, ImportResponse,
+    ScanGroup, ScanRequest, ScanResponse, ScanSkippedFile,
+};
+use netsift_api_core::extract::ApiJson;
+use netsift_api_core::session::{Stats, info, parse_id, session_dir};
+use netsift_api_core::{ApiError, blocking, convert, fs};
 use netsift_engine::{
     CancelToken, EngineError, GroupSelection, IngestOptions, InputPlan, Phase, Progress, ingest,
     kind_name, plan_input,
@@ -29,13 +36,8 @@ use netsift_store::catalog::MAX_NAME_LEN;
 use netsift_store::{AnomalyRow, Catalog, SessionId, SessionState as StoreState};
 use tokio::sync::{oneshot, watch};
 
-use crate::contract::{
-    AnomalyInfo, GroupPattern, ImportEvent, ImportProgress, ImportRequest, ImportResponse,
-    ScanGroup, ScanRequest, ScanResponse, ScanSkippedFile,
-};
-use crate::extract::ApiJson;
-use crate::sessions::{FAILED_MESSAGE, Stats, info, parse_id, session_dir};
-use crate::{ApiError, AppState, blocking, convert, fs};
+use crate::ServerState;
+use crate::sessions::FAILED_MESSAGE;
 
 /// Engine progress interval and minimum time between two `progress` events of a stream.
 pub(crate) const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
@@ -64,7 +66,7 @@ const MIN_CAPTURE_LEN: u64 = 12;
 /// Walk error reason of special files (`netsift_capture` inventory).
 const NOT_REGULAR: &str = "not a regular file";
 
-pub(crate) fn routes() -> Router<Arc<AppState>> {
+pub(crate) fn routes() -> Router<Arc<ServerState>> {
     Router::new()
         .route("/sessions/import", post(start))
         .route("/sessions/import/scan", post(scan))
@@ -249,13 +251,13 @@ impl Registry {
 
 /// Counts a live import thread; removed when dropped (thread end, or a failed spawn).
 struct Running {
-    state: Arc<AppState>,
+    state: Arc<ServerState>,
     key: u64,
 }
 
 impl Running {
     /// Counts a new import, or refuses it when `max_imports` are already running.
-    fn new(state: &Arc<AppState>, cancel: &CancelToken) -> Result<Self, ApiError> {
+    fn new(state: &Arc<ServerState>, cancel: &CancelToken) -> Result<Self, ApiError> {
         let registry = &state.imports;
         let key = registry.next_order.fetch_add(1, Ordering::Relaxed);
         {
@@ -397,7 +399,7 @@ fn scan_response(plan: &InputPlan) -> ScanResponse {
 }
 
 async fn scan(
-    State(state): State<Arc<AppState>>,
+    State(state): State<Arc<ServerState>>,
     ApiJson(req): ApiJson<ScanRequest>,
 ) -> Result<Json<ScanResponse>, ApiError> {
     blocking(&state, move |s| {
@@ -460,7 +462,7 @@ struct Job {
 }
 
 async fn start(
-    State(state): State<Arc<AppState>>,
+    State(state): State<Arc<ServerState>>,
     ApiJson(req): ApiJson<ImportRequest>,
 ) -> Result<(StatusCode, Json<ImportResponse>), ApiError> {
     if state.is_shutting_down() {
@@ -479,7 +481,7 @@ async fn start(
         plan.select(selection).map_err(|e| input_error(&e))?;
         let mut options = s.ingest_template.clone();
         // The database of this moment: a later update does not affect this import.
-        options.analyzers.config_mut().geo = s.geoip.current().0;
+        options.analyzers.config_mut().geo = s.online.geoip_db();
         options.name = name;
         options.selection = selection;
         options.recursive = req.recursive;
@@ -494,7 +496,7 @@ async fn start(
 }
 
 /// Starts the import thread; resolves with the session id once the session exists.
-async fn spawn_import(state: &Arc<AppState>, job: Job) -> Result<String, ApiError> {
+async fn spawn_import(state: &Arc<ServerState>, job: Job) -> Result<String, ApiError> {
     let (tx, rx) = oneshot::channel();
     let cancel = CancelToken::new();
     let running = Running::new(state, &cancel)?;
@@ -515,7 +517,7 @@ async fn spawn_import(state: &Arc<AppState>, job: Job) -> Result<String, ApiErro
 type Reply = oneshot::Sender<Result<String, ApiError>>;
 
 fn attach(
-    state: &AppState,
+    state: &ServerState,
     id: &SessionId,
     cancel: &CancelToken,
     reply: &mut Option<Reply>,
@@ -554,7 +556,7 @@ fn progress_dto(p: &Progress) -> Option<ImportProgress> {
     })
 }
 
-fn run_import(state: &AppState, job: &Job, cancel: &CancelToken, reply: Reply) {
+fn run_import(state: &ServerState, job: &Job, cancel: &CancelToken, reply: Reply) {
     let catalog = match Catalog::open(&state.config.data_dir) {
         Ok(c) => c,
         Err(e) => {
@@ -611,7 +613,7 @@ fn run_import(state: &AppState, job: &Job, cancel: &CancelToken, reply: Reply) {
 }
 
 async fn cancel(
-    State(state): State<Arc<AppState>>,
+    State(state): State<Arc<ServerState>>,
     UrlPath(id): UrlPath<String>,
 ) -> Result<StatusCode, ApiError> {
     let id = parse_id(&id)?;
@@ -631,7 +633,7 @@ async fn cancel(
 
 /// Final event of a session that is not (or no longer) in the registry; `None` while it is
 /// still `importing` (in another process).
-fn stored_final(state: &AppState, id: &SessionId) -> Result<Option<ImportEvent>, ApiError> {
+fn stored_final(state: &ServerState, id: &SessionId) -> Result<Option<ImportEvent>, ApiError> {
     let info = info(state, id)?;
     let event = match info.state {
         StoreState::Importing => return Ok(None),
@@ -656,7 +658,7 @@ fn stored_final(state: &AppState, id: &SessionId) -> Result<Option<ImportEvent>,
 
 /// Per-subscriber cursor over an import.
 struct Feed {
-    state: Arc<AppState>,
+    state: Arc<ServerState>,
     id: SessionId,
     live: Option<watch::Receiver<Status>>,
     shutdown: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>,
@@ -668,7 +670,7 @@ struct Feed {
 }
 
 impl Feed {
-    fn new(state: Arc<AppState>, id: SessionId) -> Self {
+    fn new(state: Arc<ServerState>, id: SessionId) -> Self {
         let live = state.imports.get(id.as_str()).map(|h| h.status.subscribe());
         let shutdown = Box::pin(state.shutdown_signal());
         Self {
@@ -786,7 +788,7 @@ fn sse_event(event: &ImportEvent) -> Event {
 }
 
 async fn events(
-    State(state): State<Arc<AppState>>,
+    State(state): State<Arc<ServerState>>,
     UrlPath(id): UrlPath<String>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
     let id = parse_id(&id)?;

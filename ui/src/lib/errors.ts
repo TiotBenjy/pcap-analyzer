@@ -8,7 +8,7 @@ export interface DescribedError {
   detail: string | null;
 }
 
-/** Problem types of the backend (`netsift-api/src/error.rs`). */
+/** Problem types of the backend (`netsift-api-core/src/error.rs`). */
 export const PROBLEM = {
   readOnly: 'urn:netsift:problem:read-only',
   forbidden: 'urn:netsift:problem:forbidden',

@@ -152,7 +152,7 @@ et `secrets` (JSON, dans l'ordre des runs `p`).
 Index (différés pendant l'import, ADR-023) : `(first_ts, flow_id)` pour l'ordre de la liste et
 `(first_ts, last_ts)` pour le chevauchement d'une plage.
 
-### API (`crates/netsift-api/src/telnet.rs`)
+### API (`crates/netsift-api-messaging/src/telnet.rs`)
 
 | Méthode | Route | Réponse |
 |---|---|---|
@@ -240,7 +240,7 @@ aucune session (« Aucune session Telnet »), plage vide (état vide commun « R
 
 - Décodage : `crates/netsift-dissect/src/telnet.rs` (cible de fuzz `telnet`, avec l'analyseur) ; analyseur :
   `crates/netsift-analyze/src/telnet/` (`transcript.rs`, `login.rs`) ; store : `crates/netsift-store/src/telnet.rs` ;
-  API : `crates/netsift-api/src/telnet.rs` ; UI : `ui/src/views/telnet/`.
+  API : `crates/netsift-api-messaging/src/telnet.rs` ; UI : `ui/src/views/telnet/`.
 - Fixture : `netsift_fixtures::telnet` (`telnet_showcase`, `telnet_round`), ajoutée à la session de démonstration
   (vitrine puis une connexion au commutateur toutes les 30 s).
 - Mesure (`telnet::tests::timings`, ignoré, mode release, 100 000 sessions de 2 Kio de transcription) : statistiques

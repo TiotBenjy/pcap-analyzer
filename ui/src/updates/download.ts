@@ -11,7 +11,7 @@ import { nativeSavePicker } from './savePicker';
 // Download of an installer, shared by the banner and Settings > About: the save dialog first
 // (nothing is requested when it is cancelled), then the backend downloads and checks the file.
 
-/** Problem types of `POST /updates/download` (`netsift-api/src/updates.rs`). */
+/** Problem types of `POST /updates/download` (`netsift-api-online/src/updates.rs`). */
 const START_PROBLEMS = {
   'urn:netsift:problem:update-download-running': 'views.updates.errors.running',
   'urn:netsift:problem:update-path-invalid': 'views.updates.errors.path',

@@ -1,4 +1,4 @@
-// Typed client of the HTTP routes (crates/netsift-api/src/http.rs).
+// Typed client of the HTTP routes (crates/netsift-api-web/src/http.rs).
 
 import { withRange, type TimeRange } from '../lib/timeRange';
 import { apiGet } from './client';

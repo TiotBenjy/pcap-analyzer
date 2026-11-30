@@ -678,7 +678,7 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       `insta`, test d'équivalence d'import, cibles de fuzz inchangées). Mesure avant/après dans `docs/PERFORMANCE.md`.
       Périmètre disjoint de P5.21 et P5.22 (`netsift-store` ne dépend pas d'`analyze`) : peut tourner en parallèle de
       P5.21 ; avant P5.15b, P5.16 et P5.17.
-- [~] **P5.24** `refactor/parallel-friendly` — Demande de l'utilisateur le 2026-11-23 : pouvoir paralléliser les
+- [x] **P5.24** `refactor/parallel-friendly` — Demande de l'utilisateur le 2026-11-23 : pouvoir paralléliser les
       tâches sans conflits. Chaque vague 5.A/5.B a buté sur les mêmes listes partagées, éditées par toutes les branches :
       `ui/src/app/nav.ts` et le routeur, `ui/tests/visual/shots.spec.ts` (985 lignes), `ui/src/i18n/` (`en.ts`, `fr.ts`,
       `credentials.ts`), `crates/netsift-cli/src/demo.rs`, `crates/netsift-engine/tests/ingest.rs`,
@@ -692,6 +692,15 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       assertions). `docs/GIT_WORKFLOW.md` et le skill `parallel` mis à jour (liste des points d'assemblage restants et
       façon de les résoudre). Périmètre surtout UI, tests et docs : parallèle de P5.21 et P5.23 ; les fichiers Rust
       partagés avec elles (`lib.rs`, `schema.rs`) sont touchés par la branche fusionnée en second.
+      Fusionné le 2026-11-30 (bb6a153, ADR-035) : migrations découvertes depuis leurs fichiers par `build.rs` (mêmes
+      versions, noms et ordre, toujours `include_str!`, fichiers cachés ignorés), une vue = un dossier avec son
+      manifeste (`<id>.view.ts` : navigation, chargement, `timeRange`) et son dictionnaire `<id>.i18n.ts`, captures par
+      vue (`ui/tests/visual/views/`, mêmes 75 captures), démo, tests d'équivalence d'import et graines de fuzz par
+      protocole, mesures dans `docs/perf/<sujet>.md` ; points d'assemblage restants listés dans `docs/GIT_WORKFLOW.md`.
+      Suivis de revue : une vue nommée comme une clé i18n hors vue (`session`, `settings`...) ou un type d'identifiant
+      déclaré par deux protocoles est écrasé sans erreur (test à ajouter dans `ui/src/views/registry.test.ts`) ;
+      `scripts/ct/shots.sh` affiche « Vue inconnue » sur une erreur de compilation d'un fichier de captures ; noms
+      des fichiers de graines renumérotés (contenus identiques).
 - [ ] **P5.15b** `feat/mqtt-ws-tls` — Après P5.15a, en parallèle de P5.16 et P5.17. MQTT sur WebSocket (Upgrade HTTP,
       sous-protocole `mqtt`, trames WebSocket RFC 6455 démasquées dans l'analyseur HTTP existant et confiées au moteur
       MQTT, ADR à écrire ; `permessage-deflate` en métadonnées seulement). MQTT sur TLS (8883) : pas de déchiffrement,

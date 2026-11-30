@@ -1,5 +1,5 @@
 // Typed client of the Connections and Open Ports routes (query hooks: connectionQueries.ts)
-// (crates/netsift-api/src/connections.rs, ports.rs).
+// (crates/netsift-api-traffic/src/connections.rs, ports.rs).
 
 import { withRange, type TimeRange } from '../lib/timeRange';
 import { apiGet } from './client';

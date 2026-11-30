@@ -55,7 +55,8 @@ En cas de conflit au rebase, résous-le dans le worktree (`.worktrees/<branche>`
 puis refais `merge`. Sur un point d'assemblage (`ui/src/views/registry.ts`, `showcases!` de
 `netsift-cli/src/demo/mod.rs`, `mod` de `netsift-engine/tests/ingest/main.rs`, `protocols!` de
 `fuzz/examples/gen_corpus/main.rs`, blocs `[[bin]]` de `fuzz/Cargo.toml`, tableau de `docs/FUZZING.md`,
-index de `docs/PERFORMANCE.md` et `docs/specs/README.md`, listes de `netsift-api` / `netsift-analyze`) :
+index de `docs/PERFORMANCE.md` et `docs/specs/README.md`, `mod` et `.merge` du `lib.rs` d'une crate de vues
+`netsift-api-<groupe>`, `build` de `netsift-api/src/lib.rs` (ADR-033), listes de `netsift-analyze`) :
 garde les deux lignes, chacune à sa place triée (à la fin pour `SESSION_FINALIZERS` et les ADR), rien
 d'autre. Une plage de migrations prise deux fois fait échouer le gate (`ranges_have_one_owner`) :
 renumérote la migration de la branche en cours de fusion. Après chaque fusion, coche `[x]` la tâche dans `docs/ROADMAP.md` (commit sur `main`).

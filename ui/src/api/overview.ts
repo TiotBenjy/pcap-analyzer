@@ -1,4 +1,4 @@
-// Typed client of the overview routes (crates/netsift-api/src/overview.rs).
+// Typed client of the overview routes (crates/netsift-api-traffic/src/overview.rs).
 
 import { withRange, type TimeRange } from '../lib/timeRange';
 import { apiGet } from './client';

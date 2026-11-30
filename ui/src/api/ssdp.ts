@@ -1,4 +1,4 @@
-// Typed client of the SSDP routes (crates/netsift-api/src/ssdp.rs).
+// Typed client of the SSDP routes (crates/netsift-api-local/src/ssdp.rs).
 
 import { withRange, type TimeRange } from '../lib/timeRange';
 import { apiGet } from './client';

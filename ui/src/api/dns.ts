@@ -1,4 +1,4 @@
-// Typed client of the DNS routes (crates/netsift-api/src/dns.rs).
+// Typed client of the DNS routes (crates/netsift-api-web/src/dns.rs).
 
 import { withRange, type TimeRange } from '../lib/timeRange';
 import { apiGet } from './client';

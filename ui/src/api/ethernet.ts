@@ -1,4 +1,4 @@
-// Typed client of the Ethernet routes (crates/netsift-api/src/ethernet.rs; hooks: ethernetQueries.ts).
+// Typed client of the Ethernet routes (crates/netsift-api-local/src/ethernet.rs; hooks: ethernetQueries.ts).
 
 import { withRange, type TimeRange } from '../lib/timeRange';
 import { apiGet } from './client';

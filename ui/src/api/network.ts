@@ -1,5 +1,5 @@
 // Typed client of the Network routes (query hooks: networkQueries.ts)
-// (crates/netsift-api/src/network.rs).
+// (crates/netsift-api-traffic/src/network.rs).
 
 import { withRange, type TimeRange } from '../lib/timeRange';
 import { apiGet } from './client';

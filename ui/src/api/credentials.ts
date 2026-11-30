@@ -1,4 +1,4 @@
-// Typed client of the Credentials routes (crates/netsift-api/src/credentials.rs, ADR-019).
+// Typed client of the Credentials routes (crates/netsift-api-traffic/src/credentials.rs, ADR-019).
 // The list, stats and paths never carry a secret: the detail and the export do, on demand.
 
 import { withRange, type TimeRange } from '../lib/timeRange';

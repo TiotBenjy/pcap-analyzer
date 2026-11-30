@@ -1330,7 +1330,8 @@ acceptée : la remplacer par une nouvelle qui la référence.
     jamais d'une autre crate de vues ni de `netsift-api`, ni d'`api-online`. Exception : `files` dépend de
     `netsift-engine` pour les miniatures (`netsift_engine::thumbs`, rendu à la demande). En
     dev-dependency seulement, une crate de vues peut ajouter `netsift-api-traffic` quand ses tests lisent
-    les compteurs de `/summary` ou les identifiants de `/credentials` (`local`, `files`, `messaging`) ;
+    les compteurs de `/summary` ou les identifiants de `/credentials` (`local`, `files`, `messaging`), et
+    `netsift-engine` et `netsift-fixtures` pour importer des sessions de test ;
   - **points d'assemblage** : un nouvel onglet ajoute son module dans la crate de son groupe (un `mod` et
     une ligne `.merge` triée dans le `lib.rs` du groupe) ; un nouveau groupe ajoute une ligne triée dans
     `netsift-api/src/lib.rs` (`build`) et sa dépendance dans `crates/netsift-api/Cargo.toml` et le

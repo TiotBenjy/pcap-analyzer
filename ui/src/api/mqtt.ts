@@ -1,4 +1,4 @@
-// Typed client of the MQTT routes (crates/netsift-api/src/mqtt.rs).
+// Typed client of the MQTT routes (crates/netsift-api-messaging/src/mqtt.rs).
 
 import { withRange, type TimeRange } from '../lib/timeRange';
 import { apiGet } from './client';

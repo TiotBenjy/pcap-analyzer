@@ -67,7 +67,8 @@ crate de vues, d'`api-online` ni d'`api` (exception : `engine` <- `api-files`, m
 `api-online` (seule à tirer reqwest et rustls) ne dépend que d'`api-core` et de `geo`; `api` assemble tout
 (`api-core`, `api-online`, crates de vues, `engine`, `store`, `geo`). En dev-dependency : `api-testkit`
 (qui ne dépend que d'`api-core`) pour les crates de vues, et `api-traffic` pour les tests qui lisent
-`/summary` ou `/credentials` (`api-local`, `api-files`, `api-messaging`). Groupes canoniques, partagés avec
+`/summary` ou `/credentials` (`api-local`, `api-files`, `api-messaging`), `engine` et `fixtures` pour
+importer des sessions de test. Groupes canoniques, partagés avec
 le découpage du store et des analyseurs : `local` (ARP, Ethernet, SSDP, WiFi), `web` (DNS, HTTP, TLS),
 `files` (SMB, FTP, objets), `messaging` (SIP, Telnet, MQTT, MQTT-SN, IBM MQ), `traffic` (Overview,
 Connections, Servers, Network, ports, Credentials).

@@ -6,10 +6,19 @@ import { describe, expect, it } from 'vitest';
 // text, at the attributes a user sees or hears (title, aria-label, placeholder, alt...) and at the
 // text-bearing properties of chart options (axis and series names, titles, graphic text).
 
+// Dictionaries are skipped: `i18n/` and the strings of each view (`views/*/*.i18n.ts`).
 // `lib/errorReport.ts` builds the technical bug report of "Copy details": a fixed English format
 // meant for the developers, like a stack trace.
 const SOURCES = import.meta.glob(
-  ['../**/*.{ts,tsx}', '!../**/*.test.{ts,tsx}', '!../api/types/**', '!../i18n/**', '!../test/**', '!../lib/errorReport.ts'],
+  [
+    '../**/*.{ts,tsx}',
+    '!../**/*.test.{ts,tsx}',
+    '!../api/types/**',
+    '!../i18n/**',
+    '!../**/*.i18n.ts',
+    '!../test/**',
+    '!../lib/errorReport.ts',
+  ],
   {
     query: '?raw',
     import: 'default',

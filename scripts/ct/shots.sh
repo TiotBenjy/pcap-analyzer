@@ -61,9 +61,21 @@ export NETSIFT_API_URL="http://127.0.0.1:${API_PORT}"
 NETSIFT_API_TOKEN="$(cat "$TOKEN_FILE")"
 export NETSIFT_API_TOKEN
 
+# Une vue = un fichier de captures (tests/visual/views/<vue>.spec.ts, aides dans tests/visual/support/) ;
+# une capture nommée est cherchée dans tous les fichiers : un nom qu'aucun ne déclare est refusé,
+# avec la liste des noms connus.
+list_views() {
+  SHOT_VIEW="$1" SHOT_LANG=en npx playwright test --list --project=chromium tests/visual/views/ 2>/dev/null \
+    | sed -n 's/.* \([a-z0-9-]*\) 375px light$/\1/p'
+}
+if [ "$VIEW" != "desktop" ] && [ "$VIEW" != "all" ] && ! list_views "$VIEW" | grep -qx -- "$VIEW"; then
+  echo "Vue inconnue : $VIEW ; connues : $(list_views all | sort | tr '\n' ' ')" >&2
+  exit 2
+fi
+
 if [ "$VIEW" != "desktop" ]; then
   echo ">> Captures et vérifications visuelles (vue : $VIEW, langue : $LANGS)…"
-  SHOT_VIEW="$VIEW" SHOT_LANG="$LANGS" npx playwright test --project=chromium tests/visual/shots.spec.ts
+  SHOT_VIEW="$VIEW" SHOT_LANG="$LANGS" npx playwright test --project=chromium tests/visual/views/
 fi
 
 # Test de fumée desktop (ui/tests/desktop) : WebKit et Chromium avec les globals de Tauri

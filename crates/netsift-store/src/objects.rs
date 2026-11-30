@@ -211,7 +211,7 @@ const RANGE_PAGE_FILTER: &str = "(EXISTS (SELECT 1 FROM http_transactions t \
 
 /// Same objects for a count, which reads them all: the digests of the range are gathered once
 /// (indexes on `ts`), then each object is a lookup in that set rather than two correlated
-/// sub-queries (P5.8, `docs/PERFORMANCE.md`).
+/// sub-queries (P5.8, `docs/perf/ftp.md`).
 const RANGE_FILTER: &str = "o.sha256 IN (SELECT t.resp_sha256 FROM http_transactions t \
     WHERE t.ts >= ?7 AND t.ts < ?8 AND t.resp_sha256 IS NOT NULL \
     UNION ALL SELECT f.sha256 FROM ftp_transfers f \

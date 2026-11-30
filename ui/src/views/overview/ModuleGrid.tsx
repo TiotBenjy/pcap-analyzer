@@ -26,7 +26,7 @@ export function ModuleGrid({ sessionId, modules }: ModuleGridProps) {
         const state = moduleState(item, counts, scope);
         const Icon = item.icon;
         const title = t(`nav.items.${item.id}`);
-        const description = t(`views.overview.modules.${item.id as ModuleId}`);
+        const description = t(`nav.modules.${item.id as ModuleId}`);
         const body = (
           <>
             <div className="flex items-start justify-between gap-2">

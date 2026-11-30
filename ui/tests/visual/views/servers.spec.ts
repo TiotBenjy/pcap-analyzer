@@ -1,0 +1,44 @@
+import { expect } from '@playwright/test';
+import { defineShots, filled, pattern, rangedPath, scrollMain, sessionView, type ShotContext } from '../support/shots';
+
+async function serversData({ page, D, view }: ShotContext): Promise<void> {
+  await expect(page.getByRole('list', { name: D.views.servers.rolesLabel })).toBeVisible();
+  const dnsServers = filled(D.views.servers.listLabel, { role: 'DNS' });
+  const dns = page.getByRole('table', { name: dnsServers }).or(page.getByRole('list', { name: dnsServers }));
+  await expect(dns).toBeVisible();
+  // The first DNS server expanded: its evidence is laid out and checked too.
+  await page.getByRole('button', { name: pattern(D.views.servers.showEvidence) }).first().click();
+  await expect(
+    page
+      .getByRole('table', { name: pattern(D.views.servers.evidenceLabel) })
+      .or(page.getByRole('list', { name: pattern(D.views.servers.evidenceLabel) })),
+  ).toBeVisible();
+  if (view === 'servers-range') {
+    // The file server too: its folded browser announcements, marked "whole session".
+    await page.getByRole('button', { name: filled(D.views.servers.showEvidence, { server: 'FILESRV01' }) }).click();
+    await expect(page.getByText(D.timeRange.wholeSession).first()).toBeVisible();
+  }
+  await scrollMain(page);
+}
+
+async function categories({ page, D, view }: ShotContext): Promise<void> {
+  const dnsServers = filled(D.views.servers.listLabel, { role: 'DNS' });
+  await expect(page.getByRole('table', { name: dnsServers }).or(page.getByRole('list', { name: dnsServers }))).toBeVisible();
+  await page.getByRole('button', { name: pattern(D.views.servers.categories) }).click();
+  await expect(page.getByRole('group', { name: D.views.servers.categories })).toBeVisible();
+  if (view === 'servers-empty') {
+    // LAN servers off: the roles served only on the LAN show their empty state.
+    await page.getByRole('checkbox', { name: D.addressCategories.private }).uncheck();
+    await expect(page.getByText(filled(D.views.servers.empty, { role: 'LDAP' }))).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('group', { name: D.views.servers.categories })).toBeHidden();
+  }
+  await page.waitForLoadState('networkidle');
+}
+
+defineShots({
+  servers: { path: sessionView('servers'), check: serversData },
+  'servers-empty': { path: sessionView('servers'), check: categories },
+  'servers-filter': { path: sessionView('servers'), check: categories },
+  'servers-range': { path: async (page) => rangedPath(page, 'servers'), check: serversData },
+});

@@ -1,5 +1,5 @@
 //! Helpers shared by the fuzz targets (`fuzz_targets/`) and the seed generator
-//! (`examples/gen_corpus.rs`):
+//! (`examples/gen_corpus/`):
 //!
 //! - input framings ([`segments`], [`frames`], [`conversation`]) and their encoders, so that
 //!   seeds built from `netsift-fixtures` traffic decode exactly as the targets read them;

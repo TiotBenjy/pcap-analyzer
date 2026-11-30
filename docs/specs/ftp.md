@@ -213,7 +213,7 @@ aucune session FTP (« Aucune session FTP »), plage vide (état vide commun « 
 - Fixtures : `netsift_fixtures::ftp` (`ftp_showcase`, `ftp_round`), avec `TcpSession::park` et
   `Scenario::resume` pour entrelacer contrôle et données ; ajoutées à la session de démonstration (vitrine
   puis une petite session toutes les 9 s).
-- Mesures : `docs/PERFORMANCE.md`, section FTP (toutes les requêtes sous 300 ms sur 100 000 sessions et
+- Mesures : `docs/perf/ftp.md` (toutes les requêtes sous 300 ms sur 100 000 sessions et
   400 000 transferts).
 - Écarts assumés : contenu d'un transfert interrompu ou tronqué non conservé (comme HTTP) ; nom du fichier
   téléchargé = dernier segment du chemin envoyé par le client ; « Ouvrir Images » ouvre la vue sans

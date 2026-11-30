@@ -150,7 +150,7 @@ plage (`scope: "range"`).
 
 ## Filtre temporel (ADR-030)
 
-La vue est dans `timeFilterViews.ts` dès sa création ; ses routes passent par `ApiRange` et la
+Le manifeste de la vue (`ui/src/views/<vue>/<id>.view.ts`) déclare `timeRange: true` dès sa création ; ses routes passent par `ApiRange` et la
 normalisation commune.
 
 | Route | Règle |
@@ -246,9 +246,9 @@ aucune donnée SIP (« Aucun message SIP »), plage vide (« Rien dans la plage 
 - Parseur : `crates/netsift-dissect/src/sip.rs` (+ `sdp.rs`), fuzzé par la cible `udp_services` ;
   analyseur : `crates/netsift-analyze/src/sip/` ; store : `crates/netsift-store/src/sip.rs` (étape
   `sip`) ; API : `crates/netsift-api/src/sip.rs` ; UI : `ui/src/views/sip/`.
-- Démonstration : `add_sip` dans `crates/netsift-cli/src/demo.rs` (vitrine puis un appel toutes les
+- Démonstration : `crates/netsift-cli/src/demo/sip.rs` (vitrine puis un appel toutes les
   `SIP_EVERY_SECONDS`, et un renouvellement d'enregistrement un tour sur deux).
 - Mesure (`sip::tests::timings`, ignoré, mode release, 1 M de messages et 325 000 flux UDP, machine de
   développement chargée) : `/sip/stats` 249 à 283 ms sur la session, 32 ms sur 1 h, 275 à 288 ms sur la
   moitié ; pages de messages 3 à 26 ms, d'appels 14 à 40 ms ; scanners 2 à 30 ms ; étape `sip` 8,3 à
-  9,4 s, dont 1,6 à 2,7 s pour joindre 250 000 médias aux flux (`docs/PERFORMANCE.md`).
+  9,4 s, dont 1,6 à 2,7 s pour joindre 250 000 médias aux flux (`docs/perf/sip.md`).

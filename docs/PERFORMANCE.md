@@ -306,177 +306,19 @@ passées dans le navigateur, environ 240 ms d'attente sans calcul, puis 130 ms d
 
 Le renderer SVG est gardé, l'aspect est inchangé (`./x.sh shots` en `en` et `fr`, relues).
 
-## Filtre temporel (P5.2a, 2026-11-22, `feat/time-filter`)
+## Mesures par vue ou fonction
 
-Même machine, jeu régénéré à l'identique (`./x.sh bench ingest`, 8 894 735 paquets sur 7 jours), puis
-`./x.sh bench queries` : les routes filtrées (`docs/specs/time-filter.md`, ADR-030) sont mesurées sous des
-plages de 1 h, 24 h et 6 jours centrées sur la session (`{r1h}`, `{r24h}`, `{r6d}` de `netsift bench queries`).
+Les mesures propres à une vue, un protocole ou une fonction sont dans `docs/perf/<sujet>.md`, une page
+par sujet (nom de la spec ou du protocole), écrite par la branche qui le mesure : une nouvelle page
+n'ajoute qu'une ligne ci-dessous, à sa place alphabétique. Une branche qui mesure à nouveau un sujet
+complète sa page.
 
-- **Première ouverture** de la session importée avant P5.2 (migrations 0003, 0101, 0202 et 0302 : index
-  couvrants terminés par l'horodatage, index partiel des flux longs, heure des 992 434 lignes d'en-têtes HTTP) :
-  7,2 s, une fois.
-- **Aucune requête au-dessus de 300 ms**, sans plage comme sous plage. Sous plage (médianes en ms) :
-
-| Requête | 1 h | 24 h | 6 j |
-|---|---|---|---|
-| `/summary` (objet `range`, compteurs de modules) | 101 | 131 | 260 |
-| `/timeseries?points=500` | 4 | 9 | 34 |
-| `/dns/stats` | 35 | 149 | 271 |
-| `/dns/pairs` / `/dns/servers` / `/dns/messages` | 28 / 17 / 5 | 38 / 29 / 7 | 87 / 74 / 19 |
-| `/http/stats` | 117 | 192 | 293 |
-| `/http/transactions` (temps / taille) | 4 / 5 | 6 / 9 | 9 / 15 |
-| `/http/headers/stats` / `/http/headers` | 100 / 4 | 115 / 5 | 162 / 9 |
-| `/tls/stats` / `/tls/sessions` / `/tls/certificates` | 14 / 3 / 195 | 115 / 5 / 224 | 266 / 14 / 120 |
-| `/smb/stats` / `/smb/announces` | 3 / 3 | 3 / 4 | 3 / 3 |
-| `/credentials` / `stats` / `paths` | 21 / 41 / 44 | 26 / 50 / 60 | 35 / 74 / 119 |
-| `/objects/stats` / `/objects` | 3 / 4 | 3 / 10 | 3 / 41 |
-
-- Ce qui a compté : les agrégats lisent un **index couvrant terminé par l'horodatage** (jamais les lignes,
-  `+ts` dans la condition) pour une plage large, l'index de l'horodatage pour une plage étroite (plan choisi
-  par deux comptages d'index, `range::PointSql`) ; paires DNS par sondage `(pair_id, ts)` de chaque paire
-  (le regroupement des messages coûtait 1,6 s à 6 jours) ; heure dénormalisée des lignes d'en-têtes (811 ms
-  -> 120 ms pour les noms d'en-têtes à 6 jours) ; certificats d'une plage large sondés par certificat.
-- Effet de bord sans plage : `/dns/stats` 265 -> 155 ms (totaux et protocoles en un passage, percentiles de
-  latence en une lecture de l'index).
-- Corrigé pendant la mesure : un paramètre nommé de la plage écrit avant le `?1` d'une instruction en prenait
-  l'indice et remplaçait sa `LIMIT` (réponses de 1 à 3 Mo sur le banc) ; la plage utilise désormais les
-  indices réservés `?98` / `?99`.
-- Hors périmètre (P5.2b) : Connections, Open Ports, Servers et Network sous plage (regroupement des flux :
-  0,3 s à 24 h, 1,7 s à 6 jours pour les seules conversations, mesuré dans la spec).
-
-## SSDP (P5.5, 2026-11-22, `feat/ssdp`)
-
-- Requêtes de la vue sur 500 000 messages de 2 000 appareils (`ssdp::tests::timings`, ignoré, mode
-  release, store seul) : `/ssdp/stats` 182 ms sur la session, 8 ms sur 1 h, 194 ms sur la moitié ; page de
-  messages 2 à 13 ms ; filtre de type avec recherche 72 ms au pire ; page d'appareils 11 ms. Chaque agrégat
-  lit un index couvrant terminé par `ts`, le coût est donc linéaire en nombre de messages de la plage :
-  environ 3 à 4 s pour `/ssdp/stats` sur 10 M messages SSDP, ce qu'une capture d'attaque par réflexion
-  SSDP peut contenir (au-delà des 300 ms ; agrégats précalculés à prévoir si le cas se présente).
-- Stockage : un enregistrement par datagramme avec son texte brut borné à 2 048 octets, soit au plus
-  environ 2 Kio par message sur disque, plus les index (300 à 400 octets de brut pour un message courant) ;
-  10 M messages de taille maximale pèseraient environ 20 Go.
-
-## FTP (P5.8, 2026-11-23, `feat/ftp`)
-
-- Requêtes de la vue sur 100 000 sessions, 400 000 transferts et 2 M lignes de transcription
-  (`ftp::tests::timings`, ignoré, mode release, store seul) : `/ftp/stats` 194 ms sur la session, 7 ms sur
-  1 h, 212 ms sur la moitié ; page de sessions avec son total 9 à 15 ms, avec recherche et filtre de
-  connexion 12 à 66 ms ; page de transferts filtrée par sens 1 à 8 ms ; détail d'une session (transcription
-  de 2 000 lignes au plus et transferts) 1 ms. Les compteurs de sessions (`count(DISTINCT ...)` sur les
-  sessions qui chevauchent la plage) sont linéaires en sessions : environ 2 s pour 1 M de sessions FTP,
-  au-delà des 300 ms (agrégats précalculés à prévoir si le cas se présente).
-- `/objects` sous plage (Pictures, Documents) avec les transferts FTP (`ftp::tests::objects_timings`,
-  ignoré, mode release, 200 000 images HTTP et 50 000 fichiers FTP) : la seconde condition `EXISTS` sur
-  `ftp_transfers` coûtait jusqu'à +60 % sur la page et +100 % sur les statistiques (moitié de la session :
-  page et total 291 ms, statistiques 1,2 s, contre 197 ms et 600 ms avec HTTP seul). Les comptes et les
-  statistiques réunissent désormais les empreintes de la plage une fois (`o.sha256 IN (... UNION ALL
-  ...)`, index sur `ts`), la page garde les `EXISTS` corrélés qui s'arrêtent avec elle : page et total
-  40 ms sur la session, 110 ms sur 1 h, 178 ms sur la moitié ; statistiques 133 ms, 17 ms et 497 ms
-  (au-dessus des 300 ms sur une plage large, déjà le cas avant FTP avec 600 ms).
-- Import : une ligne `ftp_lines` par commande ou réponse (au plus 2 000 et 256 Kio par session), une ligne
-  par transfert ; le contenu d'un transfert est tenu en mémoire jusqu'à sa fin (budget de 128 Mio partagé
-  par les shards, ADR-032), écrit une fois dans `blobs/` s'il est complet.
-
-## MQTT (P5.15a, 2026-11-23, `feat/mqtt`)
-
-- Requêtes de la vue sur 100 000 connexions (200 brokers, 10 000 clients), 1 000 000 de PUBLISH stockés et 100 000
-  topics, 1 000 000 de lignes `mqtt_topic_flows` (`mqtt::tests::timings`, ignoré, mode release, store seul, machine de
-  développement) ; session, 1 h, moitié de la session :
-  - `/mqtt/stats` 204 ms, 14 ms, 703 ms ; signalements 198 ms, 112 ms, 187 ms ;
-  - connexions (page et total) 11 ms, 21 ms, 20 ms ; filtre `auth-failures` 94 ms, 21 ms, 66 ms ;
-  - clients 136 ms, 17 ms, 86 ms ; brokers 210 ms, 9 ms, 128 ms (le nombre de topics par broker, un parcours de
-    tous les agrégats de topics par page, a été retiré : 862 ms) ;
-  - arbre des topics, racine 0,2 ms, 8 ms, 645 ms ; niveau profond 0,5 ms, 3 ms, 98 ms ; détail d'un nœud de
-    20 000 topics 241 ms, 91 ms, 283 ms ;
-  - messages (page et total) 158 ms, 4 ms, 67 ms ; messages sous un préfixe 217 ms, 3 ms, 92 ms.
-- Sous plage, l'arbre et le nombre de topics sont recalculés depuis `mqtt_topic_flows` : les connexions de la plage
-  d'abord (index de leur étendue), puis leurs lignes par clé (lire l'étendue de `mqtt_topic_flows` parcourait toutes
-  les lignes commencées avant la fin de la plage : 1,2 à 1,5 s sur 1 h). Le coût reste linéaire en lignes de la plage :
-  au-delà de 300 ms sur la moitié de cette session (`/mqtt/stats` 703 à 723 ms, racine 633 à 645 ms, mesures répétées
-  après les bornes de mémoire de la revue). Un niveau lit au plus 100 000 topics (mémoire bornée, réponse marquée
-  `partial` au-delà), ce qui ne réduit pas la lecture des lignes de la plage. Non fait : tables MQTT dans la base des
-  plages de P5.2b (ajout aux tables copiées et à la construction, empreinte des bases, routes à ouvrir sur la base de la
-  plage, première requête de plusieurs secondes de toute façon). Suivi si une capture réelle l'exige.
-- Étape `mqtt` (arbre de 100 000 topics) : 2,2 s.
-- Import : une ligne par paquet stocké (au plus 10 000 par connexion, accusés rattachés, PING comptés), une ligne
-  par topic et sens de chaque connexion ; les paquets QoS 1 et 2 attendent leur accusé en mémoire (32 Mio par
-  import, partagés entre les shards).
-
-## Telnet (P5.9, 2026-11-23, `feat/telnet`)
-
-- Requêtes de la vue sur 100 000 sessions de 2 Kio de transcription chacune, 5 000 clients (`telnet::tests::timings`,
-  ignoré, mode release, store seul, machine de développement chargée par d'autres compilations) : `/telnet/stats`
-  142 ms sur la session, 9 ms sur 1 h, 92 ms sur la moitié ; première page et total 2 à 23 ms, page suivante 2 ms ;
-  recherche dans les transcriptions avec filtre de résultat 252 ms sur la session, 30 ms sur 1 h, 191 ms sur la
-  moitié ; détail d'une session 0,5 ms. Les transcriptions sont dans une table à part (`telnet_transcripts`) :
-  compteurs et listes ne les lisent jamais ; la recherche `q` les parcourt (sous-requête corrélée, après les
-  autres filtres et la plage), d'où un coût linéaire en volume de texte (environ 200 Mo ici).
-- Stockage : au plus 64 Kio de texte par session (bornes de l'analyseur) ; une capture réelle compte rarement plus
-  de quelques centaines de sessions Telnet.
-
-## SIP (P5.6, 2026-11-23, `feat/sip`)
-
-- Requêtes de la vue sur 1 000 000 de messages (125 000 appels de 8 messages, un sur 250 par une passerelle
-  média, 500 enregistrements et des balayages, `sip::tests::timings`, ignoré, mode release, store seul,
-  machine chargée par d'autres compilations, charge moyenne 6 à 9 sur 22 threads) : `/sip/stats` 249 à
-  283 ms sur la session, 32 ms sur 1 h, 275 à 288 ms sur la moitié ; page de messages 3 à 26 ms ; page
-  d'appels avec leurs médias 14 à 40 ms ; recherche dans les enregistrements 3 ms ; scanners 2 à 30 ms.
-  Détail de `/sip/stats` sur la session : méthodes 98 ms, user-agents 94 ms (classement et nombre
-  distinct en un parcours), codes de réponse 55 ms (index couvrants terminés par `ts`, classements
-  bornés en SQL), dialogues 15 à 24 ms (index couvrant `(method, state, duration_ns)`, 116 ms avant).
-  Coût linéaire en nombre de messages de la plage : au-delà d'environ 1 M de messages SIP, `/sip/stats`
-  dépasse 300 ms (agrégats précalculés par l'étape `sip` à prévoir si le cas se présente).
-- Étape de fin d'import `sip` : 8,3 à 9,4 s pour 1 M de messages, 125 500 dialogues et 325 000 flux UDP
-  (un parcours par l'index `(call_id, ts)`, mémoire bornée à un dialogue). Dont la jointure des
-  250 000 médias aux flux : 2,7 s (charge moyenne 4), dont 200 000 flux émis par la même adresse de
-  passerelle (table temporaire des extrémités, `flows_service` en destination, un parcours des flux
-  en source, puis un parcours groupé par extrémité avec recherches dichotomiques et sommes préfixes,
-  sans borne sur le début des flux). La sous-requête corrélée d'origine prenait 17,5 s pour 500 médias
-  dans ce cas (mesure de revue).
-- Stockage : un enregistrement par message avec son texte brut borné à 4 096 octets (400 à 600 octets
-  pour un message courant, plus le SDP), secrets d'authentification masqués avant stockage.
-
-## Filtre temporel (P5.2b, 2026-11-22, `feat/time-filter-aggregates`)
-
-Même machine, jeu régénéré à l'identique (8 894 735 paquets sur 7 jours, 843 955 flux, 676 978 conversations),
-`./x.sh bench queries` (9 appels chronométrés, plus le premier appel compté à part, colonne « 1re ») sous les
-plages `{r1h}`, `{r24h}`, `{r6d}`. Le banc supprime d'abord `sessions/<id>/ranges/` : la première requête d'une
-plage (`/connections?limit=50`, première route agrégée mesurée) construit sa base. Mesure finale après revue,
-machine presque au repos (charge moyenne de 3 à 6 sur 22 threads).
-
-| Plage | Flux actifs | Construction (1re requête) | Requêtes suivantes des vues agrégées (médianes, ms) |
-|---|---|---|---|
-| 1 h | 4 692 | 0,6 s | `/connections` 6, `stats` 9, `top` 5, `/open-ports` 8, `stats` 23, `/servers` 8, `/network/graph` 10, `node` 5 |
-| 24 h | 122 857 | 2,4 s | `/connections` 6, `stats` 33, `top` 5, `/open-ports` 8, `stats` 39, `/servers` 9, `/network/graph` 15, `node` 6 |
-| 6 j | 726 364 | 11,0 à 11,6 s | `/connections` 7-8, `stats` 130, `top` 5, `/open-ports` 8, `stats` 106, `/servers` 11, `/network/graph` 23, `node` 7 |
-
-- **Overview** : `/summary` n'attend plus la base d'une plage (compteurs des vues agrégées `pending`, servis
-  par `/modules`) : 103 / 136 / 267 ms sous plage, premier appel compris (108 / 128 / 259 ms), soit les temps
-  de P5.2a (101 / 131 / 260 ms). Chaque zoom de l'Overview répond donc comme avant P5.2b ; seules les cartes
-  des cinq vues agrégées attendent la construction.
-- **Mémoire** : pic de mémoire résidente du processus (`VmHWM`, mesuré par le banc) de 223 Mio après la
-  construction de 6 jours (13 Mio avant les plages). Un premier essai avec `mmap_size` de 1 Gio sur la session
-  attachée montait à 819 Mio (pages du fichier comptées dans la mémoire résidente), sans gain de temps : retiré.
-  Deux constructions simultanées (`MAX_BUILDS`) restent sous 500 Mio ; avec un import en cours (environ 400 Mio
-  au pic sur ce banc), le total reste sous la cible de 1,5 Go : `MAX_BUILDS` n'est pas réduit pendant un import.
-- La lecture des flux actifs joint chaque flux aux catégories de ses extrémités et au port ouvert atteint par
-  clé primaire (mémoire bornée, revue) : environ 1,5 s de plus à 6 jours que le chargement initial de tous
-  les hôtes et ports en mémoire (9,4 s mesurés sous charge avant revue).
-- Répartition de la construction à 6 jours (essai instrumenté avant revue, sous charge) : copie des hôtes et
-  des ports ouverts actifs 0,8 s, lecture des flux actifs et agrégation 2,0 s, insertion de 600 000
-  conversations 2,4 s, leurs 7 index 1,1 s, preuves de serveurs 0,5 s, étape `network` 2,4 s. Taille des bases :
-  15 Mo (1 h), 36 Mo (24 h), 122 Mo (6 jours) ; hôtes et ports ouverts actifs, copiés, font l'essentiel des
-  petites.
-- Ce qui a compté : agréger en Rust en une lecture des flux au lieu d'un `GROUP BY` SQL (8 s pour les seules
-  conversations) ; lire toute la table des flux dans l'ordre de stockage pour une plage large plutôt que
-  l'index du début (3 s de lectures ligne à ligne à 6 jours) ; catégories et clients des ports dans la même
-  lecture (l'étape `connections` relancée coûtait 2 s) ; 128 Mio de cache pour la base en construction.
-- Écart à l'estimation de la spec (0,3 s à 24 h, 2 à 5 s à 6 jours) : 2,4 s et 11 s. Suivis : tables du graphe
-  construites à la première requête Network seulement (environ 2,4 s épargnées aux autres vues ; non simple,
-  le fichier publié est immuable), index des conversations construits à la demande d'un tri.
-- `/dns/servers` sous plage : 173 ms (24 h) et 1,39 s (6 jours) sur la branche, **identique sur main**
-  (189 ms et 1,39 s, même jeu, même machine au repos) : régression de P5.2a indépendante de cette tâche (74 ms
-  notés à sa fusion), à reprendre à part.
+- [`ftp.md`](perf/ftp.md) : FTP (P5.8)
+- [`mqtt.md`](perf/mqtt.md) : MQTT (P5.15a)
+- [`sip.md`](perf/sip.md) : SIP (P5.6)
+- [`ssdp.md`](perf/ssdp.md) : SSDP (P5.5)
+- [`telnet.md`](perf/telnet.md) : Telnet (P5.9)
+- [`time-filter.md`](perf/time-filter.md) : filtre temporel global (P5.2a, P5.2b)
 
 ## Suivis restants (chiffres de la dernière mesure)
 

@@ -87,7 +87,7 @@ messages dont `ts` est dans la plage (`scope: "range"`).
 
 ## Filtre temporel (ADR-030)
 
-La vue est dans `timeFilterViews.ts` dès sa création ; ses trois routes passent par l'extracteur
+Le manifeste de la vue (`ui/src/views/<vue>/<id>.view.ts`) déclare `timeRange: true` dès sa création ; ses trois routes passent par l'extracteur
 `ApiRange` (`crates/netsift-api/src/range.rs`) et la normalisation commune (plage couvrant la session
 -> réponse identique à celle sans plage).
 

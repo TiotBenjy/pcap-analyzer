@@ -48,7 +48,7 @@ Type de message (`kind`, disjoint) :
   couche IP (ARP compris) vont tous au même shard (`shard_hash` = 0) dans l'ordre de capture : l'état est
   complet. Si cette répartition changeait, le marquage deviendrait plus large, jamais faux en sens inverse
   (une réponse précédée de sa requête n'est jamais marquée sur le même shard). Vérifié par
-  `arp_state_survives_shards_and_chunk_borders` (`netsift-engine/tests/ingest.rs` : 1, 4 et 7 shards,
+  `arp_state_survives_shards_and_chunk_borders` (`netsift-engine/tests/ingest/arp.rs` : 1, 4 et 7 shards,
   fichier unique et chunks coupés entre une requête et sa réponse).
 - **Correspondance** (`binds`) : un message `request`, `reply` ou `gratuitous` dont l'IP émettrice est une
   IPv4 non nulle et la MAC émettrice une adresse unicast non nulle annonce que cette IP est joignable à

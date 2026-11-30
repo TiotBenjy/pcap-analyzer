@@ -350,7 +350,7 @@ ni loopback, link-local, multicast, broadcast).
 
 ## Filtre temporel (ADR-030)
 
-La vue a `timeRange: true` de son manifeste (`ui/src/views/<vue>/<id>.view.ts`) dès sa création ; ses routes passent par `ApiRange`.
+Le manifeste de la vue (`ui/src/views/<vue>/<id>.view.ts`) déclare `timeRange: true` dès sa création ; ses routes passent par `ApiRange`.
 
 | Route | Règle |
 |---|---|

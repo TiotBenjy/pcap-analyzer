@@ -51,7 +51,7 @@ L'extracteur borne la plage à la période de la session (`first_ts` / `last_ts`
 `meta`, celles de `/summary`). Si la plage bornée couvre toute la session, elle est **abandonnée** : la
 route répond exactement comme sans filtre, par ses tables précalculées (`dns_pairs`, `server_ranks`,
 `network_*`, `conversation_categories`...). C'est ce qui garde le chemin sans filtre et la plage
-« toute la session » sous les temps mesurés de `PERFORMANCE.md`. Une session sans statistiques (import
+« toute la session » sous les temps mesurés de `docs/perf/time-filter.md`. Une session sans statistiques (import
 arrêté brutalement) n'est jamais normalisée : la plage est appliquée telle quelle.
 
 ### Pagination keyset
@@ -420,7 +420,7 @@ TCP long qui couvre les trois) :
   mesures ci-dessus : environ 270 ms ; au-delà, les compteurs de modules passent dans une route à part,
   `GET /sessions/{id}/modules`, demandée en parallèle) ;
 - banc (`./x.sh bench queries`, nouvelles requêtes sous plage de 1 h, 24 h et 6 jours) : aucune requête du
-  lot livré au-dessus de 300 ms ; chiffres reportés dans `PERFORMANCE.md`.
+  lot livré au-dessus de 300 ms ; chiffres reportés dans `docs/perf/time-filter.md`.
 
 UI (Vitest) :
 
@@ -449,7 +449,7 @@ Décidé le 2026-11-22 : **P5.2 est scindée en deux tâches** (ROADMAP).
     `timeFilterViews.ts`, pastille d'en-tête, dialogue de saisie (code de `range.ts` mis en commun), zoom
     de l'Overview avec refetch serveur, Dézoomer / Toute la session, bandeau résumé sous plage, cartes de
     modules, Save PCAP prérempli ;
-  - banc : requêtes sous plage ajoutées à `netsift bench queries`, chiffres dans `PERFORMANCE.md`.
+  - banc : requêtes sous plage ajoutées à `netsift bench queries`, chiffres dans `docs/perf/time-filter.md`.
 - **P5.2b `feat/time-filter-aggregates`** (après P5.2a) — vues agrégées : Connections (4 routes),
   Open Ports (2), Servers (1), Network (2), compteurs de modules `connections`, `hosts`, `network`,
   `openPorts`, `servers` ; matérialisation par plage (section « Agrégats précalculés ») et sa règle de
@@ -460,7 +460,7 @@ Entre les deux, les vues de lot b affichent la session entière, signalé par la
 mention « session entière » des cartes de modules : rien de faux n'est affiché.
 
 Les nouveaux onglets de la phase 5 (ARP, Ethernet, SSDP, SIP, FTP, Telnet, WiFi, MQTT...) appliquent la
-convention dès leur création (ADR-030) : routes filtrées, ligne dans `timeFilterViews.ts`, critère
+convention dès leur création (ADR-030) : routes filtrées, `timeRange: true` dans le manifeste de la vue, critère
 d'acceptation sous plage. P5.18 (rapports) s'appuie sur le même extracteur.
 
 ## ADR

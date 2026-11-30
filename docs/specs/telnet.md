@@ -167,7 +167,7 @@ sessions qui chevauchent la plage.
 
 ## Filtre temporel (ADR-030)
 
-La vue a `timeRange: true` de son manifeste (`ui/src/views/<vue>/<id>.view.ts`) ; les routes passent par l'extracteur `ApiRange`.
+Le manifeste de la vue (`ui/src/views/<vue>/<id>.view.ts`) déclare `timeRange: true` ; les routes passent par l'extracteur `ApiRange`.
 
 | Route | Règle |
 |---|---|

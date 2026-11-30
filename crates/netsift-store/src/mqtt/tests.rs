@@ -508,7 +508,7 @@ fn messages_and_packets() {
 }
 
 /// Timings of the queries of the view on 100 000 connections (200 brokers, 10 000 clients),
-/// 1 000 000 stored PUBLISH and 100 000 topics (`docs/PERFORMANCE.md`). Run with
+/// 1 000 000 stored PUBLISH and 100 000 topics (`docs/perf/mqtt.md`). Run with
 /// `./x.sh cargo test --release -p netsift-store mqtt::tests::timings -- --ignored --nocapture`.
 #[test]
 #[ignore = "measurement, run on demand in release mode"]

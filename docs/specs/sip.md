@@ -150,7 +150,7 @@ plage (`scope: "range"`).
 
 ## Filtre temporel (ADR-030)
 
-La vue a `timeRange: true` de son manifeste (`ui/src/views/<vue>/<id>.view.ts`) dès sa création ; ses routes passent par `ApiRange` et la
+Le manifeste de la vue (`ui/src/views/<vue>/<id>.view.ts`) déclare `timeRange: true` dès sa création ; ses routes passent par `ApiRange` et la
 normalisation commune.
 
 | Route | Règle |

@@ -41,6 +41,10 @@ fn main() {
                 .and_then(|f| f.to_str())
                 .unwrap_or_default()
                 .to_owned();
+            // Editor swap files, `.DS_Store` and the like are not migrations.
+            if file.starts_with('.') {
+                continue;
+            }
             let parsed = file
                 .strip_suffix(".sql")
                 .and_then(|stem| stem.split_once('_'))

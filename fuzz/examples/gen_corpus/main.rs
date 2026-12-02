@@ -64,6 +64,7 @@ protocols! {
     credentials,
     dns,
     http,
+    ibm_mq,
     ldap,
     lineproto,
     mmdb,

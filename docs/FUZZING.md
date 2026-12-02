@@ -64,6 +64,7 @@ trié, dans `fuzz/Cargo.toml`).
 | `lineproto` | port + conversation | `LineFlow` : FTP, SMTP AUTH, POP3, IMAP via l'analyseur credentials ; sur le port 21, analyseur `ftp` et parseurs `netsift_dissect::ftp` |
 | `mmdb` | fichier `.mmdb` ou `.mmdb.gz` | `netsift_geo` (décodage borné, décodeur `maxminddb`, recherches) |
 | `mqtt` | sélecteur + conversation | parseur pur des paquets MQTT 3.1 / 3.1.1 / 5.0 (`netsift_dissect::mqtt`, en-tête fixe, propriétés, détection du CONNECT), ou analyseur `mqtt` (détection, découpage, alias, accusés, resynchronisation), ports 1883 / 11883 |
+| `mqtt_sn` | sélecteur + datagrammes | parseur pur des messages MQTT-SN 1.2 (`netsift_dissect::mqtt_sn` : longueurs sur 1 ou 3 octets, encapsulation de forwarder, tous les types, test strict du CONNECT) ; le sélecteur est réservé à l'analyseur `mqtt_sn` (P5.16, phase 2) |
 | `ntlmssp` | message | NTLMSSP et lignes hashcat 5500 / 5600 |
 | `pipeline` | fichier de capture | lecteur, table de flux, tous les analyseurs, traduction en lignes du store (tout sauf SQLite) |
 | `smb` | octets | SMB1 / SMB2 sur NBSS, datagrammes NetBIOS du navigateur (UDP 138) |

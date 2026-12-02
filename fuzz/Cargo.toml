@@ -113,6 +113,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "mqtt_sn"
+path = "fuzz_targets/mqtt_sn.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ntlmssp"
 path = "fuzz_targets/ntlmssp.rs"
 test = false

@@ -37,7 +37,10 @@ crates/
   netsift-capture/         lecture pcap/pcapng (gzip, zstd, LZ4), détection & ordonnancement des chunks, écriture pcapng
   netsift-dissect/         parseurs purs, sans I/O, fuzzables (L2..L7)
   netsift-flow/            défragmentation IP, table de flux, réassemblage TCP
-  netsift-analyze/         trait Analyzer + analyseurs par protocole + classification
+  netsift-analyze-core/    trait Analyzer<R>, RecordSink, lift, classification, services IANA, Credential,
+                           NTLMSSP, reconnaissance MIME, bornes partagées entre shards (socle des groupes)
+  netsift-analyze-<groupe>/ analyseurs d'un groupe de protocoles : local, web, files, messaging, traffic (ADR-034)
+  netsift-analyze/         registre des analyseurs, enum Record assemblé, réexports vus par l'engine et fuzz/
   netsift-store/           schéma SQLite, migrations, writer par lots, requêtes
   netsift-geo/             GeoIP (mmdb DB-IP Lite), classification d'adresses
   netsift-engine/          orchestration du pipeline (threads, progression, annulation)
@@ -57,10 +60,15 @@ docs/                      cette documentation
 ```
 
 Dépendances autorisées entre crates (pas de cycle, pas de raccourci) :
-`dissect` <- `flow`, `analyze`; `flow` <- `analyze` <- `engine` (qui atteint `flow` et `dissect` via les
-réexports d'`analyze`); `capture` <- `engine`; `store` <- `engine`, `api`; `geo` <- `analyze`, `api`;
+`dissect` <- `flow`, `analyze-*`; `flow` <- `analyze-*`; `analyze-core` <- groupes (`analyze-local`, `-web`,
+`-files`, `-messaging`, `-traffic`), **jamais de dépendance entre deux groupes** (ce qu'ils partagent va dans
+`analyze-core`) ; `analyze-core` + groupes <- `analyze` (registre) <- `engine` (qui atteint `flow` et `dissect`
+via les réexports d'`analyze`, et ne dépend d'aucune autre crate d'analyse) ; `capture` <- `engine` ;
+`store` <- `engine`, `api` ; `geo` <- `analyze-core`, `api` ;
 `engine` + `store` <- `api` <- `cli`, `desktop`; `engine` + `store` <- `cli` (`netsift ingest`); `fixtures` <- `cli`
 uniquement derrière la feature `demo` (`netsift demo-session`, jamais dans les builds de release).
+`fixtures` <- `analyze-core` uniquement derrière la feature `test-util` (`testutil`, activée par les
+groupes en dev-dependency, jamais dans les builds de l'application).
 L'API est découpée en crates (ADR-033) : `store` + `geo` <- `api-core` <- `api-online`, crates de vues
 `api-<groupe>`, `api`; une crate de vues ne dépend que d'`api-core`, de `store` et de `geo`, jamais d'une autre
 crate de vues, d'`api-online` ni d'`api` (exception : `engine` <- `api-files`, miniatures à la demande) ;
@@ -94,23 +102,36 @@ et de `fixtures` pour son générateur de graines seulement.
 - Annulation : `CancellationToken` partagé ; progression : octets lus / octets totaux de tous les chunks.
 - Le temps « courant » est celui des paquets, jamais l'horloge murale (timeouts de flux, expiration).
 
-## Trait d'analyseur (à figer en fin de phase 1 avant la parallélisation)
+## Trait d'analyseur (figé en fin de phase 1, générique sur l'enregistrement depuis P5.23)
 
 ```rust
-pub trait Analyzer: Send {
+pub trait Analyzer<R>: Send {                            // R : enum d'enregistrements du groupe
     fn id(&self) -> AnalyzerId;                          // "dns", "http", ...
-    fn on_packet(&mut self, ctx: &PacketCtx, pkt: &Decoded<'_>, out: &mut dyn RecordSink) {}
-    fn on_stream(&mut self, ctx: &StreamCtx, dir: Direction, data: &[u8], out: &mut dyn RecordSink) {}
-    fn on_flow_end(&mut self, ctx: &FlowCtx, out: &mut dyn RecordSink) {}
-    fn finish(&mut self, out: &mut dyn RecordSink) {}
+    fn on_packet(&mut self, ctx: &PacketCtx, pkt: &Decoded<'_>, out: &mut dyn RecordSink<R>) {}
+    fn on_stream(&mut self, ctx: &StreamCtx, dir: Direction, data: &[u8], out: &mut dyn RecordSink<R>) {}
+    fn on_flow_end(&mut self, ctx: &FlowCtx, out: &mut dyn RecordSink<R>) {}
+    fn finish(&mut self, out: &mut dyn RecordSink<R>) {}
 }
 ```
 
 - Un analyseur est instancié **par shard** ; il ne partage pas d'état mutable.
 - Les agrégations globales (compteurs, top N) sont faites en SQL à la lecture, pas en mémoire.
-- `Record` est un enum : chaque analyseur ajoute ses variantes et sa migration SQL.
-- Les sous-analyseurs de credentials sont émis par chaque protocole (`Record::Credential`),
-  l'onglet Credentials ne fait qu'agréger.
+- Les analyseurs sont rangés en crates par groupe (ADR-034), `netsift-analyze-<groupe>`, groupes canoniques
+  ci-dessus ; `traffic` porte aussi le `core` (séries, hôtes, flux) et les identifiants des protocoles sans
+  analyseur propre (FTP, mail, LDAP, SNMP). Chaque groupe définit son enum d'enregistrements (`WebRecord`...)
+  et ses réglages (`WebConfig`...) ; un analyseur implémente `Analyzer<WebRecord>`. Le registre
+  (`netsift-analyze`) assemble `Record` (une variante par groupe) et enveloppe chaque analyseur par `lift`
+  en `Analyzer<Record>`, ce que le moteur exécute. Côté analyse, un nouveau protocole n'édite que sa crate
+  de groupe (module, variantes de l'enum du groupe, réglages), plus une ligne triée dans le registre et une
+  dans les réexports de `netsift-analyze` ; sa migration SQL reste dans le store et sa traduction dans l'engine
+  (liste des points d'assemblage : `docs/GIT_WORKFLOW.md`).
+- Les groupes ne dépendent jamais l'un de l'autre : ce qu'ils partagent est dans `netsift-analyze-core`
+  (NTLMSSP pour SMB et HTTP, reconnaissance MIME pour HTTP et FTP, aides des identifiants).
+- Les sous-analyseurs de credentials sont émis par chaque protocole (variante `Credential` de l'enum de son
+  groupe, type `Credential` du socle), l'onglet Credentials ne fait qu'agréger.
+- Les bornes mémoire globales partagées entre shards (ADR-023) sont calculées par les réglages de chaque
+  analyseur concerné (`for_import`), appelés par celui de leur groupe, lui-même appelé par le moteur via
+  `AnalyzerConfig::for_import`.
 
 ## Stockage
 

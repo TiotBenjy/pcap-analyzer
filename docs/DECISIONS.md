@@ -1211,11 +1211,11 @@ acceptée : la remplacer par une nouvelle qui la référence.
     organisation), sans création protégeable ; la source est citée dans `THIRD_PARTY_LICENSES`, avec la
     référence à Debian plutôt qu'une déclaration prêtée à l'IEEE ;
   - **contenu** : préfixe et nom de l'organisation seulement, jamais l'adresse postale (environ 59 000
-    entrées, 1,8 Mo), dans `crates/netsift-analyze/data/ieee-oui.tsv`, généré par `scripts/gen-ieee-oui.py`
+    entrées, 1,8 Mo), dans `crates/netsift-analyze-local/data/ieee-oui.tsv`, généré par `scripts/gen-ieee-oui.py`
     (Python, bibliothèque standard, comme la table IANA des services) et **commité** : build hors ligne et
     reproductible, diff lisible à chaque mise à jour, aucun téléchargement en CI (le serveur de l'IEEE
     refuse certains clients automatisés). Mise à jour manuelle, par exemple avant une release
-    (`crates/netsift-analyze/data/README.md`) ;
+    (`crates/netsift-analyze-local/data/README.md`) ;
   - **embarquement** : `include_str!` dans le module `netsift_analyze::oui`, analysé au premier usage en
     trois vecteurs triés, recherche du préfixe le plus long (MA-S, puis MA-M, puis MA-L : un bloc MA-L
     « IEEE Registration Authority » subdivisé nomme le titulaire MA-M ou MA-S) ;
@@ -1346,6 +1346,64 @@ acceptée : la remplacer par une nouvelle qui la référence.
   traverse plusieurs groupes va dans `netsift-api`. Modifier une vue recompile sa crate, `netsift-api`
   (petite) et ses dépendants, plus les crates de tests qui dépendent de `traffic` quand c'est `traffic`
   qui change. Les instantanés `insta` des tests déplacés changent de nom (préfixe de la crate).
+
+## ADR-034 — Découpage des analyseurs en crates : socle, groupes, enregistrements par groupe
+
+- Contexte : P5.23, même problème qu'ADR-033 pour `netsift-analyze` (environ 23 000 lignes dont 5 500 de
+  tests, une seule unité de compilation) : modifier un analyseur recompilait tous les autres, tests compris,
+  et chaque branche éditait les mêmes listes (`mod` de `lib.rs`, registre, enum `Record`, `AnalyzerConfig`).
+  Point à trancher : l'enum `Record`, dont chaque protocole ajoute des variantes, ne doit pas imposer de
+  recompiler tous les analyseurs à chaque ajout. Mesures : `docs/perf/build.md`.
+- Décision :
+  - **crates**, mêmes groupes qu'ADR-033 :
+    - `netsift-analyze-core` (socle) : trait `Analyzer<R>`, `RecordSink<R>`, `AnalyzerId`, `BlobRef`,
+      `lift` ; classification (`AppProto`), services IANA (et leur table `data/`), le type `Credential` et
+      les aides de ses émetteurs (`credential::text`), lecteurs binaires bornés (`bytes`), NTLMSSP (SMB et
+      HTTP), reconnaissance MIME (HTTP et FTP), `bounds::shard_share` (ADR-023), entrées de fuzz du socle ;
+      `testutil` derrière la feature `test-util` (dev-dependency des groupes) ;
+    - `netsift-analyze-<groupe>` : `local` (arp, ethernet, oui et sa table `data/`, ssdp), `web` (dns,
+      http, tls), `files` (ftp, smb), `messaging` (mqtt, sip, telnet), `traffic` (core, connections,
+      credentials, ports, servers). Chaque groupe définit son enum d'enregistrements `<Groupe>Record`
+      et ses réglages `<Groupe>Config` (un champ par analyseur qui en a ; `for_import(shards)` appelle, une ligne
+      triée par analyseur, le `for_import` des réglages dont les bornes sont globales) ;
+    - `netsift-analyze` : registre (`Registry`, `AnalyzerConfig`, `builtin()`), enum `Record`, et réexports
+      des modules des groupes sous leurs anciens chemins (`netsift_analyze::http`, `::fuzz`...) : l'engine
+      et `fuzz/` ne dépendent que d'elle. Les tests qui croisent plusieurs groupes (identifiants de
+      `credentials`, `http` et `smb`) y vont, en tests d'intégration (`tests/credentials.rs`) ;
+  - **enregistrements** : **un enum par groupe, emboîté** dans `Record` (`Record::Web(WebRecord::Dns(..))`).
+    Le trait est générique sur le type d'enregistrement : un analyseur implémente `Analyzer<WebRecord>` et
+    émet dans un `RecordSink<WebRecord>` ; le registre l'enveloppe par `lift` (générique sur l'analyseur,
+    conversion `From<WebRecord> for Record`) en `Analyzer<Record>`, ce qu'exécute le moteur. Ajouter une
+    variante à `WebRecord` recompile `web`, `netsift-analyze` et ce qui en dépend, jamais les autres groupes.
+    Chaque groupe qui émet des identifiants a sa variante `Credential(Credential)`, type commun du socle ;
+    l'engine les traduit toutes par la même fonction. Écartés : un enum `Record` unique dans le socle (tout
+    ajout recompile tous les groupes, le problème de départ) ; des enregistrements en objets de trait
+    (`Box<dyn Any>` ou trait de traduction implémenté par chaque groupe) : perte de l'exhaustivité du
+    `match` de la traduction, ou dépendance des groupes envers `netsift-store`, interdite (le store ne
+    dépend pas des analyseurs et l'inverse non plus) ;
+  - **réglages** : `AnalyzerConfig` a un champ par groupe (`web.http.store_bodies`...) plus les ressources
+    partagées (`geo`, `blobs_dir`) ; `AnalyzerConfig::for_import(shards)` appelle `for_import` de chaque
+    groupe, qui appelle celui des réglages de ses analyseurs : `HttpConfig`, `FtpConfig` (budget neuf,
+    ADR-032) et `MqttConfig` font le partage des bornes jusque-là codé dans l'engine (mêmes minimums,
+    mêmes résultats). Les constructeurs prennent les réglages de leur groupe
+    (`HttpAnalyzer::new(&WebConfig)`) ; les anciens `boxed(&AnalyzerConfig)` disparaissent ;
+  - **dépendances** : socle <- groupes <- `netsift-analyze` <- `netsift-engine` ; un groupe ne dépend
+    jamais d'un autre groupe : ce qu'ils partagent descend dans le socle. Tous dépendent de
+    `netsift-dissect` et `netsift-flow` ; `netsift-geo` est réexporté par le socle ;
+  - **fuzz** : chaque crate garde ses entrées privées dans son module `fuzz` (feature `fuzzing`),
+    réexportées par `netsift_analyze::fuzz` ; la feature `fuzzing` de `netsift-analyze` active celles des
+    crates qui en ont. Mêmes cibles, mêmes entrées, mêmes graines ; seule la construction des analyseurs
+    change dans les cibles (`lift(HttpAnalyzer::new(&config.web))`) ;
+  - **points d'assemblage** (liste dans `docs/GIT_WORKFLOW.md`) : un protocole ajoute son module dans la
+    crate de son groupe, une ligne triée dans chaque liste du groupe (`pub mod`, `<Groupe>Record`,
+    `<Groupe>Config`), une dans `builtin()` du registre, une dans les réexports de `netsift-analyze`
+    (une ligne par module, pour que deux protocoles d'un même groupe n'éditent pas la même ligne), un `mod`
+    et un bras dans la fonction de son groupe de `netsift-engine/src/translate.rs`.
+- Conséquences : sorties identiques (instantanés `insta` aux contenus inchangés, renommés avec le préfixe
+  de leur crate ; tests d'équivalence d'import inchangés). Chaque enregistrement coûte une conversion
+  `From` et un appel indirect de plus (le puits de `lift`), négligeable devant la traduction en ligne du
+  store. Modifier un analyseur recompile son groupe, `netsift-analyze` (petite) et l'engine ; modifier le
+  socle recompile tous les groupes. Les anciens chemins `netsift_analyze::<module>` restent valides.
 
 ## ADR-035 — Points d'assemblage : un fichier par vue ou protocole, une ligne triée au plus
 

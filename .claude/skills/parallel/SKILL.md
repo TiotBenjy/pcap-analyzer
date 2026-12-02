@@ -56,7 +56,10 @@ puis refais `merge`. Sur un point d'assemblage (`ui/src/views/registry.ts`, `sho
 `netsift-cli/src/demo/mod.rs`, `mod` de `netsift-engine/tests/ingest/main.rs`, `protocols!` de
 `fuzz/examples/gen_corpus/main.rs`, blocs `[[bin]]` de `fuzz/Cargo.toml`, tableau de `docs/FUZZING.md`,
 index de `docs/PERFORMANCE.md` et `docs/specs/README.md`, `mod` et `.merge` du `lib.rs` d'une crate de vues
-`netsift-api-<groupe>`, `build` de `netsift-api/src/lib.rs` (ADR-033), listes de `netsift-analyze`) :
+`netsift-api-<groupe>`, `build` de `netsift-api/src/lib.rs` (ADR-033), listes d'une crate d'analyseurs
+`netsift-analyze-<groupe>` (`pub mod`, enum `<Groupe>Record`, `<Groupe>Config`), `builtin()` de
+`netsift-analyze/src/registry.rs` et réexports de `netsift-analyze/src/lib.rs`, `mod` et bras de
+`netsift-engine/src/translate.rs` (ADR-034)) :
 garde les deux lignes, chacune à sa place triée (à la fin pour `SESSION_FINALIZERS` et les ADR), rien
 d'autre. Une plage de migrations prise deux fois fait échouer le gate (`ranges_have_one_owner`) :
 renumérote la migration de la branche en cours de fusion. Après chaque fusion, coche `[x]` la tâche dans `docs/ROADMAP.md` (commit sur `main`).

@@ -77,8 +77,16 @@ de ce nettoyage n'est qu'un avertissement : il ne fait jamais échouer la comman
   - routes de l'API (ADR-033) : un onglet vit dans la crate de vues de son groupe
     (`crates/netsift-api-<groupe>/`) : son module, plus une ligne `mod` et une ligne `.merge` triées dans le
     `lib.rs` du groupe ; un nouveau groupe ajoute une ligne triée dans `build` de `crates/netsift-api/src/lib.rs` ;
-  - côté Rust, les listes de `netsift-analyze` (registre des analyseurs, enum `Record`, `mod` de `lib.rs`) :
-    une ligne triée chacune, en attendant son découpage (P5.23) ;
+  - analyseurs (ADR-034) : un protocole vit dans la crate de son groupe (`crates/netsift-analyze-<groupe>/`) :
+    son module, plus une ligne triée dans chacune des listes du groupe (`pub mod` de `lib.rs`, variante de
+    l'enum `<Groupe>Record` de `record.rs`, champ de `<Groupe>Config` s'il a des réglages, et appel du
+    `for_import` de ses réglages dans celui du groupe si ses bornes sont partagées entre shards) ; puis une ligne triée dans `builtin()` de
+    `crates/netsift-analyze/src/registry.rs` et une dans les réexports de `crates/netsift-analyze/src/lib.rs`,
+    et côté moteur un `mod` et un bras triés dans la fonction de son groupe (`<groupe>_row`) de
+    `crates/netsift-engine/src/translate.rs`. Un nouveau groupe ajoute une variante de `Record`, un champ
+    d'`AnalyzerConfig` (et sa ligne dans `for_import`), sa dépendance dans `crates/netsift-analyze/Cargo.toml`
+    (et la feature `fuzzing` s'il a des entrées de fuzz) et le `Cargo.toml` du workspace, une fonction
+    `<groupe>_row` et son bras dans `to_store` ;
   - étapes de fin d'import (`netsift-store/src/finalize.rs`, `SESSION_FINALIZERS`, ADR-014) : une ligne par
     analyseur, **dans l'ordre d'exécution** (après les étapes citées dans `after`, sinon à la fin), jamais
     triée alphabétiquement ;

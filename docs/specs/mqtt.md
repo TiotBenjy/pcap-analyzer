@@ -498,12 +498,12 @@ Ordre des blocs (une colonne sous 768 px) :
 
 ## Place prévue pour P5.16 (MQTT-SN) et P5.17 (IBM MQ)
 
-- **MQTT-SN** (P5.16, UDP) : sous-onglet supplémentaire « MQTT-SN » de cet onglet (passerelles
-  SEARCHGW / GWINFO / ADVERTISE, clients, topics enregistrés, messages), tables `mqttsn_*` dans sa propre
-  plage (1700-1799 proposée), stats et signalements dans des routes `/mqtt/sn/...`. Le bandeau de chiffres
-  et le compteur de module ajoutent MQTT-SN à ce moment ; l'arbre des topics peut intégrer les topics
-  MQTT-SN résolus (décision de P5.16). Rien n'est préparé dans le code de P5.15 au-delà du `tab` d'URL
-  extensible.
+- **MQTT-SN** (P5.16, UDP) : sous-onglet supplémentaire « MQTT-SN » de cet onglet, spécifié dans
+  [`mqtt-sn.md`](mqtt-sn.md) (sessions, clients, passerelles SEARCHGW / GWINFO / ADVERTISE, topics enregistrés,
+  messages, veille), tables `mqttsn_*` dans la plage 1800-1899 réservée par l'orchestrateur, routes
+  `/mqtt/sn/...`. Le bandeau de chiffres, la carte des signalements et le compteur de module ajoutent MQTT-SN ;
+  l'arbre des topics reste celui de MQTT (question 3 de `mqtt-sn.md`). Rien n'est préparé dans le code de P5.15
+  au-delà du `tab` d'URL extensible.
 - **IBM MQ** (P5.17) : modèle différent (gestionnaires de files, canaux, files, pas de topics MQTT) :
   onglet séparé (« IBM MQ », plage 1800-1899 proposée), avec un renvoi croisé dans l'en-tête
   de l'onglet MQTT si les deux sont présents. Décision 8.

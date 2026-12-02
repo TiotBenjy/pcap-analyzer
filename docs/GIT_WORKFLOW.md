@@ -89,8 +89,11 @@ de ce nettoyage n'est qu'un avertissement : il ne fait jamais échouer la comman
   est le nom de sa première migration `NN00_<nom>.sql`, les suivantes s'appellent `<nom>_<quoi>`, test
   `ranges_have_one_owner`), rangs de démo, ordre de la barre latérale (pas de dix) et numéros d'ADR : quand
   deux tâches parallèles en ont besoin, l'orchestrateur les attribue dans les consignes. Deux branches qui
-  prennent la même plage échouent au gate de la seconde fusion, qui renumérote ; un rang ou un ordre égal
-  n'échoue pas (départage par nom) mais ne fixe pas l'ordre voulu.
+  prennent la même plage échouent au gate de la seconde fusion, qui renumérote ; de même pour un `order` de
+  la barre latérale ou un chemin déjà pris, une vue nommée comme une clé i18n hors vue (`session`,
+  `settings`...) et un type d'identifiant ou une clé de détail déjà déclarés : l'assemblage lève une erreur
+  (`navItems`, `collectTexts`, tests de `ui/src/views/registry.test.ts`). Un rang de démo égal n'échoue pas
+  (départage par nom) mais ne fixe pas l'ordre voulu.
 - Personne ne modifie `docs/ROADMAP.md` hors orchestrateur.
 - Les types ts-rs générés sont regénérés après rebase (`./x.sh cargo test --workspace --lib export_bindings`).
 

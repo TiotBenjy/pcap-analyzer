@@ -9,7 +9,7 @@ import { onlineEn } from './online';
 import { timeRangeEn } from './timeRange';
 import { updatesEn } from './updates';
 import type { Widen } from './types';
-import { collectTexts } from './views';
+import { collectTexts, withOwnKeys } from './views';
 
 const VIEW_TEXTS = collectTexts('en');
 
@@ -24,7 +24,7 @@ export const en = {
       analysis: 'Analysis',
       more: 'More',
     },
-    items: { ...VIEW_TEXTS.nav, settings: 'Settings' },
+    items: withOwnKeys('nav.items', VIEW_TEXTS.nav, { settings: 'Settings' }),
     modules: VIEW_TEXTS.modules,
     openMenu: 'Open navigation',
     closeMenu: 'Close navigation',
@@ -48,9 +48,8 @@ export const en = {
     en: 'English',
     fr: 'Français',
   },
-  views: {
-    // Strings of each view (`views/*/*.i18n.ts`), then those of no single view.
-    ...VIEW_TEXTS.views,
+  // Strings of each view (`views/*/*.i18n.ts`), then those of no single view.
+  views: withOwnKeys('views', VIEW_TEXTS.views, {
     session: {
       notFoundTitle: 'Session not found',
       notFoundText: 'This session does not exist or was deleted.',
@@ -254,7 +253,7 @@ export const en = {
     geoipPrompt: geoipPromptEn,
     online: onlineEn,
     updates: updatesEn,
-  },
+  }),
   macAddress: macAddressEn,
   timeRange: timeRangeEn,
   common: {

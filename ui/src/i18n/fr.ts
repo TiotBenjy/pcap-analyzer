@@ -5,7 +5,7 @@ import { macAddressFr } from './macAddress';
 import { onlineFr } from './online';
 import { timeRangeFr } from './timeRange';
 import { updatesFr } from './updates';
-import { collectTexts } from './views';
+import { collectTexts, withOwnKeys } from './views';
 
 const VIEW_TEXTS = collectTexts('fr');
 
@@ -21,7 +21,7 @@ export const fr: Dictionary = {
       analysis: 'Analyse',
       more: 'Autres',
     },
-    items: { ...VIEW_TEXTS.nav, settings: 'Paramètres' },
+    items: withOwnKeys('nav.items', VIEW_TEXTS.nav, { settings: 'Paramètres' }),
     modules: VIEW_TEXTS.modules,
     openMenu: 'Ouvrir la navigation',
     closeMenu: 'Fermer la navigation',
@@ -45,9 +45,8 @@ export const fr: Dictionary = {
     en: 'English',
     fr: 'Français',
   },
-  views: {
-    // Strings of each view (`views/*/*.i18n.ts`), then those of no single view.
-    ...VIEW_TEXTS.views,
+  // Strings of each view (`views/*/*.i18n.ts`), then those of no single view.
+  views: withOwnKeys('views', VIEW_TEXTS.views, {
     session: {
       notFoundTitle: 'Session introuvable',
       notFoundText: "Cette session n'existe pas ou a été supprimée.",
@@ -251,7 +250,7 @@ export const fr: Dictionary = {
     geoipPrompt: geoipPromptFr,
     online: onlineFr,
     updates: updatesFr,
-  },
+  }),
   macAddress: macAddressFr,
   timeRange: timeRangeFr,
   common: {

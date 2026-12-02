@@ -37,8 +37,9 @@ function claim(where: string, into: Record<string, unknown>, entries: object, by
 /**
  * `{ ...collected, ...own }`: the strings collected from the views, then the dictionary's own keys
  * under `where` (`nav.items`, `views`). Throws when a view is named like one of the own keys.
+ * `const O` keeps the literal types of en.ts (`as const` does not reach a call's arguments).
  */
-export function withOwnKeys<C extends object, O extends object>(where: string, collected: C, own: O): C & O {
+export function withOwnKeys<C extends object, const O extends object>(where: string, collected: C, own: O): C & O {
   const out: Record<string, unknown> = {};
   claim(where, out, collected, 'a view');
   claim(where, out, own, 'the dictionary');

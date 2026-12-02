@@ -5,15 +5,16 @@ Tâche ROADMAP P5.17 (`feat/ibm-mq`, vague 5.B). Protocole sans RFC : le format 
 documenté publiquement et réduit le périmètre en conséquence. Aucun code GPL n'est porté ni lu (ni le
 dissecteur Wireshark `packet-mq.c`, ni d'autre outil sous GPL ou licence dérivée).
 
-**Statut : proposition, à valider par l'utilisateur** (disposition de la vue et questions ouvertes en
-fin de document). Aucune capture de référence : la disposition (section « Mise en page ») est une
-proposition. La tâche est découpée en deux phases (« Découpage ») : la phase 1 (vérification de la
+**Statut : validée le 2026-12-02** (recommandations des questions 1 à 11 retenues, section « Décisions »
+en fin de document). Aucune capture de référence : la disposition (section « Mise en page ») est celle de
+cette spec. La tâche est découpée en deux phases (« Découpage ») : la phase 1 (vérification de la
 documentation, spec, parseur pur, générateur synthétique, cible de fuzz) est faite ; la phase 2
 (analyseur, stockage, API, vue, démonstration, captures) attend la fin des découpages de
 `netsift-analyze` (P5.23) et de `netsift-store` (P5.22).
 
 Numéros réservés pour la phase 2 : migrations **1900-1999** (`1900_ibm_mq.sql`), rang de démo **120**,
-`order` **250** dans la barre latérale, **ADR-037** si une décision structurante est retenue (question 11).
+`order` **250** dans la barre latérale, **ADR-037** (provenance des formats des protocoles sans RFC, écrit en
+phase 2, décision 11).
 
 ## Vérification de la documentation publique
 
@@ -96,11 +97,25 @@ Faite le 2026-12-02, par `curl` (aucune donnée du projet ni de l'utilisateur da
   dans les données initiales : liste non interprétée, données non décodées) ; propriétés de message
   (MQRFH2), en-têtes MQDH, MQDLH ; reprise d'un message découpé au-delà du premier segment (octets
   comptés seulement).
-- **Hypothèses non publiées** (à vérifier sur une capture réelle, question 1) : position des structures
-  après l'en-tête d'API ; champ de longueur avant les données d'un message ; continuation d'un message sur
-  plusieurs segments ; ordre des octets de l'en-tête d'API (déduit de la plausibilité des valeurs) et des
-  identifiants de `TSHM` (lus en gros-boutiste, comme écrits par Metasploit, valeurs opaques). Le parseur
-  ne devine jamais : une structure absente ou incohérente est rapportée absente.
+- **Hypothèses non publiées** (à vérifier sur une capture réelle, décision 1). Ce sont les seules règles
+  de déduction du parseur ; hors d'elles, il ne devine jamais une valeur, et une structure absente ou
+  incohérente est rapportée absente :
+  1. ordre des octets de l'en-tête d'API : celui de l'encodage du segment (sinon `ByteOrder`), ou l'autre
+     si seul l'autre rend plausibles code d'achèvement (0 à 2), code raison (au plus `0xFFFF`) et longueur
+     (au plus 200 Mo) ;
+  2. champs fixes de MQCONN (dont le type d'application) lus dans l'ordre retenu pour l'en-tête d'API,
+     sans autre essai ;
+  3. ordre des octets d'une structure MQI : celui où son champ `Version` est une version publiée ;
+  4. position des structures : la première d'un appel dans les 64 octets qui suivent l'en-tête d'API (sur
+     un multiple de 4), MQMD après le MQOD d'un MQPUT1 entre 168 et 424 octets, MQPMO et MQGMO juste après
+     le MQMD, MQCSP à tout décalage après les champs fixes de MQCONN, MQXQH dans les 64 premiers octets
+     d'un segment de type non documenté ; chacune reconnue par marqueur et version ;
+  5. champ de longueur de 4 octets avant les données d'un message (MQPUT, MQPUT1, réponse MQGET), retenu
+     seulement s'il vaut les octets restants du segment ou plus (message continué, 100 Mo au plus) ; sinon
+     aucun message n'est rapporté ;
+  6. continuation d'un message sur les segments suivants du même appel (analyseur, phase 2) ;
+  7. identifiants de conversation et de requête de `TSHM` lus en gros-boutiste, comme écrits par
+     Metasploit (valeurs opaques, seulement comparées).
 
 ## Référence
 
@@ -174,19 +189,25 @@ longueur lue) :
   pointeur sont lus.
 - Données d'un message : la longueur qui précède les données est retenue si elle vaut exactement les
   octets restants du segment, ou si elle est plus grande sans dépasser 100 Mo (message continué) ; pour
-  MQPUT, essayée après chaque taille candidate du MQPMO (pointeurs de 0, 4 ou 8 octets) ; pour une réponse
-  MQGET sans longueur cohérente, les données sont lues depuis la fin du MQGMO, longueur inconnue. Extrait
-  de `MAX_EXCERPT` = 512 octets.
+  MQPUT, essayée après chaque taille candidate du MQPMO (pointeurs de 0, 4 ou 8 octets) ; sans longueur
+  cohérente (MQPUT comme réponse MQGET), aucun message n'est rapporté. Extrait de `MAX_EXCERPT` = 512
+  octets.
 - Textes : champs de taille fixe sans le remplissage final (blancs du jeu de caractères, NUL) ; jeu de
   caractères d'après le CCSID du segment : UTF-8 (1208), EBCDIC (liste des CCSID EBCDIC d'IBM : caractères
   invariants seulement, qui couvrent les noms d'objets), sinon ASCII imprimable ; tout autre caractère,
   caractère de contrôle ou de mise en forme invisible ou bidirectionnelle devient U+FFFD.
+- Mot de passe des données d'utilisateur : le remplissage final (NUL et blancs du jeu de caractères) est
+  retiré par `trim_padding`, donc un mot de passe qui finit par des espaces perd ces espaces ; `text` n'est
+  rempli que si chaque octet restant est un caractère imprimable du jeu de caractères (ASCII imprimable,
+  caractère EBCDIC invariant, ASCII pour UTF-8), sinon seuls les octets sont gardés.
 - `starts_initial_data(&[u8]) -> Detect` : détection stricte (voir « Détection »).
 - `channel_from_sni(&str)` : nom du canal d'un SNI `*.chl.mq.ibm.com` (règle IBM inversée, 20
   caractères au plus).
 - Tables de noms : `appl_type_name` (MQAT), `object_type_name` (MQOT), `reason_name` (codes MQRC les plus
   courants), `MqiCall::name`.
-- Le mot de passe des données d'utilisateur (`Password`) n'apparaît jamais dans un `Debug`.
+- Le mot de passe des données d'utilisateur (`Password`) n'apparaît jamais dans un `Debug`. Un `Body`
+  porte quand même des données sensibles (utilisateurs, extraits de messages) : **ne jamais loguer un
+  `Body`** ni un `Segment` décodé, ni en phase 1 ni dans l'analyseur.
 
 ### Analyseur `ibm_mq` (phase 2)
 
@@ -226,14 +247,14 @@ qui commence par un en-tête valide suivi d'un second (64 essais au plus, puis a
   avant la capture) : objet NULL, `object_source = 'unresolved'`.
 - Messages : MQPUT et MQPUT1 (requête), MQGET (réponse réussie), MQXQH (canal de messages). Un message plus
   long que son segment (longueur annoncée supérieure) : les segments suivants du même appel et de la même
-  conversation sont comptés comme sa suite jusqu'à la longueur annoncée (hypothèse, question 1).
+  conversation sont comptés comme sa suite jusqu'à la longueur annoncée (hypothèse 6, décision 1).
 - Pulsations, statut et autres types non documentés : compteurs par type sur la connexion, non stockés un
   par un.
 
 **Identifiants** (`Record::Credential`, protocole `ibm-mq`) :
 
 - Données d'utilisateur avec un mot de passe imprimable dans le jeu de caractères du segment : état
-  `plaintext`, secret = mot de passe, utilisateur long sinon court (question 2). Mot de passe non
+  `plaintext`, secret = mot de passe, utilisateur long sinon court (décision 2). Mot de passe non
   imprimable : `metadata-only` avec sa longueur. Utilisateur seul : `metadata-only`.
 - MQCSP de type 1 (utilisateur et mot de passe) ou 2 (jeton) : entrée `metadata-only` « MQCSP », sans
   contenu (protégé par IBM MQ 8.0 et plus, ou chiffré par TLS).
@@ -242,6 +263,20 @@ qui commence par un en-tête valide suivi d'un second (64 essais au plus, puis a
 - L'utilisateur du contexte d'un message (MQMD `UserIdentifier`) et l'utilisateur alternatif (MQOD) sont
   des identités affichées dans la vue, pas des identifiants.
 - Jamais dans un log ; repli des observations identiques par l'empreinte existante.
+
+**Libellés calculés à l'import** (ADR-033 : `netsift-api-messaging` ne dépend pas de `netsift-dissect`) :
+l'analyseur stocke avec chaque code son libellé tiré des tables du parseur : `rc_name` (`reason_name`),
+`call_name` (`MqiCall::name`), `appl_type_name` et `put_appl_type_name` (`appl_type_name`),
+`object_type_name` (`object_type_name`), `platform` (plateforme déduite) ; l'API les lit tels quels, sans
+table propre. Un code sans libellé connu garde un libellé NULL et l'UI affiche le nombre.
+
+**Sessions TLS IBM MQ** : l'analyseur TLS (groupe `web`) remplit à l'import une colonne `mq_channel` de
+`tls_sessions` avec `netsift_dissect::ibm_mq::channel_from_sni(sni)` (NULL si le SNI n'est pas celui d'un
+canal) : une ligne dans l'analyseur TLS, `analyze` pouvant dépendre de `dissect`. La migration
+`1901_ibm_mq_tls.sql` (plage 1900-1999) ajoute la colonne et l'index partiel `tls_sessions (ts, id) WHERE
+server_port = 1414 OR mq_channel IS NOT NULL`, sur lequel se lit `/ibm-mq/tls` (aucun `LIKE` sur
+`tls_sessions`). Une session importée avant la phase 2 a `mq_channel` NULL jusqu'à un réimport (ADR-013) :
+seules ses sessions sur 1414 apparaissent.
 
 **Version et plateforme** : version annoncée par l'identifiant produit de chaque côté (bibliothèque cliente
 et gestionnaire) ; plateforme **déduite** et présentée comme telle : type d'application `MQAT_*` de MQCONN
@@ -272,27 +307,32 @@ port, comme MQTT.
   (données initiales du client), `qmgr` (réponse), `fap_level`, `client_product`, `client_version`,
   `server_product`, `server_version`, `max_trans_size`, `max_msg_size`, `heartbeat`, `sharecnv`,
   `negotiation_error`, `byte_order`, `encoding`, `ccsid`, `user_id`, `long_user_id`, `has_password`,
-  `password_len`, `appl_name`, `appl_type`, `csp_auth_type`, `conn_ts`, `conn_cc`, `conn_rc`, `login`
+  `password_len`, `appl_name`, `appl_type`, `appl_type_name`, `platform`, `csp_auth_type`, `conn_ts`,
+  `conn_cc`, `conn_rc`, `conn_rc_name`, `login`
   (`accepted`, `rejected`, NULL sans réponse), `conversations`, `calls`, `puts`, `gets`, `put_bytes`,
   `get_bytes`, `failed_calls`, `other_segments` (JSON borné : nombre par type non documenté),
   `bytes_c2s`, `bytes_s2c`, `stored_operations`, `operations_truncated`, `malformed`, `gaps`, `end_kind`
   (`disc`, `close`, `reset`, `timeout`, `capture`).
 - `mq_connect_secrets` (`flow_id`, `password`) : à part, servi seulement par le détail d'une connexion.
 - `mq_operations` : `id`, `flow_id`, `seq` (unique avec `flow_id`), `conversation`, `request_id`, `ts`
-  (requête, sinon réponse), `reply_ts`, `call` (code de la requête), `hobj`, `object_name`,
-  `object_qmgr`, `object_type`, `object_source` (`mqod`, `handle`, `unresolved`), `alt_user`, `cc`, `rc`,
+  (requête, sinon réponse), `reply_ts`, `call` (code de la requête), `call_name`, `hobj`, `object_name`,
+  `object_qmgr`, `object_type`, `object_type_name`, `object_source` (`mqod`, `handle`, `unresolved`),
+  `alt_user`, `cc`, `rc`, `rc_name`,
   `msg_dir` (`put`, `get`, `transmit`), `msg_len`, `msg_len_known`, `msg_format`, `msg_type`,
   `persistence`, `priority`, `expiry`, `msg_ccsid`, `msg_encoding`, `msg_id`, `correl_id` (hexadécimal),
-  `reply_to_q`, `reply_to_qmgr`, `md_user`, `put_appl_name`, `put_appl_type`, `put_datetime`,
-  `remote_q`, `remote_qmgr` (MQXQH), `excerpt` (BLOB, 512 octets), `options` (MQPMO / MQGMO).
+  `reply_to_q`, `reply_to_qmgr`, `md_user`, `put_appl_name`, `put_appl_type`, `put_appl_type_name`,
+  `put_datetime`,
+  `remote_q`, `remote_qmgr` (MQXQH), `excerpt` (BLOB, 512 octets), `excerpt_text` (rendu à l'import),
+  `options` (MQPMO / MQGMO).
 - `mq_objects` (agrégat par connexion, objet et gestionnaire, émis en fin de connexion) : `flow_id`,
   `object_name` (vide = seau « autres objets »), `object_qmgr`, `object_type`, `opens`, `puts`, `gets`,
   `put_bytes`, `get_bytes`, `failures`, `first_ts`, `last_ts`, `formats` (JSON borné).
 - Index (différés pendant l'import, ADR-023) : `mq_connections (first_ts, flow_id)`, `(first_ts,
   last_ts)`, `(server_ip, server_port, qmgr)`, `(channel)`, `(login, client_ip, server_ip)` ;
   `mq_operations (flow_id, seq)` unique, `(ts, id) WHERE msg_dir IS NOT NULL` (messages), `(object_name,
-  ts) WHERE msg_dir IS NOT NULL` ; `mq_objects (object_name, object_qmgr)`, `(first_ts, last_ts)`,
-  `(flow_id)`.
+  ts, id) WHERE msg_dir IS NOT NULL` (`messages?queue=`, même keyset `(ts, id)`) ; `mq_objects
+  (object_qmgr, object_name)` (keyset de `/queues`), `(first_ts, last_ts)`, `(flow_id)` ; `tls_sessions
+  (ts, id) WHERE server_port = 1414 OR mq_channel IS NOT NULL` (`1901_ibm_mq_tls.sql`).
 
 Pas d'étape de fin d'import : files et gestionnaires sont agrégés à la lecture par ces index (bornés par le
 nombre de connexions et d'objets).
@@ -301,7 +341,7 @@ nombre de connexions et d'objets).
 
 | Méthode | Route | Réponse |
 |---|---|---|
-| GET | `/sessions/{id}/ibm-mq/stats` | `IbmMqStats` : connexions (par type), gestionnaires, canaux, clients, files, messages par sens et octets, MQCONN acceptés / refusés / sans réponse, top 10 des codes raison (avec libellé), `unfollowed`, `encrypted` (sessions TLS), compteurs des signalements |
+| GET | `/sessions/{id}/ibm-mq/stats` | `IbmMqStats` : connexions (par type), gestionnaires, canaux, clients, files, messages par sens et octets, MQCONN acceptés / refusés / sans réponse, top 10 des codes raison (libellé stocké `rc_name`), `unfollowed`, `encrypted` (sessions TLS), compteurs des signalements |
 | GET | `/sessions/{id}/ibm-mq/connections?q=&kind=&login=&qmgr=&channel=&user=&flow=&signal=&limit=&cursor=` | `Page<MqConnectionInfo>` par début croissant (keyset `(first_ts, flow_id)`), sans secret ; `q` : adresses, canal, gestionnaire, utilisateur, application |
 | GET | `/sessions/{id}/ibm-mq/connections/{flow}` | `MqConnectionDetail` : données initiales des deux côtés, données d'utilisateur, MQCONN, **mot de passe** (secret), objets de la connexion, compteurs par type de segment ; 404 si inconnue |
 | GET | `/sessions/{id}/ibm-mq/connections/{flow}/operations?call=&limit=&cursor=` | `Page<MqOperationInfo>` : transcription par `seq` croissant, extrait rendu |
@@ -309,15 +349,17 @@ nombre de connexions et d'objets).
 | GET | `/sessions/{id}/ibm-mq/queues?q=&qmgr=&limit=&cursor=` | `Page<MqQueueInfo>` : regroupés par (gestionnaire, objet) depuis `mq_objects` : type, connexions, applications (au plus 4), écrits, lus, octets, formats, première et dernière activité ; keyset `(object_qmgr, object_name)` |
 | GET | `/sessions/{id}/ibm-mq/messages?queue=&qmgr=&dir=&user=&flow=&q=&limit=&cursor=` | `Page<MqMessageInfo>` : messages stockés par horodatage croissant (keyset `(ts, id)`), extrait rendu |
 | GET | `/sessions/{id}/ibm-mq/signals` | `Vec<MqSignal>` : signalements, au plus 50 lignes par type, avec le filtre de liste à appliquer |
-| GET | `/sessions/{id}/ibm-mq/tls?q=&limit=&cursor=` | `Page<MqTlsSessionInfo>` : sessions TLS vers 1414 ou au SNI `*.chl.mq.ibm.com`, raison (`port`, `sni`), canal déduit du SNI, champs de `/tls/sessions` |
+| GET | `/sessions/{id}/ibm-mq/tls?q=&limit=&cursor=` | `Page<MqTlsSessionInfo>` : sessions de `tls_sessions` par l'index partiel `server_port = 1414 OR mq_channel IS NOT NULL`, raison (`port`, `sni`), canal `mq_channel` (stocké à l'import), champs de `/tls/sessions` |
 
 Valeurs invalides : 400 problem+json. `total_estimate` est le compte exact des lignes filtrées. Aucune
 liste ne sert de secret.
 
 **Rendu des extraits** (côté Rust, testé par snapshot) : comme MQTT (`len`, `excerpt_len`, `truncated`,
-`hex`, `text`), avec le CCSID du MQMD : UTF-8 et ASCII imprimables en texte, EBCDIC décodé par ses
-caractères invariants (texte NULL s'il en manque), sinon hexadécimal seulement ; caractères de contrôle et
-de mise en forme échappés. L'UI affiche le texte comme texte React, jamais comme HTML.
+`hex`, `text`). Le décodage selon le CCSID du MQMD se fait **à l'import** (ADR-033) : l'analyseur stocke
+`excerpt_text` (UTF-8 et ASCII imprimables tels quels, EBCDIC décodé par ses caractères invariants avec
+les tables de `netsift_dissect::ibm_mq`, NULL s'il en manque ou pour des données binaires) à côté de
+`excerpt` ; l'API n'échappe que les caractères de contrôle et de mise en forme, comme MQTT. L'UI affiche
+le texte comme texte React, jamais comme HTML.
 
 **Compteur de module** : `MODULES` `("ibm-mq", ...)` = connexions IBM MQ en clair plus sessions TLS IBM MQ.
 
@@ -435,7 +477,7 @@ ou « SNI absent », version TLS, JA4 (tronqué, copie), certificat (CN, badges)
 
 ## Écarts assumés
 
-- Format non publié : décodage limité au périmètre ci-dessus, hypothèses listées (question 1).
+- Format non publié : décodage limité au périmètre ci-dessus, hypothèses listées (décision 1).
 - Pas de déchiffrement TLS ni du mot de passe MQCSP ; données compressées non décodées.
 - Appels autres que MQCONN, MQOPEN, MQPUT, MQPUT1, MQGET : type, codes et horodatage seulement.
 - Message découpé : extrait du premier segment, suite comptée.
@@ -456,7 +498,10 @@ ou « SNI absent », version TLS, JA4 (tronqué, copie), certificat (CN, badges)
 - Tests de l'analyseur (snapshots `insta` des enregistrements) : appariement requête / réponse,
   descripteurs résolus, messages, identifiants (secret absent de `Debug`), signalements, bornes,
   resynchronisation.
-- Test d'équivalence fichier unique / chunks avec 1, 4 et 7 shards sur toutes les tables IBM MQ.
+- Test d'équivalence fichier unique / chunks avec 1, 4 et 7 shards sur toutes les tables IBM MQ :
+  `mq_connections` et `mq_connect_secrets` comparées par `flow_id`, `mq_operations` par `(flow_id, seq)`
+  (jamais par `id`, qui dépend de l'ordre d'écriture des shards), `mq_objects` par `(flow_id, object_qmgr,
+  object_name)`, `tls_sessions.mq_channel` par `flow_id`.
 - Tests du store et de l'API (compteurs égaux entre liste, `stats` et module, filtres, 400, plage
   ponctuelle et chevauchement, plage couvrant la session identique à sans plage, keyset sans doublon ni
   trou, détail avec secret, 404, aucune liste avec secret, rendu des extraits EBCDIC et `<script>`
@@ -482,8 +527,9 @@ ou « SNI absent », version TLS, JA4 (tronqué, copie), certificat (CN, badges)
   sessions et `ibm_mq_showcase`). Là où la forme n'est pas publiée, il choisit une valeur dont le parseur
   ne dépend pas (type `0x04` pour les messages d'un canal de messages, MQCSP sans utilisateur ni mot de
   passe, pointeurs nuls).
-- Fuzz : cible `ibm_mq` (parseur pur sur les deux sens d'une conversation), graines
-  `fuzz/examples/gen_corpus/ibm_mq.rs` (vitrine et segments écrits à la main).
+- Fuzz : cible `ibm_mq` (parseur pur sur les deux sens d'une conversation ; bit 6 du sélecteur :
+  `channel_from_sni` sur le reste de l'entrée), graines `fuzz/examples/gen_corpus/ibm_mq.rs` (vitrine,
+  segments écrits à la main, SNI des exemples d'IBM).
 
 ## Découpage
 
@@ -493,36 +539,24 @@ ou « SNI absent », version TLS, JA4 (tronqué, copie), certificat (CN, badges)
   API, vue (`ui/src/views/ibmMq/`), démonstration (`crates/netsift-cli/src/demo/ibm_mq.rs`, rang 120),
   test d'équivalence, captures, mesure.
 
-## Questions ouvertes
+## Décisions
 
-1. **Validation sur une capture réelle.** Plusieurs points ne sont pas publiés (position des structures
-   après l'en-tête d'API, champ de longueur avant les données, continuation d'un message, ordre des octets
-   de l'en-tête d'API et des identifiants de `TSHM`) ; les tests ne valident que la cohérence avec le
-   générateur. *Recommandation* : avant la fusion de la phase 2, l'utilisateur rejoue localement une
-   capture réelle (client IBM MQ 9.x en clair et canal émetteur ; jamais commitée) et l'implémentation
-   ajuste les hypothèses ; sans capture, l'onglet porte la mention « décodage partiel d'un protocole non
-   publié » dans son sous-titre.
-2. **Mot de passe des données d'utilisateur.** IBM documente qu'il passe en clair quand un côté est
-   antérieur à IBM MQ 8.0 (sinon le mot de passe va dans MQCSP, protégé). *Recommandation* : `plaintext`
-   (masqué comme tout secret) s'il est imprimable, `metadata-only` avec sa longueur sinon ; ne jamais
-   chercher à déprotéger MQCSP.
-3. **Canaux de messages** (gestionnaire vers gestionnaire). *Recommandation* : dans l'onglet, type
-   « Canal de messages », messages comptés par leur MQXQH (destination et MQMD d'origine).
-4. **Extrait de message.** *Recommandation* : 512 octets comme MQTT, rendu EBCDIC par caractères
-   invariants quand le CCSID du MQMD est EBCDIC.
-5. **Sessions TLS.** *Recommandation* : sous-onglet « Chiffré » (port 1414 ou SNI `*.chl.mq.ibm.com`),
-   canal déduit du SNI par la règle publiée d'IBM.
-6. **Plafond d'opérations stockées** par connexion. *Recommandation* : 10 000 ; pulsations, statut et types
-   non documentés comptés, non stockés.
-7. **Signalements.** *Recommandation* : les six du tableau ; seuil de refus répétés à 5 comme MQTT.
-8. **Libellé de classification.** *Recommandation* : `ibm-mq` pour TCP 1414 seulement (les autres ports
-   sont détectés mais gardent leur libellé).
-9. **Plateforme.** *Recommandation* : affichée comme « déduite » (type d'application, encodage, jeu de
-   caractères), jamais comme un fait.
-10. **Icône et place dans la barre latérale.** *Recommandation* : lucide `Inbox`, groupe « Plus », `order`
-    250 (après WiFi, 240).
-11. **ADR-037.** Aucune décision d'architecture nouvelle (même schéma que MQTT). *Recommandation* : un ADR
-    court sur la provenance des formats des protocoles sans RFC (documentation de l'éditeur d'abord, puis
+Retenues le 2026-12-02 (les recommandations de la proposition) :
+
+1. **Validation sur une capture réelle** : avant la fusion de la phase 2, l'utilisateur rejoue localement
+   une capture réelle (client IBM MQ 9.x en clair et canal émetteur, jamais commitée) et l'implémentation
+   ajuste les hypothèses ; sans capture, le sous-titre de l'onglet porte la mention « décodage partiel d'un
+   protocole non publié ».
+2. **Mot de passe des données d'utilisateur** : `plaintext` (masqué comme tout secret) s'il est imprimable,
+   `metadata-only` avec sa longueur sinon ; jamais de tentative de déprotéger MQCSP.
+3. **Canaux de messages** : dans l'onglet, type « Canal de messages », messages comptés par leur MQXQH.
+4. **Extrait de message** : 512 octets, rendu EBCDIC par caractères invariants si le CCSID du MQMD est EBCDIC.
+5. **Sessions TLS** : sous-onglet « Chiffré » (port 1414 ou SNI de canal), canal déduit du SNI à l'import.
+6. **Opérations stockées** : 10 000 par connexion ; pulsations, statut et types non documentés comptés.
+7. **Signalements** : les six du tableau ; seuil de refus répétés à 5.
+8. **Classification** : libellé `ibm-mq` pour TCP 1414 seulement.
+9. **Plateforme** : affichée comme « déduite », jamais comme un fait.
+10. **Barre latérale** : icône lucide `Inbox`, groupe « Plus », `order` 250.
+11. **ADR-037** : provenance des formats des protocoles sans RFC (documentation de l'éditeur d'abord, puis
     sources publiques sous licence permissive comme description de format, jamais de code GPL, hypothèses
-    écrites dans la spec et validées sur capture réelle), car la règle servira à d'autres protocoles
-    propriétaires.
+    écrites dans la spec et validées sur capture réelle), écrit en phase 2.

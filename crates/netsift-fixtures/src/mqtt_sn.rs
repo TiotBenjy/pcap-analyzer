@@ -428,8 +428,10 @@ pub fn discovery(sc: &mut Scenario, gateway: Host, port: u16, gw_id: u8) {
 /// CONNACK), REGISTER of two topics, PUBLISH at `QoS` 0, 1 (PUBACK) and 2 (PUBREC, PUBREL,
 /// PUBCOMP), a retained status, a wildcard SUBSCRIBE (the gateway REGISTERs the topic it then
 /// delivers), a short-name SUBSCRIBE, PINGREQ, then two sleep cycles: DISCONNECT with a
-/// duration, wake-up by PINGREQ with the client id, buffered PUBLISH from the gateway, PINGRESP.
-/// Ends with a will update and a final DISCONNECT. Each sleep outlasts the UDP flow timeout.
+/// duration, wake-up by PINGREQ with the client id, buffered REGISTER and PUBLISH from the
+/// gateway, PINGRESP. Then a CONNECT without clean session (active again, registered topics
+/// kept), a PUBLISH on a topic id registered before, will updates and a final DISCONNECT. Each
+/// sleep outlasts the UDP flow timeout.
 pub fn sleepy_sensor(sc: &mut Scenario, client: Host, gateway: Host, port: u16) {
     let l = Link {
         client: (client, sc.ephemeral_port()),
@@ -504,18 +506,14 @@ pub fn sleepy_sensor(sc: &mut Scenario, client: Host, gateway: Host, port: u16) 
             &wire::publish(flags::qos(1), 11, 103 + cycle * 3, b"22.0"),
         );
         l.up(sc, &wire::puback(11, 103 + cycle * 3, rc::ACCEPTED));
-        l.up(
-            sc,
-            &wire::publish(
-                flags::qos(0),
-                1,
-                0,
-                format!("{{\"t\":2{cycle}.4}}").as_bytes(),
-            ),
-        );
         l.down(sc, &wire::pingresp());
     }
 
+    // Back to the active state (section 6.14) before sending anything else: CONNECT without
+    // will and without clean session keeps the will and the registered topics.
+    l.up(sc, &wire::connect(0, 60, id));
+    l.down(sc, &wire::connack(rc::ACCEPTED));
+    l.up(sc, &wire::publish(flags::qos(0), 1, 0, b"{\"t\":20.4}"));
     l.up(
         sc,
         &wire::willtopicupd(Some((flags::qos(0), "plant/sensors/17/lwt"))),
@@ -636,7 +634,9 @@ pub fn rejections(sc: &mut Scenario, client: Host, gateway: Host, port: u16) {
     l.up(sc, &wire::disconnect(None));
 }
 
-/// A client of a gateway on a non-standard port (detected by its first CONNECT).
+/// A client of a gateway on a non-standard port (detected by its first CONNECT), which then
+/// sleeps for two minutes (longer than the UDP flow timeout) and wakes up from the same port:
+/// the new UDP flow continues the session.
 pub fn custom_port(sc: &mut Scenario, client: Host, gateway: Host, port: u16) {
     let l = Link {
         client: (client, sc.ephemeral_port()),
@@ -648,7 +648,13 @@ pub fn custom_port(sc: &mut Scenario, client: Host, gateway: Host, port: u16) {
     l.down(sc, &wire::regack(1, 1, rc::ACCEPTED));
     l.up(sc, &wire::publish(flags::qos(1), 1, 2, b"1532.7"));
     l.down(sc, &wire::puback(1, 2, rc::ACCEPTED));
+    l.up(sc, &wire::disconnect(Some(120)));
+    l.down(sc, &wire::disconnect(None));
+    sc.advance(120 * NS_PER_SEC);
+    l.up(sc, &wire::pingreq(Some("meter-12")));
+    l.down(sc, &wire::pingresp());
     l.up(sc, &wire::disconnect(None));
+    l.down(sc, &wire::disconnect(None));
 }
 
 /// A session whose CONNECT and REGISTER were not captured: a PUBLISH on an unknown topic id,
@@ -727,8 +733,8 @@ pub fn mqtt_sn_showcase(sc: &mut Scenario) {
 }
 
 /// One periodic exchange for long demo captures: the sensor wakes up, fetches what the gateway
-/// buffered (every other round), publishes one value and goes back to sleep; every fifth round
-/// the gateway advertises itself.
+/// buffered (every other round), connects again without clean session to publish one value and
+/// goes back to sleep; every fifth round the gateway advertises itself.
 pub fn mqtt_sn_round(sc: &mut Scenario, round: usize) {
     use mqtt_sn_hosts::{broadcast, gateway, sensor};
     let l = Link {
@@ -748,6 +754,10 @@ pub fn mqtt_sn_round(sc: &mut Scenario, round: usize) {
     if round.is_multiple_of(2) {
         l.down(sc, &wire::publish(flags::qos(0), 11, 0, b"22.0"));
     }
+    l.down(sc, &wire::pingresp());
+    // Active again to publish (section 6.14), registered topics kept.
+    l.up(sc, &wire::connect(0, 60, "sensor-node-17"));
+    l.down(sc, &wire::connack(rc::ACCEPTED));
     let t = 20 + round % 5;
     l.up(
         sc,
@@ -759,7 +769,6 @@ pub fn mqtt_sn_round(sc: &mut Scenario, round: usize) {
         ),
     );
     l.down(sc, &wire::puback(1, msg_id.saturating_add(1), rc::ACCEPTED));
-    l.down(sc, &wire::pingresp());
     l.up(sc, &wire::disconnect(Some(300)));
     l.down(sc, &wire::disconnect(None));
 }

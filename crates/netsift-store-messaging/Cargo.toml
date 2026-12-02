@@ -1,0 +1,21 @@
+[package]
+name = "netsift-store-messaging"
+description = "Session store of the messaging tabs: SIP, Telnet, MQTT."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+netsift-store-core.workspace = true
+rusqlite = { version = "0.41.1", features = ["bundled", "fallible_uint"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+insta = "1.49.0"
+tempfile = "3.27.0"

@@ -19,8 +19,8 @@ use netsift_api_core::extract::ApiQuery;
 use netsift_api_core::range::ApiRange;
 use netsift_api_core::session::{open_ready, parse_id};
 use netsift_api_core::{ApiError, AppState, blocking, convert};
-use netsift_store::PageRequest;
-use netsift_store::smb::{self, SmbAnnounceEntry, SmbSessionEntry};
+use netsift_store_core::PageRequest;
+use netsift_store_files::smb::{self, SmbAnnounceEntry, SmbSessionEntry};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

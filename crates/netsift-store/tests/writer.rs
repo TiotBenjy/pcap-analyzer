@@ -392,6 +392,10 @@ fn invalid_records_are_rejected_one_by_one() {
 fn fatal_errors_stop_the_writer_and_are_reported_by_finish() {
     let tmp = tempfile::tempdir().unwrap();
     let session = Session::open(tmp.path(), OpenMode::Import).unwrap();
+    // The secondary indexes dropped first, as the writer does when it starts (nothing left for it
+    // to drop): the limit below applies to the records only.
+    netsift_store::deferred::defer(session.conn(), netsift_store::finalize::SESSION_FINALIZERS)
+        .unwrap();
     // A database that cannot grow: inserts fail with SQLITE_FULL, which is not row-level.
     let pages: i64 = session
         .conn()

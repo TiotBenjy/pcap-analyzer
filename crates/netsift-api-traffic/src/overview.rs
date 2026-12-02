@@ -24,10 +24,10 @@ use netsift_api_core::extract::ApiQuery;
 use netsift_api_core::range::{AggregateRange, ApiRange, RangeParams, range_view};
 use netsift_api_core::session::{Stats, open_ready, parse_id};
 use netsift_api_core::{ApiError, AppState, blocking, convert};
-use netsift_store::range::ModuleRows;
-use netsift_store::ranges::CancelFlag;
-use netsift_store::traffic::{self, BucketPlan};
-use netsift_store::{Session, SessionId, TimeRange};
+use netsift_store_core::range::ModuleRows;
+use netsift_store_core::{Session, SessionId, TimeRange};
+use netsift_store_traffic::ranges::CancelFlag;
+use netsift_store_traffic::traffic::{self, BucketPlan};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -391,8 +391,8 @@ fn range_summary(
         duration_us: convert::us(to.saturating_sub(from).max(0)),
         packets,
         bytes,
-        flow_count: netsift_store::range::count_active_flows(conn, range)?,
-        host_count: netsift_store::range::count_active_hosts(conn, range)?,
+        flow_count: netsift_store_core::range::count_active_flows(conn, range)?,
+        host_count: netsift_store_core::range::count_active_hosts(conn, range)?,
     })
 }
 
@@ -417,7 +417,7 @@ fn build_modules(
 ) -> Result<ModuleCounts, ApiError> {
     let (_, session) = open_ready(state, id)?;
     let range = range.resolve(&session)?;
-    let mut range_db: Option<netsift_store::ranges::RangeView> = None;
+    let mut range_db: Option<netsift_store_traffic::ranges::RangeView> = None;
     let mut modules = Vec::new();
     for (module, table) in MODULES.iter().filter(|(m, _)| aggregated(m)) {
         let Some(session_count) = traffic::count_rows(session.conn(), table)? else {

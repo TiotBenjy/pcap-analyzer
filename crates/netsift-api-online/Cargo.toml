@@ -29,6 +29,7 @@ ts-rs.workspace = true
 [dev-dependencies]
 flate2 = "1.1.11"
 netsift-geo = { workspace = true, features = ["test-util"] }
+netsift-store-core.workspace = true
 tower.workspace = true
 
 [lints]

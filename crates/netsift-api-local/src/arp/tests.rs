@@ -12,7 +12,7 @@ use netsift_fixtures::arp::{arp_hosts, arp_showcase};
 use netsift_fixtures::scenarios::hosts;
 use netsift_fixtures::time::NS_PER_SEC;
 use netsift_fixtures::{Encoding, Scenario, encode};
-use netsift_store::Catalog;
+use netsift_store_core::Catalog;
 use serde_json::Value;
 use tower::ServiceExt;
 

@@ -8,7 +8,7 @@ use netsift_engine::{CancelToken, IngestOptions, ingest};
 use netsift_fixtures::images::{GALLERY_OBJECTS, gallery};
 use netsift_fixtures::scenario::Scenario;
 use netsift_fixtures::{Encoding, encode};
-use netsift_store::{Catalog, OpenMode};
+use netsift_store_core::{Catalog, OpenMode};
 use serde_json::Value;
 use tower::ServiceExt;
 
@@ -344,8 +344,8 @@ fn file_names_are_sanitized() {
         host: Some("h.test".to_owned()),
         uri: uri.map(ToOwned::to_owned),
         source: "http".to_owned(),
-        client: netsift_store::connections::EndpointInfo::default(),
-        server: netsift_store::connections::EndpointInfo::default(),
+        client: netsift_store_core::EndpointInfo::default(),
+        server: netsift_store_core::EndpointInfo::default(),
     };
     assert_eq!(
         file_name(&row(Some("/a/photo.JPG?x=1"), "image/jpeg")),

@@ -6,7 +6,7 @@
 //! | GET | `/sessions/{id}/network/node/{ip}?from_us&to_us` | [`NetworkNodeDetail`] |
 //!
 //! The graph is read from the tables that the end-of-import step `network` folds from the
-//! conversations (`netsift_store::network`, ADR-018): at most 150 host nodes plus 15 country
+//! conversations (`netsift_store_traffic::network`, ADR-018): at most 150 host nodes plus 15 country
 //! clusters and one "other" node, at most 400 edges. Like the other analysis routes: 404 for an
 //! unknown session, 409 while importing or failed. Under a time range (ADR-030) both read the
 //! tables of the range database (`netsift_api_core::range::open_view`): hosts active in the range, their
@@ -24,7 +24,7 @@ use netsift_api_core::extract::ApiQuery;
 use netsift_api_core::range::{AggregateRange, RangeParams, open_view};
 use netsift_api_core::session::parse_id;
 use netsift_api_core::{ApiError, AppState, blocking, convert};
-use netsift_store::network::{
+use netsift_store_traffic::network::{
     self as store, GraphFilter, GraphMode, MAX_EDGES, NodeKey, ProtocolGroup,
 };
 use serde::{Deserialize, Serialize};
@@ -300,10 +300,10 @@ fn parse_country(raw: Option<String>) -> Result<Option<String>, ApiError> {
 
 fn build_graph(
     state: &AppState,
-    id: &netsift_store::SessionId,
+    id: &netsift_store_core::SessionId,
     q: GraphQuery,
     range: RangeParams,
-    cancel: &netsift_store::ranges::CancelFlag,
+    cancel: &netsift_store_traffic::ranges::CancelFlag,
 ) -> Result<NetworkGraph, ApiError> {
     let filter = GraphFilter {
         protocols: parse_protocols(q.protocols.as_deref())?,

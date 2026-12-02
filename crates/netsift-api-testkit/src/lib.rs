@@ -35,7 +35,7 @@ pub fn config(
 /// The application serving `routes` (a crate's `routes()`, possibly merged with others) under
 /// `config`, and its state.
 pub fn app_with_state(config: ApiConfig, routes: Router<Arc<AppState>>) -> (Router, Arc<AppState>) {
-    let state = Arc::new(AppState::new(config));
+    let state = Arc::new(AppState::new(config, &netsift_store::ASSEMBLY));
     let app = netsift_api_core::app(&state, routes.with_state(Arc::clone(&state)));
     (app, state)
 }

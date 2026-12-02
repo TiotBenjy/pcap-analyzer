@@ -11,7 +11,7 @@ repository.workspace = true
 [dependencies]
 axum.workspace = true
 netsift-geo.workspace = true
-netsift-store.workspace = true
+netsift-store-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile = "3.27.0"

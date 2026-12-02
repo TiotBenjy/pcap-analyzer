@@ -11,7 +11,7 @@ use netsift_engine::{CancelToken, IngestOptions, ingest};
 use netsift_fixtures::ftp::{self, FtpShowcase};
 use netsift_fixtures::time::NS_PER_SEC;
 use netsift_fixtures::{Encoding, Scenario, encode};
-use netsift_store::Catalog;
+use netsift_store_core::Catalog;
 use serde_json::Value;
 use tower::ServiceExt;
 

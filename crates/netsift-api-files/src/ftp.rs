@@ -25,8 +25,8 @@ use netsift_api_core::extract::ApiQuery;
 use netsift_api_core::range::ApiRange;
 use netsift_api_core::session::{open_ready, parse_id};
 use netsift_api_core::{ApiError, AppState, blocking, convert};
-use netsift_store::PageRequest;
-use netsift_store::ftp::{
+use netsift_store_core::PageRequest;
+use netsift_store_files::ftp::{
     self, FtpLineEntry, FtpSessionEntry, FtpSessionFilter, FtpTransferEntry, FtpTransferFilter,
     LoginFilter,
 };

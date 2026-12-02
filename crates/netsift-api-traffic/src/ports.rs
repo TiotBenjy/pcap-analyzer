@@ -20,8 +20,8 @@ use netsift_api_core::extract::ApiQuery;
 use netsift_api_core::range::{AggregateRange, RangeParams, open_view};
 use netsift_api_core::session::parse_id;
 use netsift_api_core::{ApiError, AppState, blocking, convert};
-use netsift_store::SessionId;
-use netsift_store::ports::{self as store, HostPorts, OpenPortEntry, PortFilter};
+use netsift_store_core::SessionId;
+use netsift_store_traffic::ports::{self as store, HostPorts, OpenPortEntry, PortFilter};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -160,7 +160,7 @@ fn build_list(
     id: &SessionId,
     q: ListQuery,
     range: RangeParams,
-    cancel: &netsift_store::ranges::CancelFlag,
+    cancel: &netsift_store_traffic::ranges::CancelFlag,
 ) -> Result<Page<HostOpenPorts>, ApiError> {
     let filter = PortFilter {
         categories: parse_categories(q.category.as_deref())?,

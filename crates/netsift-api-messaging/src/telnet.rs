@@ -21,8 +21,8 @@ use netsift_api_core::extract::ApiQuery;
 use netsift_api_core::range::ApiRange;
 use netsift_api_core::session::{open_ready, parse_id};
 use netsift_api_core::{ApiError, AppState, blocking, convert};
-use netsift_store::PageRequest;
-use netsift_store::telnet::{self, LoginFilter, Speaker, TelnetEntry, TelnetFilter};
+use netsift_store_core::PageRequest;
+use netsift_store_messaging::telnet::{self, LoginFilter, Speaker, TelnetEntry, TelnetFilter};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

@@ -108,7 +108,10 @@ pub async fn wait_download(state: &OnlineState) {
 /// Application of the online routes alone, for the tests of this crate.
 #[cfg(test)]
 pub(crate) fn build(config: netsift_api_core::ApiConfig) -> (Router, Arc<OnlineState>) {
-    let core = Arc::new(AppState::new(config));
+    let core = Arc::new(AppState::new(
+        config,
+        &netsift_store_core::Assembly::CORE_ONLY,
+    ));
     let state = Arc::new(OnlineState::new(Arc::clone(&core)));
     let app = netsift_api_core::app(&core, routes().with_state(Arc::clone(&state)));
     (app, state)

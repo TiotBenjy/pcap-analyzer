@@ -216,9 +216,9 @@ impl IntoResponse for ApiError {
     }
 }
 
-impl From<netsift_store::StoreError> for ApiError {
-    fn from(e: netsift_store::StoreError) -> Self {
-        use netsift_store::StoreError as E;
+impl From<netsift_store_core::StoreError> for ApiError {
+    fn from(e: netsift_store_core::StoreError) -> Self {
+        use netsift_store_core::StoreError as E;
         match e {
             E::SessionNotFound(_) | E::InvalidSessionId | E::SessionFilesMissing { .. } => {
                 Self::NotFound

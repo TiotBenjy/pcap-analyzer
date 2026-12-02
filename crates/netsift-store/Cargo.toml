@@ -1,6 +1,6 @@
 [package]
 name = "netsift-store"
-description = "SQLite session schema, migrations, batched writer and queries."
+description = "Session store assembled from its core and its groups of tabs: records, end-of-import steps, writer."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,14 +9,18 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
-rusqlite = { version = "0.41.1", features = ["bundled", "fallible_uint"] }
-serde_json.workspace = true
-thiserror.workspace = true
-tracing.workspace = true
+netsift-store-core.workspace = true
+netsift-store-files.workspace = true
+netsift-store-local.workspace = true
+netsift-store-messaging.workspace = true
+netsift-store-traffic.workspace = true
+netsift-store-web.workspace = true
 
 [lints]
 workspace = true
 
 [dev-dependencies]
 insta = "1.49.0"
+rusqlite = { version = "0.41.1", features = ["bundled", "fallible_uint"] }
+serde_json.workspace = true
 tempfile = "3.27.0"

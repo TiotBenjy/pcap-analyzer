@@ -24,9 +24,9 @@ use netsift_api_core::range::{ApiRange, RangeParams};
 use netsift_api_core::session::open_ready;
 use netsift_api_core::session::{DEFAULT_LIMIT, MAX_LIMIT, parse_id};
 use netsift_api_core::{ApiError, AppState, blocking, convert};
-use netsift_store::dns::{self as store, DnsFilter};
-use netsift_store::traffic::count_rows;
-use netsift_store::{PageRequest, Session, SessionId};
+use netsift_store_core::query::count_rows;
+use netsift_store_core::{PageRequest, Session, SessionId};
+use netsift_store_web::dns::{self as store, DnsFilter};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

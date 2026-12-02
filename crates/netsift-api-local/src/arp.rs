@@ -21,11 +21,11 @@ use netsift_api_core::extract::ApiQuery;
 use netsift_api_core::range::ApiRange;
 use netsift_api_core::session::{open_ready, parse_id};
 use netsift_api_core::{ApiError, AppState, blocking, convert};
-use netsift_store::PageRequest;
-use netsift_store::arp::{
+use netsift_store_core::EndpointInfo;
+use netsift_store_core::PageRequest;
+use netsift_store_local::arp::{
     self, ArpBindingEntry, ArpMessageEntry, BindingFilters, ConflictEntry, MessageFilters,
 };
-use netsift_store::connections::EndpointInfo;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -267,7 +267,7 @@ fn parse_mac(raw: &str) -> Option<String> {
         }
         *b = u8::from_str_radix(p, 16).ok()?;
     }
-    Some(netsift_store::records::format_mac(bytes))
+    Some(netsift_store_core::records::format_mac(bytes))
 }
 
 impl MessageParams {

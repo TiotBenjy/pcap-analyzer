@@ -4,7 +4,7 @@
 //! |---|---|---|
 //! | GET | `/sessions/{id}/servers?role&category&limit&from_us&to_us` | [`ServersOverview`] |
 //!
-//! Roles are derived at read time (`netsift_store::servers`, ADR-017). Every role is listed, in
+//! Roles are derived at read time (`netsift_store_traffic::servers`, ADR-017). Every role is listed, in
 //! a fixed order, even without server; `limit` bounds the servers listed per role (strongest
 //! evidence first, bounded per role in SQL after the category filter), `total` gives how many
 //! there are. A session upgraded after its import is not
@@ -25,7 +25,7 @@ use netsift_api_core::extract::ApiQuery;
 use netsift_api_core::range::{AggregateRange, open_view};
 use netsift_api_core::session::parse_id;
 use netsift_api_core::{ApiError, AppState, blocking, convert};
-use netsift_store::servers::{self as store, RoleEvidence};
+use netsift_store_traffic::servers::{self as store, RoleEvidence};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 

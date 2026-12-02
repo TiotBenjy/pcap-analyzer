@@ -51,10 +51,19 @@ wildcards = "deny"
 # Internal path dependencies (publish = false) are not wildcards in practice.
 allow-wildcard-paths = true
 # Interdire explicitement un éventuel binding libpcap/pcap système (ADR-002 : parsing 100% Rust).
+# Client HTTP et TLS sortants (ADR-033) : seule `netsift-api-online` en dépend parmi nos crates ;
+# `wrappers` liste les seuls parents directs tolérés (la nôtre, puis ceux de la pile reqwest/rustls
+# et Tauri, d'après Cargo.lock). Une autre crate du workspace qui en dépendrait, même en
+# dev-dependency, ou qui atteindrait rustls par hyper-rustls ou tokio-rustls, échoue ici.
 deny = [
   { name = "pcap" },
   { name = "libpcap-sys" },
   { name = "pcap-sys" },
+  { crate = "reqwest", wrappers = ["netsift-api-online", "tauri"], reason = "outbound HTTP only in netsift-api-online (ADR-033)" },
+  { crate = "rustls", wrappers = ["hyper-rustls", "netsift-api-online", "reqwest", "rustls-platform-verifier", "tokio-rustls"], reason = "TLS only in netsift-api-online (ADR-033)" },
+  { crate = "hyper-rustls", wrappers = ["reqwest"], reason = "TLS only in netsift-api-online (ADR-033)" },
+  { crate = "rustls-platform-verifier", wrappers = ["netsift-api-online", "reqwest"], reason = "TLS only in netsift-api-online (ADR-033)" },
+  { crate = "tokio-rustls", wrappers = ["hyper-rustls", "reqwest"], reason = "TLS only in netsift-api-online (ADR-033)" },
 ]
 
 [sources]

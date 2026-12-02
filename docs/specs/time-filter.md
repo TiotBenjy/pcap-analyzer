@@ -459,7 +459,7 @@ Décidé le 2026-11-22 : **P5.2 est scindée en deux tâches** (ROADMAP).
 Entre les deux, les vues de lot b affichent la session entière, signalé par la pastille estompée et la
 mention « session entière » des cartes de modules : rien de faux n'est affiché.
 
-Les nouveaux onglets de la phase 5 (ARP, Ethernet, SSDP, SIP, FTP, Telnet, WiFi, MQTT...) appliquent la
+Les nouveaux onglets de la phase 5 (ARP, Ethernet, SSDP, SIP, FTP, Telnet, MQTT...) appliquent la
 convention dès leur création (ADR-030) : routes filtrées, `timeRange: true` dans le manifeste de la vue, critère
 d'acceptation sous plage. P5.18 (rapports) s'appuie sur le même extracteur.
 

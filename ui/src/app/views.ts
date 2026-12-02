@@ -19,8 +19,8 @@ export interface ViewManifest {
   readonly icon: LucideIcon;
   readonly group: NavGroup;
   /**
-   * Position in the sidebar and among the Overview module cards: ascending, ties by id. Steps of
-   * ten leave room for a view between two others.
+   * Position in the sidebar and among the Overview module cards: ascending, one per view (checked
+   * by `navItems`). Steps of ten leave room for a view between two others.
    */
   readonly order: number;
   /** False for views planned in later phases: shown dimmed, not navigable. */

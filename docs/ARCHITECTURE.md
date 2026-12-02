@@ -64,12 +64,12 @@ uniquement derrière la feature `demo` (`netsift demo-session`, jamais dans les 
 L'API est découpée en crates (ADR-033) : `store` + `geo` <- `api-core` <- `api-online`, crates de vues
 `api-<groupe>`, `api`; une crate de vues ne dépend que d'`api-core`, de `store` et de `geo`, jamais d'une autre
 crate de vues, d'`api-online` ni d'`api` (exception : `engine` <- `api-files`, miniatures à la demande) ;
-`api-online` (seule à tirer reqwest et rustls) ne dépend que d'`api-core` et de `geo`; `api` assemble tout
-(`api-core`, `api-online`, crates de vues, `engine`, `store`, `geo`). En dev-dependency : `api-testkit`
-(qui ne dépend que d'`api-core`) pour les crates de vues, et `api-traffic` pour les tests qui lisent
-`/summary` ou `/credentials` (`api-local`, `api-files`, `api-messaging`), `engine` et `fixtures` pour
-importer des sessions de test. Groupes canoniques, partagés avec
-le découpage du store et des analyseurs : `local` (ARP, Ethernet, SSDP, WiFi), `web` (DNS, HTTP, TLS),
+`api-online` (seule à tirer reqwest et rustls, imposé par `[bans]` de `deny.toml`) ne dépend que
+d'`api-core` et de `geo`; `api` assemble tout (`api-core`, `api-online`, crates de vues, `engine`, `store`,
+`geo`). En dev-dependency : `api-testkit` (qui ne dépend que d'`api-core`) pour les crates de vues, et
+`api-traffic` pour les tests qui lisent `/summary` ou `/credentials` (`api-local`, `api-files`,
+`api-messaging`), `engine` et `fixtures` pour importer des sessions de test. Groupes canoniques, partagés avec
+le découpage du store et des analyseurs : `local` (ARP, Ethernet, SSDP), `web` (DNS, HTTP, TLS),
 `files` (SMB, FTP, objets), `messaging` (SIP, Telnet, MQTT, MQTT-SN, IBM MQ), `traffic` (Overview,
 Connections, Servers, Network, ports, Credentials).
 Le crate `fuzz/` (hors workspace) dépend de `analyze` (feature `fuzzing`), `capture`, `engine` et `geo`,

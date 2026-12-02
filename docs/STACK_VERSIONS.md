@@ -84,13 +84,15 @@ globals                      17.14.0
 @types/node                  22.20.5    # aligné sur Node 22
 ```
 
-`overrides` de `ui/package.json` (dépendances transitives, 2026-11-08) :
+`overrides` de `ui/package.json` (dépendances transitives, 2026-11-08, mis à jour le 2026-12-02) :
 
 ```
-minimatch                    11.0.5     # GHSA-g3hv-75wg-m249 (7.0.0 à 11.0.0), aucun correctif en 10.x ;
-                                        # eslint 10.14.0, @eslint/config-array 0.23.5 et typescript-eslint
-                                        # 8.72.1 demandent ^10.2 ; API utilisée (Minimatch, match, minimatch,
-                                        # flipNegate) inchangée. Retirer quand ils exigeront ^11.0.1.
+minimatch                    11.0.10    # GHSA-g3hv-75wg-m249 (7.0.0 à 11.0.0), puis GHSA-cf2h-pxjq-68xw,
+                                        # GHSA-c859-jr93-m5j4 et GHSA-hqmv-qgp3-jx75 (jusqu'à 11.0.7) ;
+                                        # eslint 10.14.0 et typescript-eslint 8.72.1 demandent ^10.2
+                                        # (@eslint/config-array 0.23.7 : ^11.0.5) ; API utilisée (Minimatch,
+                                        # match, minimatch, flipNegate) inchangée. Retirer quand ils
+                                        # exigeront ^11.0.8.
 ```
 
 `npm audit` doit rester à 0 vulnérabilité (`./x.sh npm audit`).

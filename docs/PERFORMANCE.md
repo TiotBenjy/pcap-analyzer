@@ -313,7 +313,7 @@ par sujet (nom de la spec ou du protocole), écrite par la branche qui le mesure
 n'ajoute qu'une ligne ci-dessous, à sa place alphabétique. Une branche qui mesure à nouveau un sujet
 complète sa page.
 
-- [`build.md`](perf/build.md) : temps de compilation, découpage des crates (P5.21)
+- [`build.md`](perf/build.md) : temps de compilation, découpage des crates (P5.21, P5.23)
 - [`ftp.md`](perf/ftp.md) : FTP (P5.8)
 - [`mqtt.md`](perf/mqtt.md) : MQTT (P5.15a)
 - [`sip.md`](perf/sip.md) : SIP (P5.6)

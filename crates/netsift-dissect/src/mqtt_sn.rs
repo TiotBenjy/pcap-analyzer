@@ -7,7 +7,8 @@
 //! (type `0xFE`: control octet, wireless node identifier), see [`parse_datagram`].
 //!
 //! - [`header`]: length and type, "truncated" kept apart from "malformed";
-//! - [`parse_datagram`]: the optional encapsulation, then one message; bytes after the message
+//! - [`parse_datagram`]: the optional encapsulation, then one message (an error keeps the
+//!   encapsulation header, [`DatagramError`]); bytes after the message
 //!   are counted ([`Datagram::trailing`]), never decoded;
 //! - [`parse_message`]: one message at the start of a buffer.
 //!
@@ -658,8 +659,28 @@ impl Datagram {
     }
 }
 
-/// Decodes a datagram: an optional encapsulation header, then one message.
-pub fn parse_datagram(buf: &[u8]) -> Result<Datagram, ParseError> {
+/// Why a datagram could not be decoded, with the encapsulation header when it was read: an
+/// unreadable message relayed by a forwarder stays attached to its wireless node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatagramError {
+    pub error: ParseError,
+    /// Encapsulation header decoded before the error (the message inside it is the failing part).
+    pub forwarder: Option<Forwarder>,
+}
+
+impl From<ParseError> for DatagramError {
+    fn from(error: ParseError) -> Self {
+        Self {
+            error,
+            forwarder: None,
+        }
+    }
+}
+
+/// Decodes a datagram: an optional encapsulation header, then one message. When the
+/// encapsulation header is readable but the message inside is not, the error carries the
+/// [`Forwarder`].
+pub fn parse_datagram(buf: &[u8]) -> Result<Datagram, DatagramError> {
     let h = header(buf)?;
     let (forwarder, rest) = if h.msg_type == Some(MsgType::Encapsulated) {
         let end = usize::from(h.length);
@@ -668,7 +689,7 @@ pub fn parse_datagram(buf: &[u8]) -> Result<Datagram, ParseError> {
             .get(usize::from(h.header_len)..)
             .ok_or(ParseError::Truncated)?;
         let [ctrl, node @ ..] = fields else {
-            return Err(ParseError::Malformed);
+            return Err(ParseError::Malformed.into());
         };
         let kept = node.len().min(MAX_NODE_ID);
         let forwarder = Forwarder {
@@ -680,12 +701,14 @@ pub fn parse_datagram(buf: &[u8]) -> Result<Datagram, ParseError> {
     } else {
         (None, buf)
     };
-    let (message, used) = parse_message(rest)?;
-    Ok(Datagram {
-        forwarder,
-        message,
-        trailing: rest.len().saturating_sub(used),
-    })
+    match parse_message(rest) {
+        Ok((message, used)) => Ok(Datagram {
+            forwarder,
+            message,
+            trailing: rest.len().saturating_sub(used),
+        }),
+        Err(error) => Err(DatagramError { error, forwarder }),
+    }
 }
 
 /// Decodes the message at the start of `buf`; returns it with the bytes it took (its length, or

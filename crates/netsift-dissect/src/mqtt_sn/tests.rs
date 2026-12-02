@@ -6,8 +6,13 @@ use netsift_fixtures::mqtt_sn::{self as fx, NODE_A};
 
 use super::*;
 
+/// [`parse_datagram`] without the forwarder of an error.
+fn pd(bytes: &[u8]) -> Result<Datagram, ParseError> {
+    parse_datagram(bytes).map_err(|e| e.error)
+}
+
 fn one(bytes: &[u8]) -> Datagram {
-    match parse_datagram(bytes) {
+    match pd(bytes) {
         Ok(d) => d,
         Err(e) => panic!("{e:?}: {bytes:02x?}"),
     }
@@ -81,10 +86,7 @@ fn message_types_and_senders() {
     assert_eq!(MsgType::Publish.to_string(), "PUBLISH");
     // Reserved types keep their code.
     for code in [0x03u8, 0x11, 0x19, 0x1E, 0x80, 0xFD, 0xFF] {
-        assert_eq!(
-            parse_datagram(&[2, code]),
-            Err(ParseError::ReservedType(code))
-        );
+        assert_eq!(pd(&[2, code]), Err(ParseError::ReservedType(code)));
     }
 }
 
@@ -243,16 +245,13 @@ fn fixed_size_messages_must_have_their_size() {
         (ty::WILLMSGRESP, 1),
     ];
     for (t, size) in cases {
-        assert!(
-            parse_datagram(&wire::message(t, &vec![0; size])).is_ok(),
-            "{t:#x}"
-        );
+        assert!(pd(&wire::message(t, &vec![0; size])).is_ok(), "{t:#x}");
         for wrong in [size.wrapping_sub(1), size + 1] {
             if wrong > 64 {
                 continue;
             }
             assert_eq!(
-                parse_datagram(&wire::message(t, &vec![0; wrong])),
+                pd(&wire::message(t, &vec![0; wrong])),
                 Err(ParseError::Malformed),
                 "{t:#x} {wrong}"
             );
@@ -268,18 +267,18 @@ fn fixed_size_messages_must_have_their_size() {
         (ty::UNSUBSCRIBE, 3),
     ] {
         assert_eq!(
-            parse_datagram(&wire::message(t, &vec![0; min - 1])),
+            pd(&wire::message(t, &vec![0; min - 1])),
             Err(ParseError::Malformed),
             "{t:#x}"
         );
     }
     // DISCONNECT: nothing or a duration.
     assert_eq!(
-        parse_datagram(&wire::message(ty::DISCONNECT, &[0])),
+        pd(&wire::message(ty::DISCONNECT, &[0])),
         Err(ParseError::Malformed)
     );
     assert_eq!(
-        parse_datagram(&wire::message(ty::DISCONNECT, &[0, 0, 0])),
+        pd(&wire::message(ty::DISCONNECT, &[0, 0, 0])),
         Err(ParseError::Malformed)
     );
 }
@@ -294,7 +293,7 @@ fn connect_rules() {
 
     // Another protocol id (MQTT-SN 2.0 uses 2).
     assert_eq!(
-        parse_datagram(&wire::connect_with(flags::CLEAN, 0x02, 60, b"v2")),
+        pd(&wire::connect_with(flags::CLEAN, 0x02, 60, b"v2")),
         Err(ParseError::UnsupportedProtocol(2))
     );
     // Protocol errors: empty or long client id, unused flags.
@@ -313,7 +312,7 @@ fn connect_rules() {
     // Invalid UTF-8, U+0000.
     for id in [&b"ab\xff"[..], b"a\0b"] {
         assert_eq!(
-            parse_datagram(&wire::connect_with(flags::CLEAN, 1, 60, id)),
+            pd(&wire::connect_with(flags::CLEAN, 1, 60, id)),
             Err(ParseError::Malformed)
         );
     }
@@ -392,7 +391,7 @@ fn publish_rules() {
     );
     // Reserved topic id type.
     assert_eq!(
-        parse_datagram(&wire::publish(0x03, 1, 0, b"x")),
+        pd(&wire::publish(0x03, 1, 0, b"x")),
         Err(ParseError::Malformed)
     );
 }
@@ -418,7 +417,7 @@ fn large_and_cut_payloads() {
     assert_eq!(p.data.len, 60_000);
     assert_eq!(p.data.bytes, &data[..100 - 9]);
     // Cut before the fixed fields.
-    assert_eq!(parse_datagram(&full[..8]), Err(ParseError::Truncated));
+    assert_eq!(pd(&full[..8]), Err(ParseError::Truncated));
 
     // A topic name cut inside a character by the end of the datagram keeps what precedes it.
     let reg = wire::register(0, 1, "a/é");
@@ -442,10 +441,7 @@ fn register_and_subscribe_rules() {
     // Empty or wildcard topic name in a REGISTER.
     assert!(one(&wire::register(0, 1, "")).message.protocol_error);
     assert!(one(&wire::register(0, 1, "a/#")).message.protocol_error);
-    assert_eq!(
-        parse_datagram(&wire::register(0, 1, "a\0")),
-        Err(ParseError::Malformed)
-    );
+    assert_eq!(pd(&wire::register(0, 1, "a\0")), Err(ParseError::Malformed));
     let long = "x".repeat(2000);
     let Body::Register(r) = body(&wire::register(0, 1, &long)) else {
         panic!()
@@ -465,22 +461,22 @@ fn register_and_subscribe_rules() {
     assert_eq!(s.topic, Topic::Short(*b"t1"));
     // Empty name, wrong size of a topic id, reserved type, QoS -1 requested.
     assert_eq!(
-        parse_datagram(&wire::subscribe_name(0, 3, "")),
+        pd(&wire::subscribe_name(0, 3, "")),
         Err(ParseError::Malformed)
     );
     assert_eq!(
-        parse_datagram(&wire::message(
+        pd(&wire::message(
             ty::SUBSCRIBE,
             &[flags::PREDEFINED, 0, 1, 0, 2, 9]
         )),
         Err(ParseError::Malformed)
     );
     assert_eq!(
-        parse_datagram(&wire::message(ty::SUBSCRIBE, &[flags::SHORT, 0, 1, b't'])),
+        pd(&wire::message(ty::SUBSCRIBE, &[flags::SHORT, 0, 1, b't'])),
         Err(ParseError::Malformed)
     );
     assert_eq!(
-        parse_datagram(&wire::message(ty::UNSUBSCRIBE, &[0x03, 0, 1, b'a', b'b'])),
+        pd(&wire::message(ty::UNSUBSCRIBE, &[0x03, 0, 1, b'a', b'b'])),
         Err(ParseError::Malformed)
     );
     assert!(
@@ -507,26 +503,57 @@ fn encapsulation() {
     assert_eq!((fwd.node_id.len(), fwd.node_id_len), (MAX_NODE_ID, 200));
     // No control octet, encapsulation in an encapsulation, nothing encapsulated.
     assert_eq!(
-        parse_datagram(&[&[2, ty::ENCAPSULATED][..], &inner].concat()),
+        pd(&[&[2, ty::ENCAPSULATED][..], &inner].concat()),
         Err(ParseError::Malformed)
     );
     let nested = wire::encapsulate(0, &[1], &wire::encapsulate(0, &[2], &inner));
-    assert_eq!(parse_datagram(&nested), Err(ParseError::Malformed));
+    assert_eq!(pd(&nested), Err(ParseError::Malformed));
     assert_eq!(
-        parse_datagram(&wire::message(ty::ENCAPSULATED, &[0, 1, 2])),
+        pd(&wire::message(ty::ENCAPSULATED, &[0, 1, 2])),
         Err(ParseError::Truncated)
     );
     // Header announcing more than the datagram.
-    assert_eq!(
-        parse_datagram(&[9, ty::ENCAPSULATED, 0]),
-        Err(ParseError::Truncated)
-    );
+    assert_eq!(pd(&[9, ty::ENCAPSULATED, 0]), Err(ParseError::Truncated));
     // Trailing bytes after the message are counted.
     let mut padded = wire::encapsulate(0, &[1], &inner);
     padded.extend([0, 0, 0]);
     let d = one(&padded);
     assert_eq!(d.trailing, 3);
     assert!(!d.exact());
+}
+
+#[test]
+fn unreadable_encapsulated_message_keeps_its_node() {
+    let cases = [
+        (
+            wire::encapsulate(0x01, &NODE_A, &[2, 0x03]),
+            ParseError::ReservedType(3),
+        ),
+        (
+            wire::encapsulate(0x01, &NODE_A, &wire::message(ty::CONNACK, &[0, 0])),
+            ParseError::Malformed,
+        ),
+        (wire::encapsulate(0x01, &NODE_A, &[]), ParseError::Truncated),
+        (
+            wire::encapsulate(
+                0x01,
+                &NODE_A,
+                &wire::encapsulate(0, &[2], &wire::pingresp()),
+            ),
+            ParseError::Malformed,
+        ),
+    ];
+    for (bytes, error) in cases {
+        let e = parse_datagram(&bytes).unwrap_err();
+        assert_eq!(e.error, error, "{bytes:02x?}");
+        let fwd = e.forwarder.expect("forwarder kept");
+        assert_eq!((fwd.radius(), fwd.node_id.as_slice()), (1, &NODE_A[..]));
+    }
+    // No forwarder when the encapsulation header itself is unreadable, or absent.
+    let e = parse_datagram(&[2, ty::ENCAPSULATED]).unwrap_err();
+    assert_eq!((e.error, e.forwarder), (ParseError::Malformed, None));
+    let e = parse_datagram(&[2, 0x03]).unwrap_err();
+    assert_eq!((e.error, e.forwarder), (ParseError::ReservedType(3), None));
 }
 
 #[test]
@@ -622,7 +649,7 @@ fn showcase_transcript() {
             panic!("not UDP")
         };
         let gw_port = ports.contains(&udp.dst_port) || ports.contains(&udp.src_port);
-        let line = match parse_datagram(d.payload) {
+        let line = match pd(d.payload) {
             Ok(dg) => {
                 let fwd = dg
                     .forwarder
@@ -665,11 +692,12 @@ mod props {
     use proptest::prelude::*;
 
     use super::super::*;
+    use super::pd;
 
     proptest! {
         #[test]
         fn never_panics_and_stays_bounded(data in proptest::collection::vec(any::<u8>(), 0..1024)) {
-            if let Ok(d) = parse_datagram(&data) {
+            if let Ok(d) = pd(&data) {
                 prop_assert!(d.message.size() >= usize::from(d.message.header.header_len));
                 prop_assert!(d.forwarder.as_ref().is_none_or(|f| f.node_id.len() <= MAX_NODE_ID));
                 match &d.message.body {
@@ -692,7 +720,7 @@ mod props {
             let mut msg = vec![u8::try_from(body.len().saturating_add(3)).unwrap_or(0), t, fl];
             msg.extend(&body);
             let msg = &msg[..cut.min(msg.len())];
-            let _ = parse_datagram(msg);
+            let _ = pd(msg);
         }
     }
 }

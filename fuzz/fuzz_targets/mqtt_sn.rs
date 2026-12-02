@@ -16,7 +16,15 @@ fuzz_target!(|data: &[u8]| {
     for seg in segments(rest) {
         let datagram = seg.data;
         let _ = mqtt_sn::header(datagram);
-        if let Ok(d) = mqtt_sn::parse_datagram(datagram) {
+        let parsed = mqtt_sn::parse_datagram(datagram);
+        if let Err(e) = &parsed {
+            assert!(
+                e.forwarder
+                    .as_ref()
+                    .is_none_or(|f| f.node_id.len() <= mqtt_sn::MAX_NODE_ID)
+            );
+        }
+        if let Ok(d) = parsed {
             assert!(d.message.size() >= usize::from(d.message.header.header_len));
             assert!(
                 d.forwarder

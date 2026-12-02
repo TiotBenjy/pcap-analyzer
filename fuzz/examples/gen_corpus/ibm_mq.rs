@@ -53,5 +53,15 @@ fn handmade(out: &mut Out) -> Result {
         }
         out.put("ibm_mq", name, &d)?;
     }
+    // TLS server names (bit 6 of the selector), from the IBM MQ documentation examples.
+    for sni in [
+        "to2e-qmgr1.chl.mq.ibm.com",
+        "74-6f-2e-71-6d-67-72-1.chl.mq.ibm.com",
+        "app12e-svrconn.chl.mq.ibm.com",
+    ] {
+        let mut d = vec![0x40];
+        d.extend_from_slice(sni.as_bytes());
+        out.put("ibm_mq", "sni", &d)?;
+    }
     Ok(())
 }

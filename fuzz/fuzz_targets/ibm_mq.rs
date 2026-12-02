@@ -2,10 +2,10 @@
 //! direction are read as one stream of transmission segments by the pure parser
 //! (`netsift_dissect::ibm_mq`): strict detection of the initial data, segment headers (`TSH `,
 //! `TSHM`, both byte orders), and the body of each segment from a bounded prefix (initial data,
-//! user ID data, MQI calls with MQOD / MQMD / MQPMO / MQGMO / MQCSP, transmission queue headers),
-//! and the channel name of a TLS server name (first bytes of the stream as text).
-//! A gap restarts the stream. The selector is reserved for the `ibm_mq` analyzer (bit 7 clear),
-//! which does not exist yet: every input goes to the parser.
+//! user ID data, MQI calls with MQOD / MQMD / MQPMO / MQGMO / MQCSP, transmission queue headers).
+//! A gap restarts the stream. Bit 6 of the selector reads the rest of the input as a TLS server
+//! name instead (`channel_from_sni`). The other selectors are reserved for the `ibm_mq` analyzer
+//! (bit 7 clear), which does not exist yet: they go to the parser.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
@@ -15,9 +15,6 @@ use netsift_fuzz::segments;
 /// Decodes every segment of `stream`.
 fn parse_stream(stream: &[u8]) {
     let _ = ibm_mq::starts_initial_data(stream);
-    if let Ok(name) = std::str::from_utf8(stream.get(..stream.len().min(256)).unwrap_or_default()) {
-        let _ = ibm_mq::channel_from_sni(name);
-    }
     let mut pos = 0usize;
     while let Some(buf) = stream.get(pos..) {
         let HeaderStatus::Valid(h) = ibm_mq::segment_header(buf) else {
@@ -48,9 +45,16 @@ fn parse_stream(stream: &[u8]) {
 }
 
 fuzz_target!(|data: &[u8]| {
-    let Some((_sel, rest)) = data.split_first() else {
+    let Some((&sel, rest)) = data.split_first() else {
         return;
     };
+    if sel & 0x40 != 0 {
+        let name = String::from_utf8_lossy(rest);
+        if let Some(channel) = ibm_mq::channel_from_sni(&name) {
+            assert!(channel.len() <= ibm_mq::MAX_CHANNEL_NAME);
+        }
+        return;
+    }
     let segs = segments(rest);
     for to_server in [true, false] {
         let mut stream = Vec::new();

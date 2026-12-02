@@ -65,7 +65,9 @@ de ce nettoyage n'est qu'un avertissement : il ne fait jamais échouer la comman
   - `crates/netsift-engine/tests/ingest/<proto>.rs` (équivalence fichier unique / chunks / shards) ou un
     binaire `crates/netsift-engine/tests/<proto>.rs` ;
   - `fuzz/examples/gen_corpus/<proto>.rs` (graines) et, pour une cible, `fuzz/fuzz_targets/<cible>.rs` ;
-  - `crates/netsift-store/migrations/NN00_<proto>.sql` (aucune liste à éditer : `build.rs` les découvre) ;
+  - `crates/netsift-store-core/migrations/NN00_<proto>.sql` (aucune liste à éditer : `build.rs` les découvre) et
+    `crates/netsift-store-<groupe>/src/<proto>.rs` (tables, requêtes, `WriteRecord` de ses lignes, `FINALIZER`
+    de son étape de fin d'import s'il en a une, ADR-036) ;
   - `docs/specs/<onglet>.md`, `docs/perf/<sujet>.md` pour ses mesures.
 - Points d'assemblage restants, une ligne triée chacun (sauf mention) :
   - `ui/src/views/registry.ts` : `export * as <id> from './<dossier>/<id>.view';` ;
@@ -87,9 +89,12 @@ de ce nettoyage n'est qu'un avertissement : il ne fait jamais échouer la comman
     d'`AnalyzerConfig` (et sa ligne dans `for_import`), sa dépendance dans `crates/netsift-analyze/Cargo.toml`
     (et la feature `fuzzing` s'il a des entrées de fuzz) et le `Cargo.toml` du workspace, une fonction
     `<groupe>_row` et son bras dans `to_store` ;
-  - étapes de fin d'import (`netsift-store/src/finalize.rs`, `SESSION_FINALIZERS`, ADR-014) : une ligne par
-    analyseur, **dans l'ordre d'exécution** (après les étapes citées dans `after`, sinon à la fin), jamais
-    triée alphabétiquement ;
+  - store (ADR-036) : `pub mod <proto>;` dans le `lib.rs` de `crates/netsift-store-<groupe>/` ; une variante dans
+    `store_records!` (`crates/netsift-store/src/records.rs`, zone triée des analyseurs) ; un nouveau groupe
+    ajoute ses réexports dans `crates/netsift-store/src/lib.rs` et sa dépendance dans les `Cargo.toml` ;
+  - étapes de fin d'import (`crates/netsift-store/src/finalize.rs`, `SESSION_FINALIZERS`, ADR-014, ADR-036) :
+    une ligne `crate::<proto>::FINALIZER` par analyseur, **dans l'ordre d'exécution** (après les étapes citées
+    dans `after`, sinon à la fin), jamais triée alphabétiquement ;
   - `docs/DECISIONS.md` : un ADR à la fin, numéro réservé par l'orchestrateur.
 - Résoudre un conflit sur un point d'assemblage : **garder les deux lignes**, chacune à sa place triée
   (à la fin pour les étapes de fin d'import et les ADR), puis relancer le gate. Aucun autre arbitrage.

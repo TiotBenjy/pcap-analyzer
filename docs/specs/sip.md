@@ -244,7 +244,7 @@ aucune donnée SIP (« Aucun message SIP »), plage vide (« Rien dans la plage 
 ## Notes d'implémentation
 
 - Parseur : `crates/netsift-dissect/src/sip.rs` (+ `sdp.rs`), fuzzé par la cible `udp_services` ;
-  analyseur : `crates/netsift-analyze-messaging/src/sip/` ; store : `crates/netsift-store/src/sip.rs` (étape
+  analyseur : `crates/netsift-analyze-messaging/src/sip/` ; store : `crates/netsift-store-messaging/src/sip.rs` (étape
   `sip`) ; API : `crates/netsift-api-messaging/src/sip.rs` ; UI : `ui/src/views/sip/`.
 - Démonstration : `crates/netsift-cli/src/demo/sip.rs` (vitrine puis un appel toutes les
   `SIP_EVERY_SECONDS`, et un renouvellement d'enregistrement un tour sur deux).

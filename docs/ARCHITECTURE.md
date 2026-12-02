@@ -41,7 +41,12 @@ crates/
                            NTLMSSP, reconnaissance MIME, bornes partagées entre shards (socle des groupes)
   netsift-analyze-<groupe>/ analyseurs d'un groupe de protocoles : local, web, files, messaging, traffic (ADR-034)
   netsift-analyze/         registre des analyseurs, enum Record assemblé, réexports vus par l'engine et fuzz/
-  netsift-store/           schéma SQLite, migrations, writer par lots, requêtes
+  netsift-store-core/      socle du store : connexion, sessions, migrations (toutes, `migrations/`), writer par lots,
+                           étapes de fin d'import, plages (ADR-030), keyset, lignes du cœur
+  netsift-store-<groupe>/  tables, requêtes et étapes de fin d'import d'un groupe d'onglets : local, web, files,
+                           messaging, traffic (ADR-036)
+  netsift-store/           assemblage du store : `StoreRecord`, `SESSION_FINALIZERS`, `StoreWriter`, `ASSEMBLY`,
+                           réexports du socle et des groupes sous les chemins `netsift_store::<module>`
   netsift-geo/             GeoIP (mmdb DB-IP Lite), classification d'adresses
   netsift-engine/          orchestration du pipeline (threads, progression, annulation)
   netsift-api-core/        socle de l'API : erreurs, extracteurs, jeton, garde, plages (ADR-030), sessions, DTO communs
@@ -69,15 +74,19 @@ via les réexports d'`analyze`, et ne dépend d'aucune autre crate d'analyse) ; 
 uniquement derrière la feature `demo` (`netsift demo-session`, jamais dans les builds de release).
 `fixtures` <- `analyze-core` uniquement derrière la feature `test-util` (`testutil`, activée par les
 groupes en dev-dependency, jamais dans les builds de l'application).
-L'API est découpée en crates (ADR-033) : `store` + `geo` <- `api-core` <- `api-online`, crates de vues
-`api-<groupe>`, `api`; une crate de vues ne dépend que d'`api-core`, de `store` et de `geo`, jamais d'une autre
-crate de vues, d'`api-online` ni d'`api` (exception : `engine` <- `api-files`, miniatures à la demande) ;
+Le store est découpé de même (ADR-036) : `store-core` <- `store-<groupe>` <- `store` (assemblage, seul dépendu
+par `engine`, `api`, `cli` et `api-testkit`) ; un groupe du store ne dépend que de `store-core`.
+L'API est découpée en crates (ADR-033) : `store-core` + `geo` <- `api-core` <- `api-online`, crates de vues
+`api-<groupe>`, `api`; une crate de vues ne dépend que d'`api-core`, de `store-core`, du `store-<groupe>` de son
+groupe et de `geo`, jamais d'une autre crate de vues, d'`api-online` ni d'`api` (exception : `engine` <-
+`api-files`, miniatures à la demande) ;
 `api-online` (seule à tirer reqwest et rustls, imposé par `[bans]` de `deny.toml`) ne dépend que
 d'`api-core` et de `geo`; `api` assemble tout (`api-core`, `api-online`, crates de vues, `engine`, `store`,
-`geo`). En dev-dependency : `api-testkit` (qui ne dépend que d'`api-core`) pour les crates de vues, et
-`api-traffic` pour les tests qui lisent `/summary` ou `/credentials` (`api-local`, `api-files`,
-`api-messaging`), `engine` et `fixtures` pour importer des sessions de test. Groupes canoniques, partagés avec
-le découpage du store et des analyseurs : `local` (ARP, Ethernet, SSDP), `web` (DNS, HTTP, TLS),
+`geo`) et donne à `api-core` les étapes de fin d'import et la construction des plages
+(`netsift_store::ASSEMBLY`). En dev-dependency : `api-testkit` (qui ne dépend que d'`api-core` et de `store`)
+pour les crates de vues, et `api-traffic` pour les tests qui lisent `/summary` ou `/credentials` (`api-local`,
+`api-files`, `api-messaging`), `engine` et `fixtures` pour importer des sessions de test. Groupes canoniques,
+partagés avec le découpage du store et des analyseurs : `local` (ARP, Ethernet, SSDP), `web` (DNS, HTTP, TLS),
 `files` (SMB, FTP, objets), `messaging` (SIP, Telnet, MQTT, MQTT-SN, IBM MQ), `traffic` (Overview,
 Connections, Servers, Network, ports, Credentials).
 Le crate `fuzz/` (hors workspace) dépend de `analyze` (feature `fuzzing`), `capture`, `engine` et `geo`,
@@ -94,7 +103,7 @@ et de `fixtures` pour son générateur de graines seulement.
 - N workers de flux : défragmentation, réassemblage TCP, appel des analyseurs.
 - 1 thread writer SQLite : reçoit des `Record` par canal borné, insère par lots
   (transaction toutes les ~200 000 lignes ou 1 s), met à jour la progression. Pendant l'import, la
-  session n'a que ses index uniques : les index secondaires sont notés puis supprimés à l'ouverture.
+  session n'a que ses index uniques : les index secondaires sont notés puis supprimés au démarrage du writer.
   Après le dernier enregistrement, il exécute les étapes de fin d'import
   (`SESSION_FINALIZERS` : index secondaires, appariements entre shards, tables dérivées et agrégats,
   index FTS), marquées dans `meta` et rejouées à l'ouverture si elles manquent (ADR-014, ADR-023) ;
@@ -175,6 +184,11 @@ Règles : index sur toutes les colonnes filtrables/triables par l'UI ; FTS5 pour
 texte (noms DNS, URL, en-têtes) ; pagination par **keyset** (pas d'OFFSET sur grosses tables) ;
 toute requête d'une vue doit répondre en < 300 ms sur une session de 10 M paquets (exception : première
 requête d'une vue agrégée sous plage temporelle, ADR-030).
+
+Le schéma est réparti par groupe d'onglets (ADR-036) : toutes les migrations vivent dans
+`crates/netsift-store-core/migrations/` (découvertes par son `build.rs`), chaque table est écrite et lue par la
+crate du store de son groupe, et chaque étape de fin d'import est déclarée dans le module de ses tables puis
+listée, dans l'ordre d'exécution, dans `netsift_store::finalize::SESSION_FINALIZERS`.
 
 Une session terminée créée par une version antérieure reçoit les migrations manquantes à sa première
 ouverture par l'API (sauf serveur `--read-only`, qui répond 409) ; les tables ainsi créées sont vides et leurs modules apparaissent « non analysés »

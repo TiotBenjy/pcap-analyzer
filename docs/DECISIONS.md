@@ -1458,3 +1458,74 @@ acceptée : la remplacer par une nouvelle qui la référence.
   registre des analyseurs, enum `Record`), traitées par P5.21 (ADR-033) et P5.23, les étapes de fin d'import
   (`SESSION_FINALIZERS`, ordonnées par dépendance, non triées) et les blocs `[[bin]]` de `fuzz/Cargo.toml`
   (exigés par cargo-fuzz, triés).
+
+## ADR-036 — Découpage du store en crates : socle, groupes d'onglets, assemblage
+
+- Contexte : P5.22. `netsift-store` (environ 28 000 lignes dont 9 000 de tests) se compilait d'un bloc et
+  toute modification d'une requête d'onglet recompilait aussi `netsift-api-core`, donc toutes les crates de
+  vues de l'API (ADR-033) et leurs tests. Trois listes y couvraient tous les protocoles : l'enum
+  `StoreRecord` (trois endroits à éditer par protocole), `SESSION_FINALIZERS` et les migrations. Mesures :
+  `docs/perf/build.md`.
+- Décision :
+  - **crates** (mêmes groupes que l'API, ADR-033) :
+    - `netsift-store-core` : connexion et pragmas, `Session` (ouverture, mise à niveau ADR-013), `Catalog`,
+      migrations et registres (`schema.rs`, `build.rs`, `migrations/`), writer par lots générique,
+      `meta`, étapes de fin d'import (type `Finalizer`, marqueurs, exécution) et l'étape `indexes`
+      (ADR-023), plages (`range` : `TimeRange`, aides `?98`/`?99`, `ModuleRows`) et cache des bases de
+      plages (`ranges::RangeCache`, ADR-030), pagination keyset, lignes du cœur (`meta`, `chunks`,
+      `anomalies`, `timeseries`, `hosts`, `flows`), `EndpointInfo` et `count_rows` (partagés par tous
+      les groupes) ;
+    - `netsift-store-<groupe>` (`local`, `web`, `files`, `messaging`, `traffic`) : tables écrites, lignes,
+      requêtes des vues et étapes de fin d'import de ses onglets ; ne dépend que du socle. `traffic` porte
+      aussi l'Overview (`traffic.rs`, dont l'étape `timeseries`) et la construction des bases de plages
+      (`ranges::BUILDER` : étapes `connections`, `ports`, `servers`, `network` rejouées sur une plage) ;
+    - `netsift-store` : assemblage. Il réexporte le socle et les groupes **sous les mêmes chemins
+      qu'avant** (`netsift_store::dns`, `::query`, `::ranges`...), et définit ce qui couvre tous les
+      groupes : `StoreRecord`, `SESSION_FINALIZERS`, `StoreWriter` (writer du socle instancié avec les
+      deux), `ASSEMBLY`. `netsift-engine`, `netsift-cli`, `netsift-api`, `apps/desktop` et `fuzz/` n'ont pas
+      changé de dépendance ni de chemins ;
+  - **migrations** : tous les fichiers restent dans **`crates/netsift-store-core/migrations/`**, découverts
+    par le `build.rs` du socle (inchangé, ADR-035) ; un groupe n'a pas de `build.rs`. Le schéma est celui
+    d'un seul fichier SQLite : une ouverture en lecture seule vérifie toutes les versions
+    (`check_current`), le catalogue et les mises à niveau migrent tout, les tests de plages
+    (`ranges_have_one_owner`, liste figée des migrations fusionnées) portent sur la liste entière, et les
+    tests de chaque groupe ouvrent des sessions au schéma complet (clés vers `flows`, tables d'autres
+    groupes lues par une étape) sans dépendre des autres groupes. Une migration modifiée recompile tout,
+    comme avant ; c'est rare, et ajouter un protocole recompile de toute façon l'assemblage et le moteur ;
+    une requête modifiée ne recompile que son groupe ;
+  - **étapes de fin d'import** : chaque étape est déclarée à côté de ses tables, `pub const FINALIZER:
+    Finalizer` du module de son groupe (`netsift_store_web::dns::FINALIZER`), le socle déclare `indexes`
+    (`deferred::FINALIZER`). `SESSION_FINALIZERS` est assemblée dans **`crates/netsift-store/src/finalize.rs`**,
+    une ligne par étape, dans l'ordre d'exécution (règles d'ADR-014 inchangées, mêmes identifiants, versions
+    et ordre). Un lecteur teste sa propre étape (`FINALIZER.done(conn)`), plus la liste ;
+    `step_done(conn, id)`, `finalizers_complete` et `run_finalizers` restent dans `netsift_store::finalize`
+    pour les appelants qui ont toute la liste ;
+  - **injection** : le socle ne connaît pas la liste des étapes ni la construction des plages ; il les reçoit.
+    `StoreWriter::spawn(session, config, steps)` (générique sur le trait `WriteRecord` : `kind`, `insert`)
+    supprime les index secondaires d'une session `Import` avant le premier enregistrement (et non plus à
+    l'ouverture : il lui faut les tables que remplissent les étapes) et exécute `steps` après le dernier ;
+    `Session::open_finished(dir, upgrade, steps)` et `open_upgrading(dir, steps)` ; `RangeCache::new(builder)`.
+    `netsift_store::ASSEMBLY` (`Assembly { steps, ranges }`) regroupe les deux pour l'API :
+    `AppState::new(config, &netsift_store::ASSEMBLY)` (`netsift-api`, `netsift-api-testkit`), et
+    `open_ready` passe `state.store.steps`. `Assembly::CORE_ONLY` sert aux tests qui n'ouvrent aucune
+    session (`netsift-api-online`) ;
+  - **enregistrements** : chaque type de ligne implémente `WriteRecord` dans son groupe
+    (`netsift_store_core::write_record!(ArpRow, "arp_messages")`) ; `StoreRecord` est déclaré par la macro
+    `store_records!` de `netsift-store/src/records.rs`, **une ligne par variante** (même enum, mêmes
+    variantes et même ordre, `kind()` inchangé) ;
+  - **dépendances** : socle <- groupes <- `netsift-store` ; `netsift-api-core` ne dépend que du socle ; une
+    crate de vues `netsift-api-<groupe>` dépend du socle et de `netsift-store-<groupe>` (exception
+    inchangée : `api-files` dépend de `netsift-engine`, donc de tout le store) ; `netsift-api-testkit`
+    dépend de `netsift-store` (pour `ASSEMBLY`) ; les tests d'un groupe qui ont besoin d'écrire plusieurs
+    sortes de lignes ou d'exécuter plusieurs étapes déclarent leur propre sous-ensemble (`testing` du
+    `lib.rs` du groupe) ; un test qui a besoin de tous les groupes va dans `netsift-store` ;
+- Conséquences : schéma, noms et versions de migrations, marqueurs d'étapes et contenu des sessions
+  inchangés (test d'équivalence d'import, instantané du schéma), types ts-rs et routes inchangés. Ajouter un
+  protocole au store : sa migration (`netsift-store-core/migrations/NN00_<proto>.sql`), son module dans son
+  groupe (une ligne `pub mod` triée dans le `lib.rs` du groupe), une ligne triée dans `store_records!` et,
+  s'il a une étape, une ligne dans `SESSION_FINALIZERS` (ordre d'exécution). Modifier une requête recompile
+  son groupe, `netsift-store` (petite), `netsift-engine`, la crate de vues du groupe, `netsift-api-files`
+  (par `netsift-engine`) et `netsift-api`, plus `netsift-cli` ; plus `netsift-api-core` ni les autres crates
+  de vues. Les instantanés `insta` des tests déplacés changent de nom (préfixe de la crate).
+  Liste centrale restante : `ModuleRows` (requêtes de comptage des cartes de l'Overview, dans le socle,
+  une variante et une requête par module).

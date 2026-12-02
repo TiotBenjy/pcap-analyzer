@@ -4,7 +4,7 @@ Chaque tâche indique sa **branche** (= nom du worktree), ses dépendances et pe
 à un agent `implementer`. Les tâches d'une même « vague » sont indépendantes et se lancent
 en parallèle (skill `parallel`). Seul l'orchestrateur coche les cases, sur `main`, après fusion.
 
-Légende : `[ ]` à faire, `[~]` en cours (branche ouverte), `[x]` fusionné dans `main`.
+Légende : `[ ]` à faire, `[~]` en cours (branche ouverte), `[x]` fusionné dans `main`, `[-]` abandonné.
 
 ---
 
@@ -624,7 +624,9 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       recherche `q` linéaire en volume de texte (FTS si besoin) ; option « déplié au départ » d'`ExpandableList` ;
       session tronquée longue à parcourir dans la liste de 640 px ; pastille de `Badge` invisible sur une rangée
       dépliée (`bg-subtle`, composant commun, aussi FTP et SIP) ; écrans plein écran non rejoués.
-- [~] **P5.10** `feat/wifi` — Références `private/wifi-1-handshakes.png` à `private/wifi-5-probe-requests.png`. Onglets : handshakes WPA (export hc22000,
+- [-] **P5.10** `feat/wifi` — **Abandonnée le 2026-12-02** à la demande de l'utilisateur (onglet facultatif ; agent
+      arrêté par les garde-fous du modèle sur la partie handshakes WPA / hc22000). Entrée désactivée de la barre
+      latérale à retirer. Description d'origine : — Références `private/wifi-1-handshakes.png` à `private/wifi-5-probe-requests.png`. Onglets : handshakes WPA (export hc22000,
       format actuel d'hashcat, au lieu de `.hccapx`), points d'accès (BSSID, SSID, canal, chiffrement,
       constructeur), broadcast, client à client, probe requests ; s'appuie sur le décodage 802.11/radiotap
       existant et sur l'OUI de P5.4.

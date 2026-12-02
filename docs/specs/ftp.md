@@ -39,7 +39,7 @@ Fonctions pures, sans I/O, sans panique, fuzzées (cible `lineproto`) :
 
 `LPRT` / `LPSV` (RFC 1639) ne sont pas reconnus.
 
-### Analyseur `ftp` (`crates/netsift-analyze/src/ftp/`)
+### Analyseur `ftp` (`crates/netsift-analyze-files/src/ftp/`)
 
 - **Sessions de contrôle** : flux TCP dont le port serveur est 21 (aussi un flux pris en cours dont le
   côté client vu est le port 21). Port non standard : non reconnu (limite). FTPS implicite (990) : vu
@@ -207,7 +207,7 @@ aucune session FTP (« Aucune session FTP »), plage vide (état vide commun « 
 ## Notes d'implémentation
 
 - Parseurs : `crates/netsift-dissect/src/ftp.rs` (cible de fuzz `lineproto`, avec l'analyseur) ;
-  analyseur : `crates/netsift-analyze/src/ftp/` (`analyzer.rs`, `text.rs`) ; store :
+  analyseur : `crates/netsift-analyze-files/src/ftp/` (`analyzer.rs`, `text.rs`) ; store :
   `crates/netsift-store/src/ftp.rs`, migration `1400_ftp.sql`, étape `objects` étendue
   (`crates/netsift-store/src/objects.rs`) ; API : `crates/netsift-api-files/src/ftp.rs` ; UI : `ui/src/views/ftp/`.
 - Fixtures : `netsift_fixtures::ftp` (`ftp_showcase`, `ftp_round`), avec `TcpSession::park` et

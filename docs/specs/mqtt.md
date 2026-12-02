@@ -102,7 +102,7 @@ clair (TCP 1883 ou WebSocket), tout est lisible : identifiants de CONNECT, topic
   la longueur annoncée ; trames de contrôle (ping, pong, close) de 125 octets au plus, code et raison de
   `close` lus ; RSV1 posé sans extension négociée, ou opcode réservé : flux abandonné.
 
-### Analyseur `mqtt` (`crates/netsift-analyze/src/mqtt/`)
+### Analyseur `mqtt` (`crates/netsift-analyze-messaging/src/mqtt/`)
 
 Le moteur de connexion (`mqtt::Conn` : découpage des paquets d'un flux d'octets, état par sens, alias,
 accusés, compteurs, émission des enregistrements) est indépendant du transport : l'analyseur `mqtt`
@@ -179,7 +179,7 @@ ADR-032) : alias, accusés et compteurs n'ont besoin d'aucun état partagé.
   borne est atteinte (ADR-023) : chaque shard en a sa part, une capture déséquilibrée peut en épuiser une
   avant les autres.
 
-**Identifiants** (`Record::Credential`, protocole `mqtt`, type `mqtt`) :
+**Identifiants** (`MessagingRecord::Credential`, protocole `mqtt`, type `mqtt`) :
 
 - Émis au CONNECT qui porte un nom et/ou un mot de passe, complété par le CONNACK s'il arrive (le
   CONNECT est tenu jusqu'au CONNACK ou à la fin de la connexion).
@@ -571,7 +571,7 @@ Ordre des blocs (une colonne sous 768 px) :
 
 ## Notes d'implémentation (P5.15a)
 
-- Parseur : `crates/netsift-dissect/src/mqtt.rs` ; analyseur : `crates/netsift-analyze/src/mqtt/` (`mod.rs` :
+- Parseur : `crates/netsift-dissect/src/mqtt.rs` ; analyseur : `crates/netsift-analyze-messaging/src/mqtt/` (`mod.rs` :
   détection et analyseur TCP, `conn.rs` : moteur de connexion indépendant du transport, que P5.15b alimentera avec
   les charges WebSocket) ; store : `crates/netsift-store/src/mqtt.rs` (lignes, étape `mqtt`) et `mqtt/queries.rs` ;
   API : `crates/netsift-api-messaging/src/mqtt.rs` ; UI : `ui/src/views/mqtt/`. Fuzz : cible `mqtt`.

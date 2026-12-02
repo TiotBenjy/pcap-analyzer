@@ -16,7 +16,7 @@ Analyseur `smb_netbios` :
   via table de correspondance, rôles annoncés via les bits SV_TYPE_*, commentaire, horodatage).
 - SMB1/SMB2/3 sur TCP 139/445 : négociation (dialecte retenu), Session Setup. Lorsqu'un échange d'authentification
   NTLM est présent, l'analyseur enregistre sa **présence** et les métadonnées non secrètes (domaine, nom de compte,
-  nom de station, type de message), et émet un `Record::Credential` de type `ntlm` pour l'onglet Credentials, qui
+  nom de station, type de message), et émet un `FilesRecord::Credential` de type `ntlm` pour l'onglet Credentials, qui
   centralise le traitement des éléments sensibles (voir `specs/credentials.md`). La vue SMB elle-même n'affiche pas
   de secret.
 
@@ -39,5 +39,5 @@ d'authentification observées avec métadonnées non secrètes, renvoi vers Cred
 
 - Fixture : une annonce d'hôte (nom, workgroup, version d'OS, rôles) -> ligne exacte dans « Annonces ».
 - Fixture d'un échange d'authentification NTLM synthétique -> une entrée en « Authentifications » et un
-  `Record::Credential` de type `ntlm` ; aucun secret affiché dans la vue SMB.
+  `FilesRecord::Credential` de type `ntlm` ; aucun secret affiché dans la vue SMB.
 - `./x.sh shots smb` vert.

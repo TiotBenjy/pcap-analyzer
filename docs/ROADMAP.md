@@ -624,7 +624,7 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       recherche `q` linéaire en volume de texte (FTS si besoin) ; option « déplié au départ » d'`ExpandableList` ;
       session tronquée longue à parcourir dans la liste de 640 px ; pastille de `Badge` invisible sur une rangée
       dépliée (`bg-subtle`, composant commun, aussi FTP et SIP) ; écrans plein écran non rejoués.
-- [ ] **P5.10** `feat/wifi` — Références `private/wifi-1-handshakes.png` à `private/wifi-5-probe-requests.png`. Onglets : handshakes WPA (export hc22000,
+- [~] **P5.10** `feat/wifi` — Références `private/wifi-1-handshakes.png` à `private/wifi-5-probe-requests.png`. Onglets : handshakes WPA (export hc22000,
       format actuel d'hashcat, au lieu de `.hccapx`), points d'accès (BSSID, SSID, canal, chiffrement,
       constructeur), broadcast, client à client, probe requests ; s'appuie sur le décodage 802.11/radiotap
       existant et sur l'OUI de P5.4.
@@ -674,7 +674,7 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       publié après la CI précédente, a fait échouer le job « Licences et avis de sécurité » de 41edd18 : NetSift n'est pas
       touché (extensions parcourues par `netsift-dissect/src/ipext.rs`), corrigé par `etherparse` 0.21.1 dans les deux
       lockfiles (842096a, `fix/etherparse-advisory`).
-- [ ] **P5.22** `refactor/store-split` — Demande de l'utilisateur le 2026-11-23, après P5.21 : même découpage pour
+- [~] **P5.22** `refactor/store-split` — Demande de l'utilisateur le 2026-11-23, après P5.21 : même découpage pour
       `netsift-store` (environ 28 000 lignes dont 9 000 de tests ; toute modification recompile aussi l'API). Socle
       (connexion, pragmas, migrations et plages de `schema.rs`, writer par lots, `meta`, étapes de fin d'import, plages
       ADR-030, keyset) dans une crate, requêtes et étapes de fin d'import par groupe d'onglets dans des crates alignées
@@ -723,10 +723,10 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
 
 Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en parallèle l'une de l'autre et de P5.15b) :
 
-- [ ] **P5.16** `feat/mqtt-sn` — MQTT-SN 1.2 sur UDP (1883/1884, détection heuristique) dans l'onglet MQTT :
+- [~] **P5.16** `feat/mqtt-sn` — MQTT-SN 1.2 sur UDP (1883/1884, détection heuristique) dans l'onglet MQTT :
       CONNECT, REGISTER (topic id -> nom, table par client), PUBLISH par topic id résolu, topics prédéfinis et courts,
       SEARCHGW/GWINFO/ADVERTISE (passerelles), mode veille. Spec : MQTT-SN v1.2 (publication OASIS / IBM).
-- [ ] **P5.17** `feat/ibm-mq` — MQSeries / IBM MQ (TCP 1414 et détection sur l'en-tête `TSH`) : canaux, gestionnaire
+- [~] **P5.17** `feat/ibm-mq` — MQSeries / IBM MQ (TCP 1414 et détection sur l'en-tête `TSH`) : canaux, gestionnaire
       de files, files, utilisateur annoncé (vers Credentials s'il est présent), opérations (CONNECT, OPEN, PUT, GET),
       tailles de messages, version et plateforme. Risque : pas de RFC, format documenté seulement en partie par IBM
       (structures MQMD, MQOD, TSH, ID) ; aucun portage du dissecteur GPL de Wireshark. La branche commence par

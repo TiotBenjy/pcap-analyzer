@@ -5,7 +5,9 @@ Protocol Specification, Version 1.2* (A. Stanford-Clark, H. L. Truong, IBM, 14 n
 comité technique MQTT d'OASIS. Aucun code GPL (Wireshark ou autre) n'est porté. L'onglet parent est décrit par
 [`mqtt.md`](mqtt.md) (décision 8 : MQTT-SN en sous-onglet de MQTT).
 
-**Statut : proposition (phase 1).** La tâche est faite en deux phases, à cause des découpages en cours de
+**Statut : décisions retenues par l'orchestrateur le 2026-12-02** (les recommandations des questions 1 à 11,
+section « Décisions », et les corrections de revue de la phase 1 : déterminisme des fins de session et de
+l'héritage des topics, reprise d'une session sur un autre port). La tâche est faite en deux phases, à cause des découpages en cours de
 `netsift-analyze` (P5.23) et de `netsift-store` (P5.22) :
 
 - **phase 1** (cette branche) : cette spec, le parseur pur `netsift_dissect::mqtt_sn`, les fixtures
@@ -13,7 +15,8 @@ comité technique MQTT d'OASIS. Aucun code GPL (Wireshark ou autre) n'est porté
 - **phase 2** (après P5.22 et P5.23) : analyseur, migration, API, sous-onglet, démonstration, captures.
 
 Numéros réservés pour la phase 2 : migrations **1800-1899** (`1800_mqttsn.sql`, propriétaire de la plage), rang
-de démonstration **110** (`crates/netsift-cli/src/demo/mqtt_sn.rs`). Pas de nouvel `order` de barre latérale :
+de démonstration **110** (`crates/netsift-cli/src/demo/mqtt_sn.rs`), **ADR-038** (état d'une session qui
+survit à son flux UDP, décision 11). Pas de nouvel `order` de barre latérale :
 c'est un sous-onglet de MQTT.
 
 ## Référence
@@ -104,10 +107,12 @@ Pur, sans I/O, fuzzé (cible `mqtt_sn`), `forbid(unsafe_code)`, aucune panique (
 
 - `header(&[u8]) -> Result<Header, ParseError>` : longueur, longueur de l'en-tête (2 ou 4), code et type ;
   `Truncated` (octets manquants) distinct de `Malformed`.
-- `parse_datagram(&[u8]) -> Result<Datagram, ParseError>` : encapsulation facultative (`Forwarder` : octet de
-  contrôle, rayon, identifiant du nœud gardé sur 64 octets avec sa longueur, bits réservés signalés), puis un
+- `parse_datagram(&[u8]) -> Result<Datagram, DatagramError>` : encapsulation facultative (`Forwarder` : octet
+  de contrôle, rayon, identifiant du nœud gardé sur 64 octets avec sa longueur, bits réservés signalés), puis un
   message ; les octets après le message sont comptés (`trailing`) ; `exact()` = un message entier, rien après.
-  Une encapsulation dans une encapsulation est malformée.
+  Une encapsulation dans une encapsulation est malformée. Quand l'en-tête d'encapsulation se lit mais pas le
+  message qu'il porte, l'erreur (`DatagramError { error, forwarder }`) garde le `Forwarder` : l'analyseur
+  rattache le datagramme illisible au nœud sans fil qui l'a émis.
 - `parse_message(&[u8]) -> Result<(Message, usize), ParseError>` : un message en tête de tampon.
 - Messages de taille fixe : taille exacte exigée, sinon `Malformed`. Datagramme plus court que la longueur
   annoncée (longueur de capture) : les champs fixes présents sont décodés, la charge est ce qui reste
@@ -116,6 +121,9 @@ Pur, sans I/O, fuzzé (cible `mqtt_sn`), `forbid(unsafe_code)`, aucune panique (
   passerelle les reporte en MQTT, qui l'exige) ; caractère coupé par la fin du datagramme toléré. Bornes :
   ClientId 256 octets, topics 1 024, charge et testament 512 octets d'extrait (`Excerpt`, longueur réelle à
   part), GwAdd 64 octets (`GwAddress::ip()` lit 4, 6, 16 ou 18 octets comme IPv4 / IPv6 avec ou sans port).
+- La limite de 23 du ClientId (« 1 à 23 caractères » dans la spec) se compte en **octets** UTF-8 : choix
+  plus strict pour un identifiant non ASCII, le même que pour la détection, et la limite d'un ClientId
+  MQTT 3.1 qu'une passerelle doit pouvoir reporter.
 - `protocol_error` (décodé mais contraire à la spec) : ClientId vide ou de plus de 23 octets, bits de Flags
   inutilisés dans CONNECT, QoS -1 avec un identifiant normal, MsgId 0 en QoS 1 ou 2 (ou non nul en QoS 0 et -1),
   DUP en QoS 0 ou -1, identifiant normal 0x0000 ou 0xFFFF dans un PUBLISH, REGISTER vide ou avec joker, QoS -1
@@ -134,9 +142,17 @@ Dans la crate d'analyseurs du groupe `messaging` issue de P5.23, à côté de `m
    exactement (`exact()`, type non réservé). Jusqu'à 4 datagrammes qui ne se décodent pas avant celui-là :
    flux abandonné (compté `not_mqtt_sn` dans `meta`). Une fois retenu, un datagramme illisible est compté
    (`malformed`) sans abandonner le flux (chaque datagramme est indépendant).
-2. **Autres ports** : le flux est retenu seulement si son premier datagramme est un CONNECT strict
-   (`is_strict_connect` : identifiant de protocole 1, seuls Will et Clean Session posés, ClientId de 1 à 23
-   octets sans caractère de contrôle, longueur exacte, encapsulé ou non), et la décision est définitive.
+2. **Autres ports** : la décision est prise au premier datagramme du flux, et elle est définitive. Le flux est
+   retenu si ce datagramme :
+   - est un CONNECT strict (`is_strict_connect` : identifiant de protocole 1, seuls Will et Clean Session
+     posés, ClientId de 1 à 23 octets sans caractère de contrôle, longueur exacte, encapsulé ou non) ;
+   - ou appartient à une session **vivante** de même clé (ci-dessous) : un nouveau flux UDP qui reprend une
+     session après l'expiration du précédent (60 s sans paquet), cas du capteur endormi qui se réveille vers
+     une passerelle sur le port 10000. Le flux est sur le même shard que la session (ADR-032 : même paire
+     d'adresses) ;
+   - ou est un PINGREQ avec ClientId qui réveille une session vivante endormie de ce ClientId entre les mêmes
+     adresses et vers le même port de passerelle (port du client changé, voir « Réveil depuis un autre port »).
+
    ADVERTISE, SEARCHGW et GWINFO (3 à 5 octets) ne sont pas assez distinctifs pour être reconnus hors 1883 /
    1884.
 3. **Rôles** : la passerelle est le côté du port 1883 / 1884 (les deux : le destinataire du premier
@@ -156,12 +172,25 @@ Dans la crate d'analyseurs du groupe `messaging` issue de P5.23, à côté de `m
 - Ouverture : un CONNECT ouvre toujours une nouvelle session (la précédente de même clé se termine
   `reconnect`). Tout autre message sans session ouverte en ouvre une `partial` (connexion non capturée), ou
   `connectionless` si c'est un PUBLISH en QoS -1 (elle le reste tant qu'elle n'a que des PUBLISH en QoS -1).
-- Réveil depuis un autre port (NAT, port éphémère) : un PINGREQ avec ClientId sans session de même clé est
-  rattaché à la session endormie du même ClientId entre les mêmes adresses (`port_changes` incrémenté).
+- Réveil depuis un autre port (NAT, port éphémère) : un PINGREQ avec ClientId sans session vivante de même clé
+  est rattaché à la session vivante endormie du même ClientId entre les mêmes adresses et vers le même port de
+  passerelle (`port_changes` incrémenté) ; jamais entre adresses différentes (aucune garantie de shard).
+- **Échéance** (déterminisme sur 1, 4 et 7 shards) : après chaque message, la session reçoit
+  `expires_ts` = horodatage de ce message + délai de l'état où il la laisse : endormie, 1,5 × la durée de
+  veille annoncée ; active ou réveillée, 1,5 × le keep alive ; au moins 60 s, au plus 24 h (keep alive 0 :
+  24 h) ; `partial` et `connectionless` (keep alive inconnu) : 300 s. Une session est **vivante** pour un
+  message d'horodatage `t` si et seulement si `t <= expires_ts`. Un message arrivé après l'échéance ne la
+  prolonge jamais, que le shard l'ait encore en mémoire ou non : le shard peut la retirer à n'importe quel
+  moment après l'échéance (au paquet suivant de son flux de paquets, ou à `finish`), le résultat ne dépend donc
+  pas de son horloge.
 - Fin : DISCONNECT sans durée du client (`disconnect`) ; DISCONNECT de la passerelle hors réponse au client
-  (`gateway`) ; nouveau CONNECT (`reconnect`) ; expiration (`timeout`, ou `asleep` si la session dormait) ;
-  fin de capture (`capture`). Expiration en temps paquet : endormie, 1,5 × la durée de veille annoncée ;
-  active, 1,5 × le keep alive ; au moins 60 s, au plus 24 h (keep alive 0 : 24 h).
+  (`gateway`) ; nouveau CONNECT de même clé pendant que la session est vivante (`reconnect`). Ces trois fins
+  viennent d'un message et sont écrites par l'analyseur. Sinon la session est émise avec `end_kind` NULL, son
+  `expires_ts` et son dernier état (`last_state` : `active`, `asleep`, `awake`) ; l'étape de fin d'import
+  `mqttsn` résout la fin contre le **dernier horodatage de la capture** (celui du résumé de la session,
+  identique quel que soit le découpage) : `capture` si `expires_ts` le dépasse (encore vivante en fin de
+  capture), sinon `asleep` si elle dormait, sinon `timeout`. Aucun état de fin ne dépend de l'horloge d'un
+  shard.
 - Veille : chaque DISCONNECT avec durée compte un cycle (`sleeps`, `sleep_max_s`, `last_sleep_s`) ; chaque
   PINGREQ avec ClientId un réveil (`wakeups`) ; les messages de la passerelle entre ce PINGREQ et le PINGRESP sont
   marqués `buffered` (remis au réveil). PINGREQ sans ClientId et PINGRESP : compteurs seulement (`pings`,
@@ -173,8 +202,14 @@ Dans la crate d'analyseurs du groupe `messaging` issue de P5.23, à côté de `m
   passerelle (identifiant du REGISTER, source `gateway`, noté refusé si le REGACK du client refuse) ; SUBACK
   accepté d'un SUBSCRIBE par nom sans joker (identifiant du SUBACK, source `suback`). Les accusés sont appariés
   par MsgId au message en attente de l'autre côté.
-- Un CONNECT avec Clean Session à 0 reprend la table de la session précédente du même ClientId vers la même
-  passerelle si elle est encore en mémoire (source `inherited`) ; sinon table vide.
+- Un CONNECT avec Clean Session à 0 reprend la table de la session précédente du même ClientId, entre les
+  mêmes adresses et vers la même passerelle (adresse et port), si le `last_ts` de cette session est dans la
+  **fenêtre d'héritage** : `connect_ts - INHERIT_WINDOW <= last_ts`, avec `INHERIT_WINDOW` = 1 h fixe en temps
+  paquet, quelle que soit la fin de cette session (source `inherited`) ; sinon table vide. Le shard garde la
+  table d'une session finie jusqu'à `last_ts + INHERIT_WINDOW` au moins et ne la purge que sur ce critère
+  (après, à n'importe quel moment) : comme le test d'héritage porte sur les horodatages et non sur la présence
+  en mémoire, le résultat ne dépend pas de l'horloge du shard. Seule exception, bornée et comptée comme les
+  autres (ADR-023) : une table refusée faute de budget d'état (`state_dropped`).
 - Résolution d'un PUBLISH : identifiant normal -> table (`topic_source` = la source de l'entrée, ou
   `unresolved` : topic NULL, identifiant gardé) ; prédéfini -> `predefined` (topic NULL, identifiant gardé ; le
   nom est configuré hors trafic) ; nom court -> `short` (topic = les deux caractères, nettoyés).
@@ -197,7 +232,8 @@ concerné ; la note « aucune authentification » du sous-onglet le dit.
 **Bornes** (globales, réparties entre les shards par le moteur comme MQTT, au moins 16 sessions et 1 Mio par
 shard, ADR-023) :
 
-- 65 536 sessions suivies en même temps ; au-delà, ou budget d'état épuisé, une nouvelle session n'est pas suivie
+- 65 536 sessions suivies en même temps (vivantes, plus les tables de sessions finies gardées pour la fenêtre
+  d'héritage) ; au-delà, ou budget d'état épuisé, une nouvelle session n'est pas suivie
   et elle est comptée (`mqtt_sn.sessions_unfollowed` dans `meta`, « au moins n » dans la vue).
 - 32 Mio d'état des sessions (part fixe d'environ 1 Kio par session, puis tables de topics, abonnements, testament,
   accusés en attente) ; refus comptés dans `state_dropped`.
@@ -221,8 +257,9 @@ Nouveau libellé `mqtt-sn` (`AppProto::MqttSn`) pour UDP 1883 et 1884 dans `clas
   `last_ts`, `client_ip`, `client_port`, `gateway_ip`, `gateway_port`, `node_id` (hexadécimal, NULL sans
   forwarder), `kind` (`connected`, `partial`, `connectionless`), `client_id`, `clean_session`, `keep_alive`,
   `will_topic`, `will_qos`, `will_retain`, `will_payload_len`, `will_payload` (BLOB, 512 octets), `will_updates`,
-  `connack_ts`, `connack_code`, `result` (`accepted`, `rejected`, NULL sans CONNACK), `end_kind` (`disconnect`,
-  `gateway`, `reconnect`, `asleep`, `timeout`, `capture`), `end_ts`, `sleeps`, `sleep_max_s`, `last_sleep_s`,
+  `connack_ts`, `connack_code`, `result` (`accepted`, `rejected`, NULL sans CONNACK), `last_state` (`active`,
+  `asleep`, `awake`), `expires_ts` (échéance après le dernier message), `end_kind` (`disconnect`, `gateway`,
+  `reconnect` écrits à l'import ; `asleep`, `timeout`, `capture` résolus par l'étape `mqttsn`), `end_ts`, `sleeps`, `sleep_max_s`, `last_sleep_s`,
   `wakeups`, `port_changes`, `pings`, `last_ping_ts`, `flows` (flux UDP traversés), compteurs `datagrams_c2g`,
   `datagrams_g2c`, `bytes_c2g`, `bytes_g2c`, `publish_c2g`, `publish_g2c`, `qos_m1`, `payload_bytes_c2g`,
   `payload_bytes_g2c`, `registered`, `unresolved`, `subscribe_count`, `rejections`, `stored_messages`,
@@ -251,9 +288,14 @@ Nouveau libellé `mqtt-sn` (`AppProto::MqttSn`) pour UDP 1883 et 1884 dans `clas
   topic_id)` ; `mqttsn_subscriptions (session_id, seq)`, `(filter)` ; `mqttsn_topic_sessions (topic_type, topic,
   topic_id)`, `(first_ts, last_ts)`, `(session_id)` ; `mqttsn_discovery (src_ip, gw_id)`, `(first_ts, last_ts)`.
 
-Pas d'étape de fin d'import : la liste des passerelles et celle des topics sont des regroupements à la lecture
-(tables petites ou indexées). Si la mesure de la phase 2 dépasse 300 ms sur la session volumineuse, une étape
-`mqttsn` matérialisera `mqttsn_gateways` et `mqttsn_topics` (à noter dans cette spec).
+### Étape de fin d'import `mqttsn`
+
+Après `indexes`. Résout `end_kind` des sessions émises sans fin explicite (`WHERE end_kind IS NULL`) contre le
+dernier horodatage de la capture (voir « Échéance ») ; une seule requête `UPDATE`. Rejouée à l'ouverture si
+elle manque (ADR-014) ; une session sans MQTT-SN la marque faite sans rien écrire. La liste des passerelles et
+celle des topics restent des regroupements à la lecture (tables petites ou indexées) ; si la mesure de la
+phase 2 dépasse 300 ms sur la session volumineuse, cette étape matérialisera aussi `mqttsn_gateways` et
+`mqttsn_topics` (à noter dans cette spec).
 
 ### API (`netsift-api-messaging`, module `mqtt_sn`)
 
@@ -309,7 +351,7 @@ Le manifeste de la vue MQTT déclare déjà `timeRange: true` ; les routes MQTT-
 Colonnes de valeurs repliées sous plage : `WholeSessionHeader` / `wholeSessionHeader()`, `WholeSessionLine` sous
 un compteur de carte.
 
-## Mise en page (proposition)
+## Mise en page
 
 ### Dans l'onglet MQTT
 
@@ -423,6 +465,9 @@ De haut en bas (une colonne sous 768 px) :
   par une passerelle sur IP.
 - Noms des topics prédéfinis inconnus (configuration des équipements) : affichés par leur numéro.
 - Un identifiant enregistré avant le début de la capture reste « non résolu » pour toute la session.
+- Un message arrivé après l'échéance d'une session (client silencieux plus longtemps que son keep alive ou sa
+  veille annoncés) ouvre une nouvelle session `partial`, même si la passerelle l'a accepté ; la table de topics
+  n'est reprise que par un CONNECT sans Clean Session dans la fenêtre d'héritage.
 - MQTT-SN 2.0 non décodé (CONNECT compté `UnsupportedProtocol`).
 - Messages de découverte non reconnus hors 1883 / 1884.
 - Pas d'arbre de topics MQTT-SN : liste plate, avec renvoi vers l'arbre MQTT.
@@ -436,13 +481,16 @@ De haut en bas (une colonne sous 768 px) :
   2. capteur endormi : CONNECT avec testament (WILLTOPICREQ ... CONNACK), REGISTER, PUBLISH en QoS 0, 1 et 2
      avec accusés, statut retenu, abonnement joker puis REGISTER de la passerelle et livraison, abonnement à un
      nom court, PINGREQ, deux cycles de veille de 300 s (plus longs que l'expiration UDP de 60 s) avec réveil,
-     REGISTER et PUBLISH remis au réveil, mises à jour du testament, DISCONNECT ;
+     REGISTER et PUBLISH remis au réveil, puis CONNECT sans Clean Session (retour à l'état actif avant toute
+     émission, section 6.14 de la spec), PUBLISH sur un identifiant enregistré avant la veille (hérité), mises
+     à jour du testament, DISCONNECT ;
   3. actionneur : identifiant de topic donné par un SUBACK, abonnement à un topic prédéfini, UNSUBSCRIBE ;
   4. deux nœuds derrière un forwarder (EUI-64 et adresse courte), dont un refusé (congestion), veille d'une
      heure ;
   5. publications en QoS -1 (prédéfini et nom court) vers une passerelle d'adresse publique ;
   6. refus : REGACK non pris en charge, PUBACK identifiant invalide, SUBACK congestion ;
-  7. passerelle sur le port 10000 (détectée par le CONNECT) ;
+  7. passerelle sur le port 10000 (détectée par le CONNECT), veille de 120 s (plus longue que l'expiration UDP)
+     et réveil depuis le même port dans un nouveau flux UDP (retenu parce qu'il reprend une session vivante) ;
   8. session prise en cours (PUBLISH sur un identifiant inconnu) ;
   9. second hôte annonçant le même GwId ;
   10. non MQTT-SN : octets quelconques sur 1884, datagramme en forme de SEARCHGW, CONNECT de protocole 2 et
@@ -454,11 +502,15 @@ De haut en bas (une colonne sous 768 px) :
 - Fuzz (phase 1) : cible `mqtt_sn` (parseur) ; la phase 2 y ajoute l'analyseur derrière le sélecteur (bit 7 :
   parseur seul ; bit 0 : port 1884 ou 10000).
 - Tests de l'analyseur (phase 2, snapshots des enregistrements) : rôles, sessions au-delà de l'expiration UDP,
-  réveil depuis un autre port, table de topics (REGISTER des deux côtés, SUBACK, session précédente), résolution
+  réveil depuis un autre port, reprise d'une session par un nouveau flux sur le port 10000, échéances (message
+  juste avant et juste après `expires_ts`), fenêtre d'héritage (CONNECT juste avant et juste après 1 h),
+  table de topics (REGISTER des deux côtés, SUBACK, session précédente), résolution
   (normal, prédéfini, court, non résolu), accusés fusionnés, découverte, détection (et non-détection) sur chaque
   port, bornes, garde-fou `shard_hash`.
 - Test d'équivalence fichier unique / chunks avec 1, 4 et 7 shards sur toutes les tables MQTT-SN
-  (`crates/netsift-engine/tests/ingest/mqtt_sn.rs`), une coupure de chunk pendant une veille comprise.
+  (`crates/netsift-engine/tests/ingest/mqtt_sn.rs`), une coupure de chunk pendant une veille comprise, étape
+  `mqttsn` comprise (mêmes `end_kind` quel que soit le nombre de shards), avec une capture dont un shard reçoit
+  beaucoup de trafic après l'échéance d'une session et un autre aucun.
 - Tests de l'API : compteurs égaux entre liste, `stats` et module, filtres, validation 400, plage ponctuelle et
   chevauchement, plage couvrant la session identique à sans plage, pages keyset sans doublon ni trou, 404, rendu
   des charges.
@@ -473,41 +525,36 @@ De haut en bas (une colonne sous 768 px) :
 - Moins de 300 ms par requête sur une session synthétique volumineuse (100 000 sessions, 1 M de messages
   stockés, 10 000 topics), mesure notée dans `docs/perf/mqtt-sn.md`.
 
-## Questions ouvertes
+## Décisions
 
-Chacune avec la recommandation de cette proposition.
+Retenues par l'orchestrateur le 2026-12-02 (les recommandations de la proposition) :
 
-1. **Sous-onglet à sections ou bascule de protocole.** Le sous-onglet « MQTT-SN » contient lui-même cinq
-   sections (contrôle secondaire). Alternative : une bascule « MQTT / MQTT-SN » dans l'en-tête de l'onglet qui
-   change bandeau, signalements et sous-onglets. *Recommandation* : le sous-onglet à sections, conforme à la
-   décision 8 et sans changer la vue MQTT existante ; le contrôle secondaire est plus petit et dans la `Card`,
+1. **Sous-onglet à sections** plutôt qu'une bascule « MQTT / MQTT-SN » dans l'en-tête : conforme à la décision 8
+   de `mqtt.md`, sans changer la vue MQTT existante ; le contrôle secondaire est plus petit et dans la `Card`,
    pour ne pas se confondre avec le premier.
-2. **Bandeau de l'onglet.** Ajouter une carte « MQTT-SN » au bandeau MQTT, ou laisser le bandeau à MQTT et ne
-   chiffrer MQTT-SN que dans son sous-onglet. *Recommandation* : la carte (absente sans MQTT-SN), avec la grille
-   2 / 3 / 4 / 7 décrite plus haut ; c'est la seule trace de MQTT-SN visible depuis les autres sous-onglets.
-3. **Arbre des topics.** Intégrer les noms résolus de MQTT-SN à l'arbre MQTT (`mqtt_topics`) ou garder une liste
-   à part. *Recommandation* : liste à part avec renvoi « Voir dans l'arbre MQTT » : une passerelle republie
-   souvent les mêmes messages vers un broker capturé (double compte dans l'arbre), les identifiants prédéfinis et
-   non résolus n'ont pas de nom, et l'étape `mqtt` resterait indépendante de MQTT-SN.
-4. **Ports.** 1883 et 1884 seulement, ou aussi 10000 (passerelle Paho par défaut). *Recommandation* : 1883 et
-   1884 ; les autres ports par le CONNECT strict. UDP 10000 sert à d'autres usages ; une passerelle sur 10000
-   dont seul le trafic après le CONNECT est capturé ne sera pas vue (écart).
-5. **Identifiants.** MQTT-SN 1.2 n'en transporte pas. *Recommandation* : aucun `Record::Credential`, pas de lien
-   vers Credentials, une note fixe le dit ; MQTT-SN 2.0 (AUTH) serait une tâche à part.
-6. **Noms des topics prédéfinis.** Laisser l'utilisateur saisir une table « identifiant -> nom ».
-   *Recommandation* : non dans P5.16 (affichage par numéro) ; suivi possible avec un réglage par session.
-7. **Réveil depuis un autre port.** Rattacher un PINGREQ de réveil d'un autre port à la session endormie du même
-   ClientId entre les mêmes adresses. *Recommandation* : oui (`port_changes`), c'est le comportement normal
-   derrière un NAT ; jamais entre adresses différentes (pas de garantie de shard).
-8. **Clean Session à 0.** Reprendre la table de topics de la session précédente du même client.
-   *Recommandation* : oui si elle est encore en mémoire du shard (source « Session précédente »), sinon
-   identifiants non résolus.
-9. **Libellé de classification.** *Recommandation* : `mqtt-sn` pour UDP 1883 et 1884 (nouvelle couleur de la
-   palette), comme `mqtt` pour TCP 1883.
-10. **PINGREQ et PINGRESP.** *Recommandation* : seulement comptés, sauf le PINGREQ de réveil (avec ClientId),
-    stocké parce qu'il structure la transcription d'un client endormi (comme la décision 3 de MQTT).
-11. **ADR.** L'état d'une session qui survit à l'expiration de son flux UDP, en s'appuyant sur `shard_hash`
-    (ADR-032), est une règle nouvelle pour un analyseur UDP. *Recommandation* : un ADR court en phase 2.
+2. **Carte « MQTT-SN » dans le bandeau MQTT** (absente sans MQTT-SN), grille 2 / 3 / 4 / 7 : seule trace de
+   MQTT-SN visible depuis les autres sous-onglets.
+3. **Topics MQTT-SN en liste à part**, avec renvoi « Voir dans l'arbre MQTT » : une passerelle republie souvent
+   les mêmes messages vers un broker capturé (double compte dans l'arbre), les identifiants prédéfinis et non
+   résolus n'ont pas de nom, et l'étape `mqtt` reste indépendante de MQTT-SN.
+4. **Ports 1883 et 1884** ; les autres ports par le CONNECT strict, ou par la reprise d'une session vivante
+   (règle de détection 2). Pas de port 10000 fixe (UDP 10000 sert à d'autres usages) ; une passerelle sur 10000
+   dont aucun CONNECT n'est capturé n'est pas vue (écart).
+5. **Aucun `Record::Credential`** : MQTT-SN 1.2 ne transporte pas d'identifiants ; pas de lien vers
+   Credentials, une note fixe le dit ; MQTT-SN 2.0 (AUTH) serait une tâche à part.
+6. **Topics prédéfinis affichés par leur numéro**, sans table « identifiant -> nom » saisie par l'utilisateur
+   dans P5.16 (suivi possible avec un réglage par session).
+7. **Réveil depuis un autre port** rattaché à la session vivante endormie du même ClientId entre les mêmes
+   adresses et vers le même port de passerelle (`port_changes`), comportement normal derrière un NAT ; jamais
+   entre adresses différentes (pas de garantie de shard).
+8. **Clean Session à 0** : héritage de la table de topics de la session précédente du même client dans la
+   fenêtre fixe de 1 h en temps paquet (« Table des topics par session »), sinon identifiants non résolus.
+9. **Libellé `mqtt-sn`** pour UDP 1883 et 1884 (nouvelle couleur de la palette), comme `mqtt` pour TCP 1883.
+10. **PINGREQ et PINGRESP seulement comptés**, sauf le PINGREQ de réveil (avec ClientId), stocké parce qu'il
+    structure la transcription d'un client endormi (comme la décision 3 de MQTT).
+11. **ADR-038** (phase 2) : état d'une session qui survit à l'expiration de son flux UDP, en s'appuyant sur
+    `shard_hash` (ADR-032), avec échéances et fenêtre d'héritage en temps paquet pour rester indépendant du
+    nombre de shards.
 
 ## Notes d'implémentation (phase 1)
 

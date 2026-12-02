@@ -502,10 +502,10 @@ Ordre des blocs (une colonne sous 768 px) :
   [`mqtt-sn.md`](mqtt-sn.md) (sessions, clients, passerelles SEARCHGW / GWINFO / ADVERTISE, topics enregistrés,
   messages, veille), tables `mqttsn_*` dans la plage 1800-1899 réservée par l'orchestrateur, routes
   `/mqtt/sn/...`. Le bandeau de chiffres, la carte des signalements et le compteur de module ajoutent MQTT-SN ;
-  l'arbre des topics reste celui de MQTT (question 3 de `mqtt-sn.md`). Rien n'est préparé dans le code de P5.15
+  l'arbre des topics reste celui de MQTT (décision 3 de `mqtt-sn.md`). Rien n'est préparé dans le code de P5.15
   au-delà du `tab` d'URL extensible.
 - **IBM MQ** (P5.17) : modèle différent (gestionnaires de files, canaux, files, pas de topics MQTT) :
-  onglet séparé (« IBM MQ », plage 1800-1899 proposée), avec un renvoi croisé dans l'en-tête
+  onglet séparé (« IBM MQ », plage 1900-1999), avec un renvoi croisé dans l'en-tête
   de l'onglet MQTT si les deux sont présents. Décision 8.
 
 ## Écarts assumés

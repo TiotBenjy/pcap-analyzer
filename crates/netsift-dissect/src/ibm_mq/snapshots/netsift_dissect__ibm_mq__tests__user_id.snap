@@ -1,0 +1,42 @@
+---
+source: crates/netsift-dissect/src/ibm_mq/tests.rs
+assertion_line: 703
+expression: "&app_c[1]"
+---
+(
+    SegmentHeader {
+        form: Tshm,
+        length: 168,
+        conversation_id: Some(
+            1,
+        ),
+        request_id: Some(
+            0,
+        ),
+        byte_order: Little,
+        segment_type: UserId,
+        ctl_flags1: 48,
+        ctl_flags2: 0,
+        luw_id: 0000000000000000,
+        encoding: 546,
+        ccsid: 819,
+    },
+    UserId(
+        UserIdData {
+            user_id: "appuser",
+            password: Some(
+                Password {
+                    len: 10,
+                    value: "<redacted>",
+                    ..
+                },
+            ),
+            long_user_id: Some(
+                "appuser",
+            ),
+            sid_len: Some(
+                0,
+            ),
+        },
+    ),
+)

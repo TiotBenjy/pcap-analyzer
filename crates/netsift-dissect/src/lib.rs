@@ -36,6 +36,7 @@ pub mod dns;
 mod error;
 pub mod ethertype;
 pub mod ftp;
+pub mod ibm_mq;
 mod ipext;
 pub mod kerberos;
 mod link;

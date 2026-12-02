@@ -63,14 +63,20 @@ export NETSIFT_API_TOKEN
 
 # Une vue = un fichier de captures (tests/visual/views/<vue>.spec.ts, aides dans tests/visual/support/) ;
 # une capture nommée est cherchée dans tous les fichiers : un nom qu'aucun ne déclare est refusé,
-# avec la liste des noms connus.
-list_views() {
-  SHOT_VIEW="$1" SHOT_LANG=en npx playwright test --list --project=chromium tests/visual/views/ 2>/dev/null \
-    | sed -n 's/.* \([a-z0-9-]*\) 375px light$/\1/p'
-}
-if [ "$VIEW" != "desktop" ] && [ "$VIEW" != "all" ] && ! list_views "$VIEW" | grep -qx -- "$VIEW"; then
-  echo "Vue inconnue : $VIEW ; connues : $(list_views all | sort | tr '\n' ' ')" >&2
-  exit 2
+# avec la liste des noms connus. La liste charge tous les fichiers : un fichier qui ne compile pas
+# la fait échouer (Playwright aussi échoue quand aucun test n'est sélectionné, d'où `all`), et son
+# erreur est affichée telle quelle plutôt que prise pour une vue inconnue.
+if [ "$VIEW" != "desktop" ] && [ "$VIEW" != "all" ]; then
+  if ! LISTING="$(SHOT_VIEW=all SHOT_LANG=en npx playwright test --list --project=chromium tests/visual/views/ 2>&1)"; then
+    echo "Les fichiers de captures (ui/tests/visual/views/) n'ont pas pu être chargés :" >&2
+    printf '%s\n' "$LISTING" >&2
+    exit 1
+  fi
+  KNOWN="$(printf '%s\n' "$LISTING" | sed -n 's/.* \([a-z0-9-]*\) 375px light$/\1/p' | sort)"
+  if ! grep -qx -- "$VIEW" <<<"$KNOWN"; then
+    echo "Vue inconnue : $VIEW ; connues : $(tr '\n' ' ' <<<"$KNOWN")" >&2
+    exit 2
+  fi
 fi
 
 if [ "$VIEW" != "desktop" ]; then

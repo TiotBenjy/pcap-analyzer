@@ -1,0 +1,42 @@
+---
+source: crates/netsift-dissect/src/mqtt_sn/tests.rs
+expression: out
+---
+advertise: length 5 (2), Advertise { gw_id: 7, duration: 900 }
+searchgw: length 3 (2), Searchgw { radius: 2 }
+gwinfo from gateway: length 3 (2), Gwinfo { gw_id: 7, gw_add: None }
+gwinfo from client: length 9 (2), Gwinfo { gw_id: 7, gw_add: Some(GwAddress { ip: 192.168.1.50, port: Some(1884) }) }
+connect: length 20 (2), Connect(Connect { flags: Flags(0x0c will clean), duration: 60, client_id: Text { value: "sensor-node-17", truncated: false } })
+connack: length 3 (2), Connack { code: 1 }
+willtopicreq: length 2 (2), Willtopicreq
+willtopic: length 11 (2), Willtopic(Some(WillTopic { flags: Flags(0x30 qos1 retain), topic: Text { value: "a/status", truncated: false } }))
+willtopic delete: length 2 (2), Willtopic(None)
+willmsgreq: length 2 (2), Willmsgreq
+willmsg: length 9 (2), Willmsg(Excerpt { kept: 7, len: 7 })
+register: length 29 (2), Register(Register { topic_id: 0, msg_id: 1, topic_name: Text { value: "plant/line1/temperature", truncated: false } })
+regack: length 7 (2), Regack(TopicAck { topic_id: 1, msg_id: 1, code: 0 })
+publish qos 2 retain dup: length 11 (2), Publish(Publish { flags: Flags(0xd0 dup qos2 retain), topic: Id(1), msg_id: 4, data: Excerpt { kept: 4, len: 4 } })
+publish qos -1 predefined: length 9 (2), Publish(Publish { flags: Flags(0x61 qos-1 predefined), topic: Predefined(1), msg_id: 0, data: Excerpt { kept: 2, len: 2 } })
+publish short: length 11 (2), Publish(Publish { flags: Flags(0x02 short), topic: Short([116, 49]), msg_id: 0, data: Excerpt { kept: 4, len: 4 } })
+puback: length 7 (2), Puback(TopicAck { topic_id: 1, msg_id: 3, code: 2 })
+pubrec: length 4 (2), Pubrec { msg_id: 4 }
+pubrel: length 4 (2), Pubrel { msg_id: 4 }
+pubcomp: length 4 (2), Pubcomp { msg_id: 4 }
+subscribe name: length 18 (2), Subscribe(Subscribe { flags: Flags(0x20 qos1), msg_id: 6, topic: Name(Text { value: "plant/cmd/+/#", truncated: false }) })
+subscribe predefined: length 7 (2), Subscribe(Subscribe { flags: Flags(0x01 predefined), msg_id: 7, topic: Predefined(20) })
+subscribe short: length 7 (2), Subscribe(Subscribe { flags: Flags(0x42 qos2 short), msg_id: 8, topic: Short([116, 49]) })
+suback: length 8 (2), Suback(Suback { flags: Flags(0x20 qos1), topic_id: 21, msg_id: 6, code: 0 })
+unsubscribe name: length 12 (2), Unsubscribe(Subscribe { flags: Flags(0x00), msg_id: 9, topic: Name(Text { value: "plant/#", truncated: false }) })
+unsubscribe predefined: length 7 (2), Unsubscribe(Subscribe { flags: Flags(0x01 predefined), msg_id: 10, topic: Predefined(20) })
+unsuback: length 4 (2), Unsuback { msg_id: 9 }
+pingreq: length 2 (2), Pingreq { client_id: None }
+pingreq wake-up: length 16 (2), Pingreq { client_id: Some(Text { value: "sensor-node-17", truncated: false }) }
+pingresp: length 2 (2), Pingresp
+disconnect: length 2 (2), Disconnect { duration: None }
+disconnect sleep: length 4 (2), Disconnect { duration: Some(300) }
+willtopicupd: length 8 (2), Willtopicupd(Some(WillTopic { flags: Flags(0x00), topic: Text { value: "a/lwt", truncated: false } }))
+willtopicupd delete: length 2 (2), Willtopicupd(None)
+willtopicresp: length 3 (2), Willtopicresp { code: 0 }
+willmsgupd: length 6 (2), Willmsgupd(Excerpt { kept: 4, len: 4 })
+willmsgresp: length 3 (2), Willmsgresp { code: 3 }
+encapsulated connect: length 15 (2), Connect(Connect { flags: Flags(0x04 clean), duration: 120, client_id: Text { value: "zb-node-a", truncated: false } }), Forwarder { ctrl: 1, node_id: 0013a200415b2c01, node_id_len: 8 }

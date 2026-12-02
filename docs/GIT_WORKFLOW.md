@@ -89,9 +89,10 @@ de ce nettoyage n'est qu'un avertissement : il ne fait jamais échouer la comman
     d'`AnalyzerConfig` (et sa ligne dans `for_import`), sa dépendance dans `crates/netsift-analyze/Cargo.toml`
     (et la feature `fuzzing` s'il a des entrées de fuzz) et le `Cargo.toml` du workspace, une fonction
     `<groupe>_row` et son bras dans `to_store` ;
-  - store (ADR-036) : `pub mod <proto>;` dans le `lib.rs` de `crates/netsift-store-<groupe>/` ; une variante dans
-    `store_records!` (`crates/netsift-store/src/records.rs`, zone triée des analyseurs) ; un nouveau groupe
-    ajoute ses réexports dans `crates/netsift-store/src/lib.rs` et sa dépendance dans les `Cargo.toml` ;
+  - store (ADR-036) : `pub mod <proto>;` dans le `lib.rs` de `crates/netsift-store-<groupe>/` ; une ligne
+    `pub use netsift_store_<groupe>::<proto>;` dans `crates/netsift-store/src/lib.rs` (une par module, ordre de
+    rustfmt) ; une variante dans `store_records!` (`crates/netsift-store/src/records.rs`, zone triée des
+    analyseurs) ; un nouveau groupe ajoute aussi sa dépendance dans les `Cargo.toml` ;
   - étapes de fin d'import (`crates/netsift-store/src/finalize.rs`, `SESSION_FINALIZERS`, ADR-014, ADR-036) :
     une ligne `crate::<proto>::FINALIZER` par analyseur, **dans l'ordre d'exécution** (après les étapes citées
     dans `after`, sinon à la fin), jamais triée alphabétiquement ;

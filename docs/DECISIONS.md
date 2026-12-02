@@ -1461,7 +1461,7 @@ acceptée : la remplacer par une nouvelle qui la référence.
 
 ## ADR-036 — Découpage du store en crates : socle, groupes d'onglets, assemblage
 
-- Contexte : P5.22. `netsift-store` (environ 28 000 lignes dont 9 000 de tests) se compilait d'un bloc et
+- Contexte : P5.22. `netsift-store` (environ 32 000 lignes dont 9 000 de tests) se compilait d'un bloc et
   toute modification d'une requête d'onglet recompilait aussi `netsift-api-core`, donc toutes les crates de
   vues de l'API (ADR-033) et leurs tests. Trois listes y couvraient tous les protocoles : l'enum
   `StoreRecord` (trois endroits à éditer par protocole), `SESSION_FINALIZERS` et les migrations. Mesures :
@@ -1480,7 +1480,9 @@ acceptée : la remplacer par une nouvelle qui la référence.
       aussi l'Overview (`traffic.rs`, dont l'étape `timeseries`) et la construction des bases de plages
       (`ranges::BUILDER` : étapes `connections`, `ports`, `servers`, `network` rejouées sur une plage) ;
     - `netsift-store` : assemblage. Il réexporte le socle et les groupes **sous les mêmes chemins
-      qu'avant** (`netsift_store::dns`, `::query`, `::ranges`...), et définit ce qui couvre tous les
+      qu'avant** (`netsift_store::dns`, `::query`, `::ranges`...), **une ligne `pub use
+      netsift_store_<groupe>::<module>;` par module**, dans l'ordre de rustfmt (deux branches qui ajoutent
+      chacune un module au même groupe ne se disputent pas une même ligne), et définit ce qui couvre tous les
       groupes : `StoreRecord`, `SESSION_FINALIZERS`, `StoreWriter` (writer du socle instancié avec les
       deux), `ASSEMBLY`. `netsift-engine`, `netsift-cli`, `netsift-api`, `apps/desktop` et `fuzz/` n'ont pas
       changé de dépendance ni de chemins ;
@@ -1507,8 +1509,8 @@ acceptée : la remplacer par une nouvelle qui la référence.
     `Session::open_finished(dir, upgrade, steps)` et `open_upgrading(dir, steps)` ; `RangeCache::new(builder)`.
     `netsift_store::ASSEMBLY` (`Assembly { steps, ranges }`) regroupe les deux pour l'API :
     `AppState::new(config, &netsift_store::ASSEMBLY)` (`netsift-api`, `netsift-api-testkit`), et
-    `open_ready` passe `state.store.steps`. `Assembly::CORE_ONLY` sert aux tests qui n'ouvrent aucune
-    session (`netsift-api-online`) ;
+    `open_ready` passe `state.store.steps`. `Assembly::CORE_ONLY` (socle seul, sans plages) sert aux tests
+    qui n'ouvrent aucune session (`netsift-api-online`), derrière la feature `test-util` du socle ;
   - **enregistrements** : chaque type de ligne implémente `WriteRecord` dans son groupe
     (`netsift_store_core::write_record!(ArpRow, "arp_messages")`) ; `StoreRecord` est déclaré par la macro
     `store_records!` de `netsift-store/src/records.rs`, **une ligne par variante** (même enum, mêmes
@@ -1522,7 +1524,8 @@ acceptée : la remplacer par une nouvelle qui la référence.
 - Conséquences : schéma, noms et versions de migrations, marqueurs d'étapes et contenu des sessions
   inchangés (test d'équivalence d'import, instantané du schéma), types ts-rs et routes inchangés. Ajouter un
   protocole au store : sa migration (`netsift-store-core/migrations/NN00_<proto>.sql`), son module dans son
-  groupe (une ligne `pub mod` triée dans le `lib.rs` du groupe), une ligne triée dans `store_records!` et,
+  groupe (une ligne `pub mod` triée dans le `lib.rs` du groupe, une ligne `pub use` triée dans celui de
+  `netsift-store`), une ligne triée dans `store_records!` et,
   s'il a une étape, une ligne dans `SESSION_FINALIZERS` (ordre d'exécution). Modifier une requête recompile
   son groupe, `netsift-store` (petite), `netsift-engine`, la crate de vues du groupe, `netsift-api-files`
   (par `netsift-engine`) et `netsift-api`, plus `netsift-cli` ; plus `netsift-api-core` ni les autres crates

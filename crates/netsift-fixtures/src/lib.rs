@@ -8,6 +8,8 @@
 //! - [`arp`]: ARP requests, replies, probes, gratuitous ARP and cache poisoning (ARP view).
 //! - [`ethernet`]: link-layer showcase (vendors, VLAN and Q-in-Q tags, EtherTypes, LLC).
 //! - [`ftp`]: FTP control sessions with passive, active and EPSV data connections (FTP view).
+//! - [`ibm_mq`]: IBM MQ transmission segments and MQI structures encoder, client and message
+//!   channels (IBM MQ view).
 //! - [`mqtt`]: MQTT 3.1 / 3.1.1 / 5.0 packet encoder and connections (MQTT view).
 //! - [`mqtt_sn`]: MQTT-SN 1.2 message encoder (forwarder encapsulation included) and UDP
 //!   exchanges: gateway discovery, a sleeping sensor, wireless nodes behind a forwarder,
@@ -47,6 +49,7 @@ pub mod credentials;
 pub mod ethernet;
 pub mod ftp;
 pub mod http_mix;
+pub mod ibm_mq;
 pub mod images;
 pub mod mix;
 pub mod mqtt;

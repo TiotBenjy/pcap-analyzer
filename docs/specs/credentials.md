@@ -25,7 +25,6 @@ Chaque protocole concerné émet un `Record::Credential` (l'onglet ne fait qu'ag
 | Telnet | `telnet` | reconstitution de la saisie (phase 5) |
 | MQTT (CONNECT) | `mqtt` | nom d'utilisateur et mot de passe en clair (`plaintext`), nom seul ou méthode d'authentification 5.0 en `metadata-only` ; résultat du CONNACK (`docs/specs/mqtt.md`) |
 | NTLM (depuis SMB/HTTP) | `ntlm` | métadonnées (domaine, compte, station) et matériel de défi/réponse |
-| Handshakes WiFi (phase 5) | `wifi-eapol` | éléments EAPOL capturés |
 
 Champs communs : protocole, flux, source, destination, horodatage, identifiant (si présent),
 état du secret (`plaintext` / `recoverable` / `metadata-only`), et, le cas échéant, un identifiant de mode

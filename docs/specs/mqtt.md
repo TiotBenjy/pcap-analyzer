@@ -236,8 +236,7 @@ port garde son libellé de port (`tcp`), comme les autres protocoles.
 
 ### Tables (migration `1600_mqtt.sql`, plage proposée 1600-1699)
 
-Plage 1600-1699 à réserver dans `schema.rs` (P5.10 WiFi n'a pas encore de plage : l'orchestrateur
-tranche si les deux branches tournent en même temps). P5.15b ajoute `1601_mqtt_tls.sql` (index partiel
+Plage 1600-1699 à réserver dans `schema.rs`. P5.15b ajoute `1601_mqtt_tls.sql` (index partiel
 de `tls_sessions`).
 
 - `mqtt_connections` (une ligne par connexion, `flow_id` clé primaire, `INSERT ... ON CONFLICT DO

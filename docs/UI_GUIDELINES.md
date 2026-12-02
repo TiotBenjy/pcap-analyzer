@@ -179,7 +179,7 @@ une vue :
 - Typographie française : espace insécable avant `:` `;` `?` `!`, guillemets `« »` avec espaces
   insécables, apostrophe droite `'` partout, points de suspension `…`. Vérifié par `i18n.test.ts`.
 - Terminologie : *host* = hôte, *flow* = flux, *capture* = capture, *chunk* = chunk, *credentials* =
-  identifiants, *handshake* = négociation (TLS) ou handshake (Wi-Fi, export hashcat), *first/last
+  identifiants, *handshake* = négociation (TLS) ou handshake (export hashcat), *first/last
   seen* = première/dernière activité (hôtes, serveurs, conversations), *settings* = Paramètres.
 - Les tests `ui/src/i18n/` échouent sur un texte écrit en dur dans un composant (texte JSX, `title`,
   `aria-label`, `placeholder`, noms des options de graphique, phrase dans une chaîne), sur une valeur

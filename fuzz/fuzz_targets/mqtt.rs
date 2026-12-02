@@ -5,9 +5,9 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use netsift_analyze::Analyzer;
 use netsift_analyze::dissect::mqtt::{self, HeaderStatus, Version};
 use netsift_analyze::mqtt::MqttAnalyzer;
+use netsift_analyze::{Analyzer, Record, lift};
 use netsift_fuzz::{Sink, analyzer_config, drive_stream, segments};
 
 fuzz_target!(|data: &[u8]| {
@@ -40,7 +40,8 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
     let port = if sel & 1 == 0 { 1883 } else { 11883 };
-    let mut analyzers: Vec<Box<dyn Analyzer>> = vec![MqttAnalyzer::boxed(&analyzer_config())];
+    let mut analyzers: Vec<Box<dyn Analyzer<Record>>> =
+        vec![lift(MqttAnalyzer::new(&analyzer_config().messaging))];
     let mut sink = Sink::default();
     drive_stream(&mut analyzers, 49152, port, &segs, &mut sink);
 });

@@ -212,7 +212,7 @@ fn only_images_reach_the_disk() {
         shards: Some(2),
         ..IngestOptions::default()
     };
-    options.analyzers.config_mut().http.store_bodies = false;
+    options.analyzers.config_mut().web.http.store_bodies = false;
     let report = ingest(&catalog, &file, &options, &CancelToken::new(), &mut |_| {}).unwrap();
     assert_eq!(
         blob_files(&catalog, &report),

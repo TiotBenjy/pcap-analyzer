@@ -2731,21 +2731,96 @@ dependencies = [
 name = "netsift-analyze"
 version = "0.2.0"
 dependencies = [
+ "insta",
+ "netsift-analyze-core",
+ "netsift-analyze-files",
+ "netsift-analyze-local",
+ "netsift-analyze-messaging",
+ "netsift-analyze-traffic",
+ "netsift-analyze-web",
+ "netsift-dissect",
+ "netsift-fixtures",
+ "netsift-flow",
+]
+
+[[package]]
+name = "netsift-analyze-core"
+version = "0.1.1"
+dependencies = [
+ "base64 0.23.1",
+ "netsift-dissect",
+ "netsift-fixtures",
+ "netsift-flow",
+ "netsift-geo",
+]
+
+[[package]]
+name = "netsift-analyze-files"
+version = "0.1.1"
+dependencies = [
+ "insta",
+ "netsift-analyze-core",
+ "netsift-dissect",
+ "netsift-fixtures",
+ "netsift-flow",
+ "sha2 0.11.1",
+]
+
+[[package]]
+name = "netsift-analyze-local"
+version = "0.1.1"
+dependencies = [
+ "httparse",
+ "insta",
+ "netsift-analyze-core",
+ "netsift-dissect",
+ "netsift-fixtures",
+ "netsift-flow",
+]
+
+[[package]]
+name = "netsift-analyze-messaging"
+version = "0.1.1"
+dependencies = [
+ "insta",
+ "netsift-analyze-core",
+ "netsift-dissect",
+ "netsift-fixtures",
+ "netsift-flow",
+]
+
+[[package]]
+name = "netsift-analyze-traffic"
+version = "0.1.1"
+dependencies = [
+ "base64 0.23.1",
+ "insta",
+ "ldap-parser",
+ "netsift-analyze-core",
+ "netsift-dissect",
+ "netsift-fixtures",
+ "netsift-flow",
+ "netsift-geo",
+ "snmp-parser",
+]
+
+[[package]]
+name = "netsift-analyze-web"
+version = "0.1.1"
+dependencies = [
  "base64 0.23.1",
  "brotli",
  "brotli-decompressor",
  "flate2",
  "httparse",
  "insta",
- "ldap-parser",
  "md-5",
+ "netsift-analyze-core",
  "netsift-dissect",
  "netsift-fixtures",
  "netsift-flow",
- "netsift-geo",
  "sha1",
  "sha2 0.11.1",
- "snmp-parser",
  "tls-parser",
  "x509-parser",
 ]

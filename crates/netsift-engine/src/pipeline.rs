@@ -443,7 +443,7 @@ impl WriterSink {
     }
 }
 
-impl RecordSink for WriterSink {
+impl RecordSink<Record> for WriterSink {
     fn emit(&mut self, record: Record) {
         if let Some(row) = to_store(record) {
             self.push(row);
@@ -461,7 +461,7 @@ impl RecordSink for WriterSink {
 
 /// One analyzer of a shard; disabled after a panic.
 struct Slot {
-    analyzer: Box<dyn Analyzer>,
+    analyzer: Box<dyn Analyzer<Record>>,
     id: AnalyzerId,
     enabled: bool,
 }
@@ -493,7 +493,7 @@ impl Fanout<'_> {
         &mut self,
         callback: &'static str,
         at: (Option<i64>, Option<u32>),
-        mut f: impl FnMut(&mut dyn Analyzer, &mut WriterSink),
+        mut f: impl FnMut(&mut dyn Analyzer<Record>, &mut WriterSink),
     ) {
         for slot in self.slots.iter_mut().filter(|s| s.enabled) {
             let out = &mut *self.out;
@@ -561,7 +561,7 @@ pub(crate) struct ShardOutcome {
 pub(crate) struct ShardSetup {
     pub index: usize,
     pub table: FlowTable,
-    pub analyzers: Vec<Box<dyn Analyzer>>,
+    pub analyzers: Vec<Box<dyn Analyzer<Record>>>,
     pub sender: StoreSender,
     pub max_records: usize,
     pub max_record_bytes: usize,

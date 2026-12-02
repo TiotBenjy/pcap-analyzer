@@ -651,18 +651,80 @@ dependencies = [
 name = "netsift-analyze"
 version = "0.2.0"
 dependencies = [
+ "netsift-analyze-core",
+ "netsift-analyze-files",
+ "netsift-analyze-local",
+ "netsift-analyze-messaging",
+ "netsift-analyze-traffic",
+ "netsift-analyze-web",
+ "netsift-dissect",
+ "netsift-flow",
+]
+
+[[package]]
+name = "netsift-analyze-core"
+version = "0.1.1"
+dependencies = [
+ "base64",
+ "netsift-dissect",
+ "netsift-flow",
+ "netsift-geo",
+]
+
+[[package]]
+name = "netsift-analyze-files"
+version = "0.1.1"
+dependencies = [
+ "netsift-analyze-core",
+ "netsift-dissect",
+ "netsift-flow",
+]
+
+[[package]]
+name = "netsift-analyze-local"
+version = "0.1.1"
+dependencies = [
+ "httparse",
+ "netsift-analyze-core",
+ "netsift-dissect",
+ "netsift-flow",
+]
+
+[[package]]
+name = "netsift-analyze-messaging"
+version = "0.1.1"
+dependencies = [
+ "netsift-analyze-core",
+ "netsift-dissect",
+ "netsift-flow",
+]
+
+[[package]]
+name = "netsift-analyze-traffic"
+version = "0.1.1"
+dependencies = [
+ "base64",
+ "ldap-parser",
+ "netsift-analyze-core",
+ "netsift-dissect",
+ "netsift-flow",
+ "snmp-parser",
+]
+
+[[package]]
+name = "netsift-analyze-web"
+version = "0.1.1"
+dependencies = [
  "base64",
  "brotli-decompressor",
  "flate2",
  "httparse",
- "ldap-parser",
  "md-5",
+ "netsift-analyze-core",
  "netsift-dissect",
  "netsift-flow",
- "netsift-geo",
  "sha1",
  "sha2",
- "snmp-parser",
  "tls-parser",
  "x509-parser",
 ]

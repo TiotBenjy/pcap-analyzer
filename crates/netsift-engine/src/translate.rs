@@ -5,7 +5,8 @@ use netsift_analyze::flow::TcpState;
 use netsift_analyze::http::{HttpMessage, HttpTransaction};
 use netsift_analyze::ports::OpenPortSeen;
 use netsift_analyze::{
-    FlowSummary, HostSeen, Record, SmbAnnounce, SmbRecord, SmbSession, TrafficSample,
+    Credential, FilesRecord, FlowSummary, HostSeen, LocalRecord, MessagingRecord, Record,
+    SmbAnnounce, SmbRecord, SmbSession, TrafficRecord, TrafficSample, WebRecord,
 };
 use netsift_capture::chunkset::{Anomaly, AnomalyKind, ChunkGroup, ChunkStats, MemberStatus};
 use netsift_capture::{CaptureFormat, ReadWarning};
@@ -29,35 +30,76 @@ mod telnet;
 mod tls;
 
 /// Store row of an analyzer record, or `None` for records that are not persisted (yet).
-/// Registration point: each analyzer that adds a [`Record`] variant adds **one arm** in the
-/// sorted zone.
+/// Registration point: each analyzer that adds a variant to its group's record enum adds
+/// **one arm** in the sorted zone of its group's function.
 pub fn to_store(record: Record) -> Option<StoreRecord> {
     Some(match record {
-        // --- core ---
-        Record::Timeseries(s) => StoreRecord::Timeseries(timeseries_row(&s)),
-        Record::Host(h) => StoreRecord::Host(host_row(h)),
-        Record::Flow(f) => StoreRecord::Flow(flow_row(&f)),
-        // --- analyzers: one arm each, sorted alphabetically ---
-        Record::Arp(m) => StoreRecord::Arp(Box::new(arp::arp_row(m))),
-        Record::Conversation(c) => StoreRecord::Conversation(conversation_row(&c)),
-        Record::Credential(c) => StoreRecord::Credential(Box::new(credentials::credential_row(c))),
-        Record::Dns(t) => StoreRecord::Dns(Box::new(dns_row(*t))),
-        Record::Ethernet(e) => StoreRecord::Ethernet(ethernet::ethernet_row(e)),
-        Record::Ftp(f) => StoreRecord::Ftp(Box::new(ftp::ftp_row(f))),
-        Record::HostTraffic(h) => StoreRecord::HostTraffic(host_traffic_row(&h)),
-        Record::Http(t) => StoreRecord::Http(Box::new(http_row(*t))),
-        Record::Mqtt(m) => StoreRecord::Mqtt(Box::new(mqtt::mqtt_row(m))),
-        Record::OpenPort(p) => StoreRecord::OpenPort(open_port_row(p)),
-        Record::Server(s) => StoreRecord::Server(servers::server_row(s)),
-        Record::Sip(s) => StoreRecord::Sip(Box::new(sip::sip_row(*s))),
-        Record::Smb(SmbRecord::Announce(a)) => {
+        // --- groups: one arm each, sorted alphabetically ---
+        Record::Files(r) => files_row(r),
+        Record::Local(r) => local_row(r),
+        Record::Messaging(r) => messaging_row(r),
+        Record::Traffic(r) => traffic_row(r),
+        Record::Web(r) => web_row(r),
+    })
+}
+
+/// Credentials of every group (`credentials` table).
+fn credential_row(c: Credential) -> StoreRecord {
+    StoreRecord::Credential(Box::new(credentials::credential_row(c)))
+}
+
+fn files_row(record: FilesRecord) -> StoreRecord {
+    match record {
+        FilesRecord::Credential(c) => credential_row(c),
+        FilesRecord::Ftp(f) => StoreRecord::Ftp(Box::new(ftp::ftp_row(f))),
+        FilesRecord::Smb(SmbRecord::Announce(a)) => {
             StoreRecord::SmbAnnounce(Box::new(smb_announce_row(a)))
         }
-        Record::Smb(SmbRecord::Session(s)) => StoreRecord::SmbSession(Box::new(smb_session_row(s))),
-        Record::Ssdp(s) => StoreRecord::Ssdp(Box::new(ssdp::ssdp_row(*s))),
-        Record::Telnet(s) => StoreRecord::Telnet(Box::new(telnet::telnet_row(*s))),
-        Record::Tls(s) => StoreRecord::Tls(Box::new(tls::session_row(*s))),
-    })
+        FilesRecord::Smb(SmbRecord::Session(s)) => {
+            StoreRecord::SmbSession(Box::new(smb_session_row(s)))
+        }
+    }
+}
+
+fn local_row(record: LocalRecord) -> StoreRecord {
+    match record {
+        LocalRecord::Arp(m) => StoreRecord::Arp(Box::new(arp::arp_row(m))),
+        LocalRecord::Ethernet(e) => StoreRecord::Ethernet(ethernet::ethernet_row(e)),
+        LocalRecord::Ssdp(s) => StoreRecord::Ssdp(Box::new(ssdp::ssdp_row(*s))),
+    }
+}
+
+fn messaging_row(record: MessagingRecord) -> StoreRecord {
+    match record {
+        MessagingRecord::Credential(c) => credential_row(c),
+        MessagingRecord::Mqtt(m) => StoreRecord::Mqtt(Box::new(mqtt::mqtt_row(m))),
+        MessagingRecord::Sip(s) => StoreRecord::Sip(Box::new(sip::sip_row(*s))),
+        MessagingRecord::Telnet(s) => StoreRecord::Telnet(Box::new(telnet::telnet_row(*s))),
+    }
+}
+
+fn traffic_row(record: TrafficRecord) -> StoreRecord {
+    match record {
+        // --- core ---
+        TrafficRecord::Timeseries(s) => StoreRecord::Timeseries(timeseries_row(&s)),
+        TrafficRecord::Host(h) => StoreRecord::Host(host_row(h)),
+        TrafficRecord::Flow(f) => StoreRecord::Flow(flow_row(&f)),
+        // --- analyzers ---
+        TrafficRecord::Conversation(c) => StoreRecord::Conversation(conversation_row(&c)),
+        TrafficRecord::Credential(c) => credential_row(c),
+        TrafficRecord::HostTraffic(h) => StoreRecord::HostTraffic(host_traffic_row(&h)),
+        TrafficRecord::OpenPort(p) => StoreRecord::OpenPort(open_port_row(p)),
+        TrafficRecord::Server(s) => StoreRecord::Server(servers::server_row(s)),
+    }
+}
+
+fn web_row(record: WebRecord) -> StoreRecord {
+    match record {
+        WebRecord::Credential(c) => credential_row(c),
+        WebRecord::Dns(t) => StoreRecord::Dns(Box::new(dns_row(*t))),
+        WebRecord::Http(t) => StoreRecord::Http(Box::new(http_row(*t))),
+        WebRecord::Tls(s) => StoreRecord::Tls(Box::new(tls::session_row(*s))),
+    }
 }
 
 fn dns_row(t: netsift_analyze::dns::DnsTransaction) -> netsift_store::dns::DnsRow {
@@ -525,10 +567,12 @@ mod tests {
             tcp_state: Some(TcpState::Reset),
             end: EndReason::Closed,
         };
-        let Some(StoreRecord::Flow(row)) = to_store(Record::Flow(FlowSummary {
-            flow,
-            app_proto: Some(AppProto::Tls),
-        })) else {
+        let Some(StoreRecord::Flow(row)) =
+            to_store(Record::Traffic(TrafficRecord::Flow(FlowSummary {
+                flow,
+                app_proto: Some(AppProto::Tls),
+            })))
+        else {
             panic!("not a flow row");
         };
         assert_eq!(row.id, u64::try_from(flow.id.0).unwrap());

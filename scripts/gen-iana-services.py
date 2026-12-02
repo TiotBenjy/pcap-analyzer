@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Generates crates/netsift-analyze/data/iana-services.csv from the IANA registry.
+"""Generates crates/netsift-analyze-core/data/iana-services.csv from the IANA registry.
 
 Usage (on the host, Python 3 standard library only):
 
     curl -fsSLo /tmp/iana/services.csv \
       https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.csv
     python3 -I scripts/gen-iana-services.py /tmp/iana/services.csv \
-      crates/netsift-analyze/data/iana-services.csv
+      crates/netsift-analyze-core/data/iana-services.csv
 
 The registry is dedicated to the public domain (CC0 1.0, joint IANA/IETF statement of
 2021-11-10, https://www.iana.org/help/licensing-terms). Only TCP and UDP assignments with a
 service name are kept, first name per (port, transport), in a compact format read by
-`netsift_analyze::services`:
+`netsift_analyze_core::services`:
 
     port,transports,name      transports: b = TCP and UDP, t = TCP only, u = UDP only
 """

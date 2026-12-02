@@ -7,7 +7,7 @@
 use libfuzzer_sys::fuzz_target;
 use netsift_analyze::dissect::ftp;
 use netsift_analyze::ftp::FtpAnalyzer;
-use netsift_analyze::{Analyzer, CredentialsAnalyzer};
+use netsift_analyze::{Analyzer, CredentialsAnalyzer, Record, lift};
 use netsift_fuzz::{Sink, analyzer_config, drive_stream, segments};
 
 /// FTP, SMTP, POP3, IMAP.
@@ -19,9 +19,10 @@ fuzz_target!(|data: &[u8]| {
     };
     let port = PORTS[usize::from(sel) % PORTS.len()];
     let config = analyzer_config();
-    let mut analyzers: Vec<Box<dyn Analyzer>> = vec![CredentialsAnalyzer::boxed(&config)];
+    let mut analyzers: Vec<Box<dyn Analyzer<Record>>> =
+        vec![lift(CredentialsAnalyzer::new(&config.traffic))];
     if port == 21 {
-        analyzers.push(FtpAnalyzer::boxed(&config));
+        analyzers.push(lift(FtpAnalyzer::new(&config.files)));
         for line in String::from_utf8_lossy(rest).lines() {
             if let Some(cmd) = ftp::parse_command(line) {
                 let _ = ftp::parse_port_arg(cmd.arg);

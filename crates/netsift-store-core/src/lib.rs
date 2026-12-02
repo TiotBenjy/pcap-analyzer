@@ -62,10 +62,12 @@ pub struct Assembly {
     pub ranges: RangeBuilder,
 }
 
+#[cfg(feature = "test-util")]
 impl Assembly {
-    /// The core alone: its step only (`indexes`), no range database. For code that opens no
-    /// session of the groups (tests of the online features of the API); a session opened with it
-    /// keeps the steps of the groups pending.
+    /// The core alone: its step only (`indexes`), no range database. **Tests only** (feature
+    /// `test-util`, never in a build that serves sessions): for crates that open no session of the
+    /// groups (tests of the online features of the API); a session opened with it would keep the
+    /// steps of the groups pending.
     pub const CORE_ONLY: Self = Self {
         steps: &[deferred::FINALIZER],
         ranges: RangeBuilder {

@@ -428,3 +428,53 @@ fn fatal_errors_stop_the_writer_and_are_reported_by_finish() {
     let n = count_flows(read_only(tmp.path()).conn()).unwrap();
     assert_eq!(n % 100, 0, "{n}");
 }
+
+/// True when `session.db` of `dir` has the index `name`.
+fn has_index(dir: &Path, name: &str) -> bool {
+    read_only(dir)
+        .conn()
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1)",
+            [name],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn the_writer_of_an_import_defers_the_secondary_indexes_until_its_end() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Opening for an import drops nothing: the writer does, when it starts (ADR-036).
+    drop(Session::open(tmp.path(), OpenMode::Import).unwrap());
+    assert!(has_index(tmp.path(), "flows_src_ip"));
+    let w = writer(tmp.path(), 1, LONG);
+    // Seen by another connection while the import runs: dropped and recorded.
+    assert!(!has_index(tmp.path(), "flows_src_ip"));
+    let recorded = get_meta(read_only(tmp.path()).conn(), "import.deferred_indexes").unwrap();
+    assert!(
+        recorded.is_some_and(|defs| defs.contains("flows_src_ip")),
+        "definitions recorded in meta"
+    );
+    w.send(StoreRecord::Flow(flow(1, 0, 10))).unwrap();
+    w.finish().unwrap();
+    // The step `indexes` built them again and forgot the definitions.
+    assert!(has_index(tmp.path(), "flows_src_ip"));
+    assert_eq!(
+        get_meta(read_only(tmp.path()).conn(), "import.deferred_indexes").unwrap(),
+        None
+    );
+}
+
+#[test]
+fn the_writer_of_another_session_drops_no_index() {
+    let tmp = tempfile::tempdir().unwrap();
+    let session = Session::open(tmp.path(), OpenMode::ReadWrite).unwrap();
+    let w = StoreWriter::spawn(session, WriterConfig::default()).unwrap();
+    assert!(has_index(tmp.path(), "flows_src_ip"));
+    assert_eq!(
+        get_meta(read_only(tmp.path()).conn(), "import.deferred_indexes").unwrap(),
+        None
+    );
+    w.finish().unwrap();
+    assert!(has_index(tmp.path(), "flows_src_ip"));
+}

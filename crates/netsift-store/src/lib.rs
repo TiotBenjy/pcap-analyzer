@@ -10,24 +10,42 @@
 //! - [`finalize::SESSION_FINALIZERS`]: every end-of-import step, in execution order;
 //! - [`ASSEMBLY`]: both lists given to the code that depends on the core only (the API).
 //!
-//! Modules: [`Catalog`] (`catalog.db`); [`Session`] (one session directory); [`schema`]
-//! (migration registries); [`query`] (base read queries and keyset pagination); [`traffic`]
-//! (overview); [`connections`], [`ports`], [`servers`], [`network`], [`credentials`]; [`arp`],
-//! [`ethernet`], [`ssdp`]; [`dns`], [`http`], [`tls`]; [`ftp`], [`objects`], [`smb`]; [`mqtt`],
-//! [`sip`], [`telnet`]; [`range`] and [`ranges`] (time ranges and range databases, ADR-030).
+//! Every module of the core and of the groups is re-exported at the root under its own name
+//! (`netsift_store::dns`, `netsift_store::query`...), [`ranges`] being the one of
+//! `netsift-store-traffic` (which includes the cache of the core). Registration point of a new
+//! module: one sorted `pub use` line below (ADR-036).
 
 pub mod finalize;
 pub mod records;
 pub mod writer;
 
-pub use netsift_store_core::{catalog, deferred, migrate, query, range, schema, session};
-pub use netsift_store_files::{ftp, objects, smb};
-pub use netsift_store_local::{arp, ethernet, ssdp};
-pub use netsift_store_messaging::{mqtt, sip, telnet};
-pub use netsift_store_traffic::{
-    connections, credentials, network, ports, ranges, servers, traffic,
-};
-pub use netsift_store_web::{dns, http, tls};
+// Modules of the core and of the groups: one line per module, in the sorted order of rustfmt.
+pub use netsift_store_core::catalog;
+pub use netsift_store_core::deferred;
+pub use netsift_store_core::migrate;
+pub use netsift_store_core::query;
+pub use netsift_store_core::range;
+pub use netsift_store_core::schema;
+pub use netsift_store_core::session;
+pub use netsift_store_files::ftp;
+pub use netsift_store_files::objects;
+pub use netsift_store_files::smb;
+pub use netsift_store_local::arp;
+pub use netsift_store_local::ethernet;
+pub use netsift_store_local::ssdp;
+pub use netsift_store_messaging::mqtt;
+pub use netsift_store_messaging::sip;
+pub use netsift_store_messaging::telnet;
+pub use netsift_store_traffic::connections;
+pub use netsift_store_traffic::credentials;
+pub use netsift_store_traffic::network;
+pub use netsift_store_traffic::ports;
+pub use netsift_store_traffic::ranges;
+pub use netsift_store_traffic::servers;
+pub use netsift_store_traffic::traffic;
+pub use netsift_store_web::dns;
+pub use netsift_store_web::http;
+pub use netsift_store_web::tls;
 
 pub use connections::{ConversationRow, HostTrafficRow};
 pub use finalize::{FinalizeReport, StepProgress, run_finalizers};

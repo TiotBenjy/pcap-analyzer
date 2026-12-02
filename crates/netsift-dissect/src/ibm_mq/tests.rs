@@ -308,12 +308,14 @@ fn conn_request_with_security_parameters() {
             auth_type: 1
         })
     );
-    // Application type written big endian in a little-endian segment (as some clients do).
+    // The application type is read in the byte order of the API header, never guessed: written
+    // big endian in a little-endian request, it is not a known type.
     let body = wire::conn(Order::Big, "QM1", "x", MQAT_JAVA, WCharset::Ascii);
     let CallDetail::Conn(conn) = call(&request(seg::CONN, 0, &body)).detail else {
         panic!()
     };
-    assert_eq!(conn.appl_type, 28);
+    assert_eq!(conn.appl_type, 0x1c00_0000);
+    assert_eq!(appl_type_name(conn.appl_type), None);
     assert_eq!(conn.csp, None);
     // Too short: no detail, API header kept.
     let c = call(&request(seg::CONN, 0, &body[..100]));
@@ -400,7 +402,7 @@ fn put_message_with_every_options_layout() {
                 let pmo = pmo.unwrap();
                 assert_eq!((pmo.version, pmo.options), (pmo_version, 0x44));
                 let m = message.unwrap();
-                assert_eq!(m.declared_len, Some(11), "{ctx:?}");
+                assert_eq!(m.declared_len, 11, "{ctx:?}");
                 assert_eq!(m.in_segment, 11);
                 assert_eq!(m.excerpt, data);
             }
@@ -416,7 +418,7 @@ fn put_message_continued_or_inconsistent() {
         panic!()
     };
     let m = message.unwrap();
-    assert_eq!(m.declared_len, Some(70_000));
+    assert_eq!(m.declared_len, 70_000);
     assert_eq!(m.in_segment, 600);
     assert_eq!(m.excerpt.len(), MAX_EXCERPT);
     // Shorter than the data, or beyond the maximum message length: no message.
@@ -438,7 +440,7 @@ fn put_message_continued_or_inconsistent() {
         panic!()
     };
     let m = message.unwrap();
-    assert_eq!((m.declared_len, m.in_segment), (Some(2000), 2000));
+    assert_eq!((m.declared_len, m.in_segment), (2000, 2000));
     assert_eq!(m.excerpt.len(), 600 - 16 - MQMD_V2_LEN - MQPMO_V1_LEN - 4);
     // No MQPMO after the MQMD.
     let md = MdSpec::datagram("u", 6, "a", 0).encode(Order::Little, WCharset::Ascii);
@@ -478,7 +480,7 @@ fn put1_finds_the_descriptor_after_each_object_descriptor_size() {
             assert_eq!(od.unwrap().object_name, "PAYROLL.REQUEST");
             assert_eq!(md.user_identifier, "PAYBATCH");
             assert_eq!(md.put_appl_type, 32);
-            assert_eq!(message.unwrap().declared_len, Some(4));
+            assert_eq!(message.unwrap().declared_len, 4);
         }
     }
 }
@@ -528,12 +530,9 @@ fn get_request_and_reply() {
         assert_eq!(gmo.unwrap().version, version);
         assert_eq!(buffer_len, None);
         let m = message.unwrap();
-        assert_eq!(
-            (m.declared_len, m.excerpt.as_slice()),
-            (Some(7), &b"payload"[..])
-        );
+        assert_eq!((m.declared_len, m.excerpt.as_slice()), (7, &b"payload"[..]));
     }
-    // A reply whose data has no consistent length field: data read from the end of MQGMO.
+    // A reply whose data has no consistent length field: no message (never guessed).
     let mut body = MdSpec::datagram("u", 6, "a", 0).encode(Order::Little, WCharset::Ascii);
     body.extend(wire::gmo(Order::Little, 1, 0, 0, WCharset::Ascii));
     body.extend(b"raw message data");
@@ -541,9 +540,7 @@ fn get_request_and_reply() {
     else {
         panic!()
     };
-    let m = message.unwrap();
-    assert_eq!(m.declared_len, None);
-    assert_eq!(m.excerpt, b"raw message data");
+    assert_eq!(message, None);
 }
 
 #[test]
@@ -630,6 +627,15 @@ fn detection_is_strict() {
     let short = Tsh::new(Order::Little, seg::INITIAL_DATA)
         .encode(&id.encode(Order::Little, WCharset::Ascii)[..40]);
     assert_eq!(starts_initial_data(&short), Detect::Yes);
+    // ... but the part of a name it holds is checked.
+    let mut cut = id.encode(Order::Little, WCharset::Ascii)[..40].to_vec();
+    cut[26] = b'*';
+    let short = Tsh::new(Order::Little, seg::INITIAL_DATA).encode(&cut);
+    assert_eq!(starts_initial_data(&short), Detect::No);
+    let mut cut = id.encode(Order::Little, WCharset::Ascii)[..60].to_vec();
+    cut[50] = b'<';
+    let short = Tsh::new(Order::Little, seg::INITIAL_DATA).encode(&cut);
+    assert_eq!(starts_initial_data(&short), Detect::No);
 }
 
 #[test]
@@ -738,10 +744,7 @@ fn call_detail(out: &mut String, detail: CallDetail) -> std::fmt::Result {
             md.user_identifier,
             md.put_appl_name,
             pmo.map(|p| p.version),
-            message.map(|m| (
-                m.declared_len,
-                String::from_utf8_lossy(&m.excerpt).into_owned()
-            ))
+            message.map(|m| (m.declared_len, excerpt_debug(&m.excerpt)))
         ),
         CallDetail::Get {
             md,
@@ -756,10 +759,7 @@ fn call_detail(out: &mut String, detail: CallDetail) -> std::fmt::Result {
             md.msg_type,
             gmo.map(|g| g.version),
             buffer_len,
-            message.map(|m| (
-                m.declared_len,
-                String::from_utf8_lossy(&m.excerpt).into_owned()
-            ))
+            message.map(|m| (m.declared_len, excerpt_debug(&m.excerpt)))
         ),
     }
 }

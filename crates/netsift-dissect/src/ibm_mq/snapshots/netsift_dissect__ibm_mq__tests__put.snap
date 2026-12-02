@@ -1,6 +1,6 @@
 ---
 source: crates/netsift-dissect/src/ibm_mq/tests.rs
-assertion_line: 705
+assertion_line: 878
 expression: "&app_c[4]"
 ---
 (
@@ -84,9 +84,7 @@ expression: "&app_c[4]"
                 ),
                 message: Some(
                     MessageData {
-                        declared_len: Some(
-                            20,
-                        ),
+                        declared_len: 20,
                         in_segment: 20,
                         excerpt: "{\"order\":42,\"qty\":3}",
                     },

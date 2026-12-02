@@ -18,7 +18,10 @@
 //!
 //! Every field is read at a fixed offset of a fixed-size structure or found by its eyecatcher and
 //! version in a bounded window: no length read from the capture drives an allocation, and a
-//! structure that is not where expected is reported absent, never guessed.
+//! structure that is not where expected is reported absent, never guessed. The only inferences
+//! are the ones listed as unpublished assumptions in the spec (byte order of the API header from
+//! the plausibility of its values, byte order of a structure from its version, structures looked
+//! for in bounded windows, length field before message data).
 
 use std::fmt;
 
@@ -52,6 +55,8 @@ pub const API_HEADER_LEN: usize = 16;
 pub const CONN_LEN: usize = 112;
 /// Window, after the API header, in which the first MQI structure of a call is looked for.
 const STRUCT_WINDOW: usize = 64;
+/// Largest size of a version-4 MQOD (8-byte pointers, padded to a multiple of 8).
+const MQOD_V4_MAX_LEN: usize = 424;
 /// Window, at the start of a segment of another type, in which an MQXQH is looked for.
 const XQH_WINDOW: usize = 64;
 
@@ -682,11 +687,8 @@ fn conn_info(body: &[u8], hint: ByteOrder, cs: Charset) -> Option<ConnInfo> {
     let queue_manager = text::decode(fixed.get(..48)?, cs);
     let appl_name = text::decode(fixed.get(48..76)?, cs);
     let raw: [u8; 4] = crate::bytes::array(fixed, 76)?;
-    let appl_type = [hint, hint.other()]
-        .into_iter()
-        .map(|o| o.u32(raw).cast_signed())
-        .find(|&v| appl_type_name(v).is_some())
-        .unwrap_or_else(|| hint.u32(raw).cast_signed());
+    // Read in the byte order of the API header (no other guess).
+    let appl_type = hint.u32(raw).cast_signed();
     // The position of MQCSP in an MQCONNX request is not published: any offset after the fixed
     // fields, eyecatcher and version checked.
     let csp = structs::find(
@@ -710,9 +712,9 @@ fn conn_info(body: &[u8], hint: ByteOrder, cs: Charset) -> Option<ConnInfo> {
 /// Message data of a put or get.
 #[derive(Clone, PartialEq, Eq)]
 pub struct MessageData {
-    /// Message length from the length field before the data, when it is consistent with the
-    /// segment (equal to the bytes left, or larger: continued in later segments).
-    pub declared_len: Option<u32>,
+    /// Message length from the length field before the data, consistent with the segment (equal
+    /// to the bytes left, or larger: continued in later segments).
+    pub declared_len: u32,
     /// Bytes of message data in this segment (from the header's length).
     pub in_segment: usize,
     /// At most [`MAX_EXCERPT`] first bytes.
@@ -853,9 +855,10 @@ fn put(
         let (off, v, o) = first(body, structs::OD, structs::MQOD_MAX_VERSION, hint)?;
         let od = structs::object_desc(body.get(off..)?, v, o, cs)?;
         // The size of an MQOD after version 1 depends on pointers: the MQMD is looked for from
-        // the end of version 1 to the largest version-4 size.
+        // the end of version 1 (168 bytes) to the largest version-4 size (424 bytes: three
+        // MQCHARV and 8-byte pointers, padded to a multiple of 8).
         let from = off.checked_add(MQOD_V1_LEN)?;
-        (Some(od), from, off.checked_add(448)?)
+        (Some(od), from, off.checked_add(MQOD_V4_MAX_LEN)?)
     } else {
         (None, 0, STRUCT_WINDOW)
     };
@@ -888,7 +891,7 @@ fn put(
             let message = structs::put_options_lens(v)
                 .iter()
                 .filter_map(|len| pmo_off.checked_add(*len))
-                .find_map(|at| message_at(body, total, at, o, true));
+                .find_map(|at| message_at(body, total, at, o));
             (opts, message)
         }
         None => (None, None),
@@ -936,7 +939,7 @@ fn get(
     let len_at = gmo_off.checked_add(structs::get_options_len(v))?;
     let (buffer_len, message) = match dir {
         CallDir::Request => (crate::bytes::array(body, len_at).map(|b| o.u32(b)), None),
-        CallDir::Reply => (None, message_at(body, total, len_at, o, false)),
+        CallDir::Reply => (None, message_at(body, total, len_at, o)),
     };
     Some(CallDetail::Get {
         md,
@@ -947,39 +950,27 @@ fn get(
 }
 
 /// Message data after a 32-bit length at `at`. The length must match the segment (equal to the
-/// bytes left, or larger and below [`MAX_MESSAGE_LEN`]: the message continues in later segments).
-/// Otherwise, with `strict` there is no message; without, the data is taken from `at` (no length
-/// field) up to the end of the segment.
-fn message_at(
-    body: &[u8],
-    total: usize,
-    at: usize,
-    order: ByteOrder,
-    strict: bool,
-) -> Option<MessageData> {
+/// bytes left, or larger and below [`MAX_MESSAGE_LEN`]: the message continues in later segments);
+/// otherwise there is no message.
+fn message_at(body: &[u8], total: usize, at: usize, order: ByteOrder) -> Option<MessageData> {
     let raw: [u8; 4] = crate::bytes::array(body, at)?;
     let len = order.u32(raw);
     let after = at.checked_add(4)?;
     let left = total.checked_sub(after)?;
     let len_usize = usize::try_from(len).ok()?;
-    let consistent = len_usize == left || (len_usize > left && len <= MAX_MESSAGE_LEN);
-    let (start, in_segment) = if consistent {
-        (after, left)
-    } else if strict {
+    if len_usize != left && (len_usize < left || len > MAX_MESSAGE_LEN) {
         return None;
-    } else {
-        (at, total.saturating_sub(at))
-    };
+    }
     let excerpt = body
-        .get(start..)
+        .get(after..)
         .unwrap_or_default()
         .iter()
-        .take(MAX_EXCERPT.min(in_segment))
+        .take(MAX_EXCERPT.min(left))
         .copied()
         .collect();
     Some(MessageData {
-        declared_len: consistent.then_some(len),
-        in_segment,
+        declared_len: len,
+        in_segment: left,
         excerpt,
     })
 }
@@ -1019,9 +1010,11 @@ pub fn starts_initial_data(buf: &[u8]) -> Detect {
         return Detect::No;
     }
     let cs = h.charset();
-    let names_ok = [24..44, 48..96]
-        .into_iter()
-        .all(|r| id.get(r).is_none_or(|n| is_object_name(n, cs)));
+    // A name cut by the end of a short initial data is checked on what is present.
+    let names_ok = [24..44, 48..96].into_iter().all(|r| {
+        id.get(r.start..r.end.min(id.len()))
+            .is_none_or(|n| is_object_name(n, cs))
+    });
     if names_ok { Detect::Yes } else { Detect::No }
 }
 

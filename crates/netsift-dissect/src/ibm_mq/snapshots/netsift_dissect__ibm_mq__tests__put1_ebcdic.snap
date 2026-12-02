@@ -1,6 +1,6 @@
 ---
 source: crates/netsift-dissect/src/ibm_mq/tests.rs
-assertion_line: 707
+assertion_line: 880
 expression: "&main_c[3]"
 ---
 (
@@ -82,9 +82,7 @@ expression: "&main_c[3]"
                 ),
                 message: Some(
                     MessageData {
-                        declared_len: Some(
-                            15,
-                        ),
+                        declared_len: 15,
                         in_segment: 15,
                         excerpt: "hex:d7c1e840d9e4d540f2f0f2f640f1f2",
                     },

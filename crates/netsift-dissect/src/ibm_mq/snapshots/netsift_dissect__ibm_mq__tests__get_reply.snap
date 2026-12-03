@@ -1,0 +1,101 @@
+---
+source: crates/netsift-dissect/src/ibm_mq/tests.rs
+assertion_line: 879
+expression: "&app_s[6]"
+---
+(
+    SegmentHeader {
+        form: Tshm,
+        length: 564,
+        conversation_id: Some(
+            1,
+        ),
+        request_id: Some(
+            6,
+        ),
+        byte_order: Little,
+        segment_type: Call(
+            Get,
+            Reply,
+        ),
+        ctl_flags1: 48,
+        ctl_flags2: 0,
+        luw_id: 0000000000000000,
+        encoding: 546,
+        ccsid: 819,
+    },
+    Call(
+        Call {
+            call: Get,
+            dir: Reply,
+            api: Some(
+                ApiHeader {
+                    order: Little,
+                    reply_length: 564,
+                    comp_code: 0,
+                    reason: 0,
+                    hobj: 2,
+                },
+            ),
+            detail: Get {
+                md: MessageDesc {
+                    version: 2,
+                    order: Little,
+                    report: 0,
+                    msg_type: 2,
+                    expiry: -1,
+                    feedback: 0,
+                    encoding: 546,
+                    ccsid: 1208,
+                    format: "MQSTR",
+                    priority: 4,
+                    persistence: 1,
+                    msg_id: 414d5120514d312020202020202020200000000000000009,
+                    correl_id: 000000000000000000000000000000000000000000000000,
+                    backout_count: 0,
+                    reply_to_q: "",
+                    reply_to_qmgr: "",
+                    user_identifier: "svcuser",
+                    appl_identity_data: "",
+                    put_appl_type: 6,
+                    put_appl_name: "order-processor",
+                    put_date: "20261201",
+                    put_time: "09300000",
+                    appl_origin_data: "",
+                    v2: Some(
+                        MessageDescV2 {
+                            group_id: 000000000000000000000000000000000000000000000000,
+                            msg_seq_number: 1,
+                            offset: 0,
+                            msg_flags: 0,
+                            original_length: -1,
+                        },
+                    ),
+                },
+                gmo: Some(
+                    GetOptions {
+                        version: 4,
+                        order: Little,
+                        options: 16385,
+                        wait_interval: 5000,
+                        resolved_q_name: "",
+                        match_options: Some(
+                            3,
+                        ),
+                        returned_length: Some(
+                            -1,
+                        ),
+                    },
+                ),
+                buffer_len: None,
+                message: Some(
+                    MessageData {
+                        declared_len: 32,
+                        in_segment: 32,
+                        excerpt: "{\"order\":42,\"status\":\"accepted\"}",
+                    },
+                ),
+            },
+        },
+    ),
+)

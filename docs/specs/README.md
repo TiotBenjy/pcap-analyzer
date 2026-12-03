@@ -32,6 +32,7 @@ Index, une ligne par spec, triée par nom de fichier (une nouvelle spec ajoute s
 - [`ftp.md`](ftp.md) : FTP (phase 5)
 - [`http-headers.md`](http-headers.md) : HTTP Headers (phase 3)
 - [`http.md`](http.md) : HTTP (phase 3)
+- [`ibm-mq.md`](ibm-mq.md) : IBM MQ (phase 5)
 - [`mqtt-sn.md`](mqtt-sn.md) : MQTT-SN, sous-onglet de MQTT (phase 5)
 - [`mqtt.md`](mqtt.md) : MQTT (phase 5)
 - [`network.md`](network.md) : Network (phase 3)

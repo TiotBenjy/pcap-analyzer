@@ -1,0 +1,93 @@
+---
+source: crates/netsift-dissect/src/ibm_mq/tests.rs
+assertion_line: 880
+expression: "&main_c[3]"
+---
+(
+    SegmentHeader {
+        form: Tsh,
+        length: 851,
+        conversation_id: None,
+        request_id: None,
+        byte_order: Big,
+        segment_type: Call(
+            Put1,
+            Request,
+        ),
+        ctl_flags1: 48,
+        ctl_flags2: 0,
+        luw_id: 0000000000000000,
+        encoding: 273,
+        ccsid: 500,
+    },
+    Call(
+        Call {
+            call: Put1,
+            dir: Request,
+            api: Some(
+                ApiHeader {
+                    order: Big,
+                    reply_length: 851,
+                    comp_code: 0,
+                    reason: 0,
+                    hobj: 0,
+                },
+            ),
+            detail: Put {
+                od: Some(
+                    ObjectDesc {
+                        version: 3,
+                        order: Big,
+                        object_type: 1,
+                        object_name: "PAYROLL.REQUEST",
+                        object_qmgr: "",
+                        dynamic_q_name: "AMQ.*",
+                        alternate_user_id: "",
+                    },
+                ),
+                md: MessageDesc {
+                    version: 1,
+                    order: Big,
+                    report: 0,
+                    msg_type: 8,
+                    expiry: -1,
+                    feedback: 0,
+                    encoding: 785,
+                    ccsid: 500,
+                    format: "MQSTR",
+                    priority: 4,
+                    persistence: 1,
+                    msg_id: 414d5120514d312020202020202020200000000000000001,
+                    correl_id: 000000000000000000000000000000000000000000000000,
+                    backout_count: 0,
+                    reply_to_q: "",
+                    reply_to_qmgr: "",
+                    user_identifier: "PAYBATCH",
+                    appl_identity_data: "",
+                    put_appl_type: 32,
+                    put_appl_name: "PAYROLL",
+                    put_date: "20261201",
+                    put_time: "09300000",
+                    appl_origin_data: "",
+                    v2: None,
+                },
+                pmo: Some(
+                    PutOptions {
+                        version: 1,
+                        order: Big,
+                        options: 0,
+                        resolved_q_name: "",
+                        resolved_qmgr_name: "",
+                    },
+                ),
+                message: Some(
+                    MessageData {
+                        declared_len: 15,
+                        in_segment: 15,
+                        excerpt: "hex:d7c1e840d9e4d540f2f0f2f640f1f2",
+                    },
+                ),
+            },
+        },
+    ),
+)

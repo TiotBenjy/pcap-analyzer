@@ -1,0 +1,95 @@
+---
+source: crates/netsift-dissect/src/ibm_mq/tests.rs
+assertion_line: 878
+expression: "&app_c[4]"
+---
+(
+    SegmentHeader {
+        form: Tshm,
+        length: 600,
+        conversation_id: Some(
+            1,
+        ),
+        request_id: Some(
+            3,
+        ),
+        byte_order: Little,
+        segment_type: Call(
+            Put,
+            Request,
+        ),
+        ctl_flags1: 48,
+        ctl_flags2: 0,
+        luw_id: 0000000000000000,
+        encoding: 546,
+        ccsid: 819,
+    },
+    Call(
+        Call {
+            call: Put,
+            dir: Request,
+            api: Some(
+                ApiHeader {
+                    order: Little,
+                    reply_length: 600,
+                    comp_code: 0,
+                    reason: 0,
+                    hobj: 1,
+                },
+            ),
+            detail: Put {
+                od: None,
+                md: MessageDesc {
+                    version: 2,
+                    order: Little,
+                    report: 0,
+                    msg_type: 8,
+                    expiry: -1,
+                    feedback: 0,
+                    encoding: 546,
+                    ccsid: 1208,
+                    format: "MQSTR",
+                    priority: 4,
+                    persistence: 1,
+                    msg_id: 414d5120514d312020202020202020200000000000000000,
+                    correl_id: 000000000000000000000000000000000000000000000000,
+                    backout_count: 0,
+                    reply_to_q: "",
+                    reply_to_qmgr: "",
+                    user_identifier: "appuser",
+                    appl_identity_data: "",
+                    put_appl_type: 28,
+                    put_appl_name: "orders-service",
+                    put_date: "20261201",
+                    put_time: "09300000",
+                    appl_origin_data: "",
+                    v2: Some(
+                        MessageDescV2 {
+                            group_id: 000000000000000000000000000000000000000000000000,
+                            msg_seq_number: 1,
+                            offset: 0,
+                            msg_flags: 0,
+                            original_length: -1,
+                        },
+                    ),
+                },
+                pmo: Some(
+                    PutOptions {
+                        version: 2,
+                        order: Little,
+                        options: 68,
+                        resolved_q_name: "",
+                        resolved_qmgr_name: "",
+                    },
+                ),
+                message: Some(
+                    MessageData {
+                        declared_len: 20,
+                        in_segment: 20,
+                        excerpt: "{\"order\":42,\"qty\":3}",
+                    },
+                ),
+            },
+        },
+    ),
+)

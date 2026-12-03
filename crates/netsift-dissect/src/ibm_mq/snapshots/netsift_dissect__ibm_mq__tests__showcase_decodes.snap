@@ -1,0 +1,79 @@
+---
+source: crates/netsift-dissect/src/ibm_mq/tests.rs
+assertion_line: 847
+expression: out
+---
+49152 -> 1414: client Yes, server Yes
+  c Tsh Little 236 bytes InitialData: fap 13 channel "APP1.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  c Tshm Little 168 bytes conv 1 req 0 UserId: user "appuser" password Some(10)
+  c Tshm Little 220 bytes conv 1 req 1 MQCONN: cc 0 rc 0 hobj 0 qmgr "QM1" appl "orders-service" type Some("JAVA") csp Some(1)
+  c Tshm Little 220 bytes conv 1 req 2 MQOPEN: cc 0 rc 0 hobj 0 object "ORDERS.IN" type 1
+  c Tshm Little 600 bytes conv 1 req 3 MQPUT: cc 0 rc 0 hobj 1 object None md v2 "MQSTR" user "appuser" appl "orders-service" pmo Some(2) message Some((20, "{\"order\":42,\"qty\":3}"))
+  c Tshm Little 624 bytes conv 1 req 4 MQPUT: cc 0 rc 0 hobj 1 object None md v2 "MQSTR" user "appuser" appl "orders-service" pmo Some(3) message Some((20, "{\"order\":43,\"qty\":1}"))
+  c Tshm Little 220 bytes conv 1 req 5 MQOPEN: cc 0 rc 0 hobj 0 object "ORDERS.REPLY" type 1
+  c Tshm Little 532 bytes conv 1 req 6 MQGET: cc 0 rc 0 hobj 2 md v2 user "" type 8 gmo Some(4) buffer Some(4096) message None
+  c Tshm Little 532 bytes conv 1 req 7 MQGET: cc 0 rc 0 hobj 2 md v2 user "" type 8 gmo Some(4) buffer Some(4096) message None
+  c Tshm Little 56 bytes conv 1 req 8 MQCLOSE: cc 0 rc 0 hobj 1
+  c Tshm Little 56 bytes conv 1 req 9 MQCLOSE: cc 0 rc 0 hobj 2
+  c Tshm Little 52 bytes conv 1 req 10 MQDISC: cc 0 rc 0 hobj 0
+  s Tsh Little 236 bytes InitialData: fap 13 channel "APP1.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  s Tshm Little 52 bytes conv 1 req 1 MQCONN reply: cc 0 rc 0 hobj 0
+  s Tshm Little 220 bytes conv 1 req 2 MQOPEN reply: cc 0 rc 0 hobj 1 object "ORDERS.IN" type 1
+  s Tshm Little 576 bytes conv 1 req 3 MQPUT reply: cc 0 rc 0 hobj 1 object None md v2 "MQSTR" user "appuser" appl "orders-service" pmo Some(2) message None
+  s Tshm Little 600 bytes conv 1 req 4 MQPUT reply: cc 0 rc 0 hobj 1 object None md v2 "MQSTR" user "appuser" appl "orders-service" pmo Some(3) message None
+  s Tshm Little 220 bytes conv 1 req 5 MQOPEN reply: cc 0 rc 0 hobj 2 object "ORDERS.REPLY" type 1
+  s Tshm Little 564 bytes conv 1 req 6 MQGET reply: cc 0 rc 0 hobj 2 md v2 user "svcuser" type 2 gmo Some(4) buffer None message Some((32, "{\"order\":42,\"status\":\"accepted\"}"))
+  s Tshm Little 52 bytes conv 1 req 7 MQGET reply: cc 2 rc 2033 hobj 0
+  s Tshm Little 52 bytes conv 1 req 8 MQCLOSE reply: cc 0 rc 0 hobj 0
+  s Tshm Little 52 bytes conv 1 req 9 MQCLOSE reply: cc 0 rc 0 hobj 0
+  s Tshm Little 52 bytes conv 1 req 10 MQDISC reply: cc 0 rc 0 hobj 0
+49153 -> 1414: client Yes, server Yes
+  c Tsh Big 236 bytes InitialData: fap 13 channel "BATCH.SVRCONN" qmgr "QMZ1" product "MQMM09030000" version Some("9.3.0.0") hb Some(300) sharecnv Some(10)
+  c Tsh Big 160 bytes UserId: user "PAYBATCH" password None
+  c Tsh Big 156 bytes MQCONN: cc 0 rc 0 hobj 0 qmgr "QMZ1" appl "PAYROLL" type Some("BATCH") csp None
+  c Tsh Big 851 bytes MQPUT1: cc 0 rc 0 hobj 0 object Some("PAYROLL.REQUEST") md v1 "MQSTR" user "PAYBATCH" appl "PAYROLL" pmo Some(1) message Some((15, "hex:d7c1e840d9e4d540f2f0f2f640f1f2"))
+  c Tsh Big 44 bytes MQDISC: cc 0 rc 0 hobj 0
+  s Tsh Big 236 bytes InitialData: fap 13 channel "BATCH.SVRCONN" qmgr "QMZ1" product "MQMM09030000" version Some("9.3.0.0") hb Some(300) sharecnv Some(10)
+  s Tsh Big 44 bytes MQCONN reply: cc 0 rc 0 hobj 0
+  s Tsh Big 44 bytes MQPUT1 reply: cc 0 rc 0 hobj 0
+  s Tsh Big 44 bytes MQDISC reply: cc 0 rc 0 hobj 0
+49154 -> 1414: client Yes, server Yes
+  c Tsh Little 236 bytes InitialData: fap 13 channel "SYSTEM.DEF.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  c Tshm Little 168 bytes conv 1 req 0 UserId: user "guest" password Some(10)
+  c Tshm Little 164 bytes conv 1 req 1 MQCONN: cc 0 rc 0 hobj 0 qmgr "QM1" appl "amqsputc" type Some("UNIX") csp None
+  s Tsh Little 236 bytes InitialData: fap 13 channel "SYSTEM.DEF.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  s Tshm Little 52 bytes conv 1 req 1 MQCONN reply: cc 2 rc 2035 hobj 0
+49155 -> 1414: client Yes, server Yes
+  c Tsh Little 236 bytes InitialData: fap 13 channel "QM1.TO.QM2" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(0)
+  c Tsh Little 468 bytes Other(4): xqh "INVOICES"@"QM2" user Some("billing") appl Some("billing-batch")
+  c Tsh Little 468 bytes Other(4): xqh "INVOICES"@"QM2" user Some("billing") appl Some("billing-batch")
+  s Tsh Little 236 bytes InitialData: fap 13 channel "QM1.TO.QM2" qmgr "QM2" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(0)
+49156 -> 1415: client Yes, server Yes
+  c Tsh Little 236 bytes InitialData: fap 13 channel "APP1.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  c Tshm Little 168 bytes conv 1 req 0 UserId: user "appuser" password Some(10)
+  c Tshm Little 220 bytes conv 1 req 1 MQCONN: cc 0 rc 0 hobj 0 qmgr "QM1" appl "orders-service" type Some("JAVA") csp Some(1)
+  c Tshm Little 220 bytes conv 1 req 2 MQOPEN: cc 0 rc 0 hobj 0 object "ORDERS.IN" type 1
+  c Tshm Little 600 bytes conv 1 req 3 MQPUT: cc 0 rc 0 hobj 1 object None md v2 "MQSTR" user "appuser" appl "orders-service" pmo Some(2) message Some((20, "{\"order\":42,\"qty\":3}"))
+  c Tshm Little 624 bytes conv 1 req 4 MQPUT: cc 0 rc 0 hobj 1 object None md v2 "MQSTR" user "appuser" appl "orders-service" pmo Some(3) message Some((20, "{\"order\":43,\"qty\":1}"))
+  c Tshm Little 220 bytes conv 1 req 5 MQOPEN: cc 0 rc 0 hobj 0 object "ORDERS.REPLY" type 1
+  c Tshm Little 532 bytes conv 1 req 6 MQGET: cc 0 rc 0 hobj 2 md v2 user "" type 8 gmo Some(4) buffer Some(4096) message None
+  c Tshm Little 532 bytes conv 1 req 7 MQGET: cc 0 rc 0 hobj 2 md v2 user "" type 8 gmo Some(4) buffer Some(4096) message None
+  c Tshm Little 56 bytes conv 1 req 8 MQCLOSE: cc 0 rc 0 hobj 1
+  c Tshm Little 56 bytes conv 1 req 9 MQCLOSE: cc 0 rc 0 hobj 2
+  c Tshm Little 52 bytes conv 1 req 10 MQDISC: cc 0 rc 0 hobj 0
+  s Tsh Little 236 bytes InitialData: fap 13 channel "APP1.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  s Tshm Little 52 bytes conv 1 req 1 MQCONN reply: cc 0 rc 0 hobj 0
+  s Tshm Little 220 bytes conv 1 req 2 MQOPEN reply: cc 0 rc 0 hobj 1 object "ORDERS.IN" type 1
+  s Tshm Little 576 bytes conv 1 req 3 MQPUT reply: cc 0 rc 0 hobj 1 object None md v2 "MQSTR" user "appuser" appl "orders-service" pmo Some(2) message None
+  s Tshm Little 600 bytes conv 1 req 4 MQPUT reply: cc 0 rc 0 hobj 1 object None md v2 "MQSTR" user "appuser" appl "orders-service" pmo Some(3) message None
+  s Tshm Little 220 bytes conv 1 req 5 MQOPEN reply: cc 0 rc 0 hobj 2 object "ORDERS.REPLY" type 1
+  s Tshm Little 564 bytes conv 1 req 6 MQGET reply: cc 0 rc 0 hobj 2 md v2 user "svcuser" type 2 gmo Some(4) buffer None message Some((32, "{\"order\":42,\"status\":\"accepted\"}"))
+  s Tshm Little 52 bytes conv 1 req 7 MQGET reply: cc 2 rc 2033 hobj 0
+  s Tshm Little 52 bytes conv 1 req 8 MQCLOSE reply: cc 0 rc 0 hobj 0
+  s Tshm Little 52 bytes conv 1 req 9 MQCLOSE reply: cc 0 rc 0 hobj 0
+  s Tshm Little 52 bytes conv 1 req 10 MQDISC reply: cc 0 rc 0 hobj 0
+49157 -> 1414: client No, server No
+  c not a segment: 10 bytes
+  s not a segment: 4 bytes
+49158 -> 1416: client No, server Incomplete
+  c not a segment: 48 bytes

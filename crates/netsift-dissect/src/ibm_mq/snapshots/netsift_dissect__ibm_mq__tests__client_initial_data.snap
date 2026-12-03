@@ -1,0 +1,97 @@
+---
+source: crates/netsift-dissect/src/ibm_mq/tests.rs
+assertion_line: 702
+expression: "&app_c[0]"
+---
+(
+    SegmentHeader {
+        form: Tsh,
+        length: 236,
+        conversation_id: None,
+        request_id: None,
+        byte_order: Little,
+        segment_type: InitialData,
+        ctl_flags1: 48,
+        ctl_flags2: 0,
+        luw_id: 0000000000000000,
+        encoding: 546,
+        ccsid: 819,
+    },
+    InitialData(
+        InitialData {
+            fap_level: 13,
+            cap_flags1: Some(
+                38,
+            ),
+            ecap_flags1: Some(
+                0,
+            ),
+            ini_err_flags1: Some(
+                0,
+            ),
+            max_msg_batch: Some(
+                50,
+            ),
+            max_trans_size: Some(
+                32748,
+            ),
+            max_msg_size: Some(
+                4194304,
+            ),
+            seq_wrap: Some(
+                999999999,
+            ),
+            channel: Some(
+                "APP1.SVRCONN",
+            ),
+            cap_flags2: Some(
+                81,
+            ),
+            ecap_flags2: Some(
+                0,
+            ),
+            ccsid: Some(
+                819,
+            ),
+            queue_manager: Some(
+                "QM1",
+            ),
+            heartbeat: Some(
+                300,
+            ),
+            efl_length: Some(
+                138,
+            ),
+            ini_err_flags2: Some(
+                0,
+            ),
+            ssl_key_reset: Some(
+                0,
+            ),
+            conversations_per_socket: Some(
+                10,
+            ),
+            cap_flags3: Some(
+                8,
+            ),
+            ecap_flags3: Some(
+                0,
+            ),
+            process_id: Some(
+                4242,
+            ),
+            thread_id: Some(
+                1,
+            ),
+            trace_id: Some(
+                27,
+            ),
+            product_id: Some(
+                "MQMM09040000",
+            ),
+            mqm_id: Some(
+                "",
+            ),
+        },
+    ),
+)

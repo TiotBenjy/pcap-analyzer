@@ -85,6 +85,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ibm_mq"
+path = "fuzz_targets/ibm_mq.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ldap"
 path = "fuzz_targets/ldap.rs"
 test = false

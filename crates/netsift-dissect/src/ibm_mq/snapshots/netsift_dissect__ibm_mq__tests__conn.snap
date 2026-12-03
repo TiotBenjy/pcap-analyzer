@@ -1,0 +1,56 @@
+---
+source: crates/netsift-dissect/src/ibm_mq/tests.rs
+assertion_line: 704
+expression: "&app_c[2]"
+---
+(
+    SegmentHeader {
+        form: Tshm,
+        length: 220,
+        conversation_id: Some(
+            1,
+        ),
+        request_id: Some(
+            1,
+        ),
+        byte_order: Little,
+        segment_type: Call(
+            Conn,
+            Request,
+        ),
+        ctl_flags1: 48,
+        ctl_flags2: 0,
+        luw_id: 0000000000000000,
+        encoding: 546,
+        ccsid: 819,
+    },
+    Call(
+        Call {
+            call: Conn,
+            dir: Request,
+            api: Some(
+                ApiHeader {
+                    order: Little,
+                    reply_length: 220,
+                    comp_code: 0,
+                    reason: 0,
+                    hobj: 0,
+                },
+            ),
+            detail: Conn(
+                ConnInfo {
+                    queue_manager: "QM1",
+                    appl_name: "orders-service",
+                    appl_type: 28,
+                    csp: Some(
+                        SecurityParams {
+                            offset: 112,
+                            version: 1,
+                            auth_type: 1,
+                        },
+                    ),
+                },
+            ),
+        },
+    ),
+)

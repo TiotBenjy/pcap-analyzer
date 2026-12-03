@@ -11,7 +11,7 @@ Identifier les services en écoute observés dans la capture (pas de scan actif)
 Dérivé des flux : port TCP ouvert = SYN-ACK observé depuis ce port (ou données serveur sur un flux établi
 dont le début est hors capture) ; port UDP « répondant » = réponse depuis ce port à une requête.
 `open_ports` : hôte, proto, port, service IANA (table embarquée générée depuis le registre IANA, CSV dans
-`crates/netsift-analyze/data/`), service détecté par contenu (http, tls, ssh, smb...), nb de clients, premier/dernier ts,
+`crates/netsift-analyze-core/data/`), service détecté par contenu (http, tls, ssh, smb...), nb de clients, premier/dernier ts,
 bannière éventuelle (SSH, FTP, SMTP, ≤ 256 octets).
 API : `/ports/stats` (top ports par nb d'hôtes), `/ports` (groupé par hôte, filtres catégorie/port/service/texte).
 

@@ -61,7 +61,7 @@ ports des flux RTP de la voix, sans qu'il soit besoin de lire l'audio.
   par média (et 16 médias distincts par dialogue, `MAX_DIALOG_MEDIA`). Un
   port 0 (média refusé) est conservé mais jamais joint aux flux.
 
-### Analyseur `sip` (`crates/netsift-analyze/src/sip/`)
+### Analyseur `sip` (`crates/netsift-analyze-messaging/src/sip/`)
 
 - UDP : tout datagramme dont le port source **ou** destination est 5060 et qui est un message SIP
   (un datagramme = un message, section 18.1.1 ; le corps est coupé à `Content-Length`). Un datagramme
@@ -70,14 +70,14 @@ ports des flux RTP de la voix, sans qu'il soit besoin de lire l'audio.
   par sens (un message de 64 Kio au plus et la suite) ; une livraison plus grande est lue par morceaux,
   les messages complets étant découpés après chaque morceau. Un sens est abandonné après un trou
   (`gap_before`), un contenu non SIP ou un message trop grand. SIP sur TLS (5061) n'est pas déchiffré : la session apparaît dans la vue TLS.
-- Un enregistrement par message (`Record::Sip`), sans état partagé entre flux.
+- Un enregistrement par message (`MessagingRecord::Sip`), sans état partagé entre flux.
 - Scanners : un `User-Agent` (ou `Server`) contenant le nom d'un outil de balayage SIP connu marque le
   message (`scanner`, nom canonique de l'outil) : `friendly-scanner`, `sipvicious` et `sipvicious_*`
   (SIPVicious), `sipsak`, `sipcli`, `sip-scan` / `sipscan`, `smap`, `iWar`, `sundayddr`,
   `VaxSIPUserAgent`. Indice, pas preuve : l'en-tête est déclaratif (un outil peut le changer, un
   logiciel légitime pourrait le reprendre) ; l'UI le dit.
 - Identifiants : chaque requête portant `Authorization` ou `Proxy-Authorization: Digest` émet un
-  `Record::Credential` de type `sip-digest`, état `metadata-only` : identifiant (`username`), domaine
+  `MessagingRecord::Credential` de type `sip-digest`, état `metadata-only` : identifiant (`username`), domaine
   (`realm`), détails `method`, `uri`, `algorithm`, `qop`, `header`. Masqués par défaut comme tous les
   identifiants (vue Credentials). Au plus 128 par flux (`credentials::MAX_PER_FLOW`).
   La ligne de récupération hors ligne n'est **pas** produite par cette tâche (voir « Écarts »).
@@ -244,7 +244,7 @@ aucune donnée SIP (« Aucun message SIP »), plage vide (« Rien dans la plage 
 ## Notes d'implémentation
 
 - Parseur : `crates/netsift-dissect/src/sip.rs` (+ `sdp.rs`), fuzzé par la cible `udp_services` ;
-  analyseur : `crates/netsift-analyze/src/sip/` ; store : `crates/netsift-store/src/sip.rs` (étape
+  analyseur : `crates/netsift-analyze-messaging/src/sip/` ; store : `crates/netsift-store/src/sip.rs` (étape
   `sip`) ; API : `crates/netsift-api-messaging/src/sip.rs` ; UI : `ui/src/views/sip/`.
 - Démonstration : `crates/netsift-cli/src/demo/sip.rs` (vitrine puis un appel toutes les
   `SIP_EVERY_SECONDS`, et un renouvellement d'enregistrement un tour sur deux).

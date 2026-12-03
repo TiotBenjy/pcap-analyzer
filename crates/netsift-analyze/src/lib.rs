@@ -1,28 +1,20 @@
-//! Analyzer trait, per-protocol analyzers and traffic classification.
+//! Registry of the analyzers and the API the engine sees (ADR-034).
+//!
+//! The analyzers live in group crates, compiled in parallel and independently:
+//! `netsift-analyze-core` (trait, classification, shared parsers and bounds),
+//! `netsift-analyze-local`, `-web`, `-files`, `-messaging` and `-traffic`. This crate assembles
+//! them and re-exports their modules under the paths the engine and `fuzz/` use:
 //!
 //! - [`Analyzer`]: the frozen trait every protocol analyzer implements (one instance per flow
-//!   shard, no shared mutable state), fed by the engine with the events of the flow layer;
-//! - [`Record`]: what analyzers emit through a [`RecordSink`]; the engine translates records
-//!   into store rows (registration point: one variant per analyzer);
+//!   shard, no shared mutable state), generic over the record type of its group; the engine
+//!   runs `Analyzer<Record>`s;
+//! - [`Record`]: what analyzers emit through a [`RecordSink`], one variant per group wrapping
+//!   the group's record enum; the engine translates records into store rows;
 //! - [`Registry`]: the list of built-in analyzers, instantiated once per shard
-//!   (registration point: one line per analyzer);
-//! - [`arp`]: ARP messages (requests, replies, gratuitous ARP, probes, unsolicited replies);
-//! - [`classify`]: application protocol labels ([`AppProto`]) from flows and well-known ports;
-//! - [`core`]: the built-in `core` analyzer (traffic time series, hosts, flows);
-//! - [`connections`]: conversations between hosts and traffic per host;
-//! - [`credentials`]: FTP, mail (SMTP AUTH, POP3, IMAP), LDAP simple bind and SNMP community
-//!   credentials (HTTP and SMB emit theirs from their own analyzers);
-//! - [`mqtt`]: MQTT 3.1, 3.1.1 and 5.0 connections (packets, topics, subscriptions, logins);
-//! - [`oui`]: MAC address vendors (embedded IEEE listings) and address classes;
-//! - [`ethernet`]: MAC addresses, pairs, EtherTypes and VLANs of the link layer;
-//! - [`ftp`]: FTP control sessions (transcripts), data connections and transferred files;
-//! - [`ports`]: open ports (SYN-ACK, UDP replies) with services detected by content;
-//! - [`servers`]: DHCP, NTP and Kerberos servers (the Servers view derives the other roles);
-//! - [`services`]: IANA service names of ports (embedded registry);
-//! - [`sip`]: SIP messages, SDP media, scanners and Digest authorizations;
-//! - [`smb`]: NetBIOS browser announcements, SMB negotiation and NTLMSSP;
-//! - [`ssdp`]: SSDP announcements, searches and answers (`UPnP` devices);
-//! - [`telnet`]: Telnet sessions (transcripts, negotiated options) and their logins.
+//!   (registration point: one line per analyzer), with their settings ([`AnalyzerConfig`], one
+//!   field per group);
+//! - the analyzer modules of every group, one re-export line each (registration point), and
+//!   the shared ones: [`classify`], [`credential`], [`services`].
 //!
 //! [`geo`] (address categories, countries) is re-exported for the engine, which loads the
 //! country database shared by every shard ([`AnalyzerConfig::geo`]).
@@ -38,46 +30,56 @@
     clippy::panic
 )]
 
-pub mod analyzer;
-pub mod arp;
-pub mod classify;
-pub mod connections;
-pub mod core;
-pub mod credentials;
-pub mod dns;
-pub mod ethernet;
-pub mod ftp;
-#[cfg(any(test, feature = "fuzzing"))]
+#[cfg(feature = "fuzzing")]
 #[doc(hidden)]
 pub mod fuzz;
-pub mod http;
-pub mod mqtt;
-pub mod oui;
-pub mod ports;
 pub mod record;
 pub mod registry;
-pub mod servers;
-pub mod services;
-pub mod sip;
-pub mod smb;
-pub mod ssdp;
-pub mod telnet;
-#[cfg(test)]
-mod testutil;
-pub mod tls;
 
-pub use analyzer::{Analyzer, AnalyzerId, BlobRef, RecordSink};
-pub use classify::AppProto;
-pub use credentials::CredentialsAnalyzer;
+pub use netsift_analyze_core::{
+    Analyzer, AnalyzerId, AppProto, BlobRef, Credential, RecordSink, SecretState, analyzer,
+    classify, credential, geo, lift, services,
+};
 pub use netsift_dissect as dissect;
 pub use netsift_flow as flow;
-pub use netsift_geo as geo;
-pub use record::{
-    AnnouncementKind, Credential, FlowSummary, HostSeen, NtlmPhase, Record, SecretState, Signing,
-    SmbAnnounce, SmbProtocol, SmbRecord, SmbSession, TrafficSample,
+pub use record::Record;
+pub use registry::{AnalyzerConfig, Factory, Registry, factory};
+
+// --- group crates: one line per group (record enum, settings, shared types), sorted ---
+pub use netsift_analyze_files::{
+    AnnouncementKind, FilesConfig, FilesRecord, NtlmPhase, Signing, SmbAnnounce, SmbProtocol,
+    SmbRecord, SmbSession,
 };
-pub use registry::{AnalyzerConfig, CoreConfig, Factory, Registry, factory};
-pub use smb::{SmbAnalyzer, SmbConfig};
+pub use netsift_analyze_local::{LocalConfig, LocalRecord};
+pub use netsift_analyze_messaging::{MessagingConfig, MessagingRecord};
+pub use netsift_analyze_traffic::{
+    FlowSummary, HostSeen, TrafficConfig, TrafficRecord, TrafficSample,
+};
+pub use netsift_analyze_web::{WebConfig, WebRecord};
+
+// --- analyzer modules: registration point, one line per module, sorted ---
+pub use netsift_analyze_files::ftp;
+pub use netsift_analyze_files::smb;
+pub use netsift_analyze_local::arp;
+pub use netsift_analyze_local::ethernet;
+pub use netsift_analyze_local::oui;
+pub use netsift_analyze_local::ssdp;
+pub use netsift_analyze_messaging::mqtt;
+pub use netsift_analyze_messaging::sip;
+pub use netsift_analyze_messaging::telnet;
+pub use netsift_analyze_traffic::connections;
+pub use netsift_analyze_traffic::core;
+pub use netsift_analyze_traffic::credentials;
+pub use netsift_analyze_traffic::ports;
+pub use netsift_analyze_traffic::servers;
+pub use netsift_analyze_web::dns;
+pub use netsift_analyze_web::http;
+pub use netsift_analyze_web::tls;
+
+// Paths kept from before the split (ADR-034).
+pub use netsift_analyze_files::smb::{SmbAnalyzer, SmbConfig};
+pub use netsift_analyze_traffic::core::CoreConfig;
+pub use netsift_analyze_traffic::credentials::CredentialsAnalyzer;
 
 /// Crate name, used by smoke tests and diagnostics.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");

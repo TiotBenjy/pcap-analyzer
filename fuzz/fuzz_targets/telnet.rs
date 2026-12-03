@@ -5,9 +5,9 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use netsift_analyze::Analyzer;
 use netsift_analyze::dissect::telnet::{self, Decoder, Event};
 use netsift_analyze::telnet::TelnetAnalyzer;
+use netsift_analyze::{Analyzer, Record, lift};
 use netsift_fuzz::{Sink, analyzer_config, drive_stream, segments};
 
 fuzz_target!(|data: &[u8]| {
@@ -33,7 +33,8 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
     let port = if sel & 1 == 0 { 23 } else { 2323 };
-    let mut analyzers: Vec<Box<dyn Analyzer>> = vec![TelnetAnalyzer::boxed(&analyzer_config())];
+    let mut analyzers: Vec<Box<dyn Analyzer<Record>>> =
+        vec![lift(TelnetAnalyzer::new(&analyzer_config().messaging))];
     let mut sink = Sink::default();
     drive_stream(&mut analyzers, 49152, port, &segs, &mut sink);
 });

@@ -4,12 +4,13 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use netsift_analyze::Analyzer;
 use netsift_analyze::http::HttpAnalyzer;
+use netsift_analyze::{Analyzer, Record, lift};
 use netsift_fuzz::{Sink, analyzer_config, drive_stream, segments};
 
 fuzz_target!(|data: &[u8]| {
-    let mut analyzers: Vec<Box<dyn Analyzer>> = vec![HttpAnalyzer::boxed(&analyzer_config())];
+    let mut analyzers: Vec<Box<dyn Analyzer<Record>>> =
+        vec![lift(HttpAnalyzer::new(&analyzer_config().web))];
     let mut sink = Sink::default();
     drive_stream(&mut analyzers, 49152, 80, &segments(data), &mut sink);
 });

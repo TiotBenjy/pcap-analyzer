@@ -1,0 +1,43 @@
+//! Analyzers of the messaging group (ADR-034): signalling, remote terminals and brokers.
+//!
+//! - [`mqtt`]: MQTT 3.1, 3.1.1 and 5.0 connections (packets, topics, subscriptions, logins);
+//! - [`sip`]: SIP messages, SDP media, scanners and Digest authorizations;
+//! - [`telnet`]: Telnet sessions (transcripts, negotiated options) and their logins.
+//!
+//! Every analyzer emits [`MessagingRecord`]s and is built from [`MessagingConfig`]; the
+//! registry (`netsift-analyze`) lifts them into the application-wide record type.
+
+// Captures are hostile input: no panic paths in library code (tests exempted by clippy.toml).
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::panic
+)]
+
+pub mod mqtt;
+pub mod record;
+pub mod sip;
+pub mod telnet;
+
+use netsift_analyze_core::analyzer;
+#[cfg(test)]
+use netsift_analyze_core::testutil;
+
+pub use record::MessagingRecord;
+
+/// Settings of the analyzers of the group: one field per analyzer that has settings, sorted.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct MessagingConfig {
+    pub mqtt: mqtt::MqttConfig,
+}
+
+impl MessagingConfig {
+    /// Prepares one import by `shards` shards (see `AnalyzerConfig::for_import`): each analyzer
+    /// whose bounds are shared between shards takes its share (registration point: one line per
+    /// analyzer, sorted).
+    pub fn for_import(&mut self, shards: usize) {
+        self.mqtt.for_import(shards);
+    }
+}

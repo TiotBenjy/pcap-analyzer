@@ -41,7 +41,7 @@ notée sans décoder ses modes). Noms d'options connus : BINARY, ECHO, SGA, STAT
 EOR, NAWS, TSPEED, LFLOW, LINEMODE, XDISPLOC, ENVIRON, AUTHENTICATION, ENCRYPT, NEW-ENVIRON ; les autres
 sont notés par leur numéro.
 
-### Analyseur `telnet` (`crates/netsift-analyze/src/telnet/`)
+### Analyseur `telnet` (`crates/netsift-analyze-messaging/src/telnet/`)
 
 Connexions TCP dont le port serveur (ou client, pour une connexion prise en cours) est **23** ou
 **2323**. Un enregistrement par connexion qui a porté des données, émis à la fin du flux.
@@ -72,7 +72,7 @@ Connexions TCP dont le port serveur (ou client, pour une connexion prise en cour
 (premier `TTYPE IS` du client), taille de fenêtre (dernier `NAWS` du client), variable `USER` de
 `NEW-ENVIRON` (envoyée par le client, ouverture de session automatique de `telnet -l`).
 
-**Identifiants** (`Record::Credential`, protocole et type `telnet`, secret `plaintext`) :
+**Identifiants** (`MessagingRecord::Credential`, protocole et type `telnet`, secret `plaintext`) :
 
 - l'invite est la ligne courante du serveur au premier caractère tapé par le client sur une ligne
   (sans casse, espaces finaux ignorés) :
@@ -239,7 +239,7 @@ aucune session (« Aucune session Telnet »), plage vide (état vide commun « R
 ## Notes d'implémentation
 
 - Décodage : `crates/netsift-dissect/src/telnet.rs` (cible de fuzz `telnet`, avec l'analyseur) ; analyseur :
-  `crates/netsift-analyze/src/telnet/` (`transcript.rs`, `login.rs`) ; store : `crates/netsift-store/src/telnet.rs` ;
+  `crates/netsift-analyze-messaging/src/telnet/` (`transcript.rs`, `login.rs`) ; store : `crates/netsift-store/src/telnet.rs` ;
   API : `crates/netsift-api-messaging/src/telnet.rs` ; UI : `ui/src/views/telnet/`.
 - Fixture : `netsift_fixtures::telnet` (`telnet_showcase`, `telnet_round`), ajoutée à la session de démonstration
   (vitrine puis une connexion au commutateur toutes les 30 s).

@@ -1,0 +1,26 @@
+[package]
+name = "netsift-analyze-files"
+description = "Analyzers of the file transfer group (ADR-034)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+netsift-analyze-core.workspace = true
+netsift-dissect.workspace = true
+netsift-flow.workspace = true
+
+[features]
+# Entry points of the cargo-fuzz targets (`fuzz/`). Never enabled by the application.
+fuzzing = []
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+insta = "1.49.0"
+netsift-fixtures.workspace = true
+sha2 = "0.11.1"

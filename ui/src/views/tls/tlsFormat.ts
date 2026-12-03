@@ -75,7 +75,7 @@ export function alertName(description: number): string {
   return ALERTS[description] ?? `alert ${description}`;
 }
 
-/** Weakness identifiers sent by the backend (`crates/netsift-analyze/src/tls/suites.rs`). */
+/** Weakness identifiers sent by the backend (`crates/netsift-analyze-web/src/tls/suites.rs`). */
 export const WEAKNESSES = ['rc4', '3des', 'null', 'export', 'anon', 'des', 'rc2', 'md5', 'cbc_sha1'] as const;
 export type Weakness = (typeof WEAKNESSES)[number];
 

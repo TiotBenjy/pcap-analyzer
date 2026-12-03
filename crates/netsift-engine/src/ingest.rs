@@ -248,12 +248,6 @@ fn join_rest(
 
 /// Smallest per-shard defragmentation buffer (one maximal IP datagram).
 const MIN_DEFRAG_BYTES: usize = 64 * 1024;
-/// Smallest per-shard HTTP retention budget (a body preview and a small image).
-const MIN_RETAINED_BYTES: usize = 256 * 1024;
-/// Smallest per-shard number of FTP sessions and data connections followed at a time.
-const MIN_FTP_FLOWS: usize = 16;
-/// Smallest share of the MQTT acknowledgement budget per shard (a few busy connections).
-const MIN_PENDING_BYTES: usize = 1024 * 1024;
 
 /// See [`RunCtx::parts`].
 struct Parts {
@@ -555,25 +549,9 @@ impl RunCtx<'_> {
         // At least one full stream per table: a shard can always reassemble its largest flow.
         flow.max_buffered_bytes =
             (flow.max_buffered_bytes / shards.max(1)).max(flow.max_stream_buffer);
-        // So are the memory bounds of the HTTP analyzer (P4.2): retained bodies and content
-        // decoders, whose total no longer grows with the number of cores.
-        let http = &mut registry.config_mut().http;
-        http.max_retained_bytes = (http.max_retained_bytes / shards.max(1)).max(MIN_RETAINED_BYTES);
-        http.max_decoders = (http.max_decoders / shards.max(1)).max(1);
-        http.max_brotli_decoders = (http.max_brotli_decoders / shards.max(1)).max(1);
-        // The FTP data budget is shared by the shards (ADR-032): a fresh one per import. The
-        // bounds on followed sessions and data connections are global: each shard gets its share.
-        let mut ftp = registry.config().ftp.clone().with_fresh_budget();
-        ftp.max_controls = (ftp.max_controls / shards.max(1)).max(MIN_FTP_FLOWS);
-        ftp.max_data_flows = (ftp.max_data_flows / shards.max(1)).max(MIN_FTP_FLOWS);
-        registry.config_mut().ftp = ftp;
-        // So are the followed MQTT connections and their packets waiting for an acknowledgement.
-        let mqtt = &mut registry.config_mut().mqtt;
-        mqtt.max_connections = (mqtt.max_connections / shards.max(1)).max(MIN_FTP_FLOWS);
-        mqtt.max_pending_bytes = (mqtt.max_pending_bytes / shards.max(1)).max(MIN_PENDING_BYTES);
-        mqtt.max_buffer_bytes = (mqtt.max_buffer_bytes / shards.max(1)).max(MIN_PENDING_BYTES);
-        mqtt.max_state_bytes = (mqtt.max_state_bytes / shards.max(1)).max(MIN_PENDING_BYTES);
-        mqtt.max_probe_bytes = (mqtt.max_probe_bytes / shards.max(1)).max(MIN_PENDING_BYTES);
+        // So are the memory bounds of the analyzers (HTTP, FTP, MQTT: P4.2, ADR-032), each
+        // group crate sharing its own (ADR-034); shared budgets are fresh for each import.
+        registry.config_mut().for_import(shards);
         Parts {
             capacity: o.channel_batches.max(1),
             limits: BatchLimits {
@@ -754,7 +732,7 @@ impl RunCtx<'_> {
             // Read by the end-of-import pairing of the store (ADR-014).
             (
                 netsift_store::dns::PAIR_WINDOW_META_KEY,
-                o.analyzers.config().dns.pair_window_ns.to_string(),
+                o.analyzers.config().web.dns.pair_window_ns.to_string(),
             ),
             ("import.state", state.as_str().to_owned()),
             ("stats.packets", reader.packets.to_string()),

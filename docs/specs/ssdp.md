@@ -19,7 +19,7 @@ passerelles d'un réseau local, et les clients qui les découvrent.
 
 ## Données
 
-### Analyseur `ssdp` (`crates/netsift-analyze/src/ssdp/`)
+### Analyseur `ssdp` (`crates/netsift-analyze-local/src/ssdp/`)
 
 - Datagrammes UDP dont le port source **ou** destination est 1900 (multicast `239.255.255.250`,
   `ff02::c`, `ff05::c`, ou unicast pour les réponses). Une réponse émise depuis un autre port que 1900
@@ -163,7 +163,7 @@ dans la plage » avec « Effacer la plage »).
 
 ## Notes d'implémentation
 
-- Analyseur : `crates/netsift-analyze/src/ssdp/` (`parser.rs` pur et fuzzé par la cible `udp_services`,
+- Analyseur : `crates/netsift-analyze-local/src/ssdp/` (`parser.rs` pur et fuzzé par la cible `udp_services`,
   `analyzer.rs` sans état) ; store : `crates/netsift-store/src/ssdp.rs` (upsert commutatif des appareils
   avec un horodatage par valeur texte) ; API : `crates/netsift-api-local/src/ssdp.rs` ; UI :
   `ui/src/views/ssdp/` (listes dépliables de `components/ExpandableList`).

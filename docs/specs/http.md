@@ -16,7 +16,7 @@ Analyseur `http` sur le flux TCP réassemblé (détection par contenu, pas seule
 - `http_headers` : (transaction, direction, ordre, nom, valeur) + FTS sur nom/valeur.
 - Corps de réponse et de requête -> `objects` (blob SHA-256) si taille ≤ borne ; type MIME par **contenu**
   (magic) et par en-tête, les deux conservés.
-- Émet `Record::Credential` pour Authorization Basic et formulaires (champs `pass`, `pwd`, `password`...),
+- Émet `WebRecord::Credential` pour Authorization Basic et formulaires (champs `pass`, `pwd`, `password`...),
   utilisé par l'onglet Credentials.
 
 API : `/http/stats` (méthodes, classes de statut, statuts, content-types top 10 + autres, top hosts,

@@ -24,10 +24,10 @@ court et factuel.
 
 ## Données
 
-### Analyseur `arp` (`crates/netsift-analyze/src/arp.rs`)
+### Analyseur `arp` (`crates/netsift-analyze-local/src/arp.rs`)
 
 Entrée : chaque paquet décodé dont la couche réseau est ARP (`Network::Arp`, `ArpInfo` de
-`netsift-dissect`, déjà décodé ; aucun nouveau parseur). Un `Record::Arp(ArpMessage)` par paquet.
+`netsift-dissect`, déjà décodé ; aucun nouveau parseur). Un `LocalRecord::Arp(ArpMessage)` par paquet.
 
 Type de message (`kind`, disjoint) :
 

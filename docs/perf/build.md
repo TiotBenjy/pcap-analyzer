@@ -34,3 +34,39 @@ Protocole, identique des deux côtés, dans le même worktree et le même dossie
 - Non mesuré : build propre complet du workspace (dominé par les dépendances tierces, mises en cache par
   sccache), recompilation après une modification du socle (`netsift-api-core`, qui recompile toutes les
   crates de vues).
+
+## Découpage des analyseurs en crates (P5.23, 2026-12-02, `refactor/analyze-split`)
+
+Contexte : ADR-034. Avant le découpage, `netsift-analyze` (environ 23 000 lignes dont 5 500 de tests) était
+une seule unité de compilation : modifier un analyseur recompilait tous les autres, tests compris.
+
+Protocole (même machine, conteneur, profil `dev`) :
+
+- « avant » : worktree détaché sur `main` en e582d8a ; « après » : la branche rebasée sur e582d8a (rebasée ensuite
+  sur 2b743b8 et au-delà, sans changement des crates compilées par ces mesures) ;
+  chacun son dossier `target`, préchauffé (`cargo build -p netsift-engine --lib`, compilation des tests de
+  la crate de l'analyseur, clippy et tests du workspace), non compté ;
+- modification d'un analyseur : ajout d'une fonction privée dans `arp.rs` (`crates/netsift-analyze/src/`
+  avant, `crates/netsift-analyze-local/src/` après), différente à chaque passe ;
+- temps donnés par cargo (`Finished … in`), sans le démarrage du conteneur ; deux passes ;
+- **machine chargée** : six agents travaillaient en parallèle dans le même conteneur (charge moyenne de 35
+  à 100 sur 22 cœurs pendant les mesures). Les compilations incrémentales, courtes, restent comparables ;
+  les durées murales longues ne le sont pas (voir plus bas).
+
+| Mesure (après modification d'ARP) | Avant | Après | Gain |
+|---|---|---|---|
+| `cargo build -p netsift-engine --lib` | 4,9 à 8,0 s | 1,8 à 1,9 s | x 3 à 4 |
+| compilation des tests de l'analyseur (`cargo test -p <crate> --lib --no-run`) | 5,1 à 5,3 s (`netsift-analyze`) | 1,1 à 1,3 s (`netsift-analyze-local`) | x 4,5 |
+| `cargo clippy --workspace --all-targets --all-features` (durée murale) | 21,8 à 34,7 s | 10,9 à 11,8 s | x 2 à 3 |
+| `cargo nextest run --workspace` (durée murale) | 63 à 86 s | 58 à 89 s | non mesurable |
+| `./x.sh check` (durée murale) | 768 s (échec d'un test UI sous la charge) | 366 à 655 s | non mesurable |
+
+- Les deux dernières lignes sont dominées par l'exécution des tests (Rust, puis UI : 450 s de Vitest
+  pendant une passe « avant ») et suivent la charge de la machine, pas le découpage ; passes alternées
+  avant / après pour clippy et nextest. Sur une machine au repos, le gain attendu du gate est celui de
+  clippy et des compilations de tests, quelques dizaines de secondes, comme pour P5.21.
+- Le test UI en échec dans la passe « avant » (`main`, hors de cette branche) attend un rendu dans un
+  délai que la charge dépassait ; il passe dans la première passe « avant » et dans les passes « après ».
+- Non mesuré : recompilation après une modification du socle (`netsift-analyze-core`, qui recompile tous
+  les groupes), coût à l'exécution de `lift` (une conversion `From` et un appel indirect par
+  enregistrement, ADR-034).

@@ -1,0 +1,28 @@
+[package]
+name = "netsift-analyze-core"
+description = "Analyzer trait, classification, credentials and parsers shared by the analyzer groups."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+base64 = "0.23.1"
+netsift-dissect.workspace = true
+netsift-fixtures = { workspace = true, optional = true }
+netsift-flow.workspace = true
+netsift-geo.workspace = true
+
+[features]
+# Entry points of the cargo-fuzz targets (`fuzz/`). Never enabled by the application.
+fuzzing = []
+# `testutil`: synthetic packets through a flow table into one analyzer (tests of the groups).
+test-util = ["dep:netsift-fixtures"]
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+netsift-fixtures.workspace = true

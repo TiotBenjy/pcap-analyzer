@@ -11,7 +11,7 @@ outils forensiques réseau ; NetSift ne fait qu'observer une capture fournie, sa
 
 ## Modèle
 
-Chaque protocole concerné émet un `Record::Credential` (l'onglet ne fait qu'agréger) :
+Chaque protocole concerné émet un `Credential` (variante `Credential` de l'enum de son groupe, ADR-034 ; l'onglet ne fait qu'agréger) :
 
 | Source | Type | Contenu enregistré |
 |---|---|---|

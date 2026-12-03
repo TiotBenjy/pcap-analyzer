@@ -1,0 +1,22 @@
+[package]
+name = "netsift-analyze-messaging"
+description = "Analyzers of the messaging group (ADR-034)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+netsift-analyze-core.workspace = true
+netsift-dissect.workspace = true
+netsift-flow.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+insta = "1.49.0"
+netsift-analyze-core = { workspace = true, features = ["test-util"] }
+netsift-fixtures.workspace = true

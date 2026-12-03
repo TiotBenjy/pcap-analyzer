@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates crates/netsift-analyze/data/ieee-oui.tsv from the IEEE Registration Authority listings.
+"""Generates crates/netsift-analyze-local/data/ieee-oui.tsv from the IEEE Registration Authority listings.
 
 Usage (on the host, Python 3 standard library only), the four CSV files downloaded into an empty
 folder of their own:
@@ -9,13 +9,13 @@ folder of their own:
     curl -fsSLO https://standards-oui.ieee.org/oui28/mam.csv
     curl -fsSLO https://standards-oui.ieee.org/oui36/oui36.csv
     curl -fsSLO https://standards-oui.ieee.org/iab/iab.csv
-    cd - && python3 -I scripts/gen-ieee-oui.py /tmp/ieee-oui crates/netsift-analyze/data/ieee-oui.tsv
+    cd - && python3 -I scripts/gen-ieee-oui.py /tmp/ieee-oui crates/netsift-analyze-local/data/ieee-oui.tsv
 
 Source: the IEEE RA public listings (MA-L, MA-M, MA-S, IAB). Debian's ieee-data package
 (debian/copyright) records that the IEEE asserts no copyright in them and does not restrict
 their distribution (ADR-031). Only the assignment and the
 organization name are kept (never the postal address), in a compact format read by
-`netsift_analyze::oui`:
+`netsift_analyze_local::oui`:
 
     prefix<TAB>organization   prefix: 6 (MA-L, 24 bits), 7 (MA-M, 28 bits) or 9 (MA-S and IAB,
                               36 bits) upper-case hexadecimal digits

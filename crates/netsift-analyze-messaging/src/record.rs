@@ -1,0 +1,17 @@
+//! Records of the messaging group, assembled into `Record::Messaging` by the registry.
+
+pub use netsift_analyze_core::credential::{Credential, SecretState};
+
+/// One record of an analyzer of the messaging group.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MessagingRecord {
+    // --- registration point: one variant per record type, sorted alphabetically ---
+    /// Logins seen by the analyzers of the messaging group, see [`Credential`].
+    Credential(Credential),
+    /// `mqtt`: connection, stored packet, topic aggregate or subscription.
+    Mqtt(crate::mqtt::MqttRecord),
+    /// One SIP message on UDP or TCP 5060 (`sip` analyzer), boxed: wide.
+    Sip(Box<crate::sip::SipRecord>),
+    /// One Telnet connection with its transcript (`telnet` analyzer), boxed: wide.
+    Telnet(Box<crate::telnet::TelnetSession>),
+}

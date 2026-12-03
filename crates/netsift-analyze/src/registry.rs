@@ -4,63 +4,36 @@ use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::analyzer::{Analyzer, AnalyzerId};
-use crate::arp::ArpAnalyzer;
-use crate::connections::{ConnectionsAnalyzer, ConnectionsConfig};
-use crate::core::CoreAnalyzer;
-use crate::credentials::CredentialsAnalyzer;
-use crate::dns::{DnsAnalyzer, DnsConfig};
-use crate::ethernet::{EthernetAnalyzer, EthernetConfig};
-use crate::ftp::{FtpAnalyzer, FtpConfig};
-use crate::geo::GeoDb;
-use crate::http::{HttpAnalyzer, HttpConfig};
-use crate::mqtt::{MqttAnalyzer, MqttConfig};
-use crate::ports::{PortsAnalyzer, PortsConfig};
-use crate::servers::{ServersAnalyzer, ServersConfig};
-use crate::sip::SipAnalyzer;
-use crate::smb::{SmbAnalyzer, SmbConfig};
-use crate::ssdp::SsdpAnalyzer;
-use crate::telnet::TelnetAnalyzer;
-use crate::tls::TlsAnalyzer;
+use netsift_analyze_core::analyzer::{Analyzer, AnalyzerId, lift};
+use netsift_analyze_core::geo::GeoDb;
+use netsift_analyze_files::{FilesConfig, ftp::FtpAnalyzer, smb::SmbAnalyzer};
+use netsift_analyze_local::{
+    LocalConfig, arp::ArpAnalyzer, ethernet::EthernetAnalyzer, ssdp::SsdpAnalyzer,
+};
+use netsift_analyze_messaging::{
+    MessagingConfig, mqtt::MqttAnalyzer, sip::SipAnalyzer, telnet::TelnetAnalyzer,
+};
+use netsift_analyze_traffic::{
+    TrafficConfig, connections::ConnectionsAnalyzer, core::CoreAnalyzer,
+    credentials::CredentialsAnalyzer, ports::PortsAnalyzer, servers::ServersAnalyzer,
+};
+use netsift_analyze_web::{WebConfig, dns::DnsAnalyzer, http::HttpAnalyzer, tls::TlsAnalyzer};
 
-/// Settings of the `core` analyzer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CoreConfig {
-    /// Maximum number of hosts aggregated in memory per shard before a flush.
-    pub max_pending_hosts: usize,
-    /// Pending host observations are flushed when packet time advances this much (ns).
-    pub host_flush_interval_ns: i64,
-}
+use crate::record::Record;
 
-impl Default for CoreConfig {
-    fn default() -> Self {
-        Self {
-            max_pending_hosts: 16_384,
-            // One hour of packet time: memory is bounded by `max_pending`; a short interval only
-            // multiplied the rows of sparse captures (one per host and minute, P4.2).
-            host_flush_interval_ns: 3_600 * 1_000_000_000,
-        }
-    }
-}
-
-/// Settings and shared resources passed to every analyzer constructor. Analyzers read the
-/// fields they need. Built with `AnalyzerConfig::default()` then field updates (the struct is
-/// non-exhaustive, so new fields never break callers).
+/// Settings and shared resources passed to every analyzer constructor: the settings of each
+/// group crate (one field per analyzer inside), plus the resources shared by every shard. Built
+/// with `AnalyzerConfig::default()` then field updates (the struct is non-exhaustive, so new
+/// fields never break callers).
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct AnalyzerConfig {
-    // --- per-analyzer settings: registration point, one field per analyzer, sorted ---
-    pub connections: ConnectionsConfig,
-    pub core: CoreConfig,
-    pub dns: DnsConfig,
-    pub ethernet: EthernetConfig,
-    pub ftp: FtpConfig,
-    pub http: HttpConfig,
-    pub mqtt: MqttConfig,
-    pub ports: PortsConfig,
-    pub servers: ServersConfig,
-    pub smb: SmbConfig,
-    pub tls: crate::tls::TlsConfig,
+    // --- per-group settings: registration point, one field per group crate, sorted ---
+    pub files: FilesConfig,
+    pub local: LocalConfig,
+    pub messaging: MessagingConfig,
+    pub traffic: TrafficConfig,
+    pub web: WebConfig,
     // --- shared resources (read-only, shared by every shard), sorted ---
     /// `blobs/` directory of the session being imported (set by the engine).
     pub blobs_dir: Option<Arc<PathBuf>>,
@@ -68,36 +41,92 @@ pub struct AnalyzerConfig {
     pub geo: Option<Arc<GeoDb>>,
 }
 
+impl AnalyzerConfig {
+    /// Prepares the settings of one import run by `shards` shards: each shard gets its share of
+    /// the global bounds (ADR-023) and the budgets shared between shards are fresh (ADR-032).
+    /// Each group crate knows its own bounds.
+    pub fn for_import(&mut self, shards: usize) {
+        self.files.for_import(shards);
+        self.local.for_import(shards);
+        self.messaging.for_import(shards);
+        self.traffic.for_import(shards);
+        self.web.for_import(shards);
+    }
+}
+
 /// Constructor of one analyzer instance. Closures may capture shared resources.
-pub type Factory = Arc<dyn Fn(&AnalyzerConfig) -> Box<dyn Analyzer> + Send + Sync>;
+pub type Factory = Arc<dyn Fn(&AnalyzerConfig) -> Box<dyn Analyzer<Record>> + Send + Sync>;
 
 /// Wraps a constructor into a [`Factory`].
 pub fn factory(
-    f: impl Fn(&AnalyzerConfig) -> Box<dyn Analyzer> + Send + Sync + 'static,
+    f: impl Fn(&AnalyzerConfig) -> Box<dyn Analyzer<Record>> + Send + Sync + 'static,
 ) -> Factory {
     Arc::new(f)
 }
 
-/// Built-in analyzers. Registration point: each analyzer adds **one line** in the sorted zone.
+/// Built-in analyzers. Registration point: each analyzer adds **one line** in the sorted zone,
+/// built from the settings of its group and lifted into an `Analyzer<Record>`.
 fn builtin() -> Vec<(AnalyzerId, Factory)> {
     vec![
-        (CoreAnalyzer::ID, factory(CoreAnalyzer::boxed)),
+        (
+            CoreAnalyzer::ID,
+            factory(|c| lift(CoreAnalyzer::new(&c.traffic).with_geo(c.geo.clone()))),
+        ),
         // --- analyzers: one line each, sorted alphabetically by id ---
-        (ArpAnalyzer::ID, factory(ArpAnalyzer::boxed)),
-        (ConnectionsAnalyzer::ID, factory(ConnectionsAnalyzer::boxed)),
-        (CredentialsAnalyzer::ID, factory(CredentialsAnalyzer::boxed)),
-        (DnsAnalyzer::ID, factory(DnsAnalyzer::boxed)),
-        (EthernetAnalyzer::ID, factory(EthernetAnalyzer::boxed)),
-        (FtpAnalyzer::ID, factory(FtpAnalyzer::boxed)),
-        (HttpAnalyzer::ID, factory(HttpAnalyzer::boxed)),
-        (MqttAnalyzer::ID, factory(MqttAnalyzer::boxed)),
-        (PortsAnalyzer::ID, factory(PortsAnalyzer::boxed)),
-        (ServersAnalyzer::ID, factory(ServersAnalyzer::boxed)),
-        (SipAnalyzer::ID, factory(SipAnalyzer::boxed)),
-        (SmbAnalyzer::ID, factory(SmbAnalyzer::boxed)),
-        (SsdpAnalyzer::ID, factory(SsdpAnalyzer::boxed)),
-        (TelnetAnalyzer::ID, factory(TelnetAnalyzer::boxed)),
-        (TlsAnalyzer::ID, factory(TlsAnalyzer::boxed)),
+        (
+            ArpAnalyzer::ID,
+            factory(|c| lift(ArpAnalyzer::new(&c.local))),
+        ),
+        (
+            ConnectionsAnalyzer::ID,
+            factory(|c| lift(ConnectionsAnalyzer::new(&c.traffic))),
+        ),
+        (
+            CredentialsAnalyzer::ID,
+            factory(|c| lift(CredentialsAnalyzer::new(&c.traffic))),
+        ),
+        (DnsAnalyzer::ID, factory(|c| lift(DnsAnalyzer::new(&c.web)))),
+        (
+            EthernetAnalyzer::ID,
+            factory(|c| lift(EthernetAnalyzer::new(&c.local))),
+        ),
+        (
+            FtpAnalyzer::ID,
+            factory(|c| lift(FtpAnalyzer::new(&c.files))),
+        ),
+        (
+            HttpAnalyzer::ID,
+            factory(|c| lift(HttpAnalyzer::new(&c.web))),
+        ),
+        (
+            MqttAnalyzer::ID,
+            factory(|c| lift(MqttAnalyzer::new(&c.messaging))),
+        ),
+        (
+            PortsAnalyzer::ID,
+            factory(|c| lift(PortsAnalyzer::new(&c.traffic))),
+        ),
+        (
+            ServersAnalyzer::ID,
+            factory(|c| lift(ServersAnalyzer::new(&c.traffic))),
+        ),
+        (
+            SipAnalyzer::ID,
+            factory(|c| lift(SipAnalyzer::new(&c.messaging))),
+        ),
+        (
+            SmbAnalyzer::ID,
+            factory(|c| lift(SmbAnalyzer::new(&c.files))),
+        ),
+        (
+            SsdpAnalyzer::ID,
+            factory(|c| lift(SsdpAnalyzer::new(&c.local))),
+        ),
+        (
+            TelnetAnalyzer::ID,
+            factory(|c| lift(TelnetAnalyzer::new(&c.messaging))),
+        ),
+        (TlsAnalyzer::ID, factory(|c| lift(TlsAnalyzer::new(&c.web)))),
     ]
 }
 
@@ -146,7 +175,7 @@ impl Registry {
     pub fn with(
         mut self,
         id: AnalyzerId,
-        constructor: impl Fn(&AnalyzerConfig) -> Box<dyn Analyzer> + Send + Sync + 'static,
+        constructor: impl Fn(&AnalyzerConfig) -> Box<dyn Analyzer<Record>> + Send + Sync + 'static,
     ) -> Self {
         self.factories.retain(|(i, _)| *i != id);
         self.factories.push((id, factory(constructor)));
@@ -175,7 +204,7 @@ impl Registry {
     }
 
     /// Fresh instances for one shard, in registration order.
-    pub fn build_shard(&self) -> Vec<Box<dyn Analyzer>> {
+    pub fn build_shard(&self) -> Vec<Box<dyn Analyzer<Record>>> {
         self.factories
             .iter()
             .map(|(_, f)| f(&self.config))
@@ -213,8 +242,8 @@ mod tests {
         let registry = registry.filtered(|id| id != CoreAnalyzer::ID);
         assert_eq!(registry.ids().len(), 0);
         let registry = registry
-            .with(CoreAnalyzer::ID, CoreAnalyzer::boxed)
-            .with(CoreAnalyzer::ID, CoreAnalyzer::boxed);
+            .with(CoreAnalyzer::ID, |c| lift(CoreAnalyzer::new(&c.traffic)))
+            .with(CoreAnalyzer::ID, |c| lift(CoreAnalyzer::new(&c.traffic)));
         assert_eq!(registry.ids(), vec![CoreAnalyzer::ID]);
         assert_eq!(registry.build_shard().len(), 1);
     }

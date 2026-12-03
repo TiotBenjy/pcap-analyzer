@@ -18,7 +18,7 @@ IPv6, LLDP, 802.3/LLC...) et VLAN 802.1Q / Q-in-Q.
 
 ## Données
 
-### Analyseur `ethernet` (`crates/netsift-analyze/src/ethernet.rs`)
+### Analyseur `ethernet` (`crates/netsift-analyze-local/src/ethernet.rs`)
 
 - Trames des captures Ethernet et Linux cooked (SLL, SLL2 : adresse source seule) ; les trames 802.11
   ne sont pas agrégées (pas d'onglet WiFi), les captures raw IP et loopback n'ont pas d'adresse MAC.

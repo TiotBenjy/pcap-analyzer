@@ -273,7 +273,7 @@ pub struct Sink {
     pub dropped: usize,
 }
 
-impl RecordSink for Sink {
+impl RecordSink<Record> for Sink {
     fn emit(&mut self, record: Record) {
         if self.records.len() < MAX_RECORDS {
             self.records.push(record);
@@ -293,18 +293,18 @@ impl RecordSink for Sink {
 /// Analyzer settings of the targets: defaults, plus HTTP body storage (object extraction).
 pub fn analyzer_config() -> AnalyzerConfig {
     let mut config = AnalyzerConfig::default();
-    config.http.store_bodies = true;
+    config.web.http.store_bodies = true;
     config
 }
 
 /// Every built-in analyzer, as instantiated for one engine shard.
-pub fn builtin_analyzers() -> Vec<Box<dyn Analyzer>> {
+pub fn builtin_analyzers() -> Vec<Box<dyn Analyzer<Record>>> {
     Registry::builtin(analyzer_config()).build_shard()
 }
 
 /// Flow events fanned out to analyzers, as the engine's shard does.
 pub struct Fanout<'a> {
-    pub analyzers: &'a mut [Box<dyn Analyzer>],
+    pub analyzers: &'a mut [Box<dyn Analyzer<Record>>],
     pub sink: &'a mut Sink,
 }
 
@@ -329,7 +329,7 @@ impl FlowSink for Fanout<'_> {
 }
 
 /// Ends the capture: `finish` of every analyzer.
-pub fn finish(analyzers: &mut [Box<dyn Analyzer>], sink: &mut Sink) {
+pub fn finish(analyzers: &mut [Box<dyn Analyzer<Record>>], sink: &mut Sink) {
     for a in analyzers.iter_mut() {
         a.finish(sink);
     }
@@ -346,7 +346,7 @@ fn endpoint(ip: [u8; 4], port: u16) -> Endpoint {
 /// `server_port` (gaps reported in [`StreamCtx::gap_before`]), then ends the flow and the
 /// capture.
 pub fn drive_stream(
-    analyzers: &mut [Box<dyn Analyzer>],
+    analyzers: &mut [Box<dyn Analyzer<Record>>],
     client_port: u16,
     server_port: u16,
     segs: &[Segment<'_>],
@@ -456,7 +456,7 @@ pub fn conversation_frames(conv: &Conversation, segs: &[Segment<'_>]) -> Vec<Vec
 
 /// Runs a conversation through a flow table into `analyzers`, then ends the capture.
 pub fn drive_flow(
-    analyzers: &mut [Box<dyn Analyzer>],
+    analyzers: &mut [Box<dyn Analyzer<Record>>],
     conv: &Conversation,
     segs: &[Segment<'_>],
     sink: &mut Sink,

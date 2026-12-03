@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use netsift_analyze::dissect::Decoded;
 use netsift_analyze::flow::PacketCtx;
-use netsift_analyze::{Analyzer, AnalyzerId, RecordSink, Registry};
+use netsift_analyze::{Analyzer, AnalyzerId, Record, RecordSink, Registry};
 use netsift_capture::chunkset::Opener;
 use netsift_capture::{CaptureError, CaptureInfo, PacketSource, RawPacket, ReadWarning, reader};
 use netsift_engine::{
@@ -608,12 +608,17 @@ struct Panicker {
     seen: u32,
 }
 
-impl Analyzer for Panicker {
+impl Analyzer<Record> for Panicker {
     fn id(&self) -> AnalyzerId {
         AnalyzerId("panicker")
     }
 
-    fn on_packet(&mut self, _ctx: &PacketCtx, _pkt: &Decoded<'_>, _out: &mut dyn RecordSink) {
+    fn on_packet(
+        &mut self,
+        _ctx: &PacketCtx,
+        _pkt: &Decoded<'_>,
+        _out: &mut dyn RecordSink<Record>,
+    ) {
         self.seen += 1;
         assert!(self.seen < 3, "synthetic analyzer failure");
     }
@@ -627,7 +632,7 @@ fn a_panicking_analyzer_is_disabled_and_the_import_goes_on() {
     let packets = traffic();
     split(&dir, &packets, Naming::Dumpcap, vec![Encoding::pcapng()]);
     let registry = Registry::default().with(AnalyzerId("panicker"), |_| {
-        Box::new(Panicker { seen: 0 }) as Box<dyn Analyzer>
+        Box::new(Panicker { seen: 0 }) as Box<dyn Analyzer<Record>>
     });
     let options = IngestOptions {
         analyzers: registry,

@@ -6,13 +6,14 @@
 use std::sync::LazyLock;
 
 use libfuzzer_sys::fuzz_target;
-use netsift_analyze::Analyzer;
 use netsift_analyze::tls::stream::{DirParser, Event};
 use netsift_analyze::tls::{TlsAnalyzer, cert, fingerprint, hello};
+use netsift_analyze::{Analyzer, Record, lift};
 use netsift_fuzz::{Sink, analyzer_config, drive_stream, segments};
 
 /// Handshake message bound of the analyzer's default settings.
-static MAX_MESSAGE: LazyLock<usize> = LazyLock::new(|| analyzer_config().tls.max_handshake_message);
+static MAX_MESSAGE: LazyLock<usize> =
+    LazyLock::new(|| analyzer_config().web.tls.max_handshake_message);
 
 fn handshake(msg: &[u8]) {
     let (Some(&kind), Some(body)) = (msg.first(), msg.get(4..)) else {
@@ -40,7 +41,8 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     if mode & 1 == 1 {
-        let mut analyzers: Vec<Box<dyn Analyzer>> = vec![TlsAnalyzer::boxed(&analyzer_config())];
+        let mut analyzers: Vec<Box<dyn Analyzer<Record>>> =
+            vec![lift(TlsAnalyzer::new(&analyzer_config().web))];
         let mut sink = Sink::default();
         drive_stream(&mut analyzers, 49152, 443, &segments(rest), &mut sink);
         return;

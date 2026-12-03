@@ -9,6 +9,9 @@
 //! - [`ethernet`]: link-layer showcase (vendors, VLAN and Q-in-Q tags, EtherTypes, LLC).
 //! - [`ftp`]: FTP control sessions with passive, active and EPSV data connections (FTP view).
 //! - [`mqtt`]: MQTT 3.1 / 3.1.1 / 5.0 packet encoder and connections (MQTT view).
+//! - [`mqtt_sn`]: MQTT-SN 1.2 message encoder (forwarder encapsulation included) and UDP
+//!   exchanges: gateway discovery, a sleeping sensor, wireless nodes behind a forwarder,
+//!   `QoS` -1 publishing (MQTT-SN sub-tab of the MQTT view).
 //! - [`servers`]: DHCP, NTP, Kerberos, DNS SRV and LDAP exchanges (Servers view).
 //! - [`sip`]: SIP calls (complete, rejected, cancelled, over TCP) with RTP, a Digest
 //!   registration and a `friendly-scanner` sweep (SIP view).
@@ -47,6 +50,7 @@ pub mod http_mix;
 pub mod images;
 pub mod mix;
 pub mod mqtt;
+pub mod mqtt_sn;
 pub mod packet;
 pub mod proto;
 pub mod rng;

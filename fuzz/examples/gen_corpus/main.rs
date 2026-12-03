@@ -68,6 +68,7 @@ protocols! {
     lineproto,
     mmdb,
     mqtt,
+    mqtt_sn,
     ntlmssp,
     servers,
     sip,

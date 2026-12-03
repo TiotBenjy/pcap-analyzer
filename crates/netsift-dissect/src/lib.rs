@@ -41,6 +41,7 @@ pub mod kerberos;
 mod link;
 pub mod linktype;
 pub mod mqtt;
+pub mod mqtt_sn;
 mod net;
 pub mod ntp;
 pub mod sdp;

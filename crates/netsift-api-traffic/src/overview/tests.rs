@@ -343,6 +343,7 @@ fn stored_labels_fold_into_the_chart_series() {
         ("udp", P::OtherUdp),
         ("ntp", P::OtherUdp),
         ("ssdp", P::OtherUdp),
+        ("mqtt_sn", P::OtherUdp),
         ("kerberos", P::Other),
         ("icmp", P::Other),
         ("non_ip", P::Other),

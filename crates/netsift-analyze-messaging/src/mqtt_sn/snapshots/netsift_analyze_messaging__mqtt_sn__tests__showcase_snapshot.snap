@@ -1,0 +1,124 @@
+---
+source: crates/netsift-analyze-messaging/src/mqtt_sn/tests.rs
+expression: render(&out)
+---
+== #4 192.168.1.71:49152 -> 192.168.1.50:1884 node=- connected id=valve-03 clean=true ka=30 will=-/-/- upd=0 connack=0 state=active expires=60.427 end=disconnect@0.397 sleeps=0/- wakeups=0 ports=0 pings=0 flows=1 dg=7/8 pub=0/2 qos-1=0 reg=1 unresolved=0 subs=2 rej=0 stored=10 trunc=false malformed=0 errors=0
+    0 0.000 c 0x04 qos=- topic=-/-/-/- msg=- rc=- dur=30 cid=valve-03 size=14 payload=- ack=-/- buffered=false malformed=false
+    1 0.030 g 0x05 qos=- topic=-/-/-/- msg=- rc=0 dur=- cid=- size=3 payload=- ack=-/- buffered=false malformed=false
+    2 0.061 c 0x12 qos=1 topic=name/-/plant/valves/03/set/- msg=1 rc=- dur=- cid=- size=24 payload=- ack=acked/0 buffered=false malformed=false
+    3 0.122 g 0x0c qos=1 topic=normal/21/plant/valves/03/set/suback msg=200 rc=- dur=- cid=- size=11 payload=open ack=acked/0 buffered=false malformed=false
+    4 0.183 c 0x12 qos=0 topic=predefined/20/-/- msg=2 rc=- dur=- cid=- size=7 payload=- ack=acked/0 buffered=false malformed=false
+    5 0.244 g 0x0c qos=0 topic=predefined/20/-/predefined msg=0 rc=- dur=- cid=- size=11 payload=high ack=none/- buffered=false malformed=false
+    6 0.275 c 0x14 qos=- topic=name/-/plant/valves/03/set/- msg=3 rc=- dur=- cid=- size=24 payload=- ack=acked/0 buffered=false malformed=false
+    7 0.336 c 0x14 qos=- topic=predefined/20/-/- msg=4 rc=- dur=- cid=- size=7 payload=- ack=acked/0 buffered=false malformed=false
+    8 0.397 c 0x18 qos=- topic=-/-/-/- msg=- rc=- dur=- cid=- size=2 payload=- ack=-/- buffered=false malformed=false
+    9 0.427 g 0x18 qos=- topic=-/-/-/- msg=- rc=- dur=- cid=- size=2 payload=- ack=-/- buffered=false malformed=false
+  reg 21 plant/valves/03/set suback 0.091 rc=0
+  sub name plant/valves/03/set - qos=1 granted=1/21 rc=0 wildcard=false unsub=0.275
+  sub predefined - 20 qos=0 granted=0/20 rc=0 wildcard=false unsub=0.336
+  topic g normal/21/plant/valves/03/set n=1 bytes=4 qos=0/0/1/0 retained=0 buffered=0
+  topic g predefined/20/- n=1 bytes=4 qos=0/1/0/0 retained=0 buffered=0
+== #19 192.168.1.72:1884 -> 192.168.1.50:1884 node=0013a200415b2c01 connected id=zb-node-a clean=true ka=120 will=-/-/- upd=0 connack=0 state=asleep expires=5402.702 end=-@- sleeps=1/3600 wakeups=0 ports=0 pings=0 flows=1 dg=4/3 pub=1/0 qos-1=0 reg=1 unresolved=0 subs=0 rej=0 stored=6 trunc=false malformed=0 errors=0
+    0 2.458 c 0x04 qos=- topic=-/-/-/- msg=- rc=- dur=120 cid=zb-node-a size=15 payload=- ack=-/- buffered=false malformed=false
+    1 2.488 g 0x05 qos=- topic=-/-/-/- msg=- rc=0 dur=- cid=- size=3 payload=- ack=-/- buffered=false malformed=false
+    2 2.518 c 0x0a qos=- topic=name/-/field/soil/moisture/- msg=1 rc=- dur=- cid=- size=25 payload=- ack=acked/0 buffered=false malformed=false
+    3 2.579 c 0x0c qos=0 topic=normal/5/field/soil/moisture/client msg=0 rc=- dur=- cid=- size=9 payload=38 ack=none/- buffered=false malformed=false
+    4 2.671 c 0x18 qos=- topic=-/-/-/- msg=- rc=- dur=3600 cid=- size=4 payload=- ack=-/- buffered=false malformed=false
+    5 2.701 g 0x18 qos=- topic=-/-/-/- msg=- rc=- dur=- cid=- size=2 payload=- ack=-/- buffered=false malformed=false
+  reg 5 field/soil/moisture client 2.549 rc=0
+  topic c normal/5/field/soil/moisture n=1 bytes=2 qos=0/1/0/0 retained=0 buffered=0
+== #24 192.168.1.72:1884 -> 192.168.1.50:1884 node=7a31 connected id=zb-node-b clean=true ka=120 will=-/-/- upd=0 connack=1 state=active expires=182.641 end=-@- sleeps=0/- wakeups=0 ports=0 pings=0 flows=1 dg=1/1 pub=0/0 qos-1=0 reg=0 unresolved=0 subs=0 rej=1 stored=2 trunc=false malformed=0 errors=0
+    0 2.610 c 0x04 qos=- topic=-/-/-/- msg=- rc=- dur=120 cid=zb-node-b size=15 payload=- ack=-/- buffered=false malformed=false
+    1 2.640 g 0x05 qos=- topic=-/-/-/- msg=- rc=1 dur=- cid=- size=3 payload=- ack=-/- buffered=false malformed=false
+== #28 192.168.1.73:49153 -> 82.165.30.13:1883 node=- connectionless id=- clean=- ka=- will=-/-/- upd=0 connack=- state=active expires=304.824 end=-@- sleeps=0/- wakeups=0 ports=0 pings=0 flows=1 dg=4/0 pub=4/0 qos-1=4 reg=0 unresolved=0 subs=0 rej=0 stored=4 trunc=false malformed=0 errors=0
+    0 4.732 c 0x0c qos=-1 topic=predefined/1/-/predefined msg=0 rc=- dur=- cid=- size=9 payload=b0 ack=none/- buffered=false malformed=false
+    1 4.763 c 0x0c qos=-1 topic=predefined/1/-/predefined msg=0 rc=- dur=- cid=- size=9 payload=b1 ack=none/- buffered=false malformed=false
+    2 4.793 c 0x0c qos=-1 topic=predefined/1/-/predefined msg=0 rc=- dur=- cid=- size=9 payload=b2 ack=none/- buffered=false malformed=false
+    3 4.824 c 0x0c qos=-1 topic=short/25204/bt/short msg=0 rc=- dur=- cid=- size=10 payload=low ack=none/- buffered=false malformed=false
+  topic c predefined/1/- n=3 bytes=6 qos=3/0/0/0 retained=0 buffered=0
+  topic c short/25204/bt n=1 bytes=3 qos=1/0/0/0 retained=0 buffered=0
+== #32 192.168.1.71:49154 -> 192.168.1.50:1884 node=- connected id=valve-04 clean=true ka=60 will=-/-/- upd=0 connack=0 state=active expires=97.098 end=disconnect@7.098 sleeps=0/- wakeups=0 ports=0 pings=0 flows=1 dg=5/4 pub=1/0 qos-1=0 reg=0 unresolved=1 subs=1 rej=3 stored=6 trunc=false malformed=0 errors=0
+    0 6.854 c 0x04 qos=- topic=-/-/-/- msg=- rc=- dur=60 cid=valve-04 size=14 payload=- ack=-/- buffered=false malformed=false
+    1 6.885 g 0x05 qos=- topic=-/-/-/- msg=- rc=0 dur=- cid=- size=3 payload=- ack=-/- buffered=false malformed=false
+    2 6.915 c 0x0a qos=- topic=name/-/plant/valves/04/state/- msg=1 rc=- dur=- cid=- size=27 payload=- ack=rejected/3 buffered=false malformed=false
+    3 6.976 c 0x0c qos=1 topic=normal/42/-/unresolved msg=2 rc=- dur=- cid=- size=13 payload=closed ack=rejected/2 buffered=false malformed=false
+    4 7.037 c 0x12 qos=0 topic=name/-/plant/#/- msg=3 rc=- dur=- cid=- size=12 payload=- ack=rejected/1 buffered=false malformed=false
+    5 7.098 c 0x18 qos=- topic=-/-/-/- msg=- rc=- dur=- cid=- size=2 payload=- ack=-/- buffered=false malformed=false
+  reg 0 plant/valves/04/state client 6.946 rc=3
+  sub name plant/# - qos=0 granted=0/- rc=1 wildcard=false unsub=-
+  topic c normal/42/- n=1 bytes=6 qos=0/0/1/0 retained=0 buffered=0
+== #41 192.168.1.73:49155 -> 192.168.1.51:10000 node=- connected id=meter-12 clean=true ka=45 will=-/-/- upd=0 connack=0 state=asleep expires=309.464 end=disconnect@129.434 sleeps=1/120 wakeups=1 ports=0 pings=1 flows=2 dg=6/6 pub=1/0 qos-1=0 reg=1 unresolved=0 subs=0 rej=0 stored=9 trunc=false malformed=0 errors=0
+    0 9.129 c 0x04 qos=- topic=-/-/-/- msg=- rc=- dur=45 cid=meter-12 size=14 payload=- ack=-/- buffered=false malformed=false
+    1 9.159 g 0x05 qos=- topic=-/-/-/- msg=- rc=0 dur=- cid=- size=3 payload=- ack=-/- buffered=false malformed=false
+    2 9.190 c 0x0a qos=- topic=name/-/energy/meter/12/kwh/- msg=1 rc=- dur=- cid=- size=25 payload=- ack=acked/0 buffered=false malformed=false
+    3 9.251 c 0x0c qos=1 topic=normal/1/energy/meter/12/kwh/client msg=2 rc=- dur=- cid=- size=13 payload=1532.7 ack=acked/0 buffered=false malformed=false
+    4 9.312 c 0x18 qos=- topic=-/-/-/- msg=- rc=- dur=120 cid=- size=4 payload=- ack=-/- buffered=false malformed=false
+    5 9.342 g 0x18 qos=- topic=-/-/-/- msg=- rc=- dur=- cid=- size=2 payload=- ack=-/- buffered=false malformed=false
+    6 129.373 c 0x16 qos=- topic=-/-/-/- msg=- rc=- dur=- cid=meter-12 size=10 payload=- ack=-/- buffered=false malformed=false
+    7 129.434 c 0x18 qos=- topic=-/-/-/- msg=- rc=- dur=- cid=- size=2 payload=- ack=-/- buffered=false malformed=false
+    8 129.464 g 0x18 qos=- topic=-/-/-/- msg=- rc=- dur=- cid=- size=2 payload=- ack=-/- buffered=false malformed=false
+  reg 1 energy/meter/12/kwh client 9.220 rc=0
+  topic c normal/1/energy/meter/12/kwh n=1 bytes=6 qos=0/0/1/0 retained=0 buffered=0
+== #53 192.168.1.72:49156 -> 192.168.1.50:1884 node=- partial id=- clean=- ka=- will=-/-/- upd=0 connack=- state=active expires=431.616 end=disconnect@131.617 sleeps=0/- wakeups=0 ports=0 pings=2 flows=1 dg=3/2 pub=1/0 qos-1=0 reg=0 unresolved=1 subs=0 rej=0 stored=2 trunc=false malformed=0 errors=0
+    0 131.494 c 0x0c qos=1 topic=normal/3/-/unresolved msg=9 rc=- dur=- cid=- size=17 payload={"t":19.0} ack=acked/0 buffered=false malformed=false
+    1 131.617 c 0x18 qos=- topic=-/-/-/- msg=- rc=- dur=- cid=- size=2 payload=- ack=-/- buffered=false malformed=false
+  topic c normal/3/- n=1 bytes=10 qos=0/0/1/0 retained=0 buffered=0
+== #63 192.168.1.70:49158 -> 192.168.1.50:1884 node=- connected id=sensor-node-17 clean=true ka=60 will=plant/sensors/17/status/1/7 upd=0 connack=0 state=asleep expires=1189.172 end=reconnect@739.202 sleeps=2/300 wakeups=2 ports=0 pings=4 flows=3 dg=23/23 pub=4/4 qos-1=0 reg=5 unresolved=0 subs=2 rej=0 stored=27 trunc=false malformed=0 errors=0
+    0 137.799 c 0x04 qos=- topic=-/-/-/- msg=- rc=- dur=60 cid=sensor-node-17 size=20 payload=- ack=-/- buffered=false malformed=false
+    1 137.830 g 0x06 qos=- topic=-/-/-/- msg=- rc=- dur=- cid=- size=2 payload=- ack=-/- buffered=false malformed=false
+    2 137.861 c 0x07 qos=1 topic=name/-/plant/sensors/17/status/- msg=- rc=- dur=- cid=- size=26 payload=- ack=-/- buffered=false malformed=false
+    3 137.891 g 0x08 qos=- topic=-/-/-/- msg=- rc=- dur=- cid=- size=2 payload=- ack=-/- buffered=false malformed=false
+    4 137.922 c 0x09 qos=- topic=-/-/-/- msg=- rc=- dur=- cid=- size=9 payload=offline ack=-/- buffered=false malformed=false
+    5 137.952 g 0x05 qos=- topic=-/-/-/- msg=- rc=0 dur=- cid=- size=3 payload=- ack=-/- buffered=false malformed=false
+    6 137.982 c 0x0a qos=- topic=name/-/plant/line1/temperature/- msg=1 rc=- dur=- cid=- size=29 payload=- ack=acked/0 buffered=false malformed=false
+    7 138.043 c 0x0a qos=- topic=name/-/plant/sensors/17/status/- msg=2 rc=- dur=- cid=- size=29 payload=- ack=acked/0 buffered=false malformed=false
+    8 138.105 c 0x0c qos=0 topic=normal/1/plant/line1/temperature/client msg=0 rc=- dur=- cid=- size=17 payload={"t":21.5} ack=none/- buffered=false malformed=false
+    9 138.135 c 0x0c qos=1 topic=normal/1/plant/line1/temperature/client msg=3 rc=- dur=- cid=- size=17 payload={"t":21.7} ack=acked/0 buffered=false malformed=false
+   10 138.196 c 0x0c qos=2 topic=normal/1/plant/line1/temperature/client msg=4 rc=- dur=- cid=- size=17 payload={"t":21.9} ack=acked/0 buffered=false malformed=false
+   11 138.318 c 0x0c qos=1 topic=normal/2/plant/sensors/17/status/client msg=5 rc=- dur=- cid=- size=13 payload=online ack=acked/0 buffered=false malformed=false
+   12 138.379 c 0x12 qos=1 topic=name/-/plant/cmd/17/#/- msg=6 rc=- dur=- cid=- size=19 payload=- ack=acked/0 buffered=false malformed=false
+   13 138.440 c 0x12 qos=0 topic=short/29745/t1/- msg=7 rc=- dur=- cid=- size=7 payload=- ack=acked/0 buffered=false malformed=false
+   14 138.501 g 0x0a qos=- topic=name/10/plant/cmd/17/interval/- msg=100 rc=- dur=- cid=- size=27 payload=- ack=acked/0 buffered=false malformed=false
+   15 138.562 g 0x0c qos=1 topic=normal/10/plant/cmd/17/interval/gateway msg=101 rc=- dur=- cid=- size=10 payload=300 ack=acked/0 buffered=false malformed=false
+   16 138.623 g 0x0c qos=0 topic=short/29745/t1/short msg=0 rc=- dur=- cid=- size=11 payload=tick ack=none/- buffered=false malformed=false
+   17 138.714 c 0x18 qos=- topic=-/-/-/- msg=- rc=- dur=300 cid=- size=4 payload=- ack=-/- buffered=false malformed=false
+   18 138.745 g 0x18 qos=- topic=-/-/-/- msg=- rc=- dur=- cid=- size=2 payload=- ack=-/- buffered=false malformed=false
+   19 438.776 c 0x16 qos=- topic=-/-/-/- msg=- rc=- dur=- cid=sensor-node-17 size=16 payload=- ack=-/- buffered=false malformed=false
+   20 438.806 g 0x0a qos=- topic=name/11/plant/cmd/17/setpoint/- msg=102 rc=- dur=- cid=- size=27 payload=- ack=acked/0 buffered=true malformed=false
+   21 438.867 g 0x0c qos=1 topic=normal/11/plant/cmd/17/setpoint/gateway msg=103 rc=- dur=- cid=- size=11 payload=22.0 ack=acked/0 buffered=true malformed=false
+   22 438.959 c 0x18 qos=- topic=-/-/-/- msg=- rc=- dur=300 cid=- size=4 payload=- ack=-/- buffered=false malformed=false
+   23 438.989 g 0x18 qos=- topic=-/-/-/- msg=- rc=- dur=- cid=- size=2 payload=- ack=-/- buffered=false malformed=false
+   24 739.019 c 0x16 qos=- topic=-/-/-/- msg=- rc=- dur=- cid=sensor-node-17 size=16 payload=- ack=-/- buffered=false malformed=false
+   25 739.050 g 0x0a qos=- topic=name/11/plant/cmd/17/setpoint/- msg=105 rc=- dur=- cid=- size=27 payload=- ack=acked/0 buffered=true malformed=false
+   26 739.111 g 0x0c qos=1 topic=normal/11/plant/cmd/17/setpoint/gateway msg=106 rc=- dur=- cid=- size=11 payload=22.0 ack=acked/0 buffered=true malformed=false
+  reg 1 plant/line1/temperature client 138.013 rc=0
+  reg 2 plant/sensors/17/status client 138.074 rc=0
+  reg 10 plant/cmd/17/interval gateway 138.501 rc=0
+  reg 11 plant/cmd/17/setpoint gateway 438.806 rc=0
+  reg 11 plant/cmd/17/setpoint gateway 739.050 rc=0
+  sub name plant/cmd/17/# - qos=1 granted=1/- rc=0 wildcard=false unsub=-
+  sub short t1 29745 qos=0 granted=0/- rc=0 wildcard=false unsub=-
+  topic c normal/1/plant/line1/temperature n=3 bytes=30 qos=0/1/1/1 retained=0 buffered=0
+  topic c normal/2/plant/sensors/17/status n=1 bytes=6 qos=0/0/1/0 retained=1 buffered=0
+  topic g normal/10/plant/cmd/17/interval n=1 bytes=3 qos=0/0/1/0 retained=0 buffered=0
+  topic g normal/11/plant/cmd/17/setpoint n=2 bytes=8 qos=0/0/2/0 retained=0 buffered=2
+  topic g short/29745/t1 n=1 bytes=4 qos=0/1/0/0 retained=0 buffered=0
+== #109 192.168.1.70:49158 -> 192.168.1.50:1884 node=- connected id=sensor-node-17 clean=false ka=60 will=plant/sensors/17/lwt/0/4 upd=2 connack=0 state=active expires=829.447 end=disconnect@739.416 sleeps=0/- wakeups=0 ports=0 pings=0 flows=1 dg=5/4 pub=1/0 qos-1=0 reg=0 unresolved=0 subs=0 rej=0 stored=7 trunc=false malformed=0 errors=0
+    0 739.202 c 0x04 qos=- topic=-/-/-/- msg=- rc=- dur=60 cid=sensor-node-17 size=20 payload=- ack=-/- buffered=false malformed=false
+    1 739.233 g 0x05 qos=- topic=-/-/-/- msg=- rc=0 dur=- cid=- size=3 payload=- ack=-/- buffered=false malformed=false
+    2 739.264 c 0x0c qos=0 topic=normal/1/plant/line1/temperature/inherited msg=0 rc=- dur=- cid=- size=17 payload={"t":20.4} ack=none/- buffered=false malformed=false
+    3 739.294 c 0x1a qos=0 topic=name/-/plant/sensors/17/lwt/- msg=- rc=- dur=- cid=- size=23 payload=- ack=acked/0 buffered=false malformed=false
+    4 739.355 c 0x1c qos=- topic=-/-/-/- msg=- rc=- dur=- cid=- size=6 payload=gone ack=acked/0 buffered=false malformed=false
+    5 739.416 c 0x18 qos=- topic=-/-/-/- msg=- rc=- dur=- cid=- size=2 payload=- ack=-/- buffered=false malformed=false
+    6 739.447 g 0x18 qos=- topic=-/-/-/- msg=- rc=- dur=- cid=- size=2 payload=- ack=-/- buffered=false malformed=false
+  reg 1 plant/line1/temperature inherited 739.202 rc=-
+  reg 2 plant/sensors/17/status inherited 739.202 rc=-
+  reg 10 plant/cmd/17/interval inherited 739.202 rc=-
+  reg 11 plant/cmd/17/setpoint inherited 739.202 rc=-
+  topic c normal/1/plant/line1/temperature n=1 bytes=10 qos=0/1/0/0 retained=0 buffered=0
+disc 0 192.168.1.50:1884 -> 192.168.1.255:1884 bcast=true gw=7 dur=900 radius=- add=- n=1
+disc 1 192.168.1.70:1884 -> 192.168.1.255:1884 bcast=true gw=- dur=- radius=1 add=- n=1
+disc 2 192.168.1.50:1884 -> 192.168.1.70:1884 bcast=false gw=7 dur=- radius=- add=- n=1
+disc 2 192.168.1.71:1884 -> 192.168.1.70:1884 bcast=false gw=7 dur=- radius=- add=192.168.1.50:1884 n=1
+disc 0 192.168.1.99:1884 -> 192.168.1.255:1884 bcast=true gw=7 dur=60 radius=- add=- n=1
+counts MqttSnCounts { unfollowed: 0, not_mqtt_sn: 1, broadcast_errors: 0 }

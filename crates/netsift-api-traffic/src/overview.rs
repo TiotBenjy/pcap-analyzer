@@ -189,7 +189,7 @@ impl TrafficProtocol {
         match label {
             "ftp" | "ibm_mq" | "imap" | "ldap" | "mqtt" | "pop3" | "rdp" | "smtp" | "telnet"
             | "tcp" => Self::OtherTcp,
-            "ntp" | "sip" | "ssdp" | "syslog" | "udp" => Self::OtherUdp,
+            "mqtt_sn" | "ntp" | "sip" | "ssdp" | "syslog" | "udp" => Self::OtherUdp,
             other => Self::from_id(other)
                 .filter(|p| !matches!(p, Self::OtherTcp | Self::OtherUdp | Self::Other))
                 .unwrap_or(Self::Other),

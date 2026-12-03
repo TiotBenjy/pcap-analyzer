@@ -2,6 +2,7 @@
 //!
 //! - [`ibm_mq`]: IBM MQ channels (negotiation, MQI calls, messages, object handles, logins);
 //! - [`mqtt`]: MQTT 3.1, 3.1.1 and 5.0 connections (packets, topics, subscriptions, logins);
+//! - [`mqtt_sn`]: MQTT-SN 1.2 sessions over UDP (sleep cycles, topic tables, gateway discovery);
 //! - [`sip`]: SIP messages, SDP media, scanners and Digest authorizations;
 //! - [`telnet`]: Telnet sessions (transcripts, negotiated options) and their logins.
 //!
@@ -18,6 +19,7 @@
 
 pub mod ibm_mq;
 pub mod mqtt;
+pub mod mqtt_sn;
 pub mod record;
 pub mod sip;
 pub mod telnet;
@@ -34,6 +36,7 @@ pub use record::MessagingRecord;
 pub struct MessagingConfig {
     pub ibm_mq: ibm_mq::IbmMqConfig,
     pub mqtt: mqtt::MqttConfig,
+    pub mqtt_sn: mqtt_sn::MqttSnConfig,
 }
 
 impl MessagingConfig {
@@ -43,5 +46,6 @@ impl MessagingConfig {
     pub fn for_import(&mut self, shards: usize) {
         self.ibm_mq.for_import(shards);
         self.mqtt.for_import(shards);
+        self.mqtt_sn.for_import(shards);
     }
 }

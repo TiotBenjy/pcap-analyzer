@@ -736,11 +736,18 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
 - [~] **P5.16** `feat/mqtt-sn` — MQTT-SN 1.2 sur UDP (1883/1884, détection heuristique) dans l'onglet MQTT :
       CONNECT, REGISTER (topic id -> nom, table par client), PUBLISH par topic id résolu, topics prédéfinis et courts,
       SEARCHGW/GWINFO/ADVERTISE (passerelles), mode veille. Spec : MQTT-SN v1.2 (publication OASIS / IBM).
+      Phase 1 fusionnée le 2026-12-03 (8c08611) : spec `specs/mqtt-sn.md` (décisions retenues : sous-onglet à sections,
+      fins de session résolues à la fin de l'import pour un résultat identique quel que soit le nombre de shards, ADR-038
+      réservé), parseur `netsift_dissect::mqtt_sn`, fixtures, cible de fuzz. Reste la phase 2 (analyseur, store, API, vue).
 - [~] **P5.17** `feat/ibm-mq` — MQSeries / IBM MQ (TCP 1414 et détection sur l'en-tête `TSH`) : canaux, gestionnaire
       de files, files, utilisateur annoncé (vers Credentials s'il est présent), opérations (CONNECT, OPEN, PUT, GET),
       tailles de messages, version et plateforme. Risque : pas de RFC, format documenté seulement en partie par IBM
       (structures MQMD, MQOD, TSH, ID) ; aucun portage du dissecteur GPL de Wireshark. La branche commence par
       vérifier la documentation publique disponible et réduit le périmètre en conséquence (l'écrire dans la spec).
+      Phase 1 fusionnée le 2026-12-03 (40895aa) : revue de la documentation publique (IBM, modules Metasploit BSD-3 lus
+      comme description de format, aucun code GPL), spec `specs/ibm-mq.md` avec hypothèses non publiées, parseur
+      `netsift_dissect::ibm_mq` (TSH/TSHM, ID, UID, appels MQI, MQOD/MQMD/MQPMO/MQGMO), fixtures, cible de fuzz ; ADR-037
+      réservé (provenance des formats sans RFC). Reste la phase 2. Validation sur une capture réelle recommandée.
 
 ### Vague 5.C — Vues d'agrégation (après 5.A et 5.B)
 

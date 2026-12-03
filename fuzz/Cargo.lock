@@ -823,7 +823,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-store-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "rusqlite",
  "serde_json",
@@ -833,7 +833,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-store-files"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "netsift-store-core",
  "rusqlite",
@@ -842,7 +842,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-store-local"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "netsift-store-core",
  "rusqlite",
@@ -851,7 +851,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-store-messaging"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "netsift-store-core",
  "rusqlite",
@@ -860,7 +860,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-store-traffic"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "netsift-store-core",
  "rusqlite",
@@ -870,7 +870,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-store-web"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "netsift-store-core",
  "rusqlite",

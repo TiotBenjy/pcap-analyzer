@@ -1,5 +1,7 @@
 //! MIME types of extracted contents from their first bytes (magic numbers), shared by the
-//! analyzers that extract objects (HTTP bodies, FTP transfers).
+//! analyzers that extract objects (HTTP bodies, FTP transfers). The finer format of a stored
+//! object (OOXML inside a ZIP, Word inside an OLE container...) is decided at the end of the
+//! import by the store (`netsift_store_files::documents`, ADR-039).
 
 /// MIME type sniffed from the first bytes of a body (magic numbers). Only unambiguous
 /// signatures: `None` rather than a guess.
@@ -14,12 +16,20 @@ pub fn sniff_mime(data: &[u8]) -> Option<&'static str> {
         (b"II*\x00", "image/tiff"),
         (b"MM\x00*", "image/tiff"),
         (b"%PDF-", "application/pdf"),
+        (b"{\\rtf", "application/rtf"),
         (b"PK\x03\x04", "application/zip"),
         (b"\x1f\x8b", "application/gzip"),
         (b"7z\xbc\xaf\x27\x1c", "application/x-7z-compressed"),
         (b"Rar!\x1a\x07", "application/vnd.rar"),
+        (b"\xfd7zXZ\x00", "application/x-xz"),
+        (b"\x28\xb5\x2f\xfd", "application/zstd"),
+        (b"MSCF\x00\x00\x00\x00", "application/vnd.ms-cab-compressed"),
         (b"MZ", "application/vnd.microsoft.portable-executable"),
         (b"\x7fELF", "application/x-elf"),
+        (b"\xfe\xed\xfa\xce", "application/x-mach-binary"),
+        (b"\xfe\xed\xfa\xcf", "application/x-mach-binary"),
+        (b"\xce\xfa\xed\xfe", "application/x-mach-binary"),
+        (b"\xcf\xfa\xed\xfe", "application/x-mach-binary"),
         (b"\x00asm", "application/wasm"),
         (b"wOFF", "font/woff"),
         (b"wOF2", "font/woff2"),
@@ -38,6 +48,14 @@ pub fn sniff_mime(data: &[u8]) -> Option<&'static str> {
     }
     if data.get(4..8) == Some(b"ftyp") {
         return Some("video/mp4");
+    }
+    // bzip2: `BZh` then the block size, `1` to `9`.
+    if data.starts_with(b"BZh") && data.get(3).is_some_and(|b| (b'1'..=b'9').contains(b)) {
+        return Some("application/x-bzip2");
+    }
+    // POSIX tar: `ustar` at offset 257 of the first header.
+    if data.get(257..262) == Some(b"ustar") {
+        return Some("application/x-tar");
     }
     sniff_markup(data)
 }
@@ -78,6 +96,25 @@ mod tests {
             sniff_mime(b"<?xml version=\"1.0\"?><feed>"),
             Some("application/xml")
         );
+        assert_eq!(sniff_mime(b"{\\rtf1\\ansi"), Some("application/rtf"));
+        assert_eq!(sniff_mime(b"BZh91AY&SY"), Some("application/x-bzip2"));
+        assert_eq!(sniff_mime(b"BZhx"), None);
+        assert_eq!(sniff_mime(b"\xfd7zXZ\x00\x00"), Some("application/x-xz"));
+        assert_eq!(
+            sniff_mime(b"\x28\xb5\x2f\xfd\x00"),
+            Some("application/zstd")
+        );
+        assert_eq!(
+            sniff_mime(b"MSCF\x00\x00\x00\x00\x10"),
+            Some("application/vnd.ms-cab-compressed")
+        );
+        assert_eq!(
+            sniff_mime(b"\xcf\xfa\xed\xfe\x07\x00"),
+            Some("application/x-mach-binary")
+        );
+        let mut tar = vec![0u8; 512];
+        tar[257..262].copy_from_slice(b"ustar");
+        assert_eq!(sniff_mime(&tar), Some("application/x-tar"));
         assert_eq!(sniff_mime(b"{\"a\": 1}"), None);
         assert_eq!(sniff_mime(b""), None);
     }

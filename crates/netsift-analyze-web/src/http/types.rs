@@ -19,13 +19,14 @@ pub struct HttpConfig {
     /// and the result only depends on it when the budget runs out. Only a response that may
     /// become an object is kept beyond its preview: requests, `206` responses and bodies
     /// announced larger than [`Self::object_max_bytes`] keep the preview only, and a body
-    /// whose first 512 decoded bytes have no image signature falls back to its preview, giving
+    /// whose first 512 decoded bytes have no object signature (image or document) falls back to its preview, giving
     /// the rest back at once (as does a body that cannot be kept whole: budget, size, gap).
     pub max_retained_bytes: usize,
     /// Store selected bodies as objects ([`crate::RecordSink::put_blob`], task P3.6, ADR-016).
     /// On by default. Selection ([`super::objects::selected`]): **response** bodies only,
     /// read and decoded completely (not a `206` partial response), whose **content** is an image
-    /// by magic number ([`super::objects::IMAGE_TYPES`]: PNG, JPEG, GIF, WebP, BMP, ICO, SVG;
+    /// or a document by magic number ([`super::objects::IMAGE_TYPES`]: PNG, JPEG, GIF, WebP, BMP,
+    /// ICO, SVG; [`super::objects::DOCUMENT_TYPES`]: PDF, Office, archives, executables, ADR-039;
     /// the declared `Content-Type` is ignored), between [`Self::object_min_bytes`] and
     /// [`Self::object_max_bytes`]. Pages, scripts, forms, uploads and every request body never
     /// reach the disk. The engine adds a budget for the whole session (all blobs, TLS
@@ -33,7 +34,7 @@ pub struct HttpConfig {
     /// stored (the transaction keeps its metadata). While off, only the start of each body is
     /// kept in memory (preview and MIME sniffing), and nothing is written to disk.
     pub store_bodies: bool,
-    /// Smallest body stored as an object, in bytes (smaller ones cannot be a useful picture).
+    /// Smallest body stored as an object, in bytes (smaller ones cannot be a useful file).
     pub object_min_bytes: u64,
     /// Largest body stored as an object, in bytes (also bounds the thumbnail decoding).
     pub object_max_bytes: u64,

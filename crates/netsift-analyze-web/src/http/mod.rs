@@ -23,10 +23,10 @@
 //! Every finished message goes through [`inspect::inspect_message`], which receives a
 //! [`MessageView`]: connection, start line, headers and the **decoded body** (with its state).
 //! It fills the body figures of the record (sniffed MIME type, preview) and calls
-//! [`RecordSink::put_blob`] for the bodies selected by [`objects::selected`] (images, by
-//! content, in responses), whose digest appears in `http_transactions` (P3.6). Credentials
-//! (`Authorization: Basic` / `NTLM`, login forms) are emitted by [`auth::inspect`] for the same
-//! view, as `WebRecord::Credential` (P3.7).
+//! [`RecordSink::put_blob`] for the bodies selected by [`objects::selected`] (images and
+//! documents, by content, in responses), whose digest appears in `http_transactions` (P3.6,
+//! ADR-039). Credentials (`Authorization: Basic` / `NTLM`, login forms) are emitted by
+//! [`auth::inspect`] for the same view, as `WebRecord::Credential` (P3.7).
 
 pub(crate) mod auth;
 mod body;
@@ -737,7 +737,7 @@ fn retain_for(config: &HttpConfig, start: &StartLine, framing: body::Framing) ->
         && matches!(start, StartLine::Response { status, .. } if *status != 206)
         && !matches!(framing, body::Framing::Length(n) if n > config.object_max_bytes);
     if candidate {
-        body::Retain::Image { max }
+        body::Retain::Object { max }
     } else {
         body::Retain::Preview
     }

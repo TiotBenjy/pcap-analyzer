@@ -14,7 +14,7 @@ const MAX_CHUNK_DIGITS: usize = 16;
 /// Internal buffer of the brotli decoder.
 const BROTLI_BUFFER: usize = 4096;
 /// Decoded bytes kept for MIME sniffing when bodies are not stored, and decoded before deciding
-/// whether a body that may become an object is an image ([`Retain::Image`]).
+/// whether a body that may become an object has an object signature ([`Retain::Object`]).
 pub(crate) const SNIFF_BYTES: usize = 512;
 
 /// How much of a decoded body is kept in memory (within the shard budget).
@@ -23,8 +23,9 @@ pub(crate) enum Retain {
     /// The start only (`preview_bytes`, at least [`SNIFF_BYTES`]): preview and MIME sniffing.
     Preview,
     /// Up to `max` bytes while the body may become an object: once [`SNIFF_BYTES`] are decoded,
-    /// a body without an image signature falls back to [`Retain::Preview`].
-    Image { max: usize },
+    /// a body without the signature of an object type (image or document) falls back to
+    /// [`Retain::Preview`].
+    Object { max: usize },
 }
 
 /// Resources shared by every flow of one analyzer instance (one shard).
@@ -391,7 +392,7 @@ struct Sink {
     keep_cap: usize,
     /// What is kept once the body is known not to be an object (preview and sniffing).
     preview_cap: usize,
-    /// The image signature is still to be checked ([`Retain::Image`]).
+    /// The object signature is still to be checked ([`Retain::Object`]).
     sniff: bool,
     truncated: bool,
 }
@@ -535,7 +536,7 @@ impl Collector {
         let preview_cap = config.preview_bytes.max(SNIFF_BYTES);
         let sink = match retain {
             Retain::Preview => Sink::new(config.max_body_bytes, preview_cap, preview_cap, false),
-            Retain::Image { max } => Sink::new(
+            Retain::Object { max } => Sink::new(
                 config.max_body_bytes,
                 max.max(preview_cap),
                 preview_cap,
@@ -643,7 +644,7 @@ impl Collector {
     }
 
     /// Gives back to the shard budget what this body no longer needs: once [`SNIFF_BYTES`] are
-    /// decoded, a body without an image signature keeps only its preview; so does a body that
+    /// decoded, a body without an object signature keeps only its preview; so does a body that
     /// stopped being kept whole (budget, size, gap) or being decoded (it cannot be an object).
     fn settle(&mut self, shared: &mut Shared) {
         let stopped = self.stopped.is_some();
@@ -652,7 +653,7 @@ impl Collector {
         };
         if sink.sniff && sink.data.len() >= SNIFF_BYTES {
             sink.sniff = false;
-            if !super::objects::is_image_content(&sink.data) {
+            if !super::objects::is_object_content(&sink.data) {
                 sink.keep_cap = sink.preview_cap;
                 if sink.data.len() > sink.preview_cap {
                     sink.keep = false;
@@ -795,7 +796,7 @@ mod tests {
     /// `store_bodies`, the preview otherwise).
     fn open(framing: Framing, encoding: Option<&str>, sh: &mut Shared) -> BodyReader {
         let retain = if sh.config.store_bodies {
-            Retain::Image { max: usize::MAX }
+            Retain::Object { max: usize::MAX }
         } else {
             Retain::Preview
         };
@@ -1173,7 +1174,7 @@ mod tests {
         let mut c = BodyReader::new(
             Framing::Length(big.len() as u64),
             None,
-            Retain::Image { max: 10_000 },
+            Retain::Object { max: 10_000 },
             &mut sh,
         );
         c.feed(&big, &mut sh);

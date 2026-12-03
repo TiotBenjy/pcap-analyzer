@@ -1,11 +1,13 @@
-//! Which message bodies become objects (task P3.6, ADR-016).
+//! Which message bodies become objects (task P3.6, ADR-016; documents: P5.11, ADR-039).
 //!
-//! Only what the Pictures view shows reaches the disk: **response** bodies whose content is an
-//! image according to its magic number ([`IMAGE_TYPES`], sniffed by
+//! Only what the Pictures and Documents views show reaches the disk: **response** bodies whose
+//! content is an image ([`IMAGE_TYPES`]) or a document, an archive or an executable
+//! ([`DOCUMENT_TYPES`]) according to its magic number (sniffed by
 //! [`super::inspect::sniff_mime`]). The declared `Content-Type` plays no part: a PNG served as
 //! `application/octet-stream` is kept, an HTML page labelled `image/png` is not. Request bodies
-//! (forms, uploads, which may hold passwords), pages, scripts and every other type stay in
-//! memory only. See [`HttpConfig::store_bodies`] for the size bounds and the session budget.
+//! (forms, uploads, which may hold passwords), pages, scripts, fonts, media and every other type
+//! stay in memory only. See [`HttpConfig::store_bodies`] for the size bounds and the session
+//! budget.
 
 use super::inspect::{MessageView, Role};
 use super::types::HttpConfig;
@@ -22,10 +24,38 @@ pub const IMAGE_TYPES: &[&str] = &[
     "image/x-icon",
 ];
 
+/// Media types (as sniffed) of the documents, archives and executables stored as objects: what
+/// the Documents view shows (ADR-039). A closed list: pages, markup, scripts, fonts, WebAssembly,
+/// audio and video are browsing noise and stay out. The finer format (DOCX inside a ZIP, Word
+/// inside an OLE container...) is decided by the store at the end of the import.
+pub const DOCUMENT_TYPES: &[&str] = &[
+    "application/gzip",
+    "application/pdf",
+    "application/rtf",
+    "application/vnd.microsoft.portable-executable",
+    "application/vnd.ms-cab-compressed",
+    "application/vnd.rar",
+    "application/x-7z-compressed",
+    "application/x-bzip2",
+    "application/x-elf",
+    "application/x-mach-binary",
+    "application/x-ole-storage",
+    "application/x-tar",
+    "application/x-xz",
+    "application/zip",
+    "application/zstd",
+];
+
+/// True when `mime` (as sniffed) is stored as an object.
+fn is_object_type(mime: &str) -> bool {
+    IMAGE_TYPES.contains(&mime) || DOCUMENT_TYPES.contains(&mime)
+}
+
 /// True when `prefix` (the start of a decoded body) has the signature of one of
-/// [`IMAGE_TYPES`]: such a body may become an object and is kept whole while it is read.
-pub fn is_image_content(prefix: &[u8]) -> bool {
-    super::inspect::sniff_mime(prefix).is_some_and(|m| IMAGE_TYPES.contains(&m))
+/// [`IMAGE_TYPES`] or [`DOCUMENT_TYPES`]: such a body may become an object and is kept whole
+/// while it is read.
+pub fn is_object_content(prefix: &[u8]) -> bool {
+    super::inspect::sniff_mime(prefix).is_some_and(is_object_type)
 }
 
 /// True when the body of `view`, sniffed as `mime_magic`, is to be stored as an object.
@@ -37,7 +67,7 @@ pub fn selected(view: &MessageView<'_>, mime_magic: Option<&str>, config: &HttpC
         && view.body_complete
         // A partial response (range request) holds a piece of the object, never all of it.
         && view.status != Some(206)
-        && mime_magic.is_some_and(|m| IMAGE_TYPES.contains(&m))
+        && mime_magic.is_some_and(is_object_type)
         && size >= config.object_min_bytes
         && size <= config.object_max_bytes
 }
@@ -94,11 +124,24 @@ mod tests {
         assert!(selected(&ok, Some("image/png"), &config));
         assert!(selected(&ok, Some("image/svg+xml"), &config));
         assert!(selected(&ok, Some("image/x-icon"), &config));
-        // Not an image by content (whatever the declared type), or not shown by the view.
+        // Documents, archives and executables (ADR-039).
+        for doc in [
+            "application/pdf",
+            "application/zip",
+            "application/x-ole-storage",
+            "application/vnd.microsoft.portable-executable",
+            "application/x-tar",
+        ] {
+            assert!(selected(&ok, Some(doc), &config), "{doc}");
+        }
+        // Not an object type by content (whatever the declared type), or not shown by a view.
         for other in [
             None,
             Some("text/html"),
-            Some("application/pdf"),
+            Some("application/xml"),
+            Some("application/wasm"),
+            Some("font/woff2"),
+            Some("video/mp4"),
             Some("image/tiff"),
         ] {
             assert!(!selected(&ok, other, &config), "{other:?}");

@@ -81,8 +81,9 @@ compris) et l'assemblage `netsift-store` (460 lignes).
 
 Protocole, repris de P5.21 (même script, adapté) :
 
-- « avant » : `main` en 2b743b8, dans un worktree détaché jetable ; « après » : la branche (a334b91, commit du découpage), même
-  `main` à la documentation de la roadmap près ; chaque worktree a son dossier `target`, préchauffé (non compté) ;
+- « avant » : `main` en 2b743b8, dans un worktree détaché jetable ; « après » : la branche, commit
+  `refactor(store): split netsift-store into a core…`, même `main` à la documentation de la roadmap près ;
+  chaque worktree a son dossier `target`, préchauffé (non compté) ;
 - modification d'une requête : ajout d'une fonction privée dans `arp.rs` (`crates/netsift-store/src/` avant,
   `crates/netsift-store-local/src/` après), différente à chaque passe, puis compilation incrémentale ;
 - temps donné par cargo (`Finished … in`), six passes par côté (trois tours de deux, alternés entre avant et

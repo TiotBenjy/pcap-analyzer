@@ -60,7 +60,8 @@ index de `docs/PERFORMANCE.md` et `docs/specs/README.md`, `mod` et `.merge` du `
 `netsift-analyze-<groupe>` (`pub mod`, enum `<Groupe>Record`, `<Groupe>Config`), `builtin()` de
 `netsift-analyze/src/registry.rs` et réexports de `netsift-analyze/src/lib.rs`, `mod` et bras de
 `netsift-engine/src/translate.rs` (ADR-034), `pub mod` du `lib.rs` d'une crate
-`netsift-store-<groupe>`, `pub use` de `netsift-store/src/lib.rs` (une ligne par module), `store_records!` de `netsift-store/src/records.rs` (ADR-036)) :
+`netsift-store-<groupe>`, `pub use` de `netsift-store/src/lib.rs` (une ligne par module), `store_records!`
+de `netsift-store/src/records.rs` (ADR-036)) :
 garde les deux lignes, chacune à sa place triée (à la fin pour `SESSION_FINALIZERS` et les ADR), rien
 d'autre. Une plage de migrations prise deux fois fait échouer le gate (`ranges_have_one_owner`) :
 renumérote la migration de la branche en cours de fusion. Après chaque fusion, coche `[x]` la tâche dans `docs/ROADMAP.md` (commit sur `main`).

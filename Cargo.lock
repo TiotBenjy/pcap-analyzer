@@ -2745,7 +2745,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-analyze-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "netsift-dissect",
@@ -2756,7 +2756,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-analyze-files"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "insta",
  "netsift-analyze-core",
@@ -2768,7 +2768,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-analyze-local"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "httparse",
  "insta",
@@ -2780,7 +2780,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-analyze-messaging"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "insta",
  "netsift-analyze-core",
@@ -2791,7 +2791,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-analyze-traffic"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "insta",
@@ -2806,7 +2806,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-analyze-web"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "brotli",

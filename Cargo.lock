@@ -2729,7 +2729,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-analyze"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "brotli",
@@ -2752,7 +2752,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-api"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -2781,7 +2781,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-api-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "axum",
  "netsift-geo",
@@ -2798,7 +2798,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-api-files"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "axum",
  "image",
@@ -2820,7 +2820,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-api-local"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "axum",
  "insta",
@@ -2840,7 +2840,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-api-messaging"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "axum",
  "insta",
@@ -2860,7 +2860,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-api-online"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "axum",
  "flate2",
@@ -2884,7 +2884,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-api-testkit"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "axum",
  "netsift-api-core",
@@ -2892,7 +2892,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-api-traffic"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "axum",
  "netsift-api-core",
@@ -2911,7 +2911,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-api-web"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "axum",
  "netsift-api-core",
@@ -2930,7 +2930,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-capture"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "bytes",
  "flate2",
@@ -2946,7 +2946,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2965,7 +2965,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-desktop"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -2986,7 +2986,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-dissect"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "etherparse",
  "insta",
@@ -2997,7 +2997,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-engine"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "image",
  "insta",
@@ -3016,7 +3016,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-fixtures"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -3040,7 +3040,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-flow"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "insta",
  "netsift-dissect",
@@ -3050,7 +3050,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-geo"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "flate2",
  "lru",
@@ -3062,7 +3062,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-store"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "insta",
  "rusqlite",

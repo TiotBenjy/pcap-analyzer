@@ -9,7 +9,7 @@
 //! | GET | `/sessions/{id}/http/headers?limit&cursor&method&name&q` | `Page<HttpTransactionSummary>` |
 //!
 //! Filters: `method` and `status` are comma-separated lists (absent: no filter, empty: nothing
-//! matches); methods are the groups of [`netsift_store::http::METHOD_GROUPS`], statuses are
+//! matches); methods are the groups of [`netsift_store_web::http::METHOD_GROUPS`], statuses are
 //! classes (`2xx`, `none`...) or codes (`404`). `q` searches the host, target and user agent
 //! (transactions) or the header names and values (headers); `name` keeps transactions having a
 //! header of that name. Header values are returned as captured: the UI masks the sensitive
@@ -29,8 +29,8 @@ use netsift_api_core::range::{ApiRange, RangeParams};
 use netsift_api_core::session::open_ready;
 use netsift_api_core::session::{DEFAULT_LIMIT, MAX_LIMIT, parse_id};
 use netsift_api_core::{ApiError, AppState, blocking, convert};
-use netsift_store::PageRequest;
-use netsift_store::http::{
+use netsift_store_core::PageRequest;
+use netsift_store_web::http::{
     self as store, HttpDetail, HttpEntry, HttpFilter, HttpSort, METHOD_GROUPS, STATUS_CLASSES,
 };
 use serde::{Deserialize, Serialize};
@@ -375,7 +375,7 @@ async fn stats(
 
 fn page(
     state: &AppState,
-    id: &netsift_store::SessionId,
+    id: &netsift_store_core::SessionId,
     filter: HttpFilter,
     range: RangeParams,
     sort: HttpSort,

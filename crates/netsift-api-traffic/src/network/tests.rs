@@ -11,7 +11,7 @@ use netsift_engine::{CancelToken, IngestOptions, ingest};
 use netsift_fixtures::scenario::DnsExchange;
 use netsift_fixtures::{Encoding, Host, Packet, Scenario, encode};
 use netsift_geo::test_util::MmdbBuilder;
-use netsift_store::{Catalog, OpenMode, Session, SessionState as StoreState};
+use netsift_store_core::{Catalog, OpenMode, Session, SessionState as StoreState};
 use serde_json::Value;
 use tower::ServiceExt;
 

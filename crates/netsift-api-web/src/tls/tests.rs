@@ -8,7 +8,7 @@ use netsift_engine::{CancelToken, IngestOptions, ingest};
 use netsift_fixtures::scenario::Scenario;
 use netsift_fixtures::scenarios;
 use netsift_fixtures::{Encoding, encode};
-use netsift_store::{Catalog, OpenMode};
+use netsift_store_core::{Catalog, OpenMode};
 use serde_json::Value;
 use tower::ServiceExt;
 

@@ -25,7 +25,11 @@ fn import(tmp: &Path, packets: &[Packet]) -> Session {
         &mut |_| {},
     )
     .unwrap();
-    Session::open_upgrading(catalog.session_dir(&report.session)).unwrap()
+    Session::open_upgrading(
+        catalog.session_dir(&report.session),
+        netsift_store::finalize::SESSION_FINALIZERS,
+    )
+    .unwrap()
 }
 
 /// Rows of `table` in `schema`, every column, as sorted JSON arrays (the session `meta` keeps its
@@ -64,7 +68,7 @@ fn assert_rebuilds_the_session(packets: &[Packet]) {
     let tmp = tempfile::tempdir().unwrap();
     let session = import(tmp.path(), packets);
     let dir = tmp.path().join("ranges");
-    let view = RangeCache::new()
+    let view = RangeCache::new(netsift_store::ranges::BUILDER)
         .open(
             &session,
             &dir,

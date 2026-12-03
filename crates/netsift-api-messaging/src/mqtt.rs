@@ -33,9 +33,9 @@ use netsift_api_core::extract::ApiQuery;
 use netsift_api_core::range::ApiRange;
 use netsift_api_core::session::{open_ready, parse_id};
 use netsift_api_core::{ApiError, AppState, blocking, convert};
-use netsift_store::PageRequest;
-use netsift_store::connections::EndpointInfo;
-use netsift_store::mqtt::{
+use netsift_store_core::EndpointInfo;
+use netsift_store_core::PageRequest;
+use netsift_store_messaging::mqtt::{
     self, BrokerEntry, ClientEntry, ClientKey, ConnectionEntry, ConnectionFilter, GroupFilter,
     LoginFilter, MessageFilter, PacketEntry, PacketFilter, Signal, TopicNode,
 };

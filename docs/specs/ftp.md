@@ -208,8 +208,8 @@ aucune session FTP (« Aucune session FTP »), plage vide (état vide commun « 
 
 - Parseurs : `crates/netsift-dissect/src/ftp.rs` (cible de fuzz `lineproto`, avec l'analyseur) ;
   analyseur : `crates/netsift-analyze-files/src/ftp/` (`analyzer.rs`, `text.rs`) ; store :
-  `crates/netsift-store/src/ftp.rs`, migration `1400_ftp.sql`, étape `objects` étendue
-  (`crates/netsift-store/src/objects.rs`) ; API : `crates/netsift-api-files/src/ftp.rs` ; UI : `ui/src/views/ftp/`.
+  `crates/netsift-store-files/src/ftp.rs`, migration `1400_ftp.sql`, étape `objects` étendue
+  (`crates/netsift-store-files/src/objects.rs`) ; API : `crates/netsift-api-files/src/ftp.rs` ; UI : `ui/src/views/ftp/`.
 - Fixtures : `netsift_fixtures::ftp` (`ftp_showcase`, `ftp_round`), avec `TcpSession::park` et
   `Scenario::resume` pour entrelacer contrôle et données ; ajoutées à la session de démonstration (vitrine
   puis une petite session toutes les 9 s).

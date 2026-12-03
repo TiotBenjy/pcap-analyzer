@@ -30,11 +30,11 @@ use netsift_api_core::range::ApiRange;
 use netsift_api_core::session::open_ready;
 use netsift_api_core::session::{DEFAULT_LIMIT, MAX_LIMIT, Stats, parse_id};
 use netsift_api_core::{ApiError, AppState, blocking};
-use netsift_store::tls::{
+use netsift_store_core::{PageRequest, Session, TimeRange};
+use netsift_store_web::tls::{
     self as store, CertificateFilter, CertificateRow, ClientHelloRow, ServerHelloRow,
     TlsSessionEntry, TlsSessionFilter,
 };
-use netsift_store::{PageRequest, Session, TimeRange};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -642,7 +642,7 @@ async fn certificates(
 
 /// A certificate row, 404 for an unknown or malformed digest.
 fn find_certificate(session: &Session, sha256: &str) -> Result<CertificateRow, ApiError> {
-    netsift_store::session::blob_relpath(sha256).ok_or(ApiError::NotFound)?;
+    netsift_store_core::session::blob_relpath(sha256).ok_or(ApiError::NotFound)?;
     store::certificate(session.conn(), sha256)?.ok_or(ApiError::NotFound)
 }
 

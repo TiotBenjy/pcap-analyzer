@@ -239,7 +239,7 @@ aucune session (« Aucune session Telnet »), plage vide (état vide commun « R
 ## Notes d'implémentation
 
 - Décodage : `crates/netsift-dissect/src/telnet.rs` (cible de fuzz `telnet`, avec l'analyseur) ; analyseur :
-  `crates/netsift-analyze-messaging/src/telnet/` (`transcript.rs`, `login.rs`) ; store : `crates/netsift-store/src/telnet.rs` ;
+  `crates/netsift-analyze-messaging/src/telnet/` (`transcript.rs`, `login.rs`) ; store : `crates/netsift-store-messaging/src/telnet.rs` ;
   API : `crates/netsift-api-messaging/src/telnet.rs` ; UI : `ui/src/views/telnet/`.
 - Fixture : `netsift_fixtures::telnet` (`telnet_showcase`, `telnet_round`), ajoutée à la session de démonstration
   (vitrine puis une connexion au commutateur toutes les 30 s).

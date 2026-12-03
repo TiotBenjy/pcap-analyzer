@@ -164,7 +164,7 @@ dans la plage » avec « Effacer la plage »).
 ## Notes d'implémentation
 
 - Analyseur : `crates/netsift-analyze-local/src/ssdp/` (`parser.rs` pur et fuzzé par la cible `udp_services`,
-  `analyzer.rs` sans état) ; store : `crates/netsift-store/src/ssdp.rs` (upsert commutatif des appareils
+  `analyzer.rs` sans état) ; store : `crates/netsift-store-local/src/ssdp.rs` (upsert commutatif des appareils
   avec un horodatage par valeur texte) ; API : `crates/netsift-api-local/src/ssdp.rs` ; UI :
   `ui/src/views/ssdp/` (listes dépliables de `components/ExpandableList`).
 - Fixture : `netsift_fixtures::ssdp` (`ssdp_showcase`, `ssdp_round`), aussi ajoutée à la session de

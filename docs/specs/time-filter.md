@@ -470,7 +470,7 @@ ADR-030 (`docs/DECISIONS.md`).
 ## Notes d'implémentation (P5.2a)
 
 - API : `crates/netsift-api-core/src/range.rs` (extracteur `ApiRange`, `RangeParams::resolve`), store :
-  `crates/netsift-store/src/range.rs` (`TimeRange`, fragments de `Conditions`, `PointSql` pour le plan des
+  `crates/netsift-store-core/src/range.rs` (`TimeRange`, fragments de `Conditions`, `PointSql` pour le plan des
   agrégats, `ModuleRows` pour les compteurs du résumé, flux et hôtes actifs). Les agrégats fixes lient la
   plage aux indices réservés `?98` / `?99` (un paramètre nommé écrit avant `?1` en prendrait l'indice).
 - Tests : `crates/netsift-api/src/range/tests.rs` sur la fixture `netsift_fixtures::spread` (trois rafales à
@@ -492,8 +492,9 @@ ADR-030 (`docs/DECISIONS.md`).
 
 ## Notes d'implémentation (P5.2b)
 
-- **Base d'une plage** (`crates/netsift-store/src/ranges.rs`, `ranges/build.rs`, `ranges/fold.rs`) : un
-  fichier SQLite par plage, `sessions/<id>/ranges/<début ns>_<fin ns>_<empreinte>.db`, qui contient les
+- **Base d'une plage** (cache : `crates/netsift-store-core/src/ranges.rs` ; construction :
+  `crates/netsift-store-traffic/src/ranges/build.rs`, `ranges/fold.rs`) : un fichier SQLite par plage,
+  `sessions/<id>/ranges/<début ns>_<fin ns>_<empreinte>.db`, qui contient les
   tables dérivées des quatre vues **sous les noms et avec le schéma de la session** (DDL et index recopiés de
   son `sqlite_master`) : `hosts`, `conversations`, `host_traffic`, `conversation_categories`, `open_ports`,
   `open_port_hosts`, `server_evidence`, `server_roles`, `server_ranks`, `network_*`, plus une copie de `meta`
@@ -549,7 +550,7 @@ ADR-030 (`docs/DECISIONS.md`).
   la période d'un port dans l'infobulle de son badge (Open Ports) ; Servers : « Session entière » en petit sur
   une seconde ligne sous un nombre d'occurrences qui contient une preuve repliée (ligne du serveur et ligne de
   la preuve dans le détail), comme les colonnes SMB et Ethernet, les badges de preuves gardant leur libellé.
-- **Tests** : `crates/netsift-store/src/ranges/tests.rs` (contenu d'une base, plage couvrante égale aux tables
+- **Tests** : `crates/netsift-store-traffic/src/ranges/tests.rs` (contenu d'une base, plage couvrante égale aux tables
   de session, LRU à 4, plages bornées, empreinte, construction partagée par 8 requêtes, annulation seule et
   avec une requête restante, URI, fichiers partiels) ; `crates/netsift-api/src/range/aggregate_tests.rs` sur la
   fixture `spread` (rafale du milieu : liste, stats, top, flux d'une conversation et compteur de module

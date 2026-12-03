@@ -14,7 +14,7 @@
 //! `metadata-only`), `mode=` (hashcat mode). Export: `format=csv|hashcat` (hashcat needs
 //! `mode`), optional `ids=` (comma-separated entry ids, at most [`MAX_IDS`]); without `ids`,
 //! every entry matching the filters. An export is never truncated: above
-//! `netsift_store::credentials::MAX_EXPORT` matching entries it is refused (400).
+//! `netsift_store_traffic::credentials::MAX_EXPORT` matching entries it is refused (400).
 //! Entry ids are random (they never derive from the secret, ADR-019).
 //! A session upgraded after its import is not analyzed (`analyzed: false`), ADR-013.
 
@@ -32,8 +32,8 @@ use netsift_api_core::extract::ApiQuery;
 use netsift_api_core::range::ApiRange;
 use netsift_api_core::session::{open_ready, parse_id};
 use netsift_api_core::{ApiError, AppState, blocking, convert};
-use netsift_store::PageRequest;
-use netsift_store::credentials::{
+use netsift_store_core::PageRequest;
+use netsift_store_traffic::credentials::{
     self as store, CredentialEnd, CredentialEntry, CredentialFilter, CredentialSecret,
 };
 use serde::{Deserialize, Serialize};
@@ -292,7 +292,7 @@ async fn stats(
     blocking(&state, move |s| {
         let (_, session) = open_ready(s, &id)?;
         let conn = session.conn();
-        let analyzed = netsift_store::traffic::count_rows(conn, "credentials")?.is_some();
+        let analyzed = netsift_store_traffic::traffic::count_rows(conn, "credentials")?.is_some();
         let st = store::stats(conn, range.resolve(&session)?)?;
         Ok(CredentialStats {
             analyzed,

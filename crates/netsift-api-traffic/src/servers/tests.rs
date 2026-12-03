@@ -10,7 +10,7 @@ use netsift_fixtures::scenario::DnsExchange;
 use netsift_fixtures::scenarios::hosts;
 use netsift_fixtures::servers::{DhcpLease, servers_showcase};
 use netsift_fixtures::{Encoding, encode};
-use netsift_store::Catalog;
+use netsift_store_core::Catalog;
 use serde_json::Value;
 use tower::ServiceExt;
 
@@ -271,8 +271,8 @@ async fn role_category_and_limit_filters() {
 
 #[test]
 fn grouping_sorts_servers_and_evidence() {
-    use netsift_store::connections::EndpointInfo;
-    use netsift_store::servers::{EvidenceEntry, RoleEvidence};
+    use netsift_store_core::EndpointInfo;
+    use netsift_store_traffic::servers::{EvidenceEntry, RoleEvidence};
 
     use super::{ServerRole, group};
     let entry = |ip: &str, kind: &str, count: u64| EvidenceEntry {

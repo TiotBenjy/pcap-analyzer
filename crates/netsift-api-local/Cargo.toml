@@ -11,7 +11,8 @@ repository.workspace = true
 [dependencies]
 axum.workspace = true
 netsift-api-core.workspace = true
-netsift-store.workspace = true
+netsift-store-core.workspace = true
+netsift-store-local.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

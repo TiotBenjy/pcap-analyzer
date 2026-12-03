@@ -1,7 +1,7 @@
 //! Conversions between store rows and contract DTOs (nanoseconds -> microseconds, ADR-008).
 
-use netsift_store::query::AnomalyEntry;
-use netsift_store::{AnomalyRow, ChunkRow, ChunkStatus};
+use netsift_store_core::query::AnomalyEntry;
+use netsift_store_core::{AnomalyRow, ChunkRow, ChunkStatus};
 use serde_json::Value;
 
 use crate::contract::{AnomalyInfo, ChunkInfo, SessionState};
@@ -11,12 +11,12 @@ pub fn us(ns: i64) -> i64 {
     ns.div_euclid(1_000)
 }
 
-pub fn state(s: netsift_store::SessionState) -> SessionState {
+pub fn state(s: netsift_store_core::SessionState) -> SessionState {
     match s {
-        netsift_store::SessionState::Importing => SessionState::Importing,
-        netsift_store::SessionState::Ready => SessionState::Ready,
-        netsift_store::SessionState::Incomplete => SessionState::Incomplete,
-        netsift_store::SessionState::Failed => SessionState::Failed,
+        netsift_store_core::SessionState::Importing => SessionState::Importing,
+        netsift_store_core::SessionState::Ready => SessionState::Ready,
+        netsift_store_core::SessionState::Incomplete => SessionState::Incomplete,
+        netsift_store_core::SessionState::Failed => SessionState::Failed,
     }
 }
 

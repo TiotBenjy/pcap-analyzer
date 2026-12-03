@@ -23,8 +23,8 @@ use netsift_api_core::extract::ApiQuery;
 use netsift_api_core::range::ApiRange;
 use netsift_api_core::session::{open_ready, parse_id};
 use netsift_api_core::{ApiError, AppState, blocking, convert};
-use netsift_store::PageRequest;
-use netsift_store::sip::{
+use netsift_store_core::PageRequest;
+use netsift_store_messaging::sip::{
     self, DialogType, SipDialogEntry, SipDialogFilter, SipMediaEntry, SipMessageEntry,
     SipMessageFilter, SipScannerEntry,
 };

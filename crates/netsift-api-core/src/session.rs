@@ -3,9 +3,9 @@
 
 use std::path::PathBuf;
 
-use netsift_store::catalog::SESSIONS_DIR;
-use netsift_store::query::get_meta;
-use netsift_store::{
+use netsift_store_core::catalog::SESSIONS_DIR;
+use netsift_store_core::query::get_meta;
+use netsift_store_core::{
     OpenMode, Session, SessionId, SessionInfo, SessionState as StoreState, Upgrade,
 };
 
@@ -47,10 +47,10 @@ pub fn open_db(
     state: &AppState,
     dir: PathBuf,
     session_state: StoreState,
-) -> netsift_store::Result<Session> {
+) -> netsift_store_core::Result<Session> {
     match session_state {
         StoreState::Ready | StoreState::Incomplete => {
-            Session::open_finished(dir, upgrade_policy(state))
+            Session::open_finished(dir, upgrade_policy(state), state.store.steps)
         }
         StoreState::Importing | StoreState::Failed => Session::open(dir, OpenMode::ReadOnly),
     }
@@ -70,10 +70,10 @@ pub fn open_ready(state: &AppState, id: &SessionId) -> Result<(SessionInfo, Sess
         StoreState::Ready | StoreState::Incomplete => {}
     }
     let dir = session_dir(state, id);
-    if !dir.join(netsift_store::session::SESSION_DB).is_file() {
+    if !dir.join(netsift_store_core::session::SESSION_DB).is_file() {
         return Err(ApiError::NotFound);
     }
-    let session = Session::open_finished(dir, upgrade_policy(state))?;
+    let session = Session::open_finished(dir, upgrade_policy(state), state.store.steps)?;
     Ok((info, session))
 }
 
@@ -125,7 +125,7 @@ impl Stats {
             last_ts: meta_i64("stats.last_ts").or(chunk_last),
             chunks: count(session, "chunks"),
             anomalies: count(session, "anomalies"),
-            flows: netsift_store::query::count_flows(conn).unwrap_or(0),
+            flows: netsift_store_core::query::count_flows(conn).unwrap_or(0),
             duration_ms: meta("stats.duration_ms").and_then(|v| v.parse().ok()),
         }
     }

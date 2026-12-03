@@ -44,7 +44,7 @@ IPv6, LLDP, 802.3/LLC...) et VLAN 802.1Q / Q-in-Q.
 ### Tables (migration `1100_ethernet.sql`, plage 1100-1199)
 
 `eth_macs` (clé : adresse), `eth_pairs` (clé : source, destination), `eth_types`, `eth_vlans` ; upserts
-additifs et commutatifs (`crates/netsift-store/src/ethernet.rs`). Index secondaires différés à la fin de
+additifs et commutatifs (`crates/netsift-store-local/src/ethernet.rs`). Index secondaires différés à la fin de
 l'import (ADR-023) : tris de la liste des adresses (trames, octets, dates), barres des constructeurs
 (`kind, local, vendor, first_ts, last_ts`), tris et filtre par destination des paires. Pas d'étape de fin
 d'import : les tables sont petites (une ligne par adresse ou paire) et lues directement.

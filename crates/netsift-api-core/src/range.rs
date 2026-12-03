@@ -7,7 +7,7 @@
 //! is dropped, so that the route answers from its precomputed tables exactly as without filter.
 //!
 //! The aggregated views (Connections, Open Ports, Servers, Network, and their module counts in
-//! `/summary`) read the tables of a range from a range database (`netsift_store::ranges`), built at
+//! `/summary`) read the tables of a range from a range database (`netsift_store_core::ranges`), built at
 //! the first request of the range: [`AggregateRange`] and [`open_view`]. The request waits for the
 //! build (ADR-030); the build stops when every request waiting for it is gone (client disconnected).
 //! A read-only server writes these databases in a temporary directory of the process, never in the
@@ -17,9 +17,9 @@ use std::path::PathBuf;
 
 use axum::extract::{FromRequestParts, Query};
 use axum::http::request::Parts;
-use netsift_store::query::get_meta;
-use netsift_store::ranges::{CancelFlag, RangeView};
-use netsift_store::{Connection, Session, SessionId, SessionInfo, TimeRange};
+use netsift_store_core::query::get_meta;
+use netsift_store_core::ranges::{CancelFlag, RangeView};
+use netsift_store_core::{Connection, Session, SessionId, SessionInfo, TimeRange};
 use serde::Deserialize;
 
 use crate::session::open_ready;

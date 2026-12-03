@@ -70,3 +70,44 @@ Protocole (même machine, conteneur, profil `dev`) :
 - Non mesuré : recompilation après une modification du socle (`netsift-analyze-core`, qui recompile tous
   les groupes), coût à l'exécution de `lift` (une conversion `From` et un appel indirect par
   enregistrement, ADR-034).
+
+## Découpage du store en crates (P5.22, 2026-12-02, `refactor/store-split`)
+
+Contexte : ADR-036. Avant le découpage, `netsift-store` (environ 32 000 lignes dont 9 000 de tests) était une
+seule unité de compilation, dont dépendaient `netsift-api-core` et donc toutes les crates de vues : modifier
+une requête d'un onglet recompilait tout le store et toute l'API. Après : `netsift-store-core` (5 100 lignes),
+un store par groupe (`local` 3 500, `web` 4 800, `files` 2 500, `messaging` 6 000, `traffic` 9 400 lignes, tests
+compris) et l'assemblage `netsift-store` (460 lignes).
+
+Protocole, repris de P5.21 (même script, adapté) :
+
+- « avant » : `main` en 2b743b8, dans un worktree détaché jetable ; « après » : la branche, commit
+  `refactor(store): split netsift-store into a core…`, même `main` à la documentation de la roadmap près ;
+  chaque worktree a son dossier `target`, préchauffé (non compté) ;
+- modification d'une requête : ajout d'une fonction privée dans `arp.rs` (`crates/netsift-store/src/` avant,
+  `crates/netsift-store-local/src/` après), différente à chaque passe, puis compilation incrémentale ;
+- temps donné par cargo (`Finished … in`), six passes par côté (trois tours de deux, alternés entre avant et
+  après) ; gain calculé sur les moyennes ;
+- gate : `./x.sh check` complet après la même modification, dossiers `target` et `node_modules` chauds,
+  avant puis après, durée murale ;
+- conditions : conteneur partagé avec cinq autres agents (charge moyenne de 23 à 57 sur 22 cœurs) : les
+  durées absolues sont bien plus longues que celles de P5.21 et ne s'y comparent pas ; seul l'écart entre
+  avant et après, mesurés à la suite, a un sens. Un tour « après » pris pendant un pic de charge
+  (démarrage du conteneur 10 s au lieu de 2,5 s, toutes les durées multipliées par 3 à 4) est écarté.
+
+| Mesure (après modification d'une requête d'ARP) | Avant | Après | Gain |
+|---|---|---|---|
+| crates recompilées par `cargo build -p netsift-api --lib` | 10 (`store`, `api-core`, `api-online`, les 5 crates de vues, `engine`, `api`) | 6 (`store-local`, `store`, `engine`, `api-local`, `api-files`, `api`) | - 4 |
+| `cargo build -p netsift-api --lib` | 4,4 à 7,2 s | 2,7 à 5,1 s (3,1 s hors première passe) | x 1,6 |
+| compilation des tests de la crate du store (`cargo test -p <crate> --lib --no-run`) | 2,7 à 3,3 s (`netsift-store`) | 0,9 à 1,5 s (`netsift-store-local`) | x 2,7 |
+| compilation des tests de la vue (`cargo test -p netsift-api-local --lib --no-run`) | 5,0 à 6,1 s (une passe à 11,5 s) | 3,3 à 3,9 s | x 1,5 |
+| `./x.sh check` | 492 s | 337 s | - 32 % |
+
+- La lib de l'API gagne moins que les tests du store : `netsift-engine` (traduction des enregistrements) et
+  `netsift-api-files` (miniatures, ADR-033) dépendent de tout le store par l'assemblage et sont recompilées
+  à chaque modification d'un groupe ; ce qui disparaît, c'est la recompilation de `netsift-api-core`, de
+  `netsift-api-online` et des quatre autres crates de vues.
+- Le gain du gate vient surtout de clippy et des tests Rust : moins de crates à revérifier et à relier.
+  La part fixe (tests UI, licences, `fuzz/`) ne change pas et pèse plus sous charge.
+- Non mesuré : modification du socle (`netsift-store-core`, qui recompile tout comme avant) ou d'une
+  migration (fichier du socle, même effet), et build propre complet du workspace.

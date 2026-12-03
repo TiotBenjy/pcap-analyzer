@@ -11,6 +11,7 @@ repository.workspace = true
 [dependencies]
 axum.workspace = true
 netsift-api-core.workspace = true
+netsift-store.workspace = true
 
 [lints]
 workspace = true

@@ -25,10 +25,10 @@ use netsift_api_core::range::{AggregateRange, ApiRange, RangeParams, open_view};
 use netsift_api_core::session::open_ready;
 use netsift_api_core::session::{DEFAULT_LIMIT, MAX_LIMIT, parse_id};
 use netsift_api_core::{ApiError, AppState, blocking, convert};
-use netsift_store::connections::{
+use netsift_store_core::{PageRequest, SessionId};
+use netsift_store_traffic::connections::{
     self as store, ConversationEntry, ConversationFilter, ConversationSort, CountryTraffic,
 };
-use netsift_store::{PageRequest, SessionId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -159,7 +159,7 @@ fn build_list(
     id: &SessionId,
     q: ListQuery,
     range: RangeParams,
-    cancel: &netsift_store::ranges::CancelFlag,
+    cancel: &netsift_store_traffic::ranges::CancelFlag,
 ) -> Result<Page<ConversationInfo>, ApiError> {
     let filter = ConversationFilter {
         from: text("from", q.from)?,
@@ -232,8 +232,8 @@ pub struct FlowInfo {
     pub duration_us: i64,
 }
 
-impl From<netsift_store::FlowRow> for FlowInfo {
-    fn from(r: netsift_store::FlowRow) -> Self {
+impl From<netsift_store_core::FlowRow> for FlowInfo {
+    fn from(r: netsift_store_core::FlowRow) -> Self {
         Self {
             id: r.id.to_string(),
             transport: r.transport,
@@ -273,7 +273,7 @@ async fn conversation_flows(
         let range = range.resolve(&session)?;
         let conn = session.conn();
         let (src, dst) = store::conversation_ends(conn, conversation)?.ok_or(ApiError::NotFound)?;
-        let page = netsift_store::query::conversation_flows_page(
+        let page = netsift_store_core::query::conversation_flows_page(
             conn,
             src,
             dst,

@@ -2860,7 +2860,7 @@ version = "0.2.0"
 dependencies = [
  "axum",
  "netsift-geo",
- "netsift-store",
+ "netsift-store-core",
  "serde",
  "serde_json",
  "tempfile",
@@ -2883,7 +2883,8 @@ dependencies = [
  "netsift-api-traffic",
  "netsift-engine",
  "netsift-fixtures",
- "netsift-store",
+ "netsift-store-core",
+ "netsift-store-files",
  "serde",
  "serde_json",
  "tempfile",
@@ -2904,7 +2905,8 @@ dependencies = [
  "netsift-api-traffic",
  "netsift-engine",
  "netsift-fixtures",
- "netsift-store",
+ "netsift-store-core",
+ "netsift-store-local",
  "serde",
  "serde_json",
  "tempfile",
@@ -2924,7 +2926,8 @@ dependencies = [
  "netsift-api-traffic",
  "netsift-engine",
  "netsift-fixtures",
- "netsift-store",
+ "netsift-store-core",
+ "netsift-store-messaging",
  "serde",
  "serde_json",
  "tempfile",
@@ -2942,6 +2945,7 @@ dependencies = [
  "futures-util",
  "netsift-api-core",
  "netsift-geo",
+ "netsift-store-core",
  "reqwest",
  "rustls",
  "rustls-platform-verifier",
@@ -2963,6 +2967,7 @@ version = "0.2.0"
 dependencies = [
  "axum",
  "netsift-api-core",
+ "netsift-store",
 ]
 
 [[package]]
@@ -2975,7 +2980,8 @@ dependencies = [
  "netsift-engine",
  "netsift-fixtures",
  "netsift-geo",
- "netsift-store",
+ "netsift-store-core",
+ "netsift-store-traffic",
  "serde",
  "serde_json",
  "tempfile",
@@ -2993,7 +2999,8 @@ dependencies = [
  "netsift-api-testkit",
  "netsift-engine",
  "netsift-fixtures",
- "netsift-store",
+ "netsift-store-core",
+ "netsift-store-web",
  "serde",
  "serde_json",
  "tempfile",
@@ -3140,11 +3147,82 @@ name = "netsift-store"
 version = "0.2.0"
 dependencies = [
  "insta",
+ "netsift-store-core",
+ "netsift-store-files",
+ "netsift-store-local",
+ "netsift-store-messaging",
+ "netsift-store-traffic",
+ "netsift-store-web",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "netsift-store-core"
+version = "0.2.0"
+dependencies = [
  "rusqlite",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "netsift-store-files"
+version = "0.2.0"
+dependencies = [
+ "insta",
+ "netsift-store-core",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "netsift-store-local"
+version = "0.2.0"
+dependencies = [
+ "insta",
+ "netsift-store-core",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "netsift-store-messaging"
+version = "0.2.0"
+dependencies = [
+ "insta",
+ "netsift-store-core",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "netsift-store-traffic"
+version = "0.2.0"
+dependencies = [
+ "insta",
+ "netsift-store-core",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
+name = "netsift-store-web"
+version = "0.2.0"
+dependencies = [
+ "insta",
+ "netsift-store-core",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

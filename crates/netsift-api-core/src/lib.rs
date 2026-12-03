@@ -2,8 +2,8 @@
 //! authentication, guard of the mutating routes, time ranges (ADR-030), session helpers, common
 //! DTOs ([`contract`], [`endpoint`]) and the state every crate of views reads ([`AppState`]).
 //!
-//! The crates of views (`netsift-api-<group>`) depend on this crate only (plus `netsift-store`
-//! and `netsift-geo`), never on each other nor on `netsift-api`, which assembles the router
+//! The crates of views (`netsift-api-<group>`) depend on this crate only (plus the core of the
+//! store, `netsift-store-core`, the store crate of their group and `netsift-geo`), never on each other nor on `netsift-api`, which assembles the router
 //! ([`app`] wraps the routes of every crate in the same layers).
 
 mod auth;
@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use axum::http::{HeaderName, HeaderValue, Method, header};
 use axum::routing::get;
 use axum::{Json, Router};
-use netsift_store::Catalog;
+use netsift_store_core::Catalog;
 use serde::Serialize;
 use tokio::sync::watch;
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -85,21 +85,26 @@ pub struct AppState {
     pub roots: Vec<PathBuf>,
     /// Catalog of the request handlers, opened on first use. Imports open their own.
     catalog: Mutex<Option<Catalog>>,
+    /// End-of-import steps and build of range databases of the store (`netsift_store::ASSEMBLY`,
+    /// ADR-036): the steps run on older sessions at their opening ([`session::open_ready`]).
+    pub store: &'static netsift_store_core::Assembly,
     /// Range databases of the aggregated views (P5.2b, ADR-030).
-    pub ranges: netsift_store::ranges::RangeCache,
+    pub ranges: netsift_store_core::ranges::RangeCache,
     /// Their directory on a read-only server (created on first use, removed at exit).
     pub range_scratch: OnceLock<Option<tempfile::TempDir>>,
     shutdown: watch::Sender<bool>,
 }
 
 impl AppState {
-    pub fn new(config: ApiConfig) -> Self {
+    /// The state of `config`, over the store assembled in `store` (`&netsift_store::ASSEMBLY`).
+    pub fn new(config: ApiConfig, store: &'static netsift_store_core::Assembly) -> Self {
         let roots = fs::canonical_roots(&config.captures_roots);
         Self {
             config,
             roots,
             catalog: Mutex::new(None),
-            ranges: netsift_store::ranges::RangeCache::new(),
+            store,
+            ranges: netsift_store_core::ranges::RangeCache::new(store.ranges),
             range_scratch: OnceLock::new(),
             shutdown: watch::Sender::new(false),
         }

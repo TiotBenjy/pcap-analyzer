@@ -21,8 +21,8 @@ use netsift_api_core::extract::ApiQuery;
 use netsift_api_core::range::ApiRange;
 use netsift_api_core::session::{open_ready, parse_id};
 use netsift_api_core::{ApiError, AppState, blocking, convert};
-use netsift_store::PageRequest;
-use netsift_store::ethernet::{
+use netsift_store_core::PageRequest;
+use netsift_store_local::ethernet::{
     self, EthTypeEntry, EthVlanEntry, MacClass, MacEntry, MacFilter, MacRef, MacSort, PairEntry,
     PairFilter, PairSort, VendorKey,
 };

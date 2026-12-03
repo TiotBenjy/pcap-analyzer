@@ -59,7 +59,7 @@ pub(crate) struct ServerState {
 
 impl ServerState {
     fn new(config: ApiConfig, mut ingest_template: IngestOptions) -> Self {
-        let core = Arc::new(AppState::new(config));
+        let core = Arc::new(AppState::new(config, &netsift_store::ASSEMBLY));
         // Imports get the database loaded by the online state (`AnalyzerConfig::geo`); the engine
         // reads this path only when none is usable.
         ingest_template.geoip_path = Some(netsift_geo::default_path(&core.config.data_dir));

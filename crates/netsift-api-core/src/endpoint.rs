@@ -4,7 +4,7 @@
 use std::net::IpAddr;
 use std::str::FromStr;
 
-use netsift_store::connections::EndpointInfo;
+use netsift_store_core::EndpointInfo;
 use serde::Serialize;
 use ts_rs::TS;
 

@@ -573,7 +573,7 @@ Ordre des blocs (une colonne sous 768 px) :
 
 - Parseur : `crates/netsift-dissect/src/mqtt.rs` ; analyseur : `crates/netsift-analyze-messaging/src/mqtt/` (`mod.rs` :
   détection et analyseur TCP, `conn.rs` : moteur de connexion indépendant du transport, que P5.15b alimentera avec
-  les charges WebSocket) ; store : `crates/netsift-store/src/mqtt.rs` (lignes, étape `mqtt`) et `mqtt/queries.rs` ;
+  les charges WebSocket) ; store : `crates/netsift-store-messaging/src/mqtt.rs` (lignes, étape `mqtt`) et `mqtt/queries.rs` ;
   API : `crates/netsift-api-messaging/src/mqtt.rs` ; UI : `ui/src/views/mqtt/`. Fuzz : cible `mqtt`.
 - Bornes globales, réparties entre les shards par le moteur (au moins 16 connexions et 1 Mio par shard, ADR-023) :
   - 65 536 connexions suivies ;

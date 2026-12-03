@@ -35,10 +35,10 @@ use netsift_api_core::session::open_ready;
 use netsift_api_core::session::{DEFAULT_LIMIT, MAX_LIMIT, parse_id};
 use netsift_api_core::{ApiError, AppState, blocking};
 use netsift_engine::thumbs::{self, PREVIEW_SIZE, THUMB_SIZE};
-use netsift_store::objects::{
+use netsift_store_core::{OpenMode, PageRequest, Session};
+use netsift_store_files::objects::{
     self as store, ObjectFilter, ObjectRow, ObjectSort, ThumbUpdate, thumb,
 };
-use netsift_store::{OpenMode, PageRequest, Session};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 use ts_rs::TS;
@@ -365,7 +365,7 @@ async fn list(
 
 /// An object row, 404 for an unknown or malformed digest.
 fn find(session: &Session, sha256: &str) -> Result<ObjectRow, ApiError> {
-    netsift_store::session::blob_relpath(sha256).ok_or(ApiError::NotFound)?;
+    netsift_store_core::session::blob_relpath(sha256).ok_or(ApiError::NotFound)?;
     store::object(session.conn(), sha256)?.ok_or(ApiError::NotFound)
 }
 
@@ -489,7 +489,7 @@ fn remember(
 ) {
     let update = match outcome {
         Ok(r) => {
-            let dir = session_dir.join(netsift_store::session::THUMBS_DIR);
+            let dir = session_dir.join(netsift_store_core::session::THUMBS_DIR);
             if let Err(e) = thumbs::store_thumbnail(&dir, sha256, &r.png) {
                 tracing::warn!("cannot write a thumbnail: {e}");
                 return;

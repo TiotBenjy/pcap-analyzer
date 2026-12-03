@@ -13,7 +13,7 @@ use netsift_engine::{CancelToken, IngestOptions, ingest};
 use netsift_fixtures::mqtt::{self, SHOWCASE};
 use netsift_fixtures::time::NS_PER_SEC;
 use netsift_fixtures::{Encoding, Scenario, encode};
-use netsift_store::Catalog;
+use netsift_store_core::Catalog;
 use serde_json::Value;
 use tower::ServiceExt;
 
@@ -233,9 +233,12 @@ async fn detail_carries_the_password_and_the_transcript() {
     // The DTO never prints the password.
     let catalog = Catalog::open(env.tmp.path().join("data")).unwrap();
     let session = catalog
-        .open_session(&env.id.parse().unwrap(), netsift_store::OpenMode::ReadOnly)
+        .open_session(
+            &env.id.parse().unwrap(),
+            netsift_store_core::OpenMode::ReadOnly,
+        )
         .unwrap();
-    let stored = netsift_store::mqtt::connection_detail(session.conn(), flow)
+    let stored = netsift_store_messaging::mqtt::connection_detail(session.conn(), flow)
         .unwrap()
         .unwrap();
     let typed = super::detail_info(stored);

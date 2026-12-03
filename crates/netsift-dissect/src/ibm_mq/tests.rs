@@ -691,7 +691,7 @@ type Ports = (u16, u16);
 /// Client-to-server and server-to-client byte streams of every TCP connection of `packets`,
 /// keyed by (client port, server port), in order of appearance.
 fn streams(sc: Scenario) -> Vec<(Ports, [Vec<u8>; 2])> {
-    let servers = [fx::PORT, fx::CUSTOM_PORT, 1416];
+    let servers = [fx::PORT, fx::CUSTOM_PORT, 1416, fx::TLS_SNI_PORT];
     let mut order = Vec::new();
     let mut map: BTreeMap<Ports, [Vec<u8>; 2]> = BTreeMap::new();
     for p in sc.into_packets() {

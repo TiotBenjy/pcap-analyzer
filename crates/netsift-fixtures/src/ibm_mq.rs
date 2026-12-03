@@ -4,7 +4,9 @@
 //! MQGET, MQCLOSE, MQDISC), a mainframe client in EBCDIC and big endian (MQPUT1 with a version-3
 //! object descriptor), a connection refused with `MQRC_NOT_AUTHORIZED`, a message channel
 //! between two queue managers (transmission queue headers), a client channel on another port, and
-//! traffic that must not be taken for IBM MQ.
+//! traffic that must not be taken for IBM MQ; then (phase 2) a message longer than a segment,
+//! shared conversations, a connection picked up in the middle, repeated refusals, privileged
+//! users and system channels, a public queue manager and TLS channels named by their SNI.
 //!
 //! The layouts follow what is public (`docs/specs/ibm-mq.md`): the MQI structures of the IBM MQ
 //! documentation, and the transmission segment header, initial data, user ID data and MQCONN
@@ -575,6 +577,12 @@ pub mod mq_hosts {
     pub fn intruder() -> Host {
         Host::v4([0x02, 0x00, 0x5e, 0x10, 0x00, 0x72], [192, 168, 1, 72])
     }
+
+    /// Queue manager `QMCLOUD` of a hosting provider, public address 82.165.30.45 (behind the
+    /// router).
+    pub fn cloud_qmgr() -> Host {
+        Host::v4(crate::scenarios::hosts::router().mac, [82, 165, 30, 45])
+    }
 }
 
 /// `MQAT_UNIX`.
@@ -847,9 +855,279 @@ pub fn not_mq(sc: &mut Scenario, client: Host, server: Host) {
     s.close();
 }
 
-/// Every connection of the view, two seconds apart.
+/// One API segment: the API header (`cc`, `rc`, `hobj`, reply length of the whole segment), then
+/// `body`, behind `t`.
+fn api_segment(t: Tsh, order: Order, cc: u32, rc: u32, hobj: u32, body: &[u8]) -> Vec<u8> {
+    let header = if t.multiplexed.is_some() { 36 } else { 28 };
+    let len = u32::try_from(header + 16 + body.len()).expect("segment fits");
+    let mut data = wire::api_header(order, len, cc, rc, hobj);
+    data.extend_from_slice(body);
+    t.encode(&data)
+}
+
+/// Text of `len` bytes for a long message: a JSON document of order lines, cut at `len`.
+pub fn bulk_text(len: usize) -> Vec<u8> {
+    let mut out = b"{\"batch\":7,\"lines\":[".to_vec();
+    let mut i = 0u32;
+    while out.len() < len {
+        out.extend(format!("{{\"sku\":\"A-{i:04}\",\"qty\":{}}},", i % 9 + 1).bytes());
+        i += 1;
+    }
+    out.truncate(len);
+    out
+}
+
+/// Length of the long message of [`long_message_session`].
+pub const LONG_MESSAGE_LEN: usize = 2_600;
+/// Transmission segment size negotiated by [`long_message_session`].
+pub const LONG_MESSAGE_SEGMENT: usize = 1_024;
+
+/// `bulk-loader` on `APP1.SVRCONN` to `QM1` with a negotiated segment size of 1 KiB: an MQPUT
+/// whose message ([`LONG_MESSAGE_LEN`] bytes) spans four segments. The first segment holds the
+/// MQMD, the MQPMO, the length and the start of the data; the next ones carry the rest of the
+/// data with the same type, conversation and request identifier. That continuation form is not
+/// published: it is the assumption 6 of `docs/specs/ibm-mq.md`.
+pub fn long_message_session(sc: &mut Scenario, client: Host, qmgr: Host) {
+    let mut s = sc.tcp_open(client, qmgr, &TcpOptions::new(PORT));
+    let mut ch = Channel {
+        s: &mut s,
+        order: Order::Little,
+        cs: Charset::Ascii,
+        conversation: Some(1),
+        request: 0,
+    };
+    let mut id = IdSpec::new("APP1.SVRCONN", "QM1");
+    id.max_trans_size = u32::try_from(LONG_MESSAGE_SEGMENT).expect("small");
+    ch.negotiate(&id, &id);
+    let conn = wire::conn(ch.order, "QM1", "bulk-loader", MQAT_JAVA, ch.cs);
+    ch.call(seg::CONN, 0, &conn, &Reply::OK);
+    let open = OdSpec::queue("ORDERS.BULK").encode(ch.order, ch.cs);
+    ch.call(seg::OPEN, 0, &open, &Reply::ok(3, &open));
+    let text = bulk_text(LONG_MESSAGE_LEN);
+    let md = MdSpec::datagram("appuser", MQAT_JAVA, "bulk-loader", 7);
+    let mut put = md.encode(ch.order, ch.cs);
+    put.extend(wire::pmo(ch.order, 2, 8, 0x44, ch.cs));
+    put.extend(ch.order.u32(u32::try_from(text.len()).expect("small")));
+    ch.request += 1;
+    let t = ch.header(seg::PUT);
+    // First segment: API header, structures, length and as much data as fits.
+    let room = LONG_MESSAGE_SEGMENT - 36 - 16 - put.len();
+    let (first, rest) = text.split_at(room);
+    let mut body = put.clone();
+    body.extend_from_slice(first);
+    let mut data = wire::api_header(ch.order, 0, 0, 0, 3);
+    data.extend_from_slice(&body);
+    let segment = t.encode(&data);
+    assert_eq!(segment.len(), LONG_MESSAGE_SEGMENT);
+    ch.s.client_send(&segment);
+    for part in rest.chunks(LONG_MESSAGE_SEGMENT - 36) {
+        ch.s.client_send(&t.encode(part));
+    }
+    let mut reply = md.encode(ch.order, ch.cs);
+    reply.extend(wire::pmo(ch.order, 2, 8, 0x44, ch.cs));
+    let rep = ch.header(seg::reply(seg::PUT));
+    let segment = api_segment(rep, ch.order, 0, 0, 3, &reply);
+    ch.s.server_send(&segment);
+    ch.s.scenario().advance(GAP_NS);
+    ch.call(seg::CLOSE, 3, &[0; 4], &Reply::OK);
+    ch.call(seg::DISC, 0, &[], &Reply::OK);
+    s.close();
+}
+
+/// Two conversations of `inventory-sync` sharing one channel instance (`TSHM`, `SHARECNV`):
+/// each opens a queue and gets the same object handle (1); their MQPUT requests cross and the
+/// replies come back in the other order, matched by request identifier.
+pub fn shared_conversations_session(sc: &mut Scenario, client: Host, qmgr: Host) {
+    let mut s = sc.tcp_open(client, qmgr, &TcpOptions::new(PORT));
+    let order = Order::Little;
+    let cs = Charset::Ascii;
+    let id = IdSpec::new("APP1.SVRCONN", "QM1");
+    let t = Tsh::new(order, seg::INITIAL_DATA);
+    s.client_send(&t.encode(&id.encode(order, cs)));
+    s.server_send(&t.encode(&id.encode(order, cs)));
+    let h = |conv: u32, req: u32, ty: u8| Tsh::new(order, ty).conversation(conv, req);
+    for conv in [1, 2] {
+        let conn = wire::conn(order, "QM1", "inventory-sync", MQAT_UNIX, cs);
+        s.client_send(&api_segment(h(conv, 1, seg::CONN), order, 0, 0, 0, &conn));
+        s.server_send(&api_segment(h(conv, 1, seg::reply(seg::CONN)), order, 0, 0, 0, &[]));
+    }
+    for (conv, queue) in [(1, "STOCK.EAST"), (2, "STOCK.WEST")] {
+        let open = OdSpec::queue(queue).encode(order, cs);
+        s.client_send(&api_segment(h(conv, 2, seg::OPEN), order, 0, 0, 0, &open));
+        let reply = h(conv, 2, seg::reply(seg::OPEN));
+        s.server_send(&api_segment(reply, order, 0, 0, 1, &open));
+    }
+    s.scenario().advance(GAP_NS);
+    let mut replies = Vec::new();
+    for (conv, text) in [(1u32, &b"east 120"[..]), (2, &b"west 75"[..])] {
+        let md = MdSpec::datagram(
+            "invsync",
+            MQAT_UNIX,
+            "inventory-sync",
+            u8::try_from(conv).expect("small"),
+        );
+        let mut put = md.encode(order, cs);
+        put.extend(wire::pmo(order, 2, 8, 0x44, cs));
+        put.extend(order.u32(u32::try_from(text.len()).expect("small")));
+        put.extend_from_slice(text);
+        s.client_send(&api_segment(h(conv, 3, seg::PUT), order, 0, 0, 1, &put));
+        let mut reply = md.encode(order, cs);
+        reply.extend(wire::pmo(order, 2, 8, 0x44, cs));
+        replies.push(api_segment(h(conv, 3, seg::reply(seg::PUT)), order, 0, 0, 1, &reply));
+    }
+    s.scenario().advance(GAP_NS);
+    for reply in replies.iter().rev() {
+        s.server_send(reply);
+    }
+    s.scenario().advance(GAP_NS);
+    for conv in [2, 1] {
+        s.client_send(&api_segment(h(conv, 4, seg::DISC), order, 0, 0, 0, &[]));
+        s.server_send(&api_segment(h(conv, 4, seg::reply(seg::DISC)), order, 0, 0, 0, &[]));
+    }
+    s.close();
+}
+
+/// A connection of `orders-service` whose start was not captured (handshake, initial data,
+/// MQCONN and MQOPEN): an MQPUT to object handle 1 (unknown to the capture), an MQGET on handle
+/// 2, then MQDISC.
+pub fn midstream_session(sc: &mut Scenario, client: Host, qmgr: Host) {
+    let mut s = sc.tcp_open(client, qmgr, &TcpOptions::new(PORT));
+    let mut ch = Channel {
+        s: &mut s,
+        order: Order::Little,
+        cs: Charset::Ascii,
+        conversation: Some(1),
+        request: 0,
+    };
+    let id = IdSpec::new("APP1.SVRCONN", "QM1");
+    ch.negotiate(&id, &id);
+    let conn = wire::conn(ch.order, "QM1", "orders-service", MQAT_JAVA, ch.cs);
+    ch.call(seg::CONN, 0, &conn, &Reply::OK);
+    let open = OdSpec::queue("ORDERS.IN").encode(ch.order, ch.cs);
+    ch.call(seg::OPEN, 0, &open, &Reply::ok(1, &open));
+    let cut = ch.s.scenario().len();
+    let text = br#"{"order":51,"qty":2}"#;
+    let md = MdSpec::datagram("appuser", MQAT_JAVA, "orders-service", 51);
+    let mut put = md.encode(ch.order, ch.cs);
+    put.extend(wire::pmo(ch.order, 2, 8, 0x44, ch.cs));
+    put.extend(ch.order.u32(u32::try_from(text.len()).expect("small")));
+    put.extend_from_slice(text);
+    let mut reply = md.encode(ch.order, ch.cs);
+    reply.extend(wire::pmo(ch.order, 2, 8, 0x44, ch.cs));
+    ch.call(seg::PUT, 1, &put, &Reply::ok(1, &reply));
+    let mut md = MdSpec::datagram("", 0, "", 0);
+    md.format = String::new();
+    let mut get = md.encode(ch.order, ch.cs);
+    get.extend(wire::gmo(ch.order, 4, 0x4001, 5000, ch.cs));
+    get.extend(ch.order.u32(4096));
+    ch.call(seg::GET, 2, &get, &Reply::failed(MQRC_NO_MSG_AVAILABLE));
+    ch.call(seg::DISC, 0, &[], &Reply::OK);
+    let whole = s.close();
+    sc.remove_packets(whole.start..cut);
+}
+
+/// Repeated refused MQCONN from one workstation: one connection per password.
+pub fn brute_force(sc: &mut Scenario, client: Host, qmgr: Host, passwords: &[&str]) {
+    for password in passwords {
+        rejected_session(sc, client, qmgr, password);
+        sc.advance(200 * NS_PER_MS);
+    }
+}
+
+/// `user` on `channel` to `QM1`, user ID data with `password` (or none), MQCONN accepted, then
+/// MQDISC: `mqm` on `SYSTEM.DEF.SVRCONN` (a default channel the CHLAUTH rules block), or an
+/// operator on `SYSTEM.ADMIN.SVRCONN`.
+pub fn admin_session(
+    sc: &mut Scenario,
+    client: Host,
+    qmgr: Host,
+    channel: &str,
+    user: &str,
+    password: &str,
+) {
+    let mut s = sc.tcp_open(client, qmgr, &TcpOptions::new(PORT));
+    let mut ch = Channel {
+        s: &mut s,
+        order: Order::Little,
+        cs: Charset::Ascii,
+        conversation: Some(1),
+        request: 0,
+    };
+    let id = IdSpec::new(channel, "QM1");
+    ch.negotiate(&id, &id);
+    let segment = ch
+        .header(seg::USER_ID)
+        .encode(&wire::uid(user, password.as_bytes(), ch.cs));
+    ch.s.client_send(&segment);
+    let conn = wire::conn(ch.order, "QM1", "MQ Explorer", MQAT_JAVA, ch.cs);
+    ch.call(seg::CONN, 0, &conn, &Reply::OK);
+    ch.call(seg::DISC, 0, &[], &Reply::OK);
+    s.close();
+}
+
+/// `orders-service` in clear text to the public queue manager `QMCLOUD` (channel
+/// `CLOUD.SVRCONN`): MQCONN, MQPUT1 of `PARTNER.ORDERS`, MQDISC.
+pub fn cloud_session(sc: &mut Scenario, client: Host, qmgr: Host) {
+    let mut s = sc.tcp_open(client, qmgr, &TcpOptions::new(PORT));
+    let mut ch = Channel {
+        s: &mut s,
+        order: Order::Little,
+        cs: Charset::Ascii,
+        conversation: Some(1),
+        request: 0,
+    };
+    let id = IdSpec::new("CLOUD.SVRCONN", "QMCLOUD");
+    ch.negotiate(&id, &id);
+    let conn = wire::conn(ch.order, "QMCLOUD", "orders-service", MQAT_JAVA, ch.cs);
+    ch.call(seg::CONN, 0, &conn, &Reply::OK);
+    let od = OdSpec::queue("PARTNER.ORDERS");
+    let md = MdSpec::datagram("appuser", MQAT_JAVA, "orders-service", 21);
+    let text = br#"{"partner":"acme","order":42}"#;
+    let mut put1 = od.encode(ch.order, ch.cs);
+    put1.extend(md.encode(ch.order, ch.cs));
+    put1.extend(wire::pmo(ch.order, 1, 8, 0, ch.cs));
+    put1.extend(ch.order.u32(u32::try_from(text.len()).expect("small")));
+    put1.extend_from_slice(text);
+    ch.call(seg::PUT1, 0, &put1, &Reply::OK);
+    ch.call(seg::DISC, 0, &[], &Reply::OK);
+    s.close();
+}
+
+/// Port of the TLS channel announced only by its server name.
+pub const TLS_SNI_PORT: u16 = 1420;
+
+/// TLS channels: `APP1.SVRCONN` on 1414 and the sender channel `TO.QM2` on [`TLS_SNI_PORT`],
+/// each announcing its channel as server name (`<mapped name>.chl.mq.ibm.com`).
+pub fn tls_sessions(sc: &mut Scenario, client: Host, qmgr: Host) {
+    use crate::scenario::TlsHandshake;
+    for (port, sni) in [
+        (PORT, "app12e-svrconn.chl.mq.ibm.com"),
+        (TLS_SNI_PORT, "to2e-qm2.chl.mq.ibm.com"),
+    ] {
+        let mut hs = TlsHandshake::tls13(sni);
+        hs.alpn = Vec::new();
+        hs.tcp = TcpOptions::new(port);
+        sc.tls_handshake(client, qmgr, &hs);
+        sc.advance(GAP_NS);
+    }
+}
+
+/// Fake passwords of [`brute_force`] in the showcase.
+pub const GUESSES: [&str; 5] = [
+    "guess1-fixt",
+    "guess2-fixt",
+    "guess3-fixt",
+    "guess4-fixt",
+    "guess5-fixt",
+];
+
+/// Every connection of the view, two seconds apart: the application and mainframe clients, a
+/// refused connection, a message channel, a client on another port, a long message, two shared
+/// conversations, a connection picked up in the middle, repeated refusals, `mqm` on a default
+/// channel, an operator on the administration channel, a public queue manager, two TLS channels,
+/// then traffic that is not IBM MQ.
 pub fn ibm_mq_showcase(sc: &mut Scenario) {
-    use mq_hosts::{app, intruder, mainframe, qm1, qm2};
+    use mq_hosts::{app, cloud_qmgr, intruder, mainframe, qm1, qm2};
     let step = 2_000 * NS_PER_MS;
     app_session(sc, app(), qm1(), PORT, "mq-fixture");
     sc.advance(step);
@@ -860,6 +1138,22 @@ pub fn ibm_mq_showcase(sc: &mut Scenario) {
     message_channel(sc, qm1(), qm2());
     sc.advance(step);
     app_session(sc, app(), qm1(), CUSTOM_PORT, "mq-fixture");
+    sc.advance(step);
+    long_message_session(sc, app(), qm1());
+    sc.advance(step);
+    shared_conversations_session(sc, app(), qm1());
+    sc.advance(step);
+    midstream_session(sc, app(), qm1());
+    sc.advance(step);
+    brute_force(sc, intruder(), qm1(), &GUESSES);
+    sc.advance(step);
+    admin_session(sc, intruder(), qm1(), "SYSTEM.DEF.SVRCONN", "mqm", "mqm-fixture");
+    sc.advance(step);
+    admin_session(sc, app(), qm1(), "SYSTEM.ADMIN.SVRCONN", "opsuser", "");
+    sc.advance(step);
+    cloud_session(sc, app(), cloud_qmgr());
+    sc.advance(step);
+    tls_sessions(sc, app(), qm1());
     sc.advance(step);
     not_mq(sc, intruder(), qm1());
 }

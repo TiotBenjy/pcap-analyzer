@@ -37,7 +37,7 @@ use netsift_store::{AnomalyRow, StoreError, StoreRecord, StoreSender};
 
 use crate::blobs::{BlobBudget, BlobWriter};
 use crate::options::CancelToken;
-use crate::translate::{anomaly_row_with, approx_size, to_store};
+use crate::translate::{anomaly_row_with, approx_size, shift_anomaly_row, to_store};
 
 /// Sentinel of [`Shared::chunk`]: no chunk open.
 const NO_CHUNK: u32 = u32::MAX;
@@ -55,6 +55,9 @@ pub(crate) struct Shared {
     pub packets: AtomicU64,
     pub chunk: AtomicU32,
     anomalies: Mutex<AnomalyLog>,
+    /// Session id of the first chunk of the run (0 for an import, ADR-040 for an append): the
+    /// anomalies published carry session ids.
+    chunk_base: u32,
 }
 
 /// Continuity anomalies of the source not yet handed to the progress callback.
@@ -69,16 +72,22 @@ struct AnomalyLog {
 
 impl Default for Shared {
     fn default() -> Self {
+        Self::new(0)
+    }
+}
+
+impl Shared {
+    /// Counters of a run whose first chunk has session id `chunk_base`.
+    pub fn new(chunk_base: u32) -> Self {
         Self {
             bytes_read: AtomicU64::new(0),
             packets: AtomicU64::new(0),
             chunk: AtomicU32::new(NO_CHUNK),
             anomalies: Mutex::new(AnomalyLog::default()),
+            chunk_base,
         }
     }
-}
 
-impl Shared {
     pub fn chunk(&self) -> Option<u32> {
         Some(self.chunk.load(Ordering::Relaxed)).filter(|&c| c != NO_CHUNK)
     }
@@ -114,12 +123,18 @@ impl Shared {
             if matches!(anomaly.kind, AnomalyKind::OutOfOrder { .. }) {
                 log.deferred = Some(index);
             } else {
-                fresh.push(anomaly_row_with(anomaly, start));
+                fresh.push(shift_anomaly_row(
+                    anomaly_row_with(anomaly, start),
+                    self.chunk_base,
+                ));
             }
         }
         log.seen = log.seen.max(found.len());
         if last && let Some(anomaly) = log.deferred.take().and_then(|i| found.get(i)) {
-            fresh.push(anomaly_row_with(anomaly, start));
+            fresh.push(shift_anomaly_row(
+                anomaly_row_with(anomaly, start),
+                self.chunk_base,
+            ));
         }
         log.pending.extend(fresh);
     }
@@ -281,6 +296,9 @@ pub(crate) struct ReaderSetup<'a> {
     pub limits: BatchLimits,
     /// Set to the latest packet time read, before the reader closes its channel.
     pub end_ts: Arc<OnceLock<i64>>,
+    /// Global index of the first frame of the run: 0 for an import, the frames already in the
+    /// session for an append (ADR-022, ADR-040).
+    pub frame_base: u64,
 }
 
 pub(crate) fn run_reader(mut source: ChunkSetSource, setup: ReaderSetup<'_>) -> ReaderOutcome {
@@ -291,6 +309,7 @@ pub(crate) fn run_reader(mut source: ChunkSetSource, setup: ReaderSetup<'_>) -> 
         budget,
         limits,
         end_ts,
+        frame_base,
     } = setup;
     let mut last_ts: Option<i64> = None;
     let mut batch = Batch::new(&budget);
@@ -314,7 +333,7 @@ pub(crate) fn run_reader(mut source: ChunkSetSource, setup: ReaderSetup<'_>) -> 
                     break;
                 }
                 batch.push(Frame {
-                    index: packets,
+                    index: frame_base.saturating_add(packets),
                     packet,
                 });
                 packets += 1;

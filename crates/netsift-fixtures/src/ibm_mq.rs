@@ -949,7 +949,14 @@ pub fn shared_conversations_session(sc: &mut Scenario, client: Host, qmgr: Host)
     for conv in [1, 2] {
         let conn = wire::conn(order, "QM1", "inventory-sync", MQAT_UNIX, cs);
         s.client_send(&api_segment(h(conv, 1, seg::CONN), order, 0, 0, 0, &conn));
-        s.server_send(&api_segment(h(conv, 1, seg::reply(seg::CONN)), order, 0, 0, 0, &[]));
+        s.server_send(&api_segment(
+            h(conv, 1, seg::reply(seg::CONN)),
+            order,
+            0,
+            0,
+            0,
+            &[],
+        ));
     }
     for (conv, queue) in [(1, "STOCK.EAST"), (2, "STOCK.WEST")] {
         let open = OdSpec::queue(queue).encode(order, cs);
@@ -973,7 +980,14 @@ pub fn shared_conversations_session(sc: &mut Scenario, client: Host, qmgr: Host)
         s.client_send(&api_segment(h(conv, 3, seg::PUT), order, 0, 0, 1, &put));
         let mut reply = md.encode(order, cs);
         reply.extend(wire::pmo(order, 2, 8, 0x44, cs));
-        replies.push(api_segment(h(conv, 3, seg::reply(seg::PUT)), order, 0, 0, 1, &reply));
+        replies.push(api_segment(
+            h(conv, 3, seg::reply(seg::PUT)),
+            order,
+            0,
+            0,
+            1,
+            &reply,
+        ));
     }
     s.scenario().advance(GAP_NS);
     for reply in replies.iter().rev() {
@@ -982,7 +996,14 @@ pub fn shared_conversations_session(sc: &mut Scenario, client: Host, qmgr: Host)
     s.scenario().advance(GAP_NS);
     for conv in [2, 1] {
         s.client_send(&api_segment(h(conv, 4, seg::DISC), order, 0, 0, 0, &[]));
-        s.server_send(&api_segment(h(conv, 4, seg::reply(seg::DISC)), order, 0, 0, 0, &[]));
+        s.server_send(&api_segment(
+            h(conv, 4, seg::reply(seg::DISC)),
+            order,
+            0,
+            0,
+            0,
+            &[],
+        ));
     }
     s.close();
 }
@@ -1147,7 +1168,14 @@ pub fn ibm_mq_showcase(sc: &mut Scenario) {
     sc.advance(step);
     brute_force(sc, intruder(), qm1(), &GUESSES);
     sc.advance(step);
-    admin_session(sc, intruder(), qm1(), "SYSTEM.DEF.SVRCONN", "mqm", "mqm-fixture");
+    admin_session(
+        sc,
+        intruder(),
+        qm1(),
+        "SYSTEM.DEF.SVRCONN",
+        "mqm",
+        "mqm-fixture",
+    );
     sc.advance(step);
     admin_session(sc, app(), qm1(), "SYSTEM.ADMIN.SVRCONN", "opsuser", "");
     sc.advance(step);

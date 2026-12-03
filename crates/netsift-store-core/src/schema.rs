@@ -102,6 +102,8 @@ mod tests {
             (1400, "ftp"),
             (1500, "telnet"),
             (1600, "mqtt"),
+            (1900, "ibm_mq"),
+            (1901, "ibm_mq_tls"),
         ] {
             assert!(found.contains(&expected), "{expected:?} missing: {found:?}");
         }

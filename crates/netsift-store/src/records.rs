@@ -68,6 +68,8 @@ store_records! {
     HostTraffic(crate::connections::HostTrafficRow),
     /// New HTTP transaction with its headers (`http_*`), boxed: much larger than the others.
     Http(Box<crate::http::HttpRow>),
+    /// New IBM MQ connection, operation or object aggregate (`mq_*`), boxed: wide.
+    IbmMq(Box<crate::ibm_mq::IbmMqRow>),
     /// New MQTT connection, packet, topic aggregate or subscription (`mqtt_*`), boxed: wide.
     Mqtt(Box<crate::mqtt::MqttRow>),
     /// Commutative merging upsert of an open port (`ports`).

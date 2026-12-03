@@ -34,6 +34,7 @@ pub enum AppProto {
     Dns,
     Ftp,
     Http,
+    IbmMq,
     Imap,
     Kerberos,
     Ldap,
@@ -63,11 +64,12 @@ pub enum AppProto {
 
 impl AppProto {
     /// Every label, in declaration order.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::Dhcp,
         Self::Dns,
         Self::Ftp,
         Self::Http,
+        Self::IbmMq,
         Self::Imap,
         Self::Kerberos,
         Self::Ldap,
@@ -99,6 +101,7 @@ impl AppProto {
             Self::Dns => "dns",
             Self::Ftp => "ftp",
             Self::Http => "http",
+            Self::IbmMq => "ibm_mq",
             Self::Imap => "imap",
             Self::Kerberos => "kerberos",
             Self::Ldap => "ldap",
@@ -169,6 +172,7 @@ pub fn well_known(ip_proto: u8, port: u16) -> Option<AppProto> {
         389 | 3268 => AppProto::Ldap,
         443 | 465 | 636 | 853 | 993 | 995 | 8443 if tcp => AppProto::Tls,
         514 if udp => AppProto::Syslog,
+        1414 if tcp => AppProto::IbmMq,
         1883 if tcp => AppProto::Mqtt,
         1900 if udp => AppProto::Ssdp,
         3389 if tcp => AppProto::Rdp,
@@ -276,6 +280,8 @@ mod tests {
             (UDP, 5353, Some(AppProto::Dns)),
             (TCP, 80, Some(AppProto::Http)),
             (TCP, 8080, Some(AppProto::Http)),
+            (TCP, 1414, Some(AppProto::IbmMq)),
+            (UDP, 1414, None),
             (UDP, 80, None),
             (TCP, 443, Some(AppProto::Tls)),
             (TCP, 8443, Some(AppProto::Tls)),

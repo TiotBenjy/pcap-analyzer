@@ -145,6 +145,13 @@ impl TlsSession {
         self.client_hello.as_ref()?.sni.as_deref()
     }
 
+    /// IBM MQ channel announced by the server name (`<mapped name>.chl.mq.ibm.com`), stored with
+    /// the session for the IBM MQ view (`docs/specs/ibm-mq.md`).
+    pub fn mq_channel(&self) -> Option<String> {
+        self.sni()
+            .and_then(netsift_dissect::ibm_mq::channel_from_sni)
+    }
+
     pub fn offered_version(&self) -> Option<u16> {
         self.client_hello.as_ref().map(ClientHello::offered_version)
     }

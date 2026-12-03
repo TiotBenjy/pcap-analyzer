@@ -468,7 +468,8 @@ impl Conn {
                         wire::TSH_LEN
                     };
                     let take = need.saturating_sub(side.buf.len()).min(rest.len());
-                    side.buf.extend_from_slice(rest.get(..take).unwrap_or_default());
+                    side.buf
+                        .extend_from_slice(rest.get(..take).unwrap_or_default());
                     pos = pos.saturating_add(take);
                     match wire::segment_header(&side.buf) {
                         HeaderStatus::Incomplete => {}
@@ -490,7 +491,8 @@ impl Conn {
                             if total > FREE_BUFFER {
                                 let extra = total.saturating_sub(FREE_BUFFER);
                                 if shared.buffer_budget >= extra {
-                                    shared.buffer_budget = shared.buffer_budget.saturating_sub(extra);
+                                    shared.buffer_budget =
+                                        shared.buffer_budget.saturating_sub(extra);
                                     charged = extra;
                                 } else {
                                     keep = FREE_BUFFER.saturating_sub(h.header_len());
@@ -511,7 +513,8 @@ impl Conn {
                 Framing::Body { h, keep, .. } => {
                     let target = h.header_len().saturating_add(keep);
                     let take = target.saturating_sub(side.buf.len()).min(rest.len());
-                    side.buf.extend_from_slice(rest.get(..take).unwrap_or_default());
+                    side.buf
+                        .extend_from_slice(rest.get(..take).unwrap_or_default());
                     pos = pos.saturating_add(take);
                     if side.buf.len() >= target {
                         self.complete(i, client, ts, shared, out);
@@ -673,7 +676,8 @@ impl Conn {
         };
         let same = cont.code == h.segment_type.code()
             && cont.request_id == h.request_id
-            && (h.form == HeaderForm::Tsh || conversation == cont.conversation
+            && (h.form == HeaderForm::Tsh
+                || conversation == cont.conversation
                 || cont.conversation == 0);
         if !same {
             self.abandon_cont(i, out);
@@ -832,7 +836,13 @@ impl Conn {
         }
     }
 
-    fn new_op(&mut self, conversation: u32, request_id: Option<u32>, ts: i64, call: MqiCall) -> Box<MqOperation> {
+    fn new_op(
+        &mut self,
+        conversation: u32,
+        request_id: Option<u32>,
+        ts: i64,
+        call: MqiCall,
+    ) -> Box<MqOperation> {
         let seq = self.seq;
         self.seq = self.seq.saturating_add(1);
         self.row.calls = self.row.calls.saturating_add(1);
@@ -930,7 +940,13 @@ impl Conn {
     }
 
     /// Updates the aggregate of `obj`.
-    fn object_event(&mut self, obj: Option<&ObjRef>, ts: i64, event: ObjEvent<'_>, shared: &mut Shared) {
+    fn object_event(
+        &mut self,
+        obj: Option<&ObjRef>,
+        ts: i64,
+        event: ObjEvent<'_>,
+        shared: &mut Shared,
+    ) {
         let Some(obj) = obj else {
             return;
         };
@@ -1033,7 +1049,11 @@ impl Conn {
                                 && !self.credentials.iter().any(|c| c.kind == "ibm-mq-csp")
                             {
                                 let mut cred = self.credential("ibm-mq-csp", ts);
-                                let auth = if csp.auth_type == 1 { "user-password" } else { "token" };
+                                let auth = if csp.auth_type == 1 {
+                                    "user-password"
+                                } else {
+                                    "token"
+                                };
                                 cred.details.push(("auth_type".to_owned(), auth.to_owned()));
                                 self.credentials.push(cred);
                             }
@@ -1164,11 +1184,14 @@ impl Conn {
                         }
                     }
                     MqiCall::Get => {
-                        if let (false, CallDetail::Get {
-                            md,
-                            message: Some(m),
-                            ..
-                        }) = (failed, &call.detail)
+                        if let (
+                            false,
+                            CallDetail::Get {
+                                md,
+                                message: Some(m),
+                                ..
+                            },
+                        ) = (failed, &call.detail)
                         {
                             self.set_md(&mut op, md);
                             let more = Self::set_message(&mut op, MsgDir::Get, m);
@@ -1177,7 +1200,12 @@ impl Conn {
                             self.row.get_bytes = self.row.get_bytes.saturating_add(len);
                             let obj = Self::op_object(&op);
                             let format = md.format.clone();
-                            self.object_event(obj.as_ref(), ts, ObjEvent::Get(len, &format), shared);
+                            self.object_event(
+                                obj.as_ref(),
+                                ts,
+                                ObjEvent::Get(len, &format),
+                                shared,
+                            );
                             if more > 0 {
                                 hold = Some((more, h.segment_type.code()));
                             }
@@ -1189,7 +1217,8 @@ impl Conn {
                     Some((remaining, code)) => {
                         let stored = op.seq < MAX_STORED;
                         if stored {
-                            self.row.stored_operations = self.row.stored_operations.saturating_add(1);
+                            self.row.stored_operations =
+                                self.row.stored_operations.saturating_add(1);
                         } else {
                             self.row.operations_truncated = true;
                         }
@@ -1241,7 +1270,13 @@ impl Conn {
         r.conn_cc = op.cc;
         r.conn_rc = op.rc;
         r.conn_rc_name = op.rc_name;
-        r.login = op.cc.map(|cc| if cc >= 2 { Login::Rejected } else { Login::Accepted });
+        r.login = op.cc.map(|cc| {
+            if cc >= 2 {
+                Login::Rejected
+            } else {
+                Login::Accepted
+            }
+        });
         self.send_credentials(out);
     }
 

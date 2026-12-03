@@ -45,6 +45,7 @@ fn session(id: u64, ts: i64, version: Option<u16>, suite: Option<u16>) -> TlsSes
         server_ip: "198.51.100.43".parse().unwrap(),
         server_port: 443,
         sni: Some(format!("host{id}.example.test")),
+        mq_channel: None,
         offered_version: Some(0x0304),
         version,
         cipher_suite: suite,

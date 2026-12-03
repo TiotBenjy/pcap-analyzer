@@ -162,6 +162,9 @@ pub struct TlsSessionRow {
     pub server_ip: IpAddr,
     pub server_port: u16,
     pub sni: Option<String>,
+    /// IBM MQ channel announced by the server name (`<mapped name>.chl.mq.ibm.com`), computed by
+    /// the analyzer (`tls_sessions.mq_channel`, migration `1901_ibm_mq_tls.sql`).
+    pub mq_channel: Option<String>,
     pub offered_version: Option<u16>,
     pub version: Option<u16>,
     pub cipher_suite: Option<u16>,
@@ -239,8 +242,9 @@ impl TlsSessionRow {
                  sni, offered_version, version, cipher_suite, cipher_name, cipher_weak, \
                  alpn_offered, alpn, ja3, ja3_hash, ja4, compression, resumed, outcome, \
                  alert_level, alert_desc, alert_from, cert_status, cert_count, leaf_sha256, \
-                 cert_issues) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, \
-                 ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27) \
+                 cert_issues, mq_channel) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, \
+                 ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, \
+                 ?28) \
                  ON CONFLICT (id) DO NOTHING",
             )?
             .execute(params![
@@ -272,6 +276,7 @@ impl TlsSessionRow {
                 i64::try_from(self.certificates.len()).unwrap_or(i64::MAX),
                 leaf,
                 self.cert_issues,
+                self.mq_channel,
             ])?;
         if inserted == 0 {
             return Ok(()); // replayed session: everything below is already there

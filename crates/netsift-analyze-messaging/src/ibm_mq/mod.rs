@@ -242,7 +242,11 @@ impl Platform {
 
     /// From the `MQAT_*` application type, then the `MQENC_*` encoding (S/390 floats) and the
     /// character set of the segments.
-    pub fn deduce(appl_type: Option<i32>, encoding: Option<u32>, ccsid: Option<u16>) -> Option<Self> {
+    pub fn deduce(
+        appl_type: Option<i32>,
+        encoding: Option<u32>,
+        ccsid: Option<u16>,
+    ) -> Option<Self> {
         let name = appl_type.and_then(wire::appl_type_name);
         let by_type = match name {
             Some("UNIX") => Some(Self::Unix),
@@ -753,7 +757,14 @@ impl Analyzer<MessagingRecord> for IbmMqAnalyzer {
             Flow::Ignored => {}
             Flow::Mq { conn, swapped } => {
                 let client = from_client(dir, *swapped);
-                conn.feed(client, data, ctx.ts_ns, ctx.gap_before, &mut self.shared, out);
+                conn.feed(
+                    client,
+                    data,
+                    ctx.ts_ns,
+                    ctx.gap_before,
+                    &mut self.shared,
+                    out,
+                );
             }
             Flow::Probe(probe) => {
                 let room = PROBE_BYTES.saturating_sub(probe.data_len());

@@ -44,7 +44,11 @@ fn records_with(sc: &Scenario, config: &MessagingConfig) -> Out {
     out.conns.sort_by_key(|c| c.flow_id);
     out.ops.sort_by_key(|o| (o.flow_id, o.seq));
     out.objects.sort_by(|a, b| {
-        (a.flow_id, &a.object_qmgr, &a.object_name).cmp(&(b.flow_id, &b.object_qmgr, &b.object_name))
+        (a.flow_id, &a.object_qmgr, &a.object_name).cmp(&(
+            b.flow_id,
+            &b.object_qmgr,
+            &b.object_name,
+        ))
     });
     out.creds.sort_by_key(|c| (c.flow_id, c.ts, c.kind));
     out
@@ -148,7 +152,9 @@ fn render(out: &Out) -> String {
                 opt(&o.put_datetime),
                 opt(&o.remote_q),
                 opt(&o.remote_qmgr),
-                o.excerpt_text.as_ref().map(|t| t.chars().take(40).collect::<String>()),
+                o.excerpt_text
+                    .as_ref()
+                    .map(|t| t.chars().take(40).collect::<String>()),
                 o.options,
             );
         }
@@ -204,7 +210,11 @@ fn showcase_counts() {
         .find(|c| c.server.port == fx::CUSTOM_PORT)
         .unwrap();
     assert_eq!(custom.detected_by.as_str(), "initial-data");
-    let message = out.conns.iter().find(|c| c.kind == ConnKind::Message).unwrap();
+    let message = out
+        .conns
+        .iter()
+        .find(|c| c.kind == ConnKind::Message)
+        .unwrap();
     assert_eq!(message.channel.as_deref(), Some("QM1.TO.QM2"));
     assert_eq!(message.puts, 2);
     assert!(out.conns.iter().all(|c| c.stored_operations as usize
@@ -348,7 +358,11 @@ fn lost_segments_resynchronize() {
     let out = records(&sc);
     let c = &out.conns[0];
     assert_eq!(c.gaps, 1);
-    let names: Vec<_> = out.ops.iter().filter_map(|o| o.object_name.clone()).collect();
+    let names: Vec<_> = out
+        .ops
+        .iter()
+        .filter_map(|o| o.object_name.clone())
+        .collect();
     assert_eq!(names, ["A.ONE", "C.THREE"]);
 }
 
@@ -363,8 +377,16 @@ fn bounds_unfollowed() {
     };
     let mut sc = Scenario::new();
     // Two connections at the same time: the second one is not followed.
-    let a = sc.tcp_open(mq_hosts::app(), mq_hosts::qm1(), &TcpOptions::new(fx::PORT)).park();
-    let b = sc.tcp_open(mq_hosts::intruder(), mq_hosts::qm1(), &TcpOptions::new(fx::PORT)).park();
+    let a = sc
+        .tcp_open(mq_hosts::app(), mq_hosts::qm1(), &TcpOptions::new(fx::PORT))
+        .park();
+    let b = sc
+        .tcp_open(
+            mq_hosts::intruder(),
+            mq_hosts::qm1(),
+            &TcpOptions::new(fx::PORT),
+        )
+        .park();
     let order = Order::Little;
     let cs = Charset::Ascii;
     let id = IdSpec::new("APP1.SVRCONN", "QM1").encode(order, cs);
@@ -445,11 +467,20 @@ fn excerpt_rendering() {
     );
     // A byte that is not invariant: not text.
     assert_eq!(excerpt_text(&[0xc1, 0x4a], Some(37), false), None);
-    assert_eq!(excerpt_text(b"<script>", Some(1208), false).as_deref(), Some("<script>"));
+    assert_eq!(
+        excerpt_text(b"<script>", Some(1208), false).as_deref(),
+        Some("<script>")
+    );
     assert_eq!(excerpt_text(b"a\x01b", Some(819), false), None);
     // A UTF-8 character cut by the end of the excerpt.
-    assert_eq!(excerpt_text("é".as_bytes().get(..1).unwrap(), Some(1208), true).as_deref(), Some(""));
-    assert_eq!(put_datetime("20261201", "09300012").as_deref(), Some("2026-12-01 09:30:00.12"));
+    assert_eq!(
+        excerpt_text("é".as_bytes().get(..1).unwrap(), Some(1208), true).as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        put_datetime("20261201", "09300012").as_deref(),
+        Some("2026-12-01 09:30:00.12")
+    );
     assert_eq!(put_datetime("2026", "0930"), None);
 }
 
@@ -457,9 +488,18 @@ fn excerpt_rendering() {
 fn platform_deduction() {
     assert_eq!(Platform::deduce(Some(6), None, None), Some(Platform::Unix));
     assert_eq!(Platform::deduce(Some(32), None, None), Some(Platform::Zos));
-    assert_eq!(Platform::deduce(Some(28), Some(785), Some(500)), Some(Platform::Zos));
-    assert_eq!(Platform::deduce(Some(28), Some(273), Some(37)), Some(Platform::Ebcdic));
-    assert_eq!(Platform::deduce(Some(28), Some(546), Some(819)), Some(Platform::Java));
+    assert_eq!(
+        Platform::deduce(Some(28), Some(785), Some(500)),
+        Some(Platform::Zos)
+    );
+    assert_eq!(
+        Platform::deduce(Some(28), Some(273), Some(37)),
+        Some(Platform::Ebcdic)
+    );
+    assert_eq!(
+        Platform::deduce(Some(28), Some(546), Some(819)),
+        Some(Platform::Java)
+    );
     assert_eq!(Platform::deduce(None, None, None), None);
 }
 

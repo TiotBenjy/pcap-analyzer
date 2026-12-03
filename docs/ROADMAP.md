@@ -676,7 +676,7 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       publié après la CI précédente, a fait échouer le job « Licences et avis de sécurité » de 41edd18 : NetSift n'est pas
       touché (extensions parcourues par `netsift-dissect/src/ipext.rs`), corrigé par `etherparse` 0.21.1 dans les deux
       lockfiles (842096a, `fix/etherparse-advisory`).
-- [~] **P5.22** `refactor/store-split` — Demande de l'utilisateur le 2026-11-23, après P5.21 : même découpage pour
+- [x] **P5.22** `refactor/store-split` — Demande de l'utilisateur le 2026-11-23, après P5.21 : même découpage pour
       `netsift-store` (environ 28 000 lignes dont 9 000 de tests ; toute modification recompile aussi l'API). Socle
       (connexion, pragmas, migrations et plages de `schema.rs`, writer par lots, `meta`, étapes de fin d'import, plages
       ADR-030, keyset) dans une crate, requêtes et étapes de fin d'import par groupe d'onglets dans des crates alignées
@@ -684,6 +684,17 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       Schéma, migrations et contenu des sessions inchangés (une session existante s'ouvre à l'identique), test
       d'équivalence d'import inchangé. Mesure avant/après dans `docs/PERFORMANCE.md`, ADR et `docs/ARCHITECTURE.md`
       mis à jour. Avant P5.15b, P5.16 et P5.17.
+      Fusionné le 2026-12-03 (c25f54b, ADR-036) : `netsift-store-core` (connexion, `Session`, catalogue, toutes les
+      migrations et leur découverte, writer générique, étapes de fin d'import, plages, keyset), crates
+      `netsift-store-{local,web,files,messaging,traffic}` (tables, requêtes et étapes de leurs onglets), `netsift-store`
+      réduite à l'assemblage (réexports une ligne par module, `store_records!`, `SESSION_FINALIZERS`, `ASSEMBLY`). Schéma,
+      migrations, étapes et `StoreRecord` identiques, aucun test perdu. Les index secondaires d'un import sont supprimés au
+      démarrage du writer (testé). Après modification d'une requête d'ARP : 6 crates recompilées au lieu de 10,
+      `./x.sh check` 492 -> 337 s sous charge.
+      Suivis : `netsift-engine` et `netsift-api-files` recompilent à chaque modification d'un groupe (ils dépendent de
+      l'assemblage) ; `ModuleRows` reste une liste centrale du socle ; `Assembly::CORE_ONLY` réservé aux tests ;
+      `./x.sh check` ne voit pas les crates retirées (yanked) tant que l'index en cache n'est pas rafraîchi (incident
+      `pin-project-lite` du 2026-12-02, 8558a9b).
 - [x] **P5.23** `refactor/analyze-split` — Demande de l'utilisateur le 2026-11-23 : même découpage pour
       `netsift-analyze` (environ 23 000 lignes dont 5 500 de tests). Socle (trait `Analyzer`, `PacketCtx`/`StreamCtx`,
       bornes partagées entre shards, classification, services et ports connus, aides de test) dans une crate, analyseurs
@@ -751,7 +762,7 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
 
 ### Vague 5.C — Vues d'agrégation (après 5.A et 5.B)
 
-- [ ] **P5.11** `feat/documents` — Référence `private/documents.png`. Objets hors images (PDF, Office, archives,
+- [~] **P5.11** `feat/documents` — Référence `private/documents.png`. Objets hors images (PDF, Office, archives,
       exécutables) venus d'HTTP, SMB et FTP : liste avec type, taille, origine, empreinte ; téléchargement
       seulement, jamais rendus dans la webview (ADR-016).
 - [ ] **P5.12** `feat/hosts` — Sans référence. Fiche par hôte agrégeant tout (noms, MAC et constructeur, pays,
@@ -759,7 +770,7 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
 
 ### Vague 5.D — Moteur (indépendante des onglets)
 
-- [ ] **P5.13** `feat/append-chunks` — Ajout de chunks à une session existante : l'index de trame et donc les
+- [~] **P5.13** `feat/append-chunks` — Ajout de chunks à une session existante : l'index de trame et donc les
       FlowId reprennent où ils s'étaient arrêtés (ADR-022), étapes de fin d'import rejouées (ADR-014, ADR-023).
 - [ ] **P5.14** `feat/watch-folder` — Surveillance d'un dossier en direct, après P5.13.
 

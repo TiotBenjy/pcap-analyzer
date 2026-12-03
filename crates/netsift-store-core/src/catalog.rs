@@ -233,6 +233,36 @@ impl Catalog {
         )
     }
 
+    /// Starts an append to a finished session (P5.13, ADR-040): moves it from `ready` or
+    /// `incomplete` to `importing` (detail cleared) and adds `source` to its sources unless already
+    /// listed, in one statement. Returns the entry as it was before, or `None` when the session is in
+    /// another state (`importing`, `failed`) or changed meanwhile: nothing is modified then.
+    pub fn begin_append(&self, id: &SessionId, source: &Path) -> Result<Option<SessionInfo>> {
+        let Some(before) = self.get(id)? else {
+            return Err(StoreError::SessionNotFound(id.to_string()));
+        };
+        if !matches!(before.state, SessionState::Ready | SessionState::Incomplete) {
+            return Ok(None);
+        }
+        let mut sources = before.sources.clone();
+        if !sources.iter().any(|s| s == source) {
+            sources.push(source.to_path_buf());
+        }
+        let changed = self.conn.execute(
+            "UPDATE sessions SET state = ?2, state_detail = NULL, sources = ?3, updated_ns = ?4 \
+             WHERE id = ?1 AND state = ?5 AND updated_ns = ?6",
+            params![
+                id.as_str(),
+                SessionState::Importing.as_str(),
+                serde_json::to_string(&sources)?,
+                now_ns().max(before.updated_ns.saturating_add(1)),
+                before.state.as_str(),
+                before.updated_ns
+            ],
+        )?;
+        Ok((changed == 1).then_some(before))
+    }
+
     /// Records the sizes of a session (sources, and the session directory on disk).
     pub fn set_sizes(&self, id: &SessionId, source_bytes: u64, session_bytes: u64) -> Result<()> {
         self.update(

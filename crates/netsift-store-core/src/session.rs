@@ -65,6 +65,12 @@ pub enum OpenMode {
     /// [`StoreError::SessionNotEmpty`] when the session already holds imported data, since
     /// additive upserts would count it twice.
     Import,
+    /// Bulk append of chunks to a finished session (P5.13, ADR-040): same settings as
+    /// [`OpenMode::Import`] and the writer defers the secondary indexes too, but the session keeps
+    /// its data (the upserts add to it, each frame being analyzed once) and the tables created
+    /// after its import stay listed in [`TABLES_ADDED_AFTER_IMPORT`] (the frames already imported
+    /// were not analyzed for them). See [`crate::append`].
+    Append,
     /// Read-write outside import (rename metadata, upgrades): migrates, `synchronous=FULL`.
     ReadWrite,
     /// Read-only access: never writes, requires an up-to-date schema. The API uses
@@ -96,19 +102,16 @@ impl Session {
         let dir = dir.into();
         let db_path = dir.join(SESSION_DB);
         let conn = match mode {
-            OpenMode::Import | OpenMode::ReadWrite => {
+            OpenMode::Import | OpenMode::Append | OpenMode::ReadWrite => {
                 for sub in [dir.clone(), dir.join(BLOBS_DIR), dir.join(THUMBS_DIR)] {
                     std::fs::create_dir_all(&sub).map_err(|e| StoreError::io(&sub, e))?;
                 }
                 let mut conn = Connection::open(&db_path)?;
                 configure_writable(&conn, PAGE_SIZE)?;
-                let sync = if mode == OpenMode::Import {
-                    "NORMAL"
-                } else {
-                    "FULL"
-                };
+                let bulk = matches!(mode, OpenMode::Import | OpenMode::Append);
+                let sync = if bulk { "NORMAL" } else { "FULL" };
                 conn.pragma_update(None, "synchronous", sync)?;
-                if mode == OpenMode::Import {
+                if bulk {
                     // Negative value = KiB: 256 MiB of page cache for the writer, so that the
                     // indexes being filled stay in memory (P4.2: 64 MiB made the 5 GB benchmark
                     // read index pages back from the file at every insert).

@@ -155,14 +155,15 @@ pub struct StoreWriter<R> {
 
 impl<R: WriteRecord> StoreWriter<R> {
     /// Moves the session connection to a new writer thread, which runs `steps` (in their order)
-    /// after the last record. A session opened for an import ([`OpenMode::Import`]) first drops
-    /// its secondary indexes, except those of the tables `steps` fill (step `indexes`, ADR-023).
+    /// after the last record. A session opened for an import ([`OpenMode::Import`]) or an append
+    /// ([`OpenMode::Append`]) first drops its secondary indexes, except those of the tables
+    /// `steps` fill (step `indexes`, ADR-023).
     pub fn spawn(
         session: Session,
         config: WriterConfig,
         steps: &'static [Finalizer],
     ) -> Result<Self> {
-        if session.mode() == OpenMode::Import {
+        if matches!(session.mode(), OpenMode::Import | OpenMode::Append) {
             crate::deferred::defer(session.conn(), steps)?;
         }
         let conn = session.into_conn();

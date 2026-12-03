@@ -20,6 +20,7 @@ pub mod records;
 pub mod writer;
 
 // Modules of the core and of the groups: one line per module, in the sorted order of rustfmt.
+pub use netsift_store_core::append;
 pub use netsift_store_core::catalog;
 pub use netsift_store_core::deferred;
 pub use netsift_store_core::migrate;

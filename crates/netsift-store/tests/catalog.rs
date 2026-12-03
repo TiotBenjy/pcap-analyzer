@@ -176,3 +176,45 @@ fn delete_removes_the_session_directory() {
     catalog.delete(&empty.id).unwrap();
     assert_eq!(catalog.list().unwrap().len(), 1);
 }
+
+#[test]
+fn begin_append_moves_finished_sessions_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open(tmp.path()).unwrap();
+    let first = PathBuf::from("/captures/a");
+    let s = catalog
+        .create("s", std::slice::from_ref(&first), 10)
+        .unwrap();
+    // `importing`, then `failed`: refused, nothing changes.
+    for state in [SessionState::Importing, SessionState::Failed] {
+        catalog.set_state(&s.id, state, Some("x")).unwrap();
+        assert_eq!(catalog.begin_append(&s.id, &first).unwrap(), None);
+        let info = catalog.get(&s.id).unwrap().unwrap();
+        assert_eq!(
+            (info.state, info.state_detail.as_deref()),
+            (state, Some("x"))
+        );
+    }
+    for state in [SessionState::Ready, SessionState::Incomplete] {
+        catalog.set_state(&s.id, state, Some("detail")).unwrap();
+        let second = PathBuf::from("/captures/b");
+        let before = catalog.begin_append(&s.id, &second).unwrap().unwrap();
+        assert_eq!(before.state, state);
+        let info = catalog.get(&s.id).unwrap().unwrap();
+        assert_eq!(info.state, SessionState::Importing);
+        assert_eq!(info.state_detail, None);
+        // A source already listed is not repeated.
+        assert_eq!(info.sources, vec![first.clone(), second]);
+        assert!(info.updated_ns > before.updated_ns);
+        assert_eq!(
+            catalog.begin_append(&s.id, &first).unwrap(),
+            None,
+            "already importing"
+        );
+    }
+    let ghost = SessionId::generate();
+    assert!(matches!(
+        catalog.begin_append(&ghost, &first),
+        Err(StoreError::SessionNotFound(_))
+    ));
+}

@@ -684,7 +684,7 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       Schéma, migrations et contenu des sessions inchangés (une session existante s'ouvre à l'identique), test
       d'équivalence d'import inchangé. Mesure avant/après dans `docs/PERFORMANCE.md`, ADR et `docs/ARCHITECTURE.md`
       mis à jour. Avant P5.15b, P5.16 et P5.17.
-- [~] **P5.23** `refactor/analyze-split` — Demande de l'utilisateur le 2026-11-23 : même découpage pour
+- [x] **P5.23** `refactor/analyze-split` — Demande de l'utilisateur le 2026-11-23 : même découpage pour
       `netsift-analyze` (environ 23 000 lignes dont 5 500 de tests). Socle (trait `Analyzer`, `PacketCtx`/`StreamCtx`,
       bornes partagées entre shards, classification, services et ports connus, aides de test) dans une crate, analyseurs
       par groupe de protocoles dans des crates alignées sur les groupes de P5.21, `netsift-analyze` réduite au registre
@@ -694,6 +694,14 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       `insta`, test d'équivalence d'import, cibles de fuzz inchangées). Mesure avant/après dans `docs/PERFORMANCE.md`.
       Périmètre disjoint de P5.21 et P5.22 (`netsift-store` ne dépend pas d'`analyze`) : peut tourner en parallèle de
       P5.21 ; avant P5.15b, P5.16 et P5.17.
+      Fusionné le 2026-12-03 (56b74b1, ADR-034) : `netsift-analyze-core` (trait `Analyzer<R>`, `RecordSink<R>`, contextes,
+      bornes, classification, services, `Credential` commun) et crates `netsift-analyze-{local,web,files,messaging,traffic}`
+      avec un enum d'enregistrements par groupe emboîté dans `Record` (`lift` dans le registre), un `for_import` par
+      réglage d'analyseur ; `netsift-analyze` réduite au registre et aux réexports (une ligne par module). Mêmes 16
+      analyseurs, instantanés identiques, aucun test perdu. Après modification d'ARP (`docs/perf/build.md`, sous forte
+      charge) : lib `netsift-engine` 4,9-8,0 -> 1,8 s, tests de l'analyseur 5,1 -> 1,1 s.
+      Suivis : mesurer le coût de `lift` au prochain `./x.sh bench` sur machine au repos (estimé < 1 %) ;
+      `Credential` non boxé (environ 270 octets déplacés par enregistrement).
 - [x] **P5.24** `refactor/parallel-friendly` — Demande de l'utilisateur le 2026-11-23 : pouvoir paralléliser les
       tâches sans conflits. Chaque vague 5.A/5.B a buté sur les mêmes listes partagées, éditées par toutes les branches :
       `ui/src/app/nav.ts` et le routeur, `ui/tests/visual/shots.spec.ts` (985 lignes), `ui/src/i18n/` (`en.ts`, `fr.ts`,

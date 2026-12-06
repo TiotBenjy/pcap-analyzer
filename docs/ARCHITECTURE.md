@@ -54,7 +54,7 @@ crates/
   netsift-api-<groupe>/    routes et DTO d'un groupe d'onglets : local, web, files, messaging, traffic (ADR-033)
   netsift-api/             assemblage du routeur, sessions, imports, exports, serveur (DTO ts-rs -> ui/src/api/types/)
   netsift-api-testkit/     aides de test des crates de l'API (dev-dependency seulement)
-  netsift-cli/             binaire `netsift` : ingest, query, serve, export
+  netsift-cli/             binaire `netsift` : ingest, watch, query, serve, export
   netsift-fixtures/        générateur de pcaps synthétiques + découpeur en chunks (dev only)
 apps/desktop/              crate Tauri (tauri.conf.json, icônes, capabilities)
 ui/                        frontend React/Vite
@@ -111,6 +111,8 @@ et de `fixtures` pour son générateur de graines seulement.
   pendant un import, la progression les publie dans une phase `finalizing` (étape en cours, étapes faites).
 - Annulation : `CancellationToken` partagé ; progression : octets lus / octets totaux de tous les chunks.
 - Le temps « courant » est celui des paquets, jamais l'horloge murale (timeouts de flux, expiration).
+  L'horloge murale ne planifie que les passages de la surveillance d'un dossier (`netsift_engine::watch`,
+  horloge injectée, ADR-041).
 
 ## Trait d'analyseur (figé en fin de phase 1, générique sur l'enregistrement depuis P5.23)
 
@@ -210,6 +212,11 @@ jusqu'à un réimport (ADR-013).
 - Import : `POST /sessions/import { path }` -> id ; progression via SSE `GET /sessions/{id}/events`.
   Ajout de chunks à une session prête ou incomplète : `POST /sessions/{id}/append { path }`, même flux
   (index de trame et chunks qui reprennent où la session s'arrêtait, étapes de fin d'import rejouées, ADR-040).
+  Surveillance d'un dossier en cours d'écriture : `POST /sessions/{id}/watch { path, interval_s? }` /
+  `DELETE`, ou `watch` dans la requête d'import ; un thread par surveillance liste le dossier toutes les 5 s
+  (métadonnées seulement), ne lit jamais le fichier le plus récent (ouvert par l'outil de capture) et ajoute
+  les nouveaux chunks fermés ensemble, au plus une fois par intervalle ; état dans `SessionSummary.watch`,
+  progression sur le même flux, arrêt avec le serveur, pas de reprise au lancement suivant (ADR-041).
 - Save PCAP : `POST /sessions/{id}/exports/pcap` -> job (202), polling `GET /exports/{job}`,
   annulation `POST /exports/{job}/cancel`, fichier `GET /exports/{job}/file` (web) ; le fichier est
   écrit par un thread dédié dans `<données>/exports/` sous un nom choisi par le serveur (ADR-021).
@@ -227,8 +234,8 @@ jusqu'à un réimport (ADR-013).
   Windows n'a pas de console (ADR-012).
 - Instance unique : un second lancement ramène la fenêtre existante au premier plan et quitte.
 - Fermeture (fenêtre ou Cmd+Q sous macOS) : si un import tourne, un dialogue natif demande confirmation.
-  À la sortie, l'API annule les imports et attend leur writer pendant au plus `STOP_LIMIT` (environ 15 s) ;
-  les sessions annulées passent `incomplete`.
+  À la sortie, l'API arrête les surveillances de dossiers, annule les imports et attend leur writer pendant
+  au plus `STOP_LIMIT` (environ 15 s) ; les sessions annulées passent `incomplete`.
 - Plugins : `dialog` (choix de dossier ou de fichier, `nativePicker()` côté UI ; enregistrement d'un
   installateur de mise à jour, `nativeSavePicker()`), `opener` (limité au dossier `<données>/exports`).
   Capabilities minimales, sans `core:default` (plus `core:path:allow-resolve-directory` pour ouvrir le

@@ -124,7 +124,27 @@ transaction coupée reste coupée (requête HTTP ou DNS sans réponse d'un côt�
 Hors ces flux, le résultat est celui de l'import unique de tous les chunks, table par table ; les
 agrégats par paquet (séries temporelles) sont toujours identiques.
 
-## Plus tard (phase 5)
+## Surveillance d'un dossier en cours d'écriture (P5.14, ADR-041)
 
-- Surveillance d'un dossier en cours d'écriture par dumpcap (analyse au fil de l'eau, P5.14, sur l'ajout
-  de chunks : ne lire un fichier qu'une fois fermé, regrouper les nouveaux fichiers d'un ajout).
+Une session `ready` ou `incomplete` peut suivre un dossier que dumpcap ou tcpdump remplit
+(`POST /sessions/{id}/watch`, `netsift watch`, case « Surveiller le dossier » de l'assistant) ; un import
+peut aussi démarrer la surveillance (`POST /sessions/import { ..., watch }`), il ne lit alors que les chunks
+fermés.
+
+1. **Sondage** toutes les 5 s : nom, taille et date de modification des fichiers du dossier, jamais leur
+   contenu ; non récursif, fichiers cachés ignorés, 100 000 fichiers au plus.
+2. **Fichier ouvert** : le plus récent (date, puis ordre naturel des noms) est celui que l'outil écrit ; il
+   n'est ni ouvert ni sondé tant qu'un fichier plus récent n'est pas apparu. Option : taille et date
+   inchangées depuis N secondes (dossier rempli par copie).
+3. **Nouveaux fichiers fermés** (absents de la session tels quels) : ajoutés ensemble par l'ajout de chunks
+   (ADR-040), au plus une fois par intervalle (60 s par défaut) ; ceux qui arrivent pendant un ajout attendent
+   le suivant. Seuls ces fichiers, plus le dernier chunk de la session, sont inventoriés.
+4. **Erreurs** : dossier disparu ou démonté, chunk refusé (chevauchement, types de lien, chunk lu modifié),
+   ajout en échec (disque plein) : la surveillance s'arrête, l'erreur reste visible, la session garde ce qui a
+   été ajouté.
+
+Limites : le dernier chunk d'une capture terminée reste « ouvert » (l'ajouter à la main une fois la capture
+arrêtée) ; un anneau qui réutilise ses noms (tcpdump `-C -W`) n'est pas pris en charge ; un seul outil de
+capture par dossier. La surveillance ne survit pas à l'arrêt de l'application. Tests :
+`netsift-engine/tests/watch.rs` (horloge simulée) : dossier qui grandit égal à l'import unique, fichier
+ouvert jamais lu, regroupement, arrêt, annulation, dossier disparu, refus.

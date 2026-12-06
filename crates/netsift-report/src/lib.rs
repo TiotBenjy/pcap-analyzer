@@ -12,6 +12,7 @@
 //!
 //! The crate reads the store only (`netsift-store`): the API and the CLI call it.
 
+pub mod chart;
 pub mod collect;
 pub mod compose;
 pub mod doc;

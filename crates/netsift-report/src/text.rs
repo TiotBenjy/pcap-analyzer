@@ -142,6 +142,19 @@ pub fn duration(lang: Lang, ns: i64) -> String {
     }
 }
 
+/// An address `ip:port` split just before its port (`10.0.0.1`, `:443`; `[2001:db8::1]`, `:443`),
+/// the only place where a renderer may break it; `None` for an address without a port (a bare IPv6
+/// address stays in one piece).
+pub fn address_port(s: &str) -> Option<(&str, &str)> {
+    let i = s.rfind(':')?;
+    let (host, port) = (s.get(..i)?, s.get(i..)?);
+    let digits = port.get(1..)?;
+    (!digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && (!host.contains(':') || host.ends_with(']')))
+    .then_some((host, port))
+}
+
 /// True for characters that change how text displays without being visible: C0 and C1 controls
 /// (tab excepted), bidirectional overrides and isolates, zero-width characters, the BOM.
 fn invisible(c: char) -> bool {
@@ -226,6 +239,19 @@ mod tests {
             "2\u{a0}j 03\u{a0}h"
         );
         assert_eq!(duration(Lang::En, -5), "0.0\u{a0}s");
+    }
+
+    #[test]
+    fn addresses_split_before_their_port() {
+        assert_eq!(address_port("10.0.0.1:443"), Some(("10.0.0.1", ":443")));
+        assert_eq!(
+            address_port("[2001:db8::1]:443"),
+            Some(("[2001:db8::1]", ":443"))
+        );
+        assert_eq!(address_port("2001:db8::1"), None);
+        assert_eq!(address_port("10.0.0.1"), None);
+        assert_eq!(address_port("10.0.0.1:"), None);
+        assert_eq!(address_port("host:http"), None);
     }
 
     #[test]

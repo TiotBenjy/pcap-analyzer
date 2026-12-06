@@ -205,6 +205,31 @@ pub(crate) fn unbreakable_width(
     }
 }
 
+/// At most `max` lines (`max` >= 1): the last one kept ends with an ellipsis when lines are dropped.
+pub(crate) fn cap(
+    fonts: &Fonts,
+    font: FontId,
+    mut lines: Vec<String>,
+    max: usize,
+    size: f32,
+    width: f32,
+) -> Vec<String> {
+    let max = max.max(1);
+    if lines.len() <= max {
+        return lines;
+    }
+    lines.truncate(max);
+    if let Some(last) = lines.last_mut() {
+        let face = fonts.get(font);
+        let ellipsis = "\u{2026}";
+        while !last.is_empty() && face.width(last, size) + face.width(ellipsis, size) > width {
+            last.pop();
+        }
+        last.push_str(ellipsis);
+    }
+    lines
+}
+
 /// The text cut to `width` with an ellipsis (page headers, chart labels).
 pub(crate) fn truncate(fonts: &Fonts, font: FontId, s: &str, size: f32, width: f32) -> String {
     let face = fonts.get(font);
@@ -213,6 +238,10 @@ pub(crate) fn truncate(fonts: &Fonts, font: FontId, s: &str, size: f32, width: f
     }
     let ellipsis = "\u{2026}";
     let room = width - face.width(ellipsis, size);
+    if room < 0.0 {
+        // Not even the ellipsis fits: nothing.
+        return String::new();
+    }
     let mut out = String::new();
     let mut w = 0.0f32;
     for c in s.chars() {
@@ -313,11 +342,25 @@ mod tests {
     }
 
     #[test]
+    fn lines_are_capped_with_an_ellipsis() {
+        let f = fonts();
+        let lines = text(&f, FontId::Mono, &"x".repeat(1000), 8.0, 40.0);
+        assert!(lines.len() > 10);
+        let capped = cap(&f, FontId::Mono, lines.clone(), 3, 8.0, 40.0);
+        assert_eq!(capped.len(), 3);
+        assert!(capped[2].ends_with('\u{2026}'));
+        widths_ok(&f, FontId::Mono, &capped, 8.0, 40.0);
+        assert_eq!(cap(&f, FontId::Mono, lines.clone(), 1000, 8.0, 40.0), lines);
+    }
+
+    #[test]
     fn truncation_adds_an_ellipsis() {
         let f = fonts();
         let t = truncate(&f, FontId::Sans, &"x".repeat(200), 8.0, 50.0);
         assert!(t.ends_with('\u{2026}'));
         assert!(f.get(FontId::Sans).width(&t, 8.0) <= 50.0);
         assert_eq!(truncate(&f, FontId::Sans, "short", 8.0, 50.0), "short");
+        assert_eq!(truncate(&f, FontId::Sans, "long text", 8.0, 1.0), "");
+        assert_eq!(truncate(&f, FontId::Sans, "long text", 8.0, -5.0), "");
     }
 }

@@ -143,6 +143,7 @@ fn pairs(flow: &mut Flow<'_>, pairs: &[(String, String)]) {
     let key_w = (widest + 14.0).min(WIDTH * 0.32);
     for ((_, value), label) in pairs.iter().zip(&labels) {
         let key_lines = wrap::text(flow.fonts, font, label, size, key_w - 12.0);
+        let key_lines = wrap::cap(flow.fonts, font, key_lines, 4, size, key_w - 12.0);
         let value_lines = wrap::runs(
             flow.fonts,
             &[(font, face.cover(value).into_owned())],
@@ -178,6 +179,7 @@ fn stats(flow: &mut Flow<'_>, pairs: &[(String, String)]) {
                 let k = flow.fonts.get(FontId::Sans).cover(k).into_owned();
                 let v = flow.fonts.get(FontId::Bold).cover(v).into_owned();
                 let label = wrap::text(flow.fonts, FontId::Sans, &k, label_size, box_w - 12.0);
+                let label = wrap::cap(flow.fonts, FontId::Sans, label, 2, label_size, box_w - 12.0);
                 let value = wrap::truncate(flow.fonts, FontId::Bold, &v, value_size, box_w - 12.0);
                 (label, value)
             })
@@ -298,10 +300,12 @@ fn draw_geometry(flow: &mut Flow<'_>, g: &Geometry, x0: f32, y0: f32, scale: f32
                 };
                 let text = wrap::truncate(flow.fonts, FontId::Sans, &covered, size, room - 1.0);
                 let w = flow.fonts.get(FontId::Sans).width(&text, size);
+                // Never outside the box of the chart, whatever the geometry.
                 let tx = match anchor {
                     Anchor::Start => x0 + x,
                     Anchor::End => x0 + x - w,
-                };
+                }
+                .clamp(x0, (x0 + width - w).max(x0));
                 flow.text(
                     tx,
                     y0 + units(*y) * scale,
@@ -376,10 +380,21 @@ fn head(flow: &Flow<'_>, f: &FindingBlock, width: f32) -> Head {
         .get(FontId::Bold)
         .cover(&f.severity_label)
         .into_owned();
+    // A badge is a word: never more than a fifth of the line.
+    let badge = wrap::truncate(fonts, FontId::Bold, &badge, BADGE, width / 5.0);
     let badge_w = fonts.get(FontId::Bold).width(&badge, BADGE) + 10.0;
     let title_w = width - badge_w - 8.0;
     let covered = fonts.get(FontId::Bold).cover(&f.title).into_owned();
-    let title = wrap::runs(fonts, &[(FontId::Bold, covered)], TITLE, title_w);
+    let title = wrap::text(fonts, FontId::Bold, &covered, TITLE, title_w);
+    let title: Vec<Line> = wrap::cap(fonts, FontId::Bold, title, 4, TITLE, title_w)
+        .into_iter()
+        .map(|t| {
+            vec![wrap::Span {
+                font: FontId::Bold,
+                text: t,
+            }]
+        })
+        .collect();
     let total = fonts.get(FontId::Sans).cover(&f.total).into_owned();
     let last_w = title
         .last()
@@ -544,6 +559,52 @@ mod tests {
             flow.outline,
             [("Appendix".to_owned(), "appendix".to_owned())]
         );
+    }
+
+    #[test]
+    fn right_aligned_labels_never_cross_the_left_edge() {
+        let fonts = Fonts::load().unwrap();
+        let mut flow = Flow::new(&fonts);
+        let g = Geometry {
+            width: 640,
+            height: 40,
+            shapes: vec![
+                Shape::Text {
+                    x: 2,
+                    y: 20,
+                    size: 12,
+                    anchor: Anchor::End,
+                    color: chart::Color::Text,
+                    text: "a label much wider than its room".to_owned(),
+                },
+                Shape::Text {
+                    x: 640,
+                    y: 30,
+                    size: 12,
+                    anchor: Anchor::Start,
+                    color: chart::Color::Text,
+                    text: "beyond the right edge".to_owned(),
+                },
+            ],
+        };
+        let top = flow.y;
+        draw_geometry(&mut flow, &g, LEFT, top, WIDTH / 640.0);
+        for op in &flow.pages[0] {
+            if let Op::Text {
+                x,
+                font,
+                size,
+                text,
+                ..
+            } = op
+            {
+                let w = fonts.get(*font).width(text, *size);
+                assert!(
+                    *x >= LEFT && x + w <= LEFT + WIDTH + 0.01,
+                    "{text:?} at {x}"
+                );
+            }
+        }
     }
 
     #[test]

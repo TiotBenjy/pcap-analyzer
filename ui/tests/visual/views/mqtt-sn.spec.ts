@@ -42,6 +42,8 @@ defineShots({
       // The sleeping sensor of the demo (first session of its client id) unfolded: connection,
       // will, sleep cycle across the pause, registered topics, subscription, transcript.
       await page.getByPlaceholder(D.views.mqtt.sn.sessions.search).fill('sensor-node-17');
+      // The list filtered (debounced search): the actuator of the showcase is gone.
+      await expect(list.getByText('valve-03')).toHaveCount(0);
       await expect(list.getByRole('button', { expanded: false }).first()).toBeVisible();
       await list.getByRole('button', { expanded: false }).first().click();
       await expect(page.getByTestId('mqtt-sn-transcript')).toBeVisible();

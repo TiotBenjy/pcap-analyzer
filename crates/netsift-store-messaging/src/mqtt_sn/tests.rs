@@ -155,6 +155,17 @@ fn advertise(flow_id: i64, src: IpAddr, gw_id: u8, ts: i64) -> MqttSnDiscoveryRo
     }
 }
 
+/// The step `mqttsn` run and recorded, as at the end of an import (the lists then read its tables).
+fn finalized(conn: &Connection) {
+    crate::finalize::run_steps(
+        conn,
+        &[netsift_store_core::deferred::FINALIZER, FINALIZER],
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(FINALIZER.done(conn).unwrap());
+}
+
 fn insert(conn: &Connection, rows: Vec<MqttSnRow>) {
     for r in rows {
         r.insert(conn).unwrap();
@@ -262,7 +273,7 @@ fn the_step_resolves_the_ends_against_the_capture() {
 #[allow(clippy::too_many_lines)] // One fixture, every list.
 fn counters_lists_and_signals_agree() {
     let conn = fixture();
-    finalize(&conn).unwrap();
+    finalized(&conn);
     let st = stats(&conn, None).unwrap();
     assert_eq!((st.sessions, st.connected, st.connectionless), (4, 3, 1));
     assert_eq!(
@@ -440,4 +451,198 @@ fn detail_has_cycles_and_unknown_ids() {
     )
     .unwrap();
     assert_eq!(transcript.items.len(), 5);
+}
+
+/// Query times on a large synthetic session (100 000 sessions, 1 000 000 stored messages,
+/// 10 000 topics): `docs/perf/mqtt-sn.md`. Run with `--release -- --ignored --nocapture`.
+#[test]
+#[ignore = "measure"]
+#[allow(clippy::too_many_lines)] // One fixture, every query.
+fn timings() {
+    let conn = db();
+    for i in 0..100_u32 {
+        host(
+            &conn,
+            IpAddr::V4(Ipv4Addr::from(0xc0a8_0000 + i)),
+            if i % 10 == 0 { "public" } else { "private" },
+        );
+    }
+    conn.execute_batch("BEGIN").unwrap();
+    for i in 0..100_000_i64 {
+        let n = u32::try_from(i).unwrap();
+        let first = i * 10;
+        let mut s = session(
+            i,
+            IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + n % 20_000)),
+            IpAddr::V4(Ipv4Addr::from(0xc0a8_0000 + n % 100)),
+            first,
+            first + 8,
+        );
+        s.client_id = Some(format!("dev-{}", i % 20_000));
+        s.publish_c2g = 10;
+        if i % 13 == 0 {
+            s.kind = "connectionless";
+        }
+        if i % 5 == 0 {
+            s.last_state = "asleep";
+            s.sleeps = 1;
+        }
+        MqttSnRow::Session(Box::new(s)).insert(&conn).unwrap();
+        for k in 0..10_u32 {
+            let ts = first + i64::from(k);
+            let id = u16::try_from((i * 10 + i64::from(k)) % 10_000).unwrap();
+            let name = format!("site/{}/sensor{}", id % 100, id);
+            MqttSnRow::Topic(topic_row(i, Some(&name), id, ts))
+                .insert(&conn)
+                .unwrap();
+            MqttSnRow::Message(Box::new(publish(i, k, ts, Some(&name), id)))
+                .insert(&conn)
+                .unwrap();
+        }
+        if i % 100 == 0 {
+            MqttSnRow::Discovery(advertise(
+                i,
+                IpAddr::V4(Ipv4Addr::from(0xc0a8_0000 + n % 100)),
+                u8::try_from(n % 50).unwrap(),
+                first,
+            ))
+            .insert(&conn)
+            .unwrap();
+        }
+    }
+    conn.execute_batch("COMMIT; ANALYZE").unwrap();
+    let total = 1_000_000 * S;
+    let t = std::time::Instant::now();
+    finalized(&conn);
+    println!("step mqttsn: {:?}", t.elapsed());
+    for (name, range) in [
+        ("whole", None),
+        ("1 h", TimeRange::new(total / 2, total / 2 + 3_600 * S)),
+        ("half", TimeRange::new(total / 4, total * 3 / 4)),
+    ] {
+        let time = |f: &mut dyn FnMut()| {
+            let t = std::time::Instant::now();
+            f();
+            t.elapsed()
+        };
+        let first = PageRequest {
+            limit: 200,
+            cursor: None,
+        };
+        let stats_time = time(&mut || {
+            stats(&conn, range).unwrap();
+            for s in Signal::ALL {
+                signal_count(&conn, s, range).unwrap();
+            }
+        });
+        let filter = SessionFilter {
+            range,
+            ..SessionFilter::default()
+        };
+        let sessions_time = time(&mut || {
+            sessions_page(&conn, &filter, &first).unwrap();
+            count_sessions(&conn, &filter).unwrap();
+            conflict_addresses(&conn).unwrap();
+        });
+        let signal = SessionFilter {
+            signal: Some(Signal::GatewayIdConflict),
+            range,
+            ..SessionFilter::default()
+        };
+        let signal_time = time(&mut || {
+            sessions_page(&conn, &signal, &first).unwrap();
+            count_sessions(&conn, &signal).unwrap();
+        });
+        let signals_time = time(&mut || {
+            signals(&conn, range).unwrap();
+        });
+        let group = GroupFilter { q: None, range };
+        let clients_time = time(&mut || {
+            clients_page(&conn, &group, &first).unwrap();
+            count_clients(&conn, &group).unwrap();
+        });
+        let gateways_time = time(&mut || {
+            gateways_page(&conn, &group, &first).unwrap();
+            count_gateways(&conn, &group).unwrap();
+        });
+        let discovery = DiscoveryFilter {
+            gateway: None,
+            range,
+        };
+        let discovery_time = time(&mut || {
+            discovery_page(&conn, &discovery, &first).unwrap();
+            count_discovery(&conn, &discovery).unwrap();
+        });
+        let topics = TopicFilter {
+            range,
+            ..TopicFilter::default()
+        };
+        let topics_time = time(&mut || {
+            topics_page(&conn, &topics, &first).unwrap();
+            count_topics(&conn, &topics).unwrap();
+        });
+        let messages = MessageFilter {
+            range,
+            ..MessageFilter::default()
+        };
+        let messages_time = time(&mut || {
+            messages_page(&conn, &messages, &first).unwrap();
+            count_messages(&conn, &messages).unwrap();
+        });
+        let by_topic = MessageFilter {
+            topic: Some("site/7/sensor507".to_owned()),
+            range,
+            ..MessageFilter::default()
+        };
+        let topic_time = time(&mut || {
+            messages_page(&conn, &by_topic, &first).unwrap();
+            count_messages(&conn, &by_topic).unwrap();
+        });
+        let detail_time = time(&mut || {
+            session_detail(&conn, 50_000).unwrap();
+            transcript_page(
+                &conn,
+                50_000,
+                &TranscriptFilter { mtype: None, range },
+                &PageRequest {
+                    limit: 500,
+                    cursor: None,
+                },
+            )
+            .unwrap();
+        });
+        println!(
+            "{name}: stats {stats_time:?}, sessions {sessions_time:?}, signal filter {signal_time:?}, \
+             signals {signals_time:?}, clients {clients_time:?}, gateways {gateways_time:?}, discovery \
+             {discovery_time:?}, topics {topics_time:?}, messages {messages_time:?}, messages of a topic \
+             {topic_time:?}, detail and transcript {detail_time:?}"
+        );
+    }
+}
+
+#[test]
+fn tables_of_the_step_give_the_same_lists() {
+    let conn = fixture();
+    let all = PageRequest::default();
+    let topics = TopicFilter::default();
+    let groups = GroupFilter::default();
+    let before = (
+        topics_page(&conn, &topics, &all).unwrap().items,
+        count_topics(&conn, &topics).unwrap(),
+        gateways_page(&conn, &groups, &all).unwrap().items,
+        stats(&conn, None).unwrap().topics,
+    );
+    finalized(&conn);
+    let after = (
+        topics_page(&conn, &topics, &all).unwrap().items,
+        count_topics(&conn, &topics).unwrap(),
+        gateways_page(&conn, &groups, &all).unwrap().items,
+        stats(&conn, None).unwrap().topics,
+    );
+    assert_eq!(before, after);
+    let unresolved = TopicFilter {
+        kind: Some(TopicKind::Unresolved),
+        ..TopicFilter::default()
+    };
+    assert_eq!(count_topics(&conn, &unresolved).unwrap(), 1);
 }

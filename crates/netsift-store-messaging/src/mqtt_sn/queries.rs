@@ -1191,11 +1191,64 @@ impl GatewayAgg {
 
 /// Every gateway overlapping `filter`, with its aggregates, by sessions (descending) then
 /// address and port.
-#[allow(clippy::type_complexity)] // Rows of the grouped queries.
 fn gateway_aggs(
     conn: &Connection,
     filter: &GroupFilter,
 ) -> Result<Vec<((String, u16), GatewayAgg)>> {
+    let all = if filter.range.is_none() && super::FINALIZER.done(conn)? {
+        stored_gateways(conn)?
+    } else {
+        compute_gateways(conn, filter.range)?
+    };
+    let mut out: Vec<((String, u16), GatewayAgg)> = all
+        .into_iter()
+        .filter(|(k, _)| {
+            filter
+                .q
+                .as_deref()
+                .map(str::trim)
+                .filter(|q| !q.is_empty())
+                .is_none_or(|q| k.0.contains(q) || k.1.to_string() == q)
+        })
+        .collect();
+    out.sort_by(|(ka, a), (kb, b)| b.sessions.cmp(&a.sessions).then_with(|| ka.cmp(kb)));
+    Ok(out)
+}
+
+/// The gateways of the whole session, as the step `mqttsn` stored them.
+fn stored_gateways(conn: &Connection) -> Result<Vec<((String, u16), GatewayAgg)>> {
+    Ok(conn
+        .prepare(
+            "SELECT ip, port, sessions, clients, forwarders, messages, exposed, advertise, gwinfo, \
+             searchgw, first_ts, last_ts FROM mqttsn_gateways",
+        )?
+        .query_map([], |r| {
+            Ok((
+                (r.get(0)?, r.get(1)?),
+                GatewayAgg {
+                    sessions: unsigned(r.get(2)?),
+                    clients: unsigned(r.get(3)?),
+                    forwarders: unsigned(r.get(4)?),
+                    messages: unsigned(r.get(5)?),
+                    exposed: r.get(6)?,
+                    advertise: unsigned(r.get(7)?),
+                    gwinfo: unsigned(r.get(8)?),
+                    searchgw: unsigned(r.get(9)?),
+                    first_ts: Some(r.get(10)?),
+                    last_ts: Some(r.get(11)?),
+                },
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+/// The gateways overlapping `range` with their aggregates, from the sessions and the discovery.
+#[allow(clippy::type_complexity)] // Rows of the grouped queries.
+fn compute_gateways(
+    conn: &Connection,
+    range: Option<TimeRange>,
+) -> Result<Vec<((String, u16), GatewayAgg)>> {
+    let filter = GroupFilter { q: None, range };
     let mut map: BTreeMap<(String, u16), GatewayAgg> = BTreeMap::new();
     let c = range_conditions(filter.range, "s.first_ts", "s.last_ts");
     let sql = format!(
@@ -1204,7 +1257,7 @@ fn gateway_aggs(
          sum(s.publish_c2g + s.publish_g2c), \
          max(s.client_ip IN {PUBLIC} AND s.gateway_ip NOT IN {PUBLIC}), \
          min(s.first_ts), max(s.last_ts) FROM mqttsn_sessions s{} \
-         GROUP BY s.gateway_ip, s.gateway_port",
+         GROUP BY +s.gateway_ip, +s.gateway_port",
         where_sql(&c)
     );
     let rows: Vec<(String, u16, i64, i64, i64, i64, Option<bool>, i64, i64)> = conn
@@ -1272,23 +1325,13 @@ fn gateway_aggs(
             Ok((r.get::<_, u16>(0)?, unsigned(r.get(1)?)))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let mut out: Vec<((String, u16), GatewayAgg)> = map
+    Ok(map
         .into_iter()
         .map(|(k, mut a)| {
             a.searchgw = searches.get(&k.1).copied().unwrap_or(0);
             (k, a)
         })
-        .filter(|(k, _)| {
-            filter
-                .q
-                .as_deref()
-                .map(str::trim)
-                .filter(|q| !q.is_empty())
-                .is_none_or(|q| k.0.contains(q) || k.1.to_string() == q)
-        })
-        .collect();
-    out.sort_by(|(ka, a), (kb, b)| b.sessions.cmp(&a.sessions).then_with(|| ka.cmp(kb)));
-    Ok(out)
+        .collect())
 }
 
 /// Text key of a gateway in the cursor (`<ip> <port>`, the port zero-padded for its order).
@@ -1544,6 +1587,84 @@ fn topic_conditions(f: &TopicFilter) -> Conditions {
     c
 }
 
+/// Conditions of the topic list on the table of the step (`t`, whole session).
+fn stored_topic_conditions(f: &TopicFilter) -> Conditions {
+    let mut c = Conditions::new();
+    if let Some(p) = like_pattern(f.q.as_deref()) {
+        c.push(
+            "t.topic LIKE ? ESCAPE '\\' OR CAST(t.topic_id AS TEXT) LIKE ? ESCAPE '\\'",
+            [Value::Text(p.clone()), Value::Text(p)],
+        );
+    }
+    match f.kind {
+        Some(TopicKind::Registered) => {
+            c.push("t.topic_type = 'normal' AND t.topic IS NOT NULL", []);
+        }
+        Some(TopicKind::Short) => c.push("t.topic_type = 'short'", []),
+        Some(TopicKind::Predefined) => c.push("t.topic_type = 'predefined'", []),
+        Some(TopicKind::Unresolved) => c.push("t.topic_type = 'normal' AND t.topic IS NULL", []),
+        None => {}
+    }
+    c
+}
+
+/// The topics of the whole session from the table of the step, by key.
+fn stored_topics_page(
+    conn: &Connection,
+    filter: &TopicFilter,
+    request: &PageRequest,
+) -> Result<Page<TopicEntry>> {
+    let mut c2 = stored_topic_conditions(filter);
+    let cursor = read_group_cursor(request.cursor.as_deref())?;
+    let limit = limit_of(request);
+    if let Some((_, key)) = &cursor {
+        c2.push("t.tkey > ?", [Value::Text(key.clone())]);
+    }
+    let sql = format!(
+        "SELECT t.tkey, t.topic_type, t.topic, t.topic_id, t.messages_c2g, t.messages_g2c, t.qos_m1, \
+         t.sessions, t.clients, t.payload_bytes, t.last_ts, t.topic IS NOT NULL AND EXISTS \
+         (SELECT 1 FROM mqtt_topics m WHERE m.path = t.topic AND m.is_topic = 1) \
+         FROM mqttsn_topics t{} ORDER BY t.tkey LIMIT ?",
+        where_sql(&c2)
+    );
+    let fetch = i64::try_from(limit).unwrap_or(i64::MAX).saturating_add(1);
+    let mut all: Vec<&dyn ToSql> = c2.params();
+    all.push(&fetch);
+    let rows: Vec<(String, TopicEntry)> = conn
+        .prepare(&sql)?
+        .query_map(all.as_slice(), |r| {
+            Ok((
+                r.get(0)?,
+                TopicEntry {
+                    topic_type: r.get(1)?,
+                    topic: r.get(2)?,
+                    topic_id: r.get(3)?,
+                    messages_c2g: unsigned(r.get(4)?),
+                    messages_g2c: unsigned(r.get(5)?),
+                    qos_m1: unsigned(r.get(6)?),
+                    sessions: unsigned(r.get(7)?),
+                    clients: unsigned(r.get(8)?),
+                    payload_bytes: unsigned(r.get(9)?),
+                    last_ts: r.get(10)?,
+                    in_mqtt_tree: r.get(11)?,
+                },
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let more = rows.len() > limit;
+    let mut items = Vec::new();
+    let mut last_key = None;
+    for (key, entry) in rows.into_iter().take(limit) {
+        items.push(entry);
+        last_key = Some(key);
+    }
+    let next_cursor = match (more, last_key) {
+        (true, Some(key)) => Some(group_cursor(0, &key)?),
+        _ => None,
+    };
+    Ok(Page { items, next_cursor })
+}
+
 /// One page of topics, by class then name or id.
 #[allow(clippy::items_after_statements)] // The row type next to its query.
 pub fn topics_page(
@@ -1551,6 +1672,9 @@ pub fn topics_page(
     filter: &TopicFilter,
     request: &PageRequest,
 ) -> Result<Page<TopicEntry>> {
+    if filter.range.is_none() && super::FINALIZER.done(conn)? {
+        return stored_topics_page(conn, filter, request);
+    }
     let c = topic_conditions(filter);
     let cursor = read_group_cursor(request.cursor.as_deref())?;
     let limit = limit_of(request);
@@ -1646,6 +1770,14 @@ pub fn topics_page(
 
 /// Number of topics matching `filter`.
 pub fn count_topics(conn: &Connection, filter: &TopicFilter) -> Result<u64> {
+    if filter.range.is_none() && super::FINALIZER.done(conn)? {
+        let c = stored_topic_conditions(filter);
+        return count(
+            conn,
+            &format!("SELECT count(*) FROM mqttsn_topics t{}", where_sql(&c)),
+            &c,
+        );
+    }
     let c = topic_conditions(filter);
     count(
         conn,
@@ -1753,17 +1885,12 @@ pub fn stats(conn: &Connection, range: Option<TimeRange>) -> Result<StatsRow> {
     st.gwinfo = info;
     st.gateways_announced = announced;
     st.public_gateways = u64::try_from(public_gateways(conn, range)?.len()).unwrap_or(0);
-    let tc = topic_conditions(&TopicFilter {
-        range,
-        ..TopicFilter::default()
-    });
-    st.topics = count(
+    st.topics = count_topics(
         conn,
-        &format!(
-            "SELECT count(DISTINCT {TOPIC_KEY}) FROM mqttsn_topic_sessions t{}",
-            where_sql(&tc)
-        ),
-        &tc,
+        &TopicFilter {
+            range,
+            ..TopicFilter::default()
+        },
     )?;
     let unfollowed: Option<i64> = conn
         .query_row(
@@ -1993,4 +2120,48 @@ pub fn conflict_addresses(conn: &Connection) -> Result<Vec<IpAddr>> {
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     texts.iter().map(|t| parse_ip(t, "src_ip")).collect()
+}
+
+/// Tables of the whole session filled by the step `mqttsn`: topics and gateways. Idempotent.
+pub(crate) fn materialize(conn: &Connection) -> Result<()> {
+    conn.execute("DELETE FROM mqttsn_gateways", [])?;
+    conn.execute("DELETE FROM mqttsn_topics", [])?;
+    let mut insert = conn.prepare(
+        "INSERT INTO mqttsn_gateways (ip, port, sessions, clients, forwarders, messages, exposed, \
+         advertise, gwinfo, searchgw, first_ts, last_ts) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+    )?;
+    let sat = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
+    for ((ip, port), a) in compute_gateways(conn, None)? {
+        insert.execute(params![
+            ip,
+            port,
+            sat(a.sessions),
+            sat(a.clients),
+            sat(a.forwarders),
+            sat(a.messages),
+            a.exposed,
+            sat(a.advertise),
+            sat(a.gwinfo),
+            sat(a.searchgw),
+            a.first_ts.unwrap_or(0),
+            a.last_ts.unwrap_or(0),
+        ])?;
+    }
+    conn.execute(
+        &format!(
+            "INSERT INTO mqttsn_topics (tkey, topic_type, topic, topic_id, messages_c2g, \
+             messages_g2c, qos_m1, sessions, clients, payload_bytes, first_ts, last_ts) \
+             SELECT {TOPIC_KEY} AS tkey, t.topic_type, t.topic, \
+             CASE WHEN t.topic IS NULL THEN t.topic_id END, \
+             coalesce(sum(CASE WHEN t.dir = 'c' THEN t.messages END), 0), \
+             coalesce(sum(CASE WHEN t.dir = 'g' THEN t.messages END), 0), sum(t.qos_m1), \
+             count(DISTINCT t.session_id), count(DISTINCT {CLIENT_KEY}), sum(t.payload_bytes), \
+             min(t.first_ts), max(t.last_ts) FROM mqttsn_topic_sessions t \
+             JOIN mqttsn_sessions s ON s.id = t.session_id WHERE t.topic_type IS NOT NULL \
+             GROUP BY tkey"
+        ),
+        [],
+    )?;
+    Ok(())
 }

@@ -317,6 +317,7 @@ complète sa page.
 - [`documents.md`](perf/documents.md) : Documents (P5.11)
 - [`ftp.md`](perf/ftp.md) : FTP (P5.8)
 - [`ibm-mq.md`](perf/ibm-mq.md) : IBM MQ (P5.17)
+- [`mqtt-sn.md`](perf/mqtt-sn.md) : MQTT-SN (P5.16)
 - [`mqtt.md`](perf/mqtt.md) : MQTT (P5.15a)
 - [`sip.md`](perf/sip.md) : SIP (P5.6)
 - [`ssdp.md`](perf/ssdp.md) : SSDP (P5.5)

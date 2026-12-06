@@ -176,3 +176,37 @@ CREATE TABLE mqttsn_discovery (
 CREATE UNIQUE INDEX mqttsn_discovery_key ON mqttsn_discovery (flow_id, mtype, coalesce(gw_id, -1));
 CREATE INDEX mqttsn_discovery_gateway ON mqttsn_discovery (src_ip, gw_id);
 CREATE INDEX mqttsn_discovery_span ON mqttsn_discovery (first_ts, last_ts);
+
+-- Topics of the whole session (end-of-import step `mqttsn`): one row per name (registered or
+-- short) or per predefined or unresolved id, over every session; `tkey` keeps the order of the list.
+CREATE TABLE mqttsn_topics (
+    tkey          TEXT PRIMARY KEY,
+    topic_type    TEXT NOT NULL,
+    topic         TEXT,
+    topic_id      INTEGER,
+    messages_c2g  INTEGER NOT NULL,
+    messages_g2c  INTEGER NOT NULL,
+    qos_m1        INTEGER NOT NULL,
+    sessions      INTEGER NOT NULL,
+    clients       INTEGER NOT NULL,
+    payload_bytes INTEGER NOT NULL,
+    first_ts      INTEGER NOT NULL,
+    last_ts       INTEGER NOT NULL
+) WITHOUT ROWID;
+
+-- Gateways of the whole session (end-of-import step `mqttsn`), from the sessions and the discovery.
+CREATE TABLE mqttsn_gateways (
+    ip         TEXT NOT NULL,
+    port       INTEGER NOT NULL,
+    sessions   INTEGER NOT NULL,
+    clients    INTEGER NOT NULL,
+    forwarders INTEGER NOT NULL,
+    messages   INTEGER NOT NULL,
+    exposed    INTEGER NOT NULL DEFAULT 0,
+    advertise  INTEGER NOT NULL,
+    gwinfo     INTEGER NOT NULL,
+    searchgw   INTEGER NOT NULL,
+    first_ts   INTEGER NOT NULL,
+    last_ts    INTEGER NOT NULL,
+    PRIMARY KEY (ip, port)
+) WITHOUT ROWID;

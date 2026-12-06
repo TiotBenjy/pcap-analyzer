@@ -1130,6 +1130,23 @@ CREATE UNIQUE INDEX mqttsn_discovery_key ON mqttsn_discovery (flow_id, mtype, co
 -- index mqttsn_discovery_span
 CREATE INDEX mqttsn_discovery_span ON mqttsn_discovery (first_ts, last_ts);
 
+-- table mqttsn_gateways
+CREATE TABLE mqttsn_gateways (
+    ip         TEXT NOT NULL,
+    port       INTEGER NOT NULL,
+    sessions   INTEGER NOT NULL,
+    clients    INTEGER NOT NULL,
+    forwarders INTEGER NOT NULL,
+    messages   INTEGER NOT NULL,
+    exposed    INTEGER NOT NULL DEFAULT 0,
+    advertise  INTEGER NOT NULL,
+    gwinfo     INTEGER NOT NULL,
+    searchgw   INTEGER NOT NULL,
+    first_ts   INTEGER NOT NULL,
+    last_ts    INTEGER NOT NULL,
+    PRIMARY KEY (ip, port)
+) WITHOUT ROWID;
+
 -- table mqttsn_messages
 CREATE TABLE mqttsn_messages (
     id           INTEGER PRIMARY KEY,
@@ -1306,6 +1323,22 @@ CREATE INDEX mqttsn_topic_sessions_span ON mqttsn_topic_sessions (first_ts, last
 
 -- index mqttsn_topic_sessions_topic
 CREATE INDEX mqttsn_topic_sessions_topic ON mqttsn_topic_sessions (topic_type, topic, topic_id);
+
+-- table mqttsn_topics
+CREATE TABLE mqttsn_topics (
+    tkey          TEXT PRIMARY KEY,
+    topic_type    TEXT NOT NULL,
+    topic         TEXT,
+    topic_id      INTEGER,
+    messages_c2g  INTEGER NOT NULL,
+    messages_g2c  INTEGER NOT NULL,
+    qos_m1        INTEGER NOT NULL,
+    sessions      INTEGER NOT NULL,
+    clients       INTEGER NOT NULL,
+    payload_bytes INTEGER NOT NULL,
+    first_ts      INTEGER NOT NULL,
+    last_ts       INTEGER NOT NULL
+) WITHOUT ROWID;
 
 -- table network_country_edges
 CREATE TABLE network_country_edges (

@@ -452,8 +452,12 @@ pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
     id: "mqttsn",
     version: 1,
     after: &["indexes"],
-    fills: &[],
-    reads: &["mqttsn_sessions"],
+    fills: &["mqttsn_gateways", "mqttsn_topics"],
+    reads: &[
+        "mqttsn_discovery",
+        "mqttsn_sessions",
+        "mqttsn_topic_sessions",
+    ],
     run: finalize,
 };
 
@@ -476,11 +480,17 @@ fn capture_end(conn: &Connection) -> Result<Option<i64>> {
 /// End-of-import step `mqttsn`: the end of the sessions emitted without one (`end_kind` NULL),
 /// against the last timestamp of the capture, the same whatever the chunking: `capture` when
 /// the session was still live then (its deadline not passed), else `asleep` when it slept, else
-/// `timeout` (ended at its deadline). One `UPDATE`; idempotent.
+/// `timeout` (ended at its deadline), in one `UPDATE`; then the topics and gateways of the whole
+/// session (`mqttsn_topics`, `mqttsn_gateways`), read by the lists without time range.
+/// Idempotent.
 pub(crate) fn finalize(conn: &Connection) -> Result<()> {
-    let Some(end) = capture_end(conn)? else {
-        return Ok(());
-    };
+    if let Some(end) = capture_end(conn)? {
+        resolve_ends(conn, end)?;
+    }
+    queries::materialize(conn)
+}
+
+fn resolve_ends(conn: &Connection, end: i64) -> Result<()> {
     conn.execute(
         "UPDATE mqttsn_sessions SET \
          end_kind = CASE WHEN expires_ts >= ?1 THEN 'capture' \

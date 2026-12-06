@@ -248,7 +248,8 @@ shard, ADR-023) :
 
 ### Classification du trafic
 
-Nouveau libellé `mqtt-sn` (`AppProto::MqttSn`) pour UDP 1883 et 1884 dans `classify.rs` et la palette de l'UI
+Nouveau libellé `mqtt_sn` (`AppProto::MqttSn` ; `mqtt-sn` dans la proposition, mais un libellé stocké ne
+contient que `[a-z0-9_]`, comme `non_ip`) pour UDP 1883 et 1884 dans `classify.rs` et la palette de l'UI
 (Overview, Connexions). Un flux détecté sur un autre port garde son libellé de port, comme MQTT.
 
 ### Tables (migration `1800_mqttsn.sql`, plage 1800-1899)
@@ -295,7 +296,9 @@ dernier horodatage de la capture (voir « Échéance ») ; une seule requête `U
 elle manque (ADR-014) ; une session sans MQTT-SN la marque faite sans rien écrire. La liste des passerelles et
 celle des topics restent des regroupements à la lecture (tables petites ou indexées) ; si la mesure de la
 phase 2 dépasse 300 ms sur la session volumineuse, cette étape matérialisera aussi `mqttsn_gateways` et
-`mqttsn_topics` (à noter dans cette spec).
+`mqttsn_topics` (à noter dans cette spec). **Fait en phase 2** : la mesure dépassait 300 ms (topics 1,1 s, passerelles
+0,5 s) ; l'étape remplit `mqttsn_topics` et `mqttsn_gateways` pour la session entière, lues par les listes sans
+plage (sous plage, regroupement à la lecture ; `docs/perf/mqtt-sn.md`).
 
 ### API (`netsift-api-messaging`, module `mqtt_sn`)
 
@@ -564,3 +567,24 @@ Retenues par l'orchestrateur le 2026-12-02 (les recommandations de la propositio
   `mqtt_sn_round`).
 - Fuzz : `fuzz/fuzz_targets/mqtt_sn.rs`, graines `fuzz/examples/gen_corpus/mqtt_sn.rs` (flux de la vitrine sur
   1883, 1884 et 10000, et un message par type écrit à la main).
+
+## Notes d'implémentation (phase 2)
+
+- Analyseur : `crates/netsift-analyze-messaging/src/mqtt_sn/` (`mod.rs` : détection, flux, table des sessions du shard,
+  héritage, découverte ; `session.rs` : une session, accusés, veille, bornes ; `tests.rs`). ADR-038.
+- Store : migration `1800_mqttsn.sql`, `crates/netsift-store-messaging/src/mqtt_sn.rs` (lignes, étape `mqttsn`) et
+  `mqtt_sn/queries.rs` ; compteur de module : tables `mqttsn_sessions` et `mqttsn_discovery` ajoutées au module
+  `mqtt` (`MODULE_EXTRAS` de `netsift-api-traffic/src/overview.rs`, `ModuleRows::MqttSn*`).
+- API : `crates/netsift-api-messaging/src/mqtt_sn.rs` ; les charges passent par le rendu de `mqtt.rs`.
+- UI : `ui/src/views/mqtt/sn/` (sous-onglet, sections, chaînes `mqttSn.i18n.ts` fusionnées dans `views.mqtt.sn`),
+  `ui/src/api/mqttSn*.ts` ; captures `ui/tests/visual/views/mqtt-sn.spec.ts`.
+- Écarts avec la mise en page :
+  - le contrôle des sections est dans l'en-tête de la `Card` de chaque section (même contrôle que les sous-onglets,
+    liste déroulante sous 640 px) ;
+  - bandeau MQTT : 6 cartes (`xl` : 6 colonnes) tant que P5.15b n'ajoute pas la sienne ;
+  - « Voir dans l'arbre MQTT » ouvre les Messages MQTT filtrés sur ce topic (l'arbre n'a pas de sélection par
+    URL) ; « Aussi client MQTT » est un badge, sans lien filtré (le filtre d'adresse des connexions MQTT n'existe pas) ;
+  - « Voir la session » filtre la liste sur la session (pastille), sans la déplier ;
+  - l'indice « n non résolus » de la carte Topics compte les PUBLISH non résolus ;
+  - démonstration : les échanges courts de la vitrine et un capteur endormi pendant la pause de la capture découpée
+    (la vitrine dure 12 minutes et changerait la longueur et les chunks de la démo), absents du fichier unique.

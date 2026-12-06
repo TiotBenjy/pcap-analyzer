@@ -451,10 +451,10 @@ function RegistrySection({ detail: d }: { detail: MqttSnSessionDetail }) {
               <th scope="col" className="py-1 pr-2 text-left font-medium">
                 {t('views.mqtt.sn.detail.col.name')}
               </th>
-              <th scope="col" className="w-[30%] py-1 pr-2 text-left font-medium">
+              <th scope="col" className="w-[22%] py-1 pr-2 text-left font-medium">
                 {t('views.mqtt.sn.detail.col.source')}
               </th>
-              <th scope="col" className="hidden w-[24%] py-1 text-left font-medium sm:table-cell">
+              <th scope="col" className="hidden w-[22%] py-1 text-left font-medium sm:table-cell">
                 {t('views.mqtt.sn.detail.col.result')}
               </th>
             </tr>

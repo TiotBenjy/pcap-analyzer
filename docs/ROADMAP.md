@@ -765,13 +765,27 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
 - [~] **P5.11** `feat/documents` — Référence `private/documents.png`. Objets hors images (PDF, Office, archives,
       exécutables) venus d'HTTP, SMB et FTP : liste avec type, taille, origine, empreinte ; téléchargement
       seulement, jamais rendus dans la webview (ADR-016).
+- [ ] **P5.25** `feat/smb-files` — Noté par P5.11 le 2026-12-06 : extraction des fichiers transférés par SMB2/3
+      (CREATE, READ, WRITE, CLOSE, recollage par identifiant de fichier, bornes de réassemblage et budget des objets
+      ADR-016/ADR-023) vers la table `objects` (`source = 'smb'`), visibles dans Pictures et Documents. SMB1 hors périmètre
+      sauf avis contraire. Après P5.11.
 - [ ] **P5.12** `feat/hosts` — Sans référence. Fiche par hôte agrégeant tout (noms, MAC et constructeur, pays,
       flux, DNS, services, identifiants, fichiers) ; le composant `Endpoint` ouvre la fiche partout.
 
 ### Vague 5.D — Moteur (indépendante des onglets)
 
-- [~] **P5.13** `feat/append-chunks` — Ajout de chunks à une session existante : l'index de trame et donc les
+- [x] **P5.13** `feat/append-chunks` — Ajout de chunks à une session existante : l'index de trame et donc les
       FlowId reprennent où ils s'étaient arrêtés (ADR-022), étapes de fin d'import rejouées (ADR-014, ADR-023).
+      Fusionné le 2026-12-06 (055d16e, ADR-040) : `POST /sessions/{id}/append`, `netsift ingest --append`, action « Ajouter
+      des chunks » de la vue Captures ; sessions `ready` ou `incomplete` seulement, chunks déjà présents ignorés, refus 409
+      avant écriture des données (`earlier`, `overlap`, `modified`, `linktype`, `nothing-new`, `not-appendable`) ; trames
+      et FlowId reprennent après `meta.import.next_frame` (plancher reconstruit après plantage) ; flux à cheval scindés
+      en deux, anomalies de jonction comme un import unique ; toutes les étapes rejouées, bases de plages supprimées,
+      compteurs additifs cumulés ; drapeau `import.append_running` qui empêche une ouverture concurrente de lancer les
+      étapes, comparaison sur l'entrée du catalogue lue. Équivalence « A puis B » / « A+B » testée table par table.
+      Suivis : un ajout rejoue toutes les étapes sur toute la session (coût de la phase `finalizing`) ; budget des objets
+      repart à zéro à chaque ajout ; très courte fenêtre entre le dernier contrôle du drapeau dans `upgrade` et le
+      lancement des étapes ; pas de test moteur d'un échec avant la première écriture.
 - [ ] **P5.14** `feat/watch-folder` — Surveillance d'un dossier en direct, après P5.13.
 
 ### Vague 5.E — Rapports (après 5.C)

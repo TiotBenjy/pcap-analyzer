@@ -18,6 +18,9 @@ Analyseur `http` sur le flux TCP réassemblé (détection par contenu, pas seule
   (magic) et par en-tête, les deux conservés.
 - Émet `WebRecord::Credential` pour Authorization Basic et formulaires (champs `pass`, `pwd`, `password`...),
   utilisé par l'onglet Credentials.
+- Réponse `101 Switching Protocols` : la transaction est gardée, la suite de la connexion n'est plus lue
+  (tunnel). MQTT sur WebSocket est reconnu par l'analyseur `mqtt` (groupe `messaging`), qui lit lui-même
+  l'ouverture WebSocket (ADR-044, `docs/specs/mqtt.md`).
 
 API : `/http/stats` (méthodes, classes de statut, statuts, content-types top 10 + autres, top hosts,
 top user-agents), `/http/transactions` (paginé, filtres méthode/statut/host/texte), `/http/transactions/{id}`.

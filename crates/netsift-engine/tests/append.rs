@@ -155,9 +155,10 @@ fn first_half(seed: u64) -> Vec<Packet> {
 /// the image gallery: hosts, names and objects that [`first_half`] does not have.
 fn second_half(seed: u64) -> Vec<Packet> {
     let mut sc = Scenario::new().with_seed(seed);
-    let showcases: [fn(&mut Scenario); 6] = [
+    let showcases: [fn(&mut Scenario); 7] = [
         netsift_fixtures::mqtt::mqtt_showcase,
         netsift_fixtures::mqtt_sn::mqtt_sn_showcase,
+        netsift_fixtures::mqtt_ws::mqtt_ws_showcase,
         netsift_fixtures::ibm_mq::ibm_mq_showcase,
         netsift_fixtures::servers::servers_showcase,
         netsift_fixtures::credentials::credentials_showcase,

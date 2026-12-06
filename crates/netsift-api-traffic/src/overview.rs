@@ -282,6 +282,7 @@ const MODULE_EXTRAS: &[(&str, &str, ModuleRows)] = &[
     ("ibmMq", "tls_sessions", ModuleRows::IbmMqTls),
     ("mqtt", "mqttsn_discovery", ModuleRows::MqttSnDiscovery),
     ("mqtt", "mqttsn_sessions", ModuleRows::MqttSnSessions),
+    ("mqtt", "tls_sessions", ModuleRows::MqttTls),
 ];
 
 /// Count over a time range of a module of [`MODULES`] read from the session; `None` for the

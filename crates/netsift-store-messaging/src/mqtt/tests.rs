@@ -632,3 +632,139 @@ fn timings() {
         );
     }
 }
+
+/// TLS sessions of MQTT: port 8883, ALPN `mqtt` selected or offered, `x-amzn-mqtt-ca` offered;
+/// not an HTTPS session, nor an ALPN that only contains `mqtt`.
+#[test]
+fn tls_sessions_of_mqtt() {
+    let conn = db();
+    conn.execute_batch(
+        "INSERT INTO tls_sessions (id, ts, client_ip, client_port, server_ip, server_port, sni, \
+         alpn_offered, alpn, outcome, cert_status) VALUES \
+         (10, 10000000000, '10.0.0.5', 50001, '10.0.0.1', 8883, 'broker.test', '[]', NULL, \
+          'complete', 'none'), \
+         (11, 20000000000, '10.0.0.5', 50002, '52.1.2.3', 443, 'cloud.test', '[\"mqtt\"]', \
+          'mqtt', 'complete', 'none'), \
+         (12, 30000000000, '10.0.0.6', 50003, '52.1.2.3', 443, 'gw.iot.test', \
+          '[\"x-amzn-mqtt-ca\"]', NULL, 'complete', 'none'), \
+         (13, 40000000000, '10.0.0.6', 50004, '52.1.2.3', 443, 'www.test', \
+          '[\"h2\",\"http/1.1\"]', 'h2', 'complete', 'none'), \
+         (14, 50000000000, '10.0.0.6', 50005, '52.1.2.3', 443, 'other.test', '[\"mqttx\"]', \
+          NULL, 'complete', 'none')",
+    )
+    .unwrap();
+    let page = tls_page(&conn, None, None, &PageRequest::first(10)).unwrap();
+    let ids: Vec<i64> = page.items.iter().map(|t| t.id).collect();
+    assert_eq!(ids, [10, 11, 12]);
+    assert_eq!(page.items[1].alpn.as_deref(), Some("mqtt"));
+    assert_eq!(page.items[2].alpn_offered, ["x-amzn-mqtt-ca"]);
+    assert_eq!(count_tls(&conn, None, None).unwrap(), 3);
+    assert_eq!(count_tls(&conn, Some("iot"), None).unwrap(), 1);
+    assert_eq!(
+        count_tls(&conn, None, TimeRange::new(15 * S, 35 * S)).unwrap(),
+        2
+    );
+    // Pages of one row: no duplicate, no hole.
+    let mut seen = Vec::new();
+    let mut request = PageRequest::first(1);
+    loop {
+        let p = tls_page(&conn, None, None, &request).unwrap();
+        seen.extend(p.items.iter().map(|t| t.id));
+        let Some(next) = p.next_cursor else { break };
+        request = PageRequest {
+            limit: 1,
+            cursor: Some(next),
+        };
+    }
+    assert_eq!(seen, [10, 11, 12]);
+    // The statistics and the module count agree with the list.
+    assert_eq!(stats(&conn, None).unwrap().encrypted, 3);
+    assert_eq!(
+        stats(&conn, TimeRange::new(15 * S, 35 * S))
+            .unwrap()
+            .encrypted,
+        2
+    );
+    assert_eq!(ModuleRows::MqttTls.count_all(&conn).unwrap(), 3);
+    assert_eq!(
+        ModuleRows::MqttTls
+            .count(&conn, TimeRange::new(15 * S, 35 * S).unwrap())
+            .unwrap(),
+        2
+    );
+    // The queries of the list, its total and the module count read through the partial index,
+    // with and without range (the generated SQL, `?` unbound).
+    let [page_sql, count_sql] = tls_queries_sql(None, None);
+    let [ranged_page, ranged_count] = tls_queries_sql(None, TimeRange::new(15 * S, 35 * S));
+    for sql in [
+        page_sql,
+        count_sql,
+        ranged_page,
+        ranged_count,
+        "SELECT count(*) FROM tls_sessions WHERE (server_port = 8883 OR alpn IN ('mqtt', \
+         'x-amzn-mqtt-ca') OR instr(alpn_offered, '\"mqtt\"') > 0 OR instr(alpn_offered, \
+         '\"x-amzn-mqtt-ca\"') > 0) AND ts >= 1 AND ts < 2"
+            .to_owned(),
+    ] {
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        // Parameters bound as integers, as the range bounds, cursor and limit are.
+        let n = stmt.parameter_count();
+        let plan: Vec<String> = stmt
+            .query_map(
+                rusqlite::params_from_iter(std::iter::repeat_n(1_i64, n)),
+                |r| r.get::<_, String>(3),
+            )
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|p| p.contains("tls_sessions_mqtt")),
+            "{sql}: {plan:?}"
+        );
+    }
+}
+
+/// Timings of the TLS sessions of MQTT among 1 000 000 TLS sessions, 1 in 20 of MQTT (port
+/// 8883, ALPN selected or offered), over 1 000 000 s (`docs/perf/mqtt.md`). Run with
+/// `./x.sh cargo test --release -p netsift-store-messaging mqtt::tests::tls_timings -- --ignored
+/// --nocapture`.
+#[test]
+#[ignore = "measurement, run on demand in release mode"]
+fn tls_timings() {
+    let conn = db();
+    conn.execute_batch(
+        "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 999999) \
+         INSERT INTO tls_sessions (id, ts, client_ip, client_port, server_ip, server_port, sni, \
+         alpn_offered, alpn, outcome, cert_status) \
+         SELECT i, i * 1000000000, '10.0.' || (i % 250) || '.' || (i / 250 % 250), 40000 + i % 20000, \
+         '52.1.' || (i % 100) || '.1', CASE WHEN i % 60 = 0 THEN 8883 ELSE 443 END, \
+         'host' || (i % 5000) || '.example', \
+         CASE WHEN i % 60 = 20 THEN '[\"mqtt\"]' WHEN i % 60 = 40 THEN '[\"x-amzn-mqtt-ca\"]' \
+              ELSE '[\"h2\",\"http/1.1\"]' END, \
+         CASE WHEN i % 60 = 20 THEN 'mqtt' ELSE 'h2' END, 'complete', 'none' FROM n; ANALYZE",
+    )
+    .unwrap();
+    let total = 1_000_000 * S;
+    for (name, range) in [
+        ("whole", None),
+        ("1 h", TimeRange::new(total / 2, total / 2 + 3_600 * S)),
+        ("half", TimeRange::new(total / 4, total * 3 / 4)),
+    ] {
+        let t = std::time::Instant::now();
+        let page = tls_page(&conn, None, range, &PageRequest::first(200)).unwrap();
+        let n = count_tls(&conn, None, range).unwrap();
+        let list = t.elapsed();
+        let t = std::time::Instant::now();
+        let m = match range {
+            None => ModuleRows::MqttTls.count_all(&conn).unwrap(),
+            Some(r) => ModuleRows::MqttTls.count(&conn, r).unwrap(),
+        };
+        let module = t.elapsed();
+        let t = std::time::Instant::now();
+        count_tls(&conn, Some("host42."), range).unwrap();
+        let search = t.elapsed();
+        assert_eq!(n, m);
+        assert_ne!(page.items.len(), 0);
+        println!("{name}: {n} sessions, list {list:?}, module {module:?}, search {search:?}");
+    }
+}

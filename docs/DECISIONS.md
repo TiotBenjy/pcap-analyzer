@@ -1990,3 +1990,58 @@ acceptée : la remplacer par une nouvelle qui la référence.
   `documents::file_name` pour l'extension (sans effet sur le contenu). Sessions antérieures : `smb_files` est
   créée vide par la mise à niveau, donc « non analysée » jusqu'à un réimport (ADR-013) ; la vue SMB le dit
   (`SmbStats.files_analyzed`).
+
+## ADR-044 — MQTT sur WebSocket : l'analyseur `mqtt` lit lui-même l'Upgrade
+
+- Contexte : P5.15b (`docs/specs/mqtt.md`). MQTT passe aussi par WebSocket (RFC 6455, section 6 des specs
+  OASIS) : une requête HTTP/1.1 `GET` avec `Upgrade: websocket`, une réponse `101`, puis des trames. La spec
+  validée prévoyait que l'analyseur `http` garde la requête d'Upgrade, décode les trames et confie les
+  charges au moteur de connexion MQTT (`mqtt::Conn`). Depuis ADR-034, `http` est dans le groupe `web` et
+  `mqtt` dans le groupe `messaging`, et un groupe ne dépend jamais d'un autre. Trois pistes :
+  (a) `http` signale l'Upgrade et le moteur ou le registre transmet le flux à `mqtt` ; (b) un analyseur
+  WebSocket propre dans `messaging` ; (c) l'analyseur `mqtt` reconnaît lui-même l'ouverture WebSocket.
+- Décision : **(c)**.
+  - **lecture** : `netsift_dissect::websocket` (pur, borné, fuzzé, cible `websocket`) lit les têtes de
+    l'ouverture (requête `GET` HTTP/1.x et réponse, 8 Kio au plus, 64 lignes : chemin, `Host`, `Upgrade`,
+    `Sec-WebSocket-Protocol`, `Sec-WebSocket-Extensions`, valeurs bornées) et décode les trames par un
+    décodeur incrémental (FIN, RSV, opcode, longueurs 7/16/64 bits, masque) qui démasque par morceaux de
+    4 Kio dans un tampon alloué une fois, sans jamais allouer selon la longueur annoncée ; trames de
+    contrôle de 125 octets au plus, entières, code et raison de `close` lus ; opcode réservé, RSV sans
+    extension, contrôle fragmenté ou trop long, continuation hors message, message dans un message :
+    décodeur arrêté. Ce n'est pas un second parseur HTTP : seuls les champs d'une ouverture WebSocket sont lus ;
+  - **détection** : dans l'analyseur `mqtt`, une connexion TCP dont la première donnée du client commence
+    par `GET ` (sur tout port) passe par la lecture de l'ouverture au lieu de la sonde MQTT. Elle est MQTT si
+    la réponse `101` choisit `mqtt` ou `mqttv3.1`, ou n'en choisit aucun alors que la requête en proposait un ;
+    sinon si la première charge binaire du client est un CONNECT valide et exact (règle 2 de la spec), les
+    charges étant gardées jusque-là (16 trames du client au plus, dans le budget de sonde) ; sinon elle est
+    ignorée. Les charges des messages binaires sont données au même `Conn` que TCP (`transport = 'ws'`,
+    chemin, hôte, sous-protocole, code de fermeture) : un paquet coupé entre trames ou messages, plusieurs
+    paquets par trame, des trames de contrôle intercalées ne changent rien au flux d'octets vu par le moteur ;
+  - **cas limites** : messages texte comptés dans `protocol_errors` et ignorés ; `permessage-deflate` négocié :
+    connexion marquée `ws_compressed`, et les charges d'un sens ne vont plus au moteur dès son premier message
+    compressé (RSV1), ses trames de contrôle restant lues ; trame invalide : les deux sens s'arrêtent ; trou de
+    réassemblage dans les trames : le sens s'arrête (compté dans `gaps`), le découpage WebSocket ne se
+    resynchronise pas ;
+  - **bornes** (ADR-023) : les têtes et les charges en attente de décision sont imputées au budget de sonde
+    de `mqtt` (32 Mio partagés), les têtes coupées entre segments et les octets du client avant la réponse à
+    un quart au plus de ce budget (les sondes MQTT des autres ports ne sont pas affamées) ; des octets du
+    client au-delà de 64 Kio avant la réponse font abandonner la connexion (jamais coupés) ; la détection
+    sans sous-protocole abandonne après 16 trames du client ou 16 trames du serveur ; une connexion suivie prend en plus de sa part fixe l'état WebSocket
+    (décodeurs et tampon de démasquage, environ 4,5 Kio) sur le budget d'état ; au-delà ou à la borne de
+    connexions, elle est comptée non suivie, comme sur TCP ;
+  - (a) écarté : il faudrait un canal entre analyseurs (le trait `Analyzer` est figé et ne permet pas à un
+    analyseur d'en appeler un autre), un ordre d'exécution garanti des analyseurs dans un shard et un type
+    d'événement partagé dans le socle, ou une dépendance `web` -> `messaging` interdite ; (b) écarté : même
+    lecture de l'ouverture qu'en (c), mais avec un état de connexion MQTT à partager entre deux analyseurs
+    ou un moteur dupliqué.
+- Conséquences :
+  - l'analyseur `http` est inchangé : la transaction de l'Upgrade reste dans `http_transactions` et la
+    connexion y passe toujours en tunnel à la réponse `101`. Les têtes d'une connexion qui commence par `GET `
+    sont donc lues deux fois (par `http` et par `mqtt`), pour quelques centaines d'octets par connexion ;
+  - toute connexion HTTP en clair crée une entrée dans la table de flux de `mqtt` jusqu'à la fin de sa tête
+    de requête (tampon borné à 8 Kio quand la tête est coupée entre segments, aucune copie sinon), puis passe
+    à « ignorée » si elle ne demande pas WebSocket ;
+  - le premier segment du client doit contenir `GET ` en entier (4 octets) ; HTTP/2 (RFC 8441) et `wss`
+    (TLS) ne sont pas reconnus ;
+  - un futur protocole sur WebSocket (STOMP, AMQP sur WebSocket...) dans un autre groupe réutiliserait
+    `netsift_dissect::websocket` de la même façon, sans lien avec `mqtt`.

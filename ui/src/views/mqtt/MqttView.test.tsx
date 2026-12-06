@@ -1,18 +1,25 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as mqttApi from '../../api/mqtt';
+import * as overviewApi from '../../api/overview';
 import * as api from '../../api/sessions';
 import type { Endpoint } from '../../api/types/Endpoint';
 import type { MqttConnectionDetail } from '../../api/types/MqttConnectionDetail';
 import type { MqttConnectionInfo } from '../../api/types/MqttConnectionInfo';
 import type { MqttPacketInfo } from '../../api/types/MqttPacketInfo';
 import type { MqttStats } from '../../api/types/MqttStats';
+import type { MqttTlsSessionInfo } from '../../api/types/MqttTlsSessionInfo';
 import type { MqttTopicNode } from '../../api/types/MqttTopicNode';
+import type { OverviewSummary } from '../../api/types/OverviewSummary';
 import { renderApp, setViewportWide } from '../../test/renderApp';
 import { page, session } from '../../test/sessionFixtures';
 import { setupUser } from '../../test/user';
 
 vi.mock('../../api/sessions');
+vi.mock('../../api/overview', async (importOriginal) => {
+  const actual = await importOriginal<typeof overviewApi>();
+  return { ...actual, getOverviewSummary: vi.fn() };
+});
 vi.mock('../../api/mqtt', async (importOriginal) => {
   const actual = await importOriginal<typeof mqttApi>();
   return {
@@ -27,6 +34,7 @@ vi.mock('../../api/mqtt', async (importOriginal) => {
     listMqttTopics: vi.fn(),
     getMqttTopic: vi.fn(),
     listMqttMessages: vi.fn(),
+    listMqttTls: vi.fn(),
   };
 });
 
@@ -63,6 +71,7 @@ function stats(): MqttStats {
     unfollowed: 0,
     connack_codes: [],
     signals: [{ kind: 'anonymous', connections: 1 }],
+    encrypted: 0,
   };
 }
 
@@ -152,6 +161,10 @@ const NOTE = packet({
 function detail(): MqttConnectionDetail {
   return {
     connection: info(),
+    ws_host: null,
+    ws_subprotocol: null,
+    ws_close_code: null,
+    ws_compressed: false,
     protocol_name: 'MQTT',
     clean_start: true,
     keep_alive: 60,
@@ -201,6 +214,50 @@ function detail(): MqttConnectionDetail {
   };
 }
 
+function tlsSession(overrides: Partial<MqttTlsSessionInfo> = {}): MqttTlsSessionInfo {
+  return {
+    id: '41',
+    ts_us: T0 + 2_000_000,
+    client: endpoint('192.168.1.65'),
+    client_ip: '192.168.1.65',
+    client_port: 49_200,
+    server: endpoint('192.168.1.40'),
+    server_ip: '192.168.1.40',
+    server_port: 8883,
+    sni: 'broker.plant.example',
+    reason: 'port',
+    offered_version: 772,
+    version: 772,
+    cipher_suite: 4865,
+    cipher_name: 'TLS_AES_128_GCM_SHA256',
+    cipher_weak: null,
+    alpn_offered: [],
+    alpn: null,
+    ja3: null,
+    ja3_hash: null,
+    ja4: 't13d0812h2_8daaf6152771_02713d6af862',
+    resumed: false,
+    outcome: 'complete',
+    alert: null,
+    cert_status: 'encrypted',
+    cert_count: 0,
+    leaf_sha256: null,
+    leaf_subject_cn: null,
+    cert_issues: [],
+    ...overrides,
+  };
+}
+
+function summary(ibmMq: number): OverviewSummary {
+  return {
+    modules: [
+      { id: 'mqtt', count: 3, scope: null },
+      { id: 'ibmMq', count: ibmMq, scope: null },
+    ],
+    range: null,
+  } as unknown as OverviewSummary;
+}
+
 function node(overrides: Partial<MqttTopicNode> = {}): MqttTopicNode {
   return {
     path: 'plant',
@@ -223,6 +280,8 @@ beforeEach(() => {
   setViewportWide(true);
   window.location.hash = '';
   vi.mocked(api.getSession).mockResolvedValue(session({ state: 'ready' }));
+  vi.mocked(overviewApi.getOverviewSummary).mockResolvedValue(summary(0));
+  vi.mocked(mqttApi.listMqttTls).mockResolvedValue(page([]));
   vi.mocked(mqttApi.getMqttStats).mockResolvedValue(stats());
   vi.mocked(mqttApi.getMqttSignals).mockResolvedValue([
     {
@@ -356,5 +415,69 @@ describe('MQTT view', () => {
     renderApp(`/sessions/${ID}/mqtt?from_us=${T0}&to_us=${T0 + 10_000_000}`);
     await screen.findByRole('list', { name: 'MQTT connections' });
     expect(screen.getAllByText(/whole session/i).length).toBeGreaterThan(0);
+  });
+
+  it('shows the WebSocket connections: badge, transport filter and WebSocket detail', async () => {
+    const user = setupUser();
+    vi.mocked(mqttApi.getMqttStats).mockResolvedValue({ ...stats(), tcp: 2, ws: 1 });
+    vi.mocked(mqttApi.listMqttConnections).mockResolvedValue(
+      page([info({ flow_id: 21, client_id: 'web-dashboard', transport: 'ws', ws_path: '/mqtt', client_key: 'id:web-dashboard' })]),
+    );
+    vi.mocked(mqttApi.getMqttConnection).mockResolvedValue({
+      ...detail(),
+      connection: info({ flow_id: 21, client_id: 'web-dashboard', transport: 'ws', ws_path: '/mqtt' }),
+      ws_host: '192.168.1.40:9001',
+      ws_subprotocol: 'mqtt',
+      ws_close_code: 1000,
+      ws_compressed: true,
+      protocol_errors: 1,
+    });
+    renderApp(`/sessions/${ID}/mqtt`);
+    const list = await screen.findByRole('list', { name: 'MQTT connections' });
+    expect(within(list).getByText('WebSocket')).toBeInTheDocument();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Transport' }), 'ws');
+    await waitFor(() => {
+      expect(mqttApi.listMqttConnections).toHaveBeenLastCalledWith(ID, expect.objectContaining({ transport: 'ws' }), expect.anything(), null);
+    });
+    await user.click(within(screen.getByRole('list', { name: 'MQTT connections' })).getAllByRole('button', { expanded: false })[0] as HTMLElement);
+    expect(await screen.findByText('192.168.1.40:9001')).toBeInTheDocument();
+    expect(screen.getByText('1000')).toBeInTheDocument();
+    expect(screen.getByText('permessage-deflate negotiated: compressed messages are not decoded')).toBeInTheDocument();
+  });
+
+  it('hides the transport filter without WebSocket connection', async () => {
+    renderApp(`/sessions/${ID}/mqtt`);
+    await screen.findByRole('list', { name: 'MQTT connections' });
+    expect(screen.queryByRole('combobox', { name: 'Transport' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Encrypted' })).not.toBeInTheDocument();
+  });
+
+  it('lists the TLS sessions of MQTT in the encrypted sub-tab', async () => {
+    vi.mocked(mqttApi.getMqttStats).mockResolvedValue({ ...stats(), encrypted: 2 });
+    vi.mocked(mqttApi.listMqttTls).mockResolvedValue(
+      page([tlsSession(), tlsSession({ id: '42', server_port: 443, reason: 'alpn', sni: 'mqtt.cloud.example', alpn: 'mqtt', alpn_offered: ['mqtt'] })]),
+    );
+    window.location.hash = `#/sessions/${ID}/mqtt?tab=tls`;
+    renderApp(`/sessions/${ID}/mqtt?tab=tls`);
+    const summaryBand = await screen.findByTestId('mqtt-summary');
+    expect(within(summaryBand).getByText('Encrypted MQTT')).toBeInTheDocument();
+    const list = await screen.findByRole('list', { name: 'TLS sessions of MQTT' });
+    expect(within(list).getByText('broker.plant.example')).toBeInTheDocument();
+    expect(within(list).getAllByText('Port 8883').length).toBeGreaterThan(0);
+    expect(within(list).getAllByText('ALPN').length).toBeGreaterThan(0);
+    expect(screen.getByText('TLS sessions to port 8883 or announcing MQTT by ALPN; the content is not decrypted.')).toBeInTheDocument();
+  });
+
+  it('opens on the encrypted sub-tab when the session only has TLS sessions of MQTT', async () => {
+    vi.mocked(mqttApi.getMqttStats).mockResolvedValue({ ...stats(), connections: 0, tcp: 0, encrypted: 1 });
+    vi.mocked(mqttApi.listMqttTls).mockResolvedValue(page([tlsSession()]));
+    renderApp(`/sessions/${ID}/mqtt`);
+    expect(await screen.findByRole('list', { name: 'TLS sessions of MQTT' })).toBeInTheDocument();
+  });
+
+  it('links to the IBM MQ view when the session holds IBM MQ', async () => {
+    vi.mocked(overviewApi.getOverviewSummary).mockResolvedValue(summary(4));
+    renderApp(`/sessions/${ID}/mqtt`);
+    expect(await screen.findByTestId('mqtt-see-ibm-mq')).toHaveTextContent('See also IBM MQ');
   });
 });

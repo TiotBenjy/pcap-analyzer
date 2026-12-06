@@ -318,7 +318,7 @@ complète sa page.
 - [`ftp.md`](perf/ftp.md) : FTP (P5.8)
 - [`ibm-mq.md`](perf/ibm-mq.md) : IBM MQ (P5.17)
 - [`mqtt-sn.md`](perf/mqtt-sn.md) : MQTT-SN (P5.16)
-- [`mqtt.md`](perf/mqtt.md) : MQTT (P5.15a)
+- [`mqtt.md`](perf/mqtt.md) : MQTT (P5.15a), WebSocket et TLS (P5.15b)
 - [`sip.md`](perf/sip.md) : SIP (P5.6)
 - [`ssdp.md`](perf/ssdp.md) : SSDP (P5.5)
 - [`telnet.md`](perf/telnet.md) : Telnet (P5.9)

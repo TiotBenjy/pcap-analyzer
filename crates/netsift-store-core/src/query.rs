@@ -142,6 +142,38 @@ pub struct Keyset<'a> {
     pub filter: Option<&'a str>,
 }
 
+impl Keyset<'_> {
+    /// The SQL of one page (`?` parameters: the filter's, then the cursor's two when
+    /// `with_cursor`, then the row limit), as [`keyset_page`] runs it.
+    pub fn sql(&self, with_cursor: bool) -> String {
+        let (cmp, dir) = if self.descending {
+            ("<", "DESC")
+        } else {
+            (">", "ASC")
+        };
+        let mut conditions = Vec::new();
+        if let Some(filter) = self.filter {
+            conditions.push(format!("({filter})"));
+        }
+        if with_cursor {
+            conditions.push(format!("({}, {}) {cmp} (?, ?)", self.sort, self.tiebreak));
+        }
+        let where_clause = if conditions.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", conditions.join(" AND "))
+        };
+        format!(
+            "SELECT {select}, {sort}, {tiebreak} FROM {from}{where_clause} \
+             ORDER BY {sort} {dir}, {tiebreak} {dir} LIMIT ?",
+            select = self.select,
+            sort = self.sort,
+            tiebreak = self.tiebreak,
+            from = self.from,
+        )
+    }
+}
+
 /// Runs one page of a keyset query.
 pub fn keyset_page<T>(
     conn: &Connection,
@@ -151,31 +183,7 @@ pub fn keyset_page<T>(
     mut map: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
 ) -> Result<Page<T>> {
     let cursor = request.cursor.as_deref().map(decode_cursor).transpose()?;
-    let (cmp, dir) = if query.descending {
-        ("<", "DESC")
-    } else {
-        (">", "ASC")
-    };
-    let mut conditions = Vec::new();
-    if let Some(filter) = query.filter {
-        conditions.push(format!("({filter})"));
-    }
-    if cursor.is_some() {
-        conditions.push(format!("({}, {}) {cmp} (?, ?)", query.sort, query.tiebreak));
-    }
-    let where_clause = if conditions.is_empty() {
-        String::new()
-    } else {
-        format!(" WHERE {}", conditions.join(" AND "))
-    };
-    let sql = format!(
-        "SELECT {select}, {sort}, {tiebreak} FROM {from}{where_clause} \
-         ORDER BY {sort} {dir}, {tiebreak} {dir} LIMIT ?",
-        select = query.select,
-        sort = query.sort,
-        tiebreak = query.tiebreak,
-        from = query.from,
-    );
+    let sql = query.sql(cursor.is_some());
     let limit = request.effective_limit();
     let mut all: Vec<&dyn ToSql> = params.to_vec();
     if let Some((a, b)) = &cursor {

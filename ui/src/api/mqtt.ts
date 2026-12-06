@@ -12,7 +12,9 @@ import type { MqttPacketInfo } from './types/MqttPacketInfo';
 import type { MqttSignal } from './types/MqttSignal';
 import type { MqttSignalKind } from './types/MqttSignalKind';
 import type { MqttStats } from './types/MqttStats';
+import type { MqttTlsSessionInfo } from './types/MqttTlsSessionInfo';
 import type { MqttTopicDetail } from './types/MqttTopicDetail';
+import type { MqttTransport } from './types/MqttTransport';
 import type { MqttTopicPage } from './types/MqttTopicPage';
 import type { Page } from './types/Page';
 
@@ -24,6 +26,9 @@ export const MQTT_AUTHS = ['none', 'username', 'password', 'enhanced'] as const 
 /** Values of the version filter, in display order. */
 export const MQTT_VERSIONS = ['3.1', '3.1.1', '5.0', 'unknown'] as const;
 export type MqttVersionFilter = (typeof MQTT_VERSIONS)[number];
+
+/** Transports of the connection list filter. */
+export const MQTT_TRANSPORTS = ['tcp', 'ws'] as const satisfies readonly MqttTransport[];
 
 /** A broker endpoint as a filter. */
 export interface MqttBrokerFilter {
@@ -39,6 +44,7 @@ export interface MqttConnectionParams {
   login?: MqttLoginFilter;
   auth?: MqttAuth;
   version?: MqttVersionFilter;
+  transport?: MqttTransport;
   broker?: MqttBrokerFilter;
   /** Client key (`id:<client id>` or `ip:<address>`). */
   client?: string;
@@ -103,6 +109,7 @@ export function listMqttConnections(
     login: params.login,
     auth: params.auth,
     version: params.version,
+    transport: params.transport,
     broker: params.broker?.ip,
     broker_port: params.broker?.port,
     client: params.client,
@@ -146,6 +153,17 @@ export function listMqttBrokers(
 ): Promise<Page<MqttBrokerInfo>> {
   const q = query({ limit: params.limit, cursor: params.cursor, q: params.q });
   return apiGet(withRange(`${sessionPath(id)}/brokers${q}`, range), signal);
+}
+
+/** TLS sessions of MQTT (port 8883 or ALPN); point records under a range. */
+export function listMqttTls(
+  id: string,
+  params: MqttGroupParams = {},
+  signal?: AbortSignal,
+  range: TimeRange | null = null,
+): Promise<Page<MqttTlsSessionInfo>> {
+  const q = query({ limit: params.limit, cursor: params.cursor, q: params.q });
+  return apiGet(withRange(`${sessionPath(id)}/tls${q}`, range), signal);
 }
 
 /** Children of `parent` (`null`: first level), or the topics containing `q`. */

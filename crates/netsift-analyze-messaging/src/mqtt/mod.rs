@@ -4,8 +4,11 @@
 //!   CONNECT, or, for a connection picked up in the middle, the first segments must hold at least
 //!   two valid packets of types allowed in their direction; on any other port only a valid and
 //!   exact CONNECT as the first data of the client ([`netsift_dissect::mqtt::starts_connect`]).
-//! - [`conn`]: the connection engine, independent of the transport (TCP here; WebSocket frames
-//!   of the `http` analyzer later, P5.15b): framing, topic aliases, acknowledgements merged into
+//!   A connection whose first client data is `GET ` is read as a WebSocket opening handshake
+//!   ([`ws`], ADR-044): MQTT over WebSocket when the subprotocol is `mqtt` / `mqttv3.1`, or when
+//!   the first binary payload of the client is such a CONNECT.
+//! - [`conn`]: the connection engine, independent of the transport (reassembled TCP, or the
+//!   payloads of WebSocket binary messages): framing, topic aliases, acknowledgements merged into
 //!   their packet, bounded transcript, topic aggregates, subscriptions, credentials.
 //!
 //! Records: one [`MqttConnection`] per connection (at its end), its stored packets
@@ -15,6 +18,7 @@
 //! shard: nothing is shared between shards except the bounds of [`MqttConfig`].
 
 pub(crate) mod conn;
+mod ws;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -438,6 +442,8 @@ enum Flow {
         /// The flow key's client is the broker.
         swapped: bool,
     },
+    /// Started with `GET `: WebSocket opening handshake, then frames (MQTT over WebSocket).
+    Ws(Box<ws::WsFlow>),
     Ignored,
 }
 
@@ -656,6 +662,8 @@ pub struct MqttAnalyzer {
     active: usize,
     /// Bytes held by the probes of the shard (at most [`MqttConfig::max_probe_bytes`]).
     probe_bytes: usize,
+    /// Part of `probe_bytes` held by WebSocket opening heads (at most a quarter, `ws::HEAD_SHARE`).
+    ws_head_bytes: usize,
     shared: Shared,
     /// MQTT connections detected but not followed ([`MqttRecord::Unfollowed`]).
     unfollowed: u64,
@@ -679,6 +687,7 @@ impl MqttAnalyzer {
             flows: HashMap::new(),
             active: 0,
             probe_bytes: 0,
+            ws_head_bytes: 0,
             shared: Shared::new(&config.mqtt),
             unfollowed: 0,
         }
@@ -764,6 +773,10 @@ impl Analyzer<MessagingRecord> for MqttAnalyzer {
             return;
         }
         let flow = self.flows.entry(ctx.id).or_insert_with(|| {
+            // A WebSocket opening handshake, on any port (ADR-044).
+            if dir == Direction::ToServer && data.starts_with(b"GET ") {
+                return Flow::Ws(Box::new(ws::WsFlow::new(ctx.ts_ns)));
+            }
             let port = ctx.key.server.port == PORT || ctx.key.client.port == PORT;
             // Cheap first test off port 1883: a CONNECT starts with 0x10, sent by the client.
             // Probed even at the connection maximum, so that what is not followed is counted.
@@ -773,8 +786,12 @@ impl Analyzer<MessagingRecord> for MqttAnalyzer {
                 Flow::Probe(Probe::default())
             }
         });
+        if matches!(flow, Flow::Ws(_)) {
+            self.ws_stream(ctx, dir, data, out);
+            return;
+        }
         match flow {
-            Flow::Ignored => {}
+            Flow::Ignored | Flow::Ws(_) => {}
             Flow::Mqtt { conn, swapped } => {
                 let role = role(dir, *swapped);
                 conn.feed(role, data, ctx.ts_ns, ctx.gap_before, &mut self.shared, out);
@@ -829,6 +846,7 @@ impl Analyzer<MessagingRecord> for MqttAnalyzer {
             Some(Flow::Probe(probe)) => {
                 self.probe_bytes = self.probe_bytes.saturating_sub(probe.charged);
             }
+            Some(Flow::Ws(w)) => self.ws_end(w, Some(ctx), out),
             Some(Flow::Ignored) | None => {}
         }
     }
@@ -837,8 +855,10 @@ impl Analyzer<MessagingRecord> for MqttAnalyzer {
         let mut left: Vec<(FlowId, Flow)> = self.flows.drain().collect();
         left.sort_unstable_by_key(|(id, _)| *id);
         for (_, flow) in left {
-            if let Flow::Mqtt { conn, .. } = flow {
-                self.end(conn, None, out);
+            match flow {
+                Flow::Mqtt { conn, .. } => self.end(conn, None, out),
+                Flow::Ws(w) => self.ws_end(w, None, out),
+                Flow::Probe(_) | Flow::Ignored => {}
             }
         }
         if self.unfollowed > 0 {

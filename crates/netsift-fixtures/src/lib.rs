@@ -13,6 +13,8 @@
 //! - [`ibm_mq`]: IBM MQ transmission segments and MQI structures encoder, client and message
 //!   channels (IBM MQ view).
 //! - [`mqtt`]: MQTT 3.1 / 3.1.1 / 5.0 packet encoder and connections (MQTT view).
+//! - [`mqtt_ws`]: WebSocket frame encoder, MQTT over WebSocket (masked, fragmented, ping / pong,
+//!   `permessage-deflate`) and TLS sessions of MQTT (port 8883, ALPN) (MQTT view).
 //! - [`mqtt_sn`]: MQTT-SN 1.2 message encoder (forwarder encapsulation included) and UDP
 //!   exchanges: gateway discovery, a sleeping sensor, wireless nodes behind a forwarder,
 //!   `QoS` -1 publishing (MQTT-SN sub-tab of the MQTT view).
@@ -59,6 +61,7 @@ pub mod images;
 pub mod mix;
 pub mod mqtt;
 pub mod mqtt_sn;
+pub mod mqtt_ws;
 pub mod packet;
 pub mod proto;
 pub mod rng;

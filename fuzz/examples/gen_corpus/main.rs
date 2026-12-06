@@ -80,6 +80,7 @@ protocols! {
     thumbs,
     tls,
     udp_services,
+    websocket,
 }
 
 /// Largest capture-file seed.

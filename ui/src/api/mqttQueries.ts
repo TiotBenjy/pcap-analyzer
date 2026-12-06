@@ -11,6 +11,7 @@ import {
   listMqttConnections,
   listMqttMessages,
   listMqttPackets,
+  listMqttTls,
   listMqttTopics,
   type MqttConnectionParams,
   type MqttGroupParams,
@@ -42,6 +43,7 @@ export const mqttKeys = {
   topic: (id: string, path: string, range: TimeRange | null = null) => [...base(id), 'topic', path, rangeKey(range)] as const,
   messages: (id: string, params: MqttMessageParams, range: TimeRange | null = null) =>
     [...base(id), 'messages', params, rangeKey(range)] as const,
+  tls: (id: string, params: MqttGroupParams, range: TimeRange | null = null) => [...base(id), 'tls', params, rangeKey(range)] as const,
 };
 
 /** `enabled`: false while the session is importing or failed (the routes answer 409). */
@@ -135,6 +137,19 @@ export function useMqttMessages(id: string, params: MqttMessageParams, enabled: 
   return useInfiniteQuery({
     queryKey: mqttKeys.messages(id, params, range),
     queryFn: ({ pageParam, signal }) => listMqttMessages(id, { ...params, limit: MQTT_PAGE_SIZE, cursor: pageParam }, signal, range),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor,
+    placeholderData: keepPreviousData,
+    enabled,
+  });
+}
+
+/** TLS sessions of MQTT (sub-tab "Encrypted"). */
+export function useMqttTls(id: string, params: MqttGroupParams, enabled: boolean) {
+  const range = useViewRange();
+  return useInfiniteQuery({
+    queryKey: mqttKeys.tls(id, params, range),
+    queryFn: ({ pageParam, signal }) => listMqttTls(id, { ...params, limit: MQTT_PAGE_SIZE, cursor: pageParam }, signal, range),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next_cursor,
     placeholderData: keepPreviousData,

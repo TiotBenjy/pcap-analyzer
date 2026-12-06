@@ -50,6 +50,7 @@ pub mod sip;
 pub mod smb2;
 pub mod telnet;
 mod transport;
+pub mod websocket;
 mod wifi;
 
 pub use decoded::{

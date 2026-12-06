@@ -27,4 +27,8 @@ connack_codes: Array<MqttConnackCount>,
 /**
  * Signals with at least one connection.
  */
-signals: Array<MqttSignalCount>, };
+signals: Array<MqttSignalCount>, 
+/**
+ * TLS sessions of MQTT (port 8883 or ALPN), within the range when set.
+ */
+encrypted: number, };

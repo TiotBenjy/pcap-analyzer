@@ -67,6 +67,7 @@ function mqttStats(connections: number): MqttStats {
     unfollowed: 0,
     connack_codes: [],
     signals: [],
+    encrypted: 0,
   };
 }
 

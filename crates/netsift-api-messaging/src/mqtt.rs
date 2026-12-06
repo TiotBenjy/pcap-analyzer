@@ -13,10 +13,11 @@
 //! | GET | `/sessions/{id}/mqtt/topics/node` | [`MqttTopicDetail`] |
 //! | GET | `/sessions/{id}/mqtt/messages` | [`Page`]`<`[`MqttPacketInfo`]`>` |
 //! | GET | `/sessions/{id}/mqtt/signals` | `Vec<`[`MqttSignal`]`>` |
+//! | GET | `/sessions/{id}/mqtt/tls` | [`Page`]`<MqttTlsSessionInfo>` (`tls`) |
 //!
 //! Time range (ADR-030): connections, clients, brokers, topics and signals are folded rows that
 //! overlap the range (counters of whole connections); stored packets and messages are point
-//! records. The detail of a connection is not filtered and is the only route that carries a
+//! records, like the TLS sessions of MQTT (`tls`). The detail of a connection is not filtered and is the only route that carries a
 //! password (like `/credentials/{entry}`), masked by the UI. Payloads are rendered here as
 //! hexadecimal and escaped text, never interpreted.
 
@@ -45,6 +46,8 @@ use ts_rs::TS;
 /// Longest accepted search text or exact filter value, in bytes.
 pub(crate) const MAX_FILTER_LEN: usize = 1024;
 
+mod tls;
+
 pub(crate) fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/sessions/{id}/mqtt/stats", get(stats))
@@ -60,6 +63,7 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
         .route("/sessions/{id}/mqtt/topics/node", get(topic_node))
         .route("/sessions/{id}/mqtt/messages", get(messages))
         .route("/sessions/{id}/mqtt/signals", get(signals))
+        .route("/sessions/{id}/mqtt/tls", get(tls::tls))
 }
 
 // ---- enums -------------------------------------------------------------------------------------
@@ -607,6 +611,12 @@ pub struct MqttConnectionTopic {
 #[ts(export)]
 pub struct MqttConnectionDetail {
     pub connection: MqttConnectionInfo,
+    /// WebSocket: `Host` of the Upgrade request, subprotocol chosen, code of the first close
+    /// frame, `permessage-deflate` negotiated (compressed messages are not decoded).
+    pub ws_host: Option<String>,
+    pub ws_subprotocol: Option<String>,
+    pub ws_close_code: Option<u16>,
+    pub ws_compressed: bool,
     pub protocol_name: Option<String>,
     pub clean_start: Option<bool>,
     pub keep_alive: Option<u16>,
@@ -864,6 +874,8 @@ pub struct MqttBrokerInfo {
     pub broker: Endpoint,
     pub port: u16,
     pub transport: MqttTransport,
+    /// A WebSocket path of the broker (the first by text order), `null` over TCP.
+    pub ws_path: Option<String>,
     /// Public address (signal `public-broker`).
     pub public: bool,
     /// Non-public address joined from a public one (signal `exposed-broker`).
@@ -893,6 +905,7 @@ fn broker_info(b: BrokerEntry) -> MqttBrokerInfo {
         } else {
             MqttTransport::Tcp
         },
+        ws_path: b.ws_path,
         software: b.software,
         versions: versions(&b.versions),
         connections: b.connections,
@@ -1041,6 +1054,8 @@ pub struct MqttStats {
     pub connack_codes: Vec<MqttConnackCount>,
     /// Signals with at least one connection.
     pub signals: Vec<MqttSignalCount>,
+    /// TLS sessions of MQTT (port 8883 or ALPN), within the range when set.
+    pub encrypted: u64,
 }
 
 /// One row of a signal.
@@ -1233,6 +1248,7 @@ async fn stats(
                 })
                 .collect(),
             signals,
+            encrypted: r.encrypted,
         })
     })
     .await
@@ -1312,6 +1328,10 @@ fn detail_info(d: mqtt::ConnectionDetail) -> MqttConnectionDetail {
     };
     MqttConnectionDetail {
         connection: connection_info(&e),
+        ws_host: e.ws_host,
+        ws_subprotocol: e.ws_subprotocol,
+        ws_close_code: e.ws_close_code,
+        ws_compressed: e.ws_compressed,
         protocol_name: e.protocol_name,
         clean_start: e.clean_start,
         keep_alive: e.keep_alive,

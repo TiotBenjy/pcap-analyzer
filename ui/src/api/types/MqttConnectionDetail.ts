@@ -10,7 +10,12 @@ import type { MqttWill } from "./MqttWill";
  * `GET /mqtt/connections/{flow}`: a connection with its password (sensitive), CONNECT,
  * CONNACK, end, subscriptions and topics. `Debug` hides the password.
  */
-export type MqttConnectionDetail = { connection: MqttConnectionInfo, protocol_name: string | null, clean_start: boolean | null, keep_alive: number | null, server_keep_alive: number | null, session_expiry: number | null, auth_method: string | null, 
+export type MqttConnectionDetail = { connection: MqttConnectionInfo, 
+/**
+ * WebSocket: `Host` of the Upgrade request, subprotocol chosen, code of the first close
+ * frame, `permessage-deflate` negotiated (compressed messages are not decoded).
+ */
+ws_host: string | null, ws_subprotocol: string | null, ws_close_code: number | null, ws_compressed: boolean, protocol_name: string | null, clean_start: boolean | null, keep_alive: number | null, server_keep_alive: number | null, session_expiry: number | null, auth_method: string | null, 
 /**
  * UTF-8 text, else `hex:` and its hexadecimal. Sensitive: masked by default.
  */

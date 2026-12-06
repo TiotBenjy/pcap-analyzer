@@ -203,7 +203,11 @@ fn progress_line(p: &Progress) -> String {
     line
 }
 
-fn write_report(w: &mut dyn Write, r: &IngestReport, data_dir: &std::path::Path) -> Result<()> {
+pub(crate) fn write_report(
+    w: &mut dyn Write,
+    r: &IngestReport,
+    data_dir: &std::path::Path,
+) -> Result<()> {
     let anomalies = if r.anomaly_kinds.is_empty() {
         r.anomalies.to_string()
     } else {
@@ -246,7 +250,7 @@ fn write_report(w: &mut dyn Write, r: &IngestReport, data_dir: &std::path::Path)
 }
 
 #[allow(clippy::cast_precision_loss)]
-fn human_bytes(n: u64) -> String {
+pub(crate) fn human_bytes(n: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
     let mut value = n as f64;
     let mut unit = 0;

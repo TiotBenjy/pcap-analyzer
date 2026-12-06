@@ -94,7 +94,10 @@ pub(crate) fn public_detail(state: StoreState, detail: Option<&str>) -> Option<S
     match state {
         StoreState::Failed => Some(FAILED_MESSAGE.to_owned()),
         _ => detail
-            .filter(|d| *d == netsift_engine::INTERRUPTED_DETAIL)
+            .filter(|d| {
+                *d == netsift_engine::INTERRUPTED_DETAIL
+                    || *d == netsift_engine::APPEND_FAILED_DETAIL
+            })
             .map(str::to_owned),
     }
 }

@@ -273,6 +273,7 @@ fn contract_routes() -> Vec<(&'static str, String)> {
         ("POST", "/api/v1/sessions/import/scan".to_owned()),
         ("POST", "/api/v1/sessions/import".to_owned()),
         ("POST", format!("/api/v1/sessions/{id}/cancel")),
+        ("POST", format!("/api/v1/sessions/{id}/append")),
         ("GET", format!("/api/v1/sessions/{id}/events")),
         ("GET", format!("/api/v1/sessions/{id}/chunks")),
         ("GET", format!("/api/v1/sessions/{id}/anomalies")),
@@ -1178,4 +1179,172 @@ fn recover_interrupted_marks_importing_sessions_incomplete() {
     std::fs::write(&file, b"x").unwrap();
     let err = recover_interrupted(&file).unwrap_err();
     assert!(err.to_string().contains("cannot open the catalog"), "{err}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Append (ADR-040)
+
+impl Env {
+    async fn append(&self, id: &str, path: &Path) -> (StatusCode, Value) {
+        self.call(
+            "POST",
+            &format!("/api/v1/sessions/{id}/append"),
+            &json!({ "path": path.to_str().unwrap() }),
+        )
+        .await
+    }
+
+    fn range_files(&self, id: &str) -> Vec<PathBuf> {
+        let dir = self
+            .tmp
+            .path()
+            .join("data/sessions")
+            .join(id)
+            .join(netsift_api_core::range::RANGES_DIR);
+        std::fs::read_dir(dir)
+            .map(|e| e.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// Copies `files` into `dir`.
+fn copy_into(files: &[PathBuf], dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    for f in files {
+        std::fs::copy(f, dir.join(f.file_name().unwrap())).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn append_end_to_end_with_events_and_range_databases() {
+    let env = Env::writable();
+    let staging = env.tmp.path().join("staging");
+    let files = write_chunks(&staging, "cap", 6);
+    assert!(files.len() >= 4);
+    let half = files.len() / 2;
+    let run = env.captures().join("growing");
+    copy_into(&files[..half], &run);
+    let id = env.import(&run).await;
+    let first = env.events(&id).await;
+    let packets_before = first.last().unwrap().1["packets"].as_u64().unwrap();
+
+    // A range database of the first part.
+    let (status, summary) = env
+        .call("GET", &format!("/api/v1/sessions/{id}"), &Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let from = summary["first_ts_us"].as_i64().unwrap();
+    let to = summary["last_ts_us"].as_i64().unwrap();
+    let ranged = format!(
+        "/api/v1/sessions/{id}/open-ports?from_us={}&to_us={}",
+        from + 1,
+        to - 1
+    );
+    let (status, _) = env.call("GET", &ranged, &Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ne!(env.range_files(&id), Vec::<PathBuf>::new());
+
+    // Nothing new yet.
+    let (status, json) = env.append(&id, &run).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    assert_eq!(json["type"], "urn:netsift:problem:append-nothing-new");
+
+    copy_into(&files[half..], &run);
+    let (status, json) = env.append(&id, &run).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{json}");
+    assert_eq!(json["session_id"], id.as_str());
+    let events = env.events(&id).await;
+    let (name, last) = events.last().unwrap();
+    assert_eq!(name, "done", "{events:?}");
+    assert_eq!(last["state"], "ready");
+    let added = last["packets"].as_u64().unwrap();
+    assert!(added > 0);
+    for (name, data) in &events {
+        if name == "progress" {
+            assert_eq!(data["chunk_count"], files.len() - half);
+        }
+    }
+    // The previous range databases are gone.
+    assert_eq!(env.range_files(&id), Vec::<PathBuf>::new());
+
+    let (status, summary) = env
+        .call("GET", &format!("/api/v1/sessions/{id}"), &Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(summary["state"], "ready");
+    assert_eq!(summary["packets"], packets_before + added);
+    assert_eq!(summary["chunk_count"], files.len());
+    assert_eq!(summary["sources"], json!([run.to_str().unwrap()]));
+    let (status, page) = env
+        .call(
+            "GET",
+            &format!("/api/v1/sessions/{id}/chunks?limit=100"),
+            &Value::Null,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let ids: Vec<u64> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ids, (0..files.len() as u64).collect::<Vec<_>>());
+    // Views answer again, over the whole session.
+    let (status, _) = env.call("GET", &ranged, &Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn refused_appends_are_problem_json_409() {
+    let env = Env::writable();
+    let run = env.captures().join("run");
+    let files = write_chunks(&run, "cap", 4);
+    let id = env.import(&run).await;
+    env.events(&id).await;
+
+    // Every chunk already there.
+    let (status, json) = env.append(&id, &run).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(json["type"], "urn:netsift:problem:append-nothing-new");
+    assert!(json["title"].as_str().is_some_and(|t| !t.is_empty()));
+    assert!(json.get("detail").is_none());
+    // A capture of the same period: overlap, named by its file name only.
+    let inside = env.captures().join("inside.pcapng");
+    netsift_fixtures::write_file(&inside, &generate(Kind::Demo, 2, 3), &Encoding::pcapng())
+        .unwrap();
+    let (status, json) = env.append(&id, &inside).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(json["type"], "urn:netsift:problem:append-overlap");
+    assert_eq!(json["detail"], "inside.pcapng");
+    assert_eq!(files.len() as u64, total_chunks(&env, &id).await);
+
+    // Unknown session, path outside the roots, missing path.
+    let (status, _) = env.append(UNKNOWN_ID, &run).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = env.append(&id, Path::new("/etc")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = env.append(&id, &env.captures().join("missing")).await;
+    assert_ne!(status, StatusCode::ACCEPTED);
+
+    // Importing and failed sessions take no chunks.
+    let other = env.captures().join("later");
+    write_chunks(&other, "later", 2);
+    for state in [
+        netsift_store::SessionState::Importing,
+        netsift_store::SessionState::Failed,
+    ] {
+        let busy = catalog_session(&env, state, None);
+        let (status, json) = env.append(&busy, &other).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{state}");
+        assert_eq!(json["type"], "urn:netsift:problem:append-not-appendable");
+    }
+    assert_eq!(catalog_state(&env, &id), netsift_store::SessionState::Ready);
+}
+
+async fn total_chunks(env: &Env, id: &str) -> u64 {
+    let (_, summary) = env
+        .call("GET", &format!("/api/v1/sessions/{id}"), &Value::Null)
+        .await;
+    summary["chunk_count"].as_u64().unwrap()
 }

@@ -94,6 +94,16 @@ describe('groupAnomalies', () => {
     expect(groupAnomalies(t, full, true)[0]?.detail).toBe(`Recule d'au moins 1${NBSP}ms`);
   });
 
+  it('says "less than 1 µs" instead of a bound of "< 1 µs"', async () => {
+    // Sub-microsecond steps (nanosecond pcapng) arrive as 0 µs.
+    expect(anomalyDetail(t, backwards(3, 0))).toBe(`Goes back less than 1${NBSP}µs`);
+    const tiny = Array.from({ length: WARNINGS_PER_KIND }, (_, i) => backwards(4, 0, i));
+    expect(groupAnomalies(t, tiny, true)[0]?.detail).toBe(`Goes back less than 1${NBSP}µs`);
+    expect(groupAnomalies(t, tiny.slice(0, 3), false)[0]?.detail).toBe(`Goes back less than 1${NBSP}µs`);
+    await i18n.changeLanguage('fr');
+    expect(groupAnomalies(t, tiny, true)[0]?.detail).toBe(`Recule de moins d'1${NBSP}µs`);
+  });
+
   it('treats every group as cut short once the API stopped sending repeats', () => {
     // 176 distinct warnings, then a group of 4 when the list reached the repeat limit.
     const others = Array.from({ length: REPEAT_LIMIT - 4 }, (_, i) => anomaly('time_gap', i, { gap_us: 6e6 }));

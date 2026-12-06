@@ -189,6 +189,9 @@ describe('Import wizard', () => {
     expect(within(reopened).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '25');
     expect(within(reopened).getByText('Finalizing: pairing DNS answers')).toBeInTheDocument();
     expect(within(reopened).getByText('Step 3 of 8')).toBeInTheDocument();
+    // Reading is over: neither the last read throughput nor an "unknown" estimate is shown.
+    expect(within(reopened).queryByText('Throughput')).not.toBeInTheDocument();
+    expect(within(reopened).queryByText('Remaining')).not.toBeInTheDocument();
     expect(within(reopened).queryByText('ring_00025_20261108.pcapng')).not.toBeInTheDocument();
     expect(screen.getByTestId('import-indicator')).toHaveTextContent('Finalizing 3/8');
     // The step label keeps its full text when cut; cancelling is over once reading is.

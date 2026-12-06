@@ -200,6 +200,13 @@ function FilesNote({ stats, sessionId }: { stats: SmbStats; sessionId: string })
   const { t } = useTranslation();
   const files = Number(stats.file_count);
   const encrypted = Number(stats.encrypted_session_count);
+  if (!stats.files_analyzed)
+    return (
+      <div role="note" className="flex min-w-0 items-start gap-3 rounded-lg border border-line bg-surface px-3 py-2 text-meta sm:px-4" data-testid="smb-files">
+        <FileText aria-hidden size={16} strokeWidth={1.75} className="mt-0.5 shrink-0 text-muted" />
+        <span className="min-w-0 text-muted">{t('views.smb.files.notAnalyzed')}</span>
+      </div>
+    );
   if (files === 0 && encrypted === 0) return null;
   return (
     <div role="note" className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-meta sm:px-4" data-testid="smb-files">

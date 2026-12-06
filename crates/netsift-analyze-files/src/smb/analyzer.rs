@@ -49,6 +49,8 @@ const MAX_PENDING_CHALLENGES: usize = 8;
 /// Bytes of a large message buffered to find its data (`READ` response: 80 + padding, `WRITE`
 /// request: 112): a data offset beyond is not followed.
 pub const LARGE_HEAD: usize = 512;
+/// Bytes kept between two segments while looking for a PDU start (a start is 8 bytes long).
+const REALIGN_TAIL: usize = 7;
 /// Smallest per-shard number of open files followed.
 const MIN_OPEN_FILES: usize = 16;
 
@@ -208,24 +210,50 @@ impl DirBuf {
         if gap != 0 {
             self.reset(buffered);
         }
-        if self.resync {
-            // Realign over what is buffered plus the new bytes, then parse from there.
-            if buffered.saturating_add(data.len()) > limits.budget {
-                self.reset(buffered);
-                return;
-            }
-            self.buf.extend_from_slice(data);
-            *buffered = buffered.saturating_add(data.len());
-            if !realign(&mut self.buf, buffered) {
-                return;
-            }
-            self.resync = false;
-            let held = std::mem::take(&mut self.buf);
-            *buffered = buffered.saturating_sub(held.len());
-            self.run(&held, buffered, limits, sink);
-            return;
-        }
         self.run(data, buffered, limits, sink);
+    }
+
+    /// Looks for the next `00 .. .. .. (fe|ff|fd)SMB` in what is buffered (at most a short tail)
+    /// followed by `input`, in place: true once aligned (the start is at the front of `buf`, or
+    /// of `input` with `buf` empty), false when `input` is used up first (its last 7 bytes are
+    /// kept for the next segment). Linear in the input, without copying it.
+    fn realign(&mut self, input: &mut &[u8], buffered: &mut usize) -> bool {
+        // A start that begins in the buffered tail and ends in `input`.
+        if !self.buf.is_empty() {
+            let mut joint = [0u8; 2 * REALIGN_TAIL + 1];
+            let head = self.buf.len().min(REALIGN_TAIL);
+            let take = input.len().min(REALIGN_TAIL);
+            let tail = self.buf.get(self.buf.len() - head..).unwrap_or_default();
+            let mut n = 0;
+            for (slot, b) in joint
+                .iter_mut()
+                .zip(tail.iter().chain(input.iter().take(take)))
+            {
+                *slot = *b;
+                n += 1;
+            }
+            if let Some(i) = frame_start(joint.get(..n).unwrap_or_default()).filter(|i| *i < head) {
+                let drop = self.buf.len() - head + i;
+                self.drain(drop, buffered);
+                self.resync = false;
+                return true;
+            }
+        }
+        if let Some(k) = frame_start(input) {
+            self.drain(self.buf.len(), buffered);
+            *input = input.get(k..).unwrap_or_default();
+            self.resync = false;
+            return true;
+        }
+        // Keep the last bytes of the buffer and the input: a start may be cut between segments.
+        let keep_input = input.len().min(REALIGN_TAIL);
+        let keep_buf = (REALIGN_TAIL - keep_input).min(self.buf.len());
+        self.drain(self.buf.len() - keep_buf, buffered);
+        let tail = input.get(input.len() - keep_input..).unwrap_or_default();
+        self.buf.extend_from_slice(tail);
+        *buffered = buffered.saturating_add(tail.len());
+        *input = &[];
+        false
     }
 
     fn run(&mut self, data: &[u8], buffered: &mut usize, limits: Limits, sink: &mut dyn PduSink) {
@@ -299,11 +327,7 @@ impl DirBuf {
         limits: Limits,
         sink: &mut dyn PduSink,
     ) -> bool {
-        if self.resync {
-            // Bad framing found below: realign over the rest of this input.
-            let rest = input.to_vec();
-            *input = &[];
-            self.feed(&rest, 0, buffered, limits, sink);
+        if self.resync && !self.realign(input, buffered) {
             return false;
         }
         if !self.fill(input, 4, None, buffered, limits) {
@@ -323,7 +347,8 @@ impl DirBuf {
             }
             NBSS_SESSION_MESSAGE => {}
             _ => {
-                self.drain(self.buf.len(), buffered);
+                // Look for the next start from the byte after this one.
+                self.drain(1, buffered);
                 self.resync = true;
                 return true;
             }
@@ -337,9 +362,13 @@ impl DirBuf {
             }
             self.drain(total, buffered);
         } else {
+            // After a realignment, a few bytes of the body may already be buffered.
+            let held = self.buf.len().saturating_sub(4) as u64;
             self.drain(4, buffered);
             sink.large_start();
-            self.mode = Mode::Large { rest: len as u64 };
+            self.mode = Mode::Large {
+                rest: (len as u64).saturating_sub(held),
+            };
         }
         true
     }
@@ -447,22 +476,6 @@ impl DirBuf {
         }
         self.drain(self.buf.len(), buffered);
         true
-    }
-}
-
-/// Realigns a desynchronized buffer on the next `00 .. .. .. (fe|ff|fd)SMB`. Returns `false` when
-/// no start is in the buffer yet (a short tail is kept for the next segment).
-fn realign(buf: &mut Vec<u8>, buffered: &mut usize) -> bool {
-    if let Some(k) = frame_start(buf) {
-        buf.drain(..k);
-        *buffered = buffered.saturating_sub(k);
-        true
-    } else {
-        let keep = buf.len().min(7);
-        let drop = buf.len() - keep;
-        buf.drain(..drop);
-        *buffered = buffered.saturating_sub(drop);
-        false
     }
 }
 

@@ -162,6 +162,7 @@ async fn stats_group_host_announcements_by_os() {
     assert_eq!(json["auth_count"], 1);
     assert_eq!(json["file_count"], 0);
     assert_eq!(json["encrypted_session_count"], 0);
+    assert_eq!(json["files_analyzed"], true);
     let os = json["os"].as_array().unwrap();
     // Two distinct host OSes (the local master is not a host announcement).
     assert_eq!(os.len(), 2);

@@ -25,14 +25,17 @@ Analyseur `smb_netbios` :
   `SET_INFO` (fin de fichier) et `CLOSE` (taille finale si demandée). Requêtes et réponses appariées par
   `MessageId` (une réponse `STATUS_PENDING` provisoire laisse la requête en attente), chaînes composées
   comprises (identifiant de substitution d'un message lié), lectures en vol multiples servies dans le désordre,
-  relues ou qui se chevauchent. Les PDU de plus de 64 Kio sont lues en flux : seuls les 512 premiers octets d'un
+  relues ou qui se chevauchent (en lecture le premier exemplaire d'un octet est gardé, en écriture le dernier,
+  comme sur le serveur). Les PDU de plus de 64 Kio sont lues en flux : seuls les 512 premiers octets d'un
   gros message sont mis en tampon, ses données vont directement au fichier. Chaque sens (lecture, écriture)
   d'un fichier ouvert est recollé par décalage et donne une ligne `smb_files` à sa fermeture (ou à la fin de la
   connexion) : partage, chemin, sens, taille, octets vus, état (`complete`, `partial`, `too_large`, `memory`,
   `failed`). Un fichier **complet** (octets reçus couvrant exactement `[0, taille)`, 64 Mio au plus) est stocké
   comme objet (`source = 'smb'`) et apparaît dans Documents ou Pictures ; un fichier partiel est compté, jamais
   stocké. Partages de tubes nommés (`IPC$`) et d'imprimantes, répertoires et fichiers ouverts avant le début de
-  la capture ne sont pas suivis.
+  la capture ne sont pas suivis ; sur un arbre inconnu, ni les noms de tubes connus (`srvsvc`, `lsarpc`...) ni
+  une ouverture que la réponse `CREATE` désigne comme un tube (horodatages ou attributs nuls). La fin de
+  fichier d'un `SET_INFO` n'est retenue qu'à sa réponse en succès.
 - SMB3 chiffré : chaque message à en-tête de transformation (`\xfdSMB`) est compté par session
   (`smb_sessions.encrypted`) ; rien n'est déchiffré. SMB 3.1.1 compressé et fichiers SMB1 hors périmètre.
 - Bornes : 1 024 requêtes en vol et 64 arbres par connexion, 4 096 fichiers ouverts suivis (partagés entre les
@@ -57,7 +60,8 @@ sont servis par les routes d'objets (`/objects?source=smb`) ; `ObjectItem.share`
 ## Mise en page
 
 1. Note « Fichiers » (seulement s'il y en a) : fichiers lus ou écrits, stockés, incomplets, liens vers Documents
-   et Pictures ; sessions SMB3 chiffrées, contenu non analysé.
+   et Pictures ; sessions SMB3 chiffrées, contenu non analysé. Pour une session importée avant l'extraction
+   (`files_analyzed` faux), la note dit que les fichiers n'ont pas été extraits et qu'il faut réimporter.
 2. Graphique « OS annoncés » (donut) à partir des Host Announcements.
 3. Deux onglets : « Annonces d'hôtes » (table : IP, nom annoncé, destination NetBIOS, OS, rôles en puces,
    commentaire) et « Authentifications » (table : client `Endpoint`, serveur `Endpoint`, protocole/dialecte,

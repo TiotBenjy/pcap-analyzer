@@ -347,7 +347,9 @@ pub fn create_response(head: Head, file: FileId, end_of_file: u64, directory: bo
     m.push(0); // OplockLevel
     m.push(0); // Flags
     m.extend_from_slice(&1u32.to_le_bytes()); // CreateAction: FILE_OPENED
-    m.extend_from_slice(&[0u8; 32]); // times
+    for _ in 0..4 {
+        m.extend_from_slice(&FILETIME.to_le_bytes()); // creation, access, write, change
+    }
     m.extend_from_slice(&end_of_file.next_multiple_of(4096).to_le_bytes()); // AllocationSize
     m.extend_from_slice(&end_of_file.to_le_bytes());
     m.extend_from_slice(&(if directory { 0x10u32 } else { 0x20 }).to_le_bytes());
@@ -355,6 +357,17 @@ pub fn create_response(head: Head, file: FileId, end_of_file: u64, directory: bo
     push_file_id(&mut m, file);
     m.extend_from_slice(&0u32.to_le_bytes());
     m.extend_from_slice(&0u32.to_le_bytes());
+    m
+}
+
+/// 2026-12-01 00:00:00 UTC as a Windows `FILETIME` (100 ns since 1601).
+const FILETIME: u64 = 134_090_208_000_000_000;
+
+/// `CREATE` response opening a named pipe: no times, `FILE_ATTRIBUTE_NORMAL`.
+pub fn create_response_pipe(head: Head, file: FileId) -> Vec<u8> {
+    let mut m = create_response(head, file, 0, false);
+    m[72..104].fill(0);
+    m[120..124].copy_from_slice(&0x80u32.to_le_bytes());
     m
 }
 

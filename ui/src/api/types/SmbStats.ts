@@ -24,4 +24,9 @@ incomplete_file_count: number,
 /**
  * SMB sessions with SMB3 encrypted messages (never decrypted).
  */
-encrypted_session_count: number, };
+encrypted_session_count: number, 
+/**
+ * False for a session imported before the file extraction (ADR-013): its files were not
+ * looked for, the counts above are not "no file".
+ */
+files_analyzed: boolean, };

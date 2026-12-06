@@ -382,6 +382,34 @@ fn an_smb_view_added_on_upgrade_is_reported_as_not_run() {
     assert_eq!(count_rows(conn, "smb_sessions").unwrap(), None);
 }
 
+#[test]
+fn smb_files_added_on_upgrade_are_reported_as_not_run() {
+    // A session written before the SMB file extraction: every migration but 2300.
+    let old_migrations: Vec<Migration> = SESSION_MIGRATIONS
+        .iter()
+        .filter(|m| m.version != 2300)
+        .copied()
+        .collect();
+    let old = MigrationSet {
+        migrations: Box::leak(old_migrations.into_boxed_slice()),
+        ..SESSION_SCHEMA
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    create(tmp.path(), &old);
+    let session =
+        Session::open_finished_with(tmp.path().to_path_buf(), &set(&[]), Upgrade::Apply, STEPS)
+            .unwrap();
+    let conn = session.conn();
+    assert!(
+        added(conn).iter().any(|t| t == "smb_files"),
+        "{:?}",
+        added(conn)
+    );
+    // Not analyzed (None), not "no file"; the sessions table keeps its rows and gains its column.
+    assert_eq!(count_rows(conn, "smb_files").unwrap(), None);
+    assert_eq!(count_rows(conn, "smb_sessions").unwrap(), Some(0));
+}
+
 /// Step that fails until the table `probe` exists.
 fn probe(conn: &Connection) -> Result<()> {
     conn.execute_batch("INSERT INTO probe (x) VALUES (1)")?;

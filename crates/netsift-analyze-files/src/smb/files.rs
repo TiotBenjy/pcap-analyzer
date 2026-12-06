@@ -79,6 +79,33 @@ enum Pending {
     Read { file: FileRef, offset: u64 },
     Write { file: FileRef },
     Close { file: FileRef },
+    SetEof { file: FileRef, size: u64 },
+}
+
+/// Named pipes of the usual RPC services (MS-RPCE over SMB), never files.
+const PIPE_NAMES: [&str; 16] = [
+    "atsvc",
+    "browser",
+    "epmapper",
+    "eventlog",
+    "initshutdown",
+    "lsarpc",
+    "lsass",
+    "netdfs",
+    "netlogon",
+    "ntsvcs",
+    "samr",
+    "spoolss",
+    "srvsvc",
+    "svcctl",
+    "winreg",
+    "wkssvc",
+];
+
+/// A name that designates a well-known named pipe (`srvsvc`, `\PIPE\lsarpc`...).
+fn is_pipe_name(name: &str) -> bool {
+    let base = name.rsplit('\\').next().unwrap_or(name);
+    PIPE_NAMES.iter().any(|p| base.eq_ignore_ascii_case(p))
 }
 
 /// Why a side was given up before the end.
@@ -102,7 +129,8 @@ struct Side {
 }
 
 impl Side {
-    fn add(&mut self, at: u64, data: &[u8], ts: i64, config: &SmbConfig) {
+    /// `latest`: the bytes replace those already held (written data: the last write wins).
+    fn add(&mut self, at: u64, data: &[u8], ts: i64, config: &SmbConfig, latest: bool) {
         let len = u64::try_from(data.len()).unwrap_or(u64::MAX);
         self.bytes = self.bytes.saturating_add(len);
         self.first_ts.get_or_insert(ts);
@@ -115,7 +143,14 @@ impl Side {
         let max = u64::try_from(config.object_max_bytes).unwrap_or(u64::MAX);
         if end > max {
             self.give_up(Fault::TooLarge, config);
-        } else if !self.segments.insert(at, data, &config.budget) {
+            return;
+        }
+        let kept = if latest {
+            self.segments.insert_latest(at, data, &config.budget)
+        } else {
+            self.segments.insert(at, data, &config.budget)
+        };
+        if !kept {
             self.give_up(Fault::Memory, config);
         }
     }
@@ -211,23 +246,21 @@ impl Files {
         match h.command {
             command::TREE_CONNECT => {
                 if let Some(path) = smb2::tree_connect_request(msg) {
-                    self.wait(h.message_id, Pending::Tree { path });
+                    self.wait(h.message_id, Pending::Tree { path }, cx);
                 }
             }
             command::CREATE => self.create_request(h, tree, msg, cx),
             command::CLOSE => {
                 if let Some(file) = smb2::close_request(msg).map(|id| self.file_ref(id)) {
                     self.chain_file = Some(file);
-                    self.wait(h.message_id, Pending::Close { file });
+                    self.wait(h.message_id, Pending::Close { file }, cx);
                 }
             }
             command::SET_INFO => {
                 if let Some((id, size)) = smb2::set_end_of_file(msg) {
                     let file = self.file_ref(id);
                     self.chain_file = Some(file);
-                    if let Some(f) = self.locate(file) {
-                        f.final_size = Some(size);
-                    }
+                    self.wait(h.message_id, Pending::SetEof { file, size }, cx);
                 }
             }
             _ => {}
@@ -242,11 +275,13 @@ impl Files {
         let share = match self.trees.get(&tree) {
             Some(t) if t.kind != share_type::DISK => return,
             Some(t) => Some(t.path.clone()),
+            // Tree not seen: maybe `IPC$`, so well-known pipe names are not files.
+            None if is_pipe_name(&create.name) => return,
             None => None,
         };
         if create.is_directory()
             || *cx.open_files >= cx.config.max_open_files
-            || !self.wait(h.message_id, Pending::Create)
+            || !self.wait(h.message_id, Pending::Create, cx)
         {
             return;
         }
@@ -286,6 +321,11 @@ impl Files {
                 }
             }
             (Pending::Create, command::CREATE) => self.create_response(h, ok, msg, cx),
+            (Pending::SetEof { file, size }, command::SET_INFO) if ok => {
+                if let Some(f) = self.locate(file) {
+                    f.final_size = Some(size);
+                }
+            }
             (Pending::Close { file }, command::CLOSE) if ok => {
                 let size = smb2::close_response(msg).flatten();
                 if let Some(mut f) = self.take(file) {
@@ -311,7 +351,10 @@ impl Files {
         let Some(mut f) = self.opening.remove(&h.message_id) else {
             return;
         };
-        let answer = smb2::create_response(msg).filter(|r| ok && !r.is_directory());
+        // On a tree not seen, what looks like a named pipe is not followed.
+        let unknown_tree = f.share.is_none();
+        let answer = smb2::create_response(msg)
+            .filter(|r| ok && !r.is_directory() && !(unknown_tree && r.looks_like_pipe()));
         let Some(answer) = answer else {
             f.release(cx.config);
             *cx.open_files = cx.open_files.saturating_sub(1);
@@ -365,6 +408,7 @@ impl Files {
                         file,
                         offset: read.offset,
                     },
+                    cx,
                 );
                 None
             }
@@ -372,7 +416,7 @@ impl Files {
                 let write = smb2::write_request(head)?;
                 let file = self.file_ref(write.file_id);
                 self.chain_file = Some(file);
-                self.wait(h.message_id, Pending::Write { file });
+                self.wait(h.message_id, Pending::Write { file }, cx);
                 Some((
                     write.data,
                     Target {
@@ -402,8 +446,14 @@ impl Files {
     pub fn data(&mut self, target: &Target, at: u64, data: &[u8], cx: &mut Ctx<'_>) {
         let (config, ts) = (cx.config, cx.ts);
         if let Some(f) = self.locate(target.file) {
-            f.side(target.direction)
-                .add(target.offset.saturating_add(at), data, ts, config);
+            let latest = target.direction == SmbFileDirection::Write;
+            f.side(target.direction).add(
+                target.offset.saturating_add(at),
+                data,
+                ts,
+                config,
+                latest,
+            );
         }
     }
 
@@ -422,12 +472,18 @@ impl Files {
         self.trees = HashMap::new();
     }
 
-    /// Registers a request waiting for its response; false when too many already wait.
-    fn wait(&mut self, message_id: u64, pending: Pending) -> bool {
+    /// Registers a request waiting for its response; false when too many already wait. A
+    /// `MessageId` reused while a `CREATE` waits for its answer frees that open.
+    fn wait(&mut self, message_id: u64, pending: Pending, cx: &mut Ctx<'_>) -> bool {
         if self.pending.len() >= MAX_PENDING && !self.pending.contains_key(&message_id) {
             return false;
         }
-        self.pending.insert(message_id, pending);
+        if let Some(Pending::Create) = self.pending.insert(message_id, pending)
+            && let Some(mut f) = self.opening.remove(&message_id)
+        {
+            f.release(cx.config);
+            *cx.open_files = cx.open_files.saturating_sub(1);
+        }
         true
     }
 

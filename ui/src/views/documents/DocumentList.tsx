@@ -12,6 +12,7 @@ import { ExpandableList } from '../../components/ExpandableList';
 import { MiddleTruncate } from '../../components/MiddleTruncate';
 import { Timestamp } from '../../components/Timestamp';
 import { formatByteCount, formatBytes, formatCount, formatTimestamp } from '../../lib/format';
+import { cleanText } from '../pictures/format';
 import { displayName, formatLabel } from './format';
 
 /** One labelled value of the detail: label on the baseline of its value, one line height for all. */
@@ -180,13 +181,13 @@ function Detail({ sessionId, item: x, oneDay }: { sessionId: string; item: Objec
         )}
         {x.share !== null && (
           <Field label={t('views.documents.detail.share')}>
-            <span className="font-mono text-meta [overflow-wrap:anywhere]">{x.share}</span>
+            <span className="font-mono text-meta [overflow-wrap:anywhere]">{cleanText(x.share)}</span>
           </Field>
         )}
         {location !== null && (
           <Field label={t(locationLabel(x.source))}>
             {/* Text only, never a link: nothing from the capture is fetched or opened. */}
-            <span className="font-mono text-meta [overflow-wrap:anywhere]">{location}</span>
+            <span className="font-mono text-meta [overflow-wrap:anywhere]">{cleanText(location)}</span>
           </Field>
         )}
         <Field label={t('views.documents.detail.client')}>

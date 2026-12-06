@@ -161,6 +161,9 @@ pub struct SmbStats {
     pub incomplete_file_count: u64,
     /// SMB sessions with SMB3 encrypted messages (never decrypted).
     pub encrypted_session_count: u64,
+    /// False for a session imported before the file extraction (ADR-013): its files were not
+    /// looked for, the counts above are not "no file".
+    pub files_analyzed: bool,
 }
 
 async fn announces(
@@ -229,6 +232,7 @@ async fn stats(
             stored_file_count: files.stored,
             incomplete_file_count: files.incomplete,
             encrypted_session_count: files.encrypted_sessions,
+            files_analyzed: smb::files_analyzed(conn)?,
         })
     })
     .await

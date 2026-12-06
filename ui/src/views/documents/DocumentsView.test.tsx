@@ -137,8 +137,8 @@ describe('Documents view', () => {
     const smb = item({
       sha256: '34'.repeat(32),
       source: 'smb',
-      share: '\\\\FILESRV02\\projects',
-      uri: '\\\\FILESRV02\\projects\\reports\\q3-board.pdf',
+      share: '\\\\FILESRV02\\projects\u202E',
+      uri: '\\\\FILESRV02\\projects\\reports\\q3-board\u2066.pdf',
       url: null,
       host: null,
     });
@@ -204,6 +204,8 @@ describe('Documents helpers', () => {
   it('names and labels files', () => {
     expect(displayName({ uri: '/a/b/report.pdf?x=1#y' })).toBe('report.pdf');
     expect(displayName({ uri: 'shared\\contract.doc' })).toBe('contract.doc');
+    // A right-to-left override hiding the real extension is removed.
+    expect(displayName({ uri: '/invoice\u202Efdp.exe' })).toBe('invoicefdp.exe');
     expect(displayName({ uri: '/' })).toBeNull();
     expect(displayName({ uri: null })).toBeNull();
     expect(formatLabel('docx')).toBe('DOCX');

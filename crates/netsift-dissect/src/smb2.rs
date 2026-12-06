@@ -201,8 +201,8 @@ fn range(msg: &[u8], offset: usize, len: usize) -> Option<&[u8]> {
     msg.get(offset..offset.checked_add(len)?)
 }
 
-/// Decodes a UTF-16LE name (at most [`MAX_NAME_BYTES`] bytes; invalid units and control
-/// characters become U+FFFD).
+/// Decodes a UTF-16LE name (at most [`MAX_NAME_BYTES`] bytes; invalid units, control characters
+/// and bidirectional controls become U+FFFD).
 pub fn utf16_name(bytes: &[u8]) -> String {
     let bytes = bytes.get(..MAX_NAME_BYTES).unwrap_or(bytes);
     let units = bytes
@@ -212,10 +212,16 @@ pub fn utf16_name(bytes: &[u8]) -> String {
         .map(|c| u16::from_le_bytes(*c));
     char::decode_utf16(units)
         .map(|c| match c {
-            Ok(c) if !c.is_control() => c,
+            Ok(c) if !c.is_control() && !is_bidi_control(c) => c,
             _ => char::REPLACEMENT_CHARACTER,
         })
         .collect()
+}
+
+/// Bidirectional marks, embeddings, overrides and isolates (U+200E, U+200F, U+202A to U+202E,
+/// U+2066 to U+2069), which can disguise an extension.
+const fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 /// `TREE_CONNECT` request: the share path (`\\server\share`).
@@ -282,11 +288,18 @@ pub struct CreateResponse {
     pub end_of_file: u64,
     pub attributes: u32,
     pub file_id: FileId,
+    /// Creation, last access, last write and change times are all zero, as for a named pipe.
+    pub times_zero: bool,
 }
 
 impl CreateResponse {
     pub const fn is_directory(&self) -> bool {
         self.attributes & ATTRIBUTE_DIRECTORY != 0
+    }
+
+    /// What a named pipe looks like (no attributes or no times): a file system object has both.
+    pub const fn looks_like_pipe(&self) -> bool {
+        self.times_zero || self.attributes == 0
     }
 }
 
@@ -300,6 +313,7 @@ pub fn create_response(msg: &[u8]) -> Option<CreateResponse> {
         end_of_file: le64(msg, body(48))?,
         attributes: le32(msg, body(56))?,
         file_id: FileId::at(msg, body(64))?,
+        times_zero: msg.get(body(8)..body(40))?.iter().all(|b| *b == 0),
     })
 }
 

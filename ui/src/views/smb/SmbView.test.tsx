@@ -78,6 +78,7 @@ function stats(overrides: Partial<SmbStats> = {}): SmbStats {
     stored_file_count: 0,
     incomplete_file_count: 0,
     encrypted_session_count: 0,
+    files_analyzed: true,
     ...overrides,
   };
 }
@@ -135,4 +136,11 @@ it('has no files note without files nor encryption', async () => {
   renderApp(`/sessions/${ID}/smb`);
   await waitFor(() => expect(screen.getByText('FILESRV01')).toBeInTheDocument());
   expect(screen.queryByTestId('smb-files')).toBeNull();
+});
+
+it('says when the files of an older session were not extracted', async () => {
+  vi.mocked(smbApi.getSmbStats).mockResolvedValue(stats({ files_analyzed: false }));
+  renderApp(`/sessions/${ID}/smb`);
+  const note = await screen.findByTestId('smb-files');
+  expect(note).toHaveTextContent('imported by an earlier version');
 });

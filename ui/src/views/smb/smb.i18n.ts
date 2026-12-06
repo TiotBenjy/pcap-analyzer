@@ -61,6 +61,7 @@ export const smbEn = {
     encrypted_other: '{{count}} encrypted sessions (SMB3), content not analyzed',
     toDocuments: 'Documents',
     toPictures: 'Pictures',
+    notAnalyzed: 'Files were not extracted from this session: it was imported by an earlier version. Import the capture again to extract them.',
   },
   phase: {
     negotiate: 'Negotiate',
@@ -153,6 +154,7 @@ export const smbFr: typeof smbEn = {
     encrypted_other: '{{count}} sessions chiffrées (SMB3), contenu non analysé',
     toDocuments: 'Documents',
     toPictures: 'Images',
+    notAnalyzed: "Les fichiers n'ont pas été extraits de cette session\u00a0: elle a été importée par une version antérieure. Importez de nouveau la capture pour les extraire.",
   },
   phase: {
     negotiate: 'Négociation',

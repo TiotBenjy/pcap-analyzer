@@ -329,6 +329,12 @@ impl SmbFileRow {
     }
 }
 
+/// False when `smb_files` was added to the session after its import (ADR-013): the files of an
+/// older session were not extracted, its SMB view says so rather than "no file".
+pub fn files_analyzed(conn: &Connection) -> Result<bool> {
+    Ok(crate::query::count_rows(conn, "smb_files")?.is_some())
+}
+
 /// File transfers of the SMB view: files seen (one per direction), stored complete, seen in part
 /// only; connections with encrypted messages.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

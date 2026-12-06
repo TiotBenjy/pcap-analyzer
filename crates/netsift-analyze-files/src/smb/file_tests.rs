@@ -661,3 +661,145 @@ fn hostile_streams_never_panic_and_release_everything() {
         );
     }
 }
+
+#[test]
+fn a_flood_of_bad_frames_is_realigned_in_linear_time_and_memory() {
+    // `00 00 00 04 'SMB'` then a frame of unknown type, over and over: each one forces a
+    // realignment, which must not copy nor rescan the rest of the segment.
+    let mut flood = Vec::new();
+    while flood.len() < 64 * 1024 {
+        flood.extend_from_slice(b"\x00\x00\x00\x04\xfeSMB\x01\x00\x00\x00");
+    }
+    let mut d = Direct::new(&FilesConfig::default());
+    let started = std::time::Instant::now();
+    d.feed(Direction::ToClient, 0, &flood);
+    let elapsed = started.elapsed();
+    assert!(d.analyzer.buffered <= 16, "{}", d.analyzer.buffered);
+    assert!(elapsed < std::time::Duration::from_secs(1), "{elapsed:?}");
+    // The stream is still read after the flood.
+    d.tree(1);
+    d.open(2, "after.txt", FILE, 5);
+    d.read(3, FILE, 0, b"after");
+    d.close(4, FILE, None);
+    let (out, _) = d.finish();
+    assert_eq!(
+        out.file("after.txt", SmbFileDirection::Read).status,
+        SmbFileStatus::Complete
+    );
+}
+
+#[test]
+fn a_start_cut_between_two_segments_is_found() {
+    let mut d = Direct::new(&FilesConfig::default());
+    d.feed(Direction::ToServer, 3, b"junkjunk");
+    let mut req = smb::nbss(&smb::tree_connect_request(
+        Head::new(1, 0, SESSION),
+        "\\\\S\\share",
+    ));
+    req.insert(0, 0x01);
+    // The start is cut after its third byte.
+    d.feed(Direction::ToServer, 0, &req[..4]);
+    d.feed(Direction::ToServer, 0, &req[4..]);
+    d.response(&smb::tree_connect_response(Head::new(1, 1, SESSION), 1));
+    d.open(2, "x.txt", FILE, 1);
+    d.read(3, FILE, 0, b"x");
+    d.close(4, FILE, None);
+    let (out, _) = d.finish();
+    assert_eq!(
+        out.file("x.txt", SmbFileDirection::Read).share.as_deref(),
+        Some("\\\\S\\share")
+    );
+}
+
+#[test]
+fn a_header_rewritten_after_the_body_keeps_the_last_write() {
+    // Like an archiver: a placeholder header, the body, then the real header written again.
+    let mut d = Direct::new(&FilesConfig::default());
+    d.tree(1);
+    d.open(2, "archive.zip", FILE, 0);
+    let writes: [(u64, u64, &[u8]); 3] = [
+        (3, 0, b"PK\x03\x04????"),
+        (4, 8, b"body-bytes"),
+        (5, 0, b"PK\x03\x04CRC!"),
+    ];
+    for (m, offset, data) in writes {
+        d.request(&smb::write_request(
+            Head::new(m, 1, SESSION),
+            FILE,
+            offset,
+            data,
+        ));
+        d.response(&smb::write_response(Head::new(m, 1, SESSION), 8));
+    }
+    d.close(6, FILE, Some(18));
+    let (out, analyzer) = d.finish();
+    let f = out.file("archive.zip", SmbFileDirection::Write);
+    assert_eq!(f.status, SmbFileStatus::Complete);
+    assert_eq!(out.content(f), Some(&b"PK\x03\x04CRC!body-bytes"[..]));
+    assert_eq!(
+        analyzer.config.budget.remaining(),
+        analyzer.config.max_retained_bytes
+    );
+}
+
+#[test]
+fn an_end_of_file_refused_by_the_server_is_ignored() {
+    let mut d = Direct::new(&FilesConfig::default());
+    d.tree(1);
+    d.open(2, "f.txt", FILE, 0);
+    d.request(&smb::set_end_of_file(Head::new(3, 1, SESSION), FILE, 100));
+    d.response(&smb::error_response(
+        Head::new(3, 1, SESSION).with_status(smb::STATUS_ACCESS_DENIED),
+        0x0011,
+    ));
+    d.request(&smb::write_request(
+        Head::new(4, 1, SESSION),
+        FILE,
+        0,
+        b"four",
+    ));
+    d.response(&smb::write_response(Head::new(4, 1, SESSION), 4));
+    d.request(&smb::close_request(Head::new(5, 1, SESSION), FILE));
+    d.response(&smb::close_response(Head::new(5, 1, SESSION), None));
+    let (out, _) = d.finish();
+    let f = out.file("f.txt", SmbFileDirection::Write);
+    assert_eq!((f.status, f.size), (SmbFileStatus::Complete, Some(4)));
+}
+
+#[test]
+fn a_message_id_reused_before_the_create_answer_frees_the_open() {
+    let mut d = Direct::new(&config(|c| c.max_open_files = 1));
+    d.tree(1);
+    d.request(&smb::create_request(
+        Head::new(2, 1, SESSION),
+        "lost.txt",
+        1,
+    ));
+    // Same message id, another request: the open waiting for its answer is dropped.
+    d.request(&smb::read_request(Head::new(2, 1, SESSION), (9, 9), 0, 4));
+    assert_eq!(d.analyzer.open_files, 0);
+    d.open(3, "next.txt", FILE, 4);
+    d.read(4, FILE, 0, b"next");
+    let (out, _) = d.finish();
+    assert_eq!(out.files().len(), 1);
+    assert_eq!(out.files()[0].path, "next.txt");
+}
+
+#[test]
+fn named_pipes_on_an_unknown_tree_are_not_files() {
+    let mut d = Direct::new(&FilesConfig::default());
+    // Known pipe name, tree never seen.
+    d.open(2, "srvsvc", FILE, 0);
+    d.read(3, FILE, 0, b"rpc reply");
+    // Unknown name, but answered like a pipe (no times).
+    d.request(&smb::create_request(
+        Head::new(4, 1, SESSION),
+        "custompipe",
+        1,
+    ));
+    d.response(&smb::create_response_pipe(Head::new(4, 1, SESSION), (2, 2)));
+    d.read(5, (2, 2), 0, b"more rpc");
+    let (out, analyzer) = d.finish();
+    assert_eq!(out.files().len(), 0);
+    assert_eq!(analyzer.open_files, 0);
+}

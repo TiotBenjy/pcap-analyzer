@@ -64,6 +64,12 @@ fn reads_tree_create_close_and_set_info() {
         }
     );
     assert!(!r.is_directory());
+    assert!(!r.looks_like_pipe());
+    assert!(
+        create_response(&smb::create_response_pipe(head, (4, 5)))
+            .unwrap()
+            .looks_like_pipe()
+    );
     assert!(
         create_response(&smb::create_response(head, (4, 5), 0, true))
             .unwrap()
@@ -126,6 +132,12 @@ fn names_are_bounded_and_sanitized() {
         "\u{fffd}b\u{fffd}"
     );
     assert_eq!(utf16_name(b"a"), "");
+    // A right-to-left override hiding an extension.
+    let rlo: Vec<u8> = "a\u{202e}fdp.exe"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    assert_eq!(utf16_name(&rlo), "a\u{fffd}fdp.exe");
 }
 
 #[test]

@@ -99,6 +99,7 @@ showcases! {
     http_mix,
     ibm_mq,
     mqtt,
+    mqtt_sn,
     sip,
     ssdp,
     telnet,

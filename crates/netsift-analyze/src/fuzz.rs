@@ -8,6 +8,7 @@
 
 // --- one line per entry point, sorted ---
 pub use netsift_analyze_core::fuzz::ntlmssp;
+pub use netsift_analyze_files::fuzz::connection_input as smb_connection_input;
 pub use netsift_analyze_files::fuzz::smb;
 pub use netsift_analyze_traffic::fuzz::snmp;
 pub use netsift_analyze_web::fuzz::http_auth;

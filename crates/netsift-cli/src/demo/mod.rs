@@ -101,6 +101,7 @@ showcases! {
     mqtt,
     mqtt_sn,
     sip,
+    smb,
     ssdp,
     telnet,
     tls,

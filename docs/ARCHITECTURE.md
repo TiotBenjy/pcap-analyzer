@@ -48,13 +48,14 @@ crates/
   netsift-store/           assemblage du store : `StoreRecord`, `SESSION_FINALIZERS`, `StoreWriter`, `ASSEMBLY`,
                            réexports du socle et des groupes sous les chemins `netsift_store::<module>`
   netsift-geo/             GeoIP (mmdb DB-IP Lite), classification d'adresses
+  netsift-report/          rapports (ADR-045) : modèle indépendant du format, règles de risque, rendu HTML, textes en/fr
   netsift-engine/          orchestration du pipeline (threads, progression, annulation)
   netsift-api-core/        socle de l'API : erreurs, extracteurs, jeton, garde, plages (ADR-030), sessions, DTO communs
   netsift-api-online/      fonctions en ligne de l'API : client sortant, GeoIP, réglages, mises à jour
   netsift-api-<groupe>/    routes et DTO d'un groupe d'onglets : local, web, files, messaging, traffic (ADR-033)
   netsift-api/             assemblage du routeur, sessions, imports, exports, serveur (DTO ts-rs -> ui/src/api/types/)
   netsift-api-testkit/     aides de test des crates de l'API (dev-dependency seulement)
-  netsift-cli/             binaire `netsift` : ingest, watch, query, serve, export
+  netsift-cli/             binaire `netsift` : ingest, watch, query, serve, export, report
   netsift-fixtures/        générateur de pcaps synthétiques + découpeur en chunks (dev only)
 apps/desktop/              crate Tauri (tauri.conf.json, icônes, capabilities)
 ui/                        frontend React/Vite
@@ -70,20 +71,22 @@ Dépendances autorisées entre crates (pas de cycle, pas de raccourci) :
 `analyze-core`) ; `analyze-core` + groupes <- `analyze` (registre) <- `engine` (qui atteint `flow` et `dissect`
 via les réexports d'`analyze`, et ne dépend d'aucune autre crate d'analyse) ; `capture` <- `engine` ;
 `store` <- `engine`, `api` ; `geo` <- `analyze-core`, `api` ;
-`engine` + `store` <- `api` <- `cli`, `desktop`; `engine` + `store` <- `cli` (`netsift ingest`); `fixtures` <- `cli`
+`engine` + `store` <- `api` <- `cli`, `desktop`; `engine` + `store` <- `cli` (`netsift ingest`);
+`store` <- `report` <- `api`, `cli` (`netsift report`) : `report` ne dépend que de `store` et n'est dépendu que
+par `api` et `cli` (`engine` et `fixtures` en dev-dependency pour ses tests) ; `fixtures` <- `cli`
 uniquement derrière la feature `demo` (`netsift demo-session`, jamais dans les builds de release).
 `fixtures` <- `analyze-core` uniquement derrière la feature `test-util` (`testutil`, activée par les
 groupes en dev-dependency, jamais dans les builds de l'application) ; `fixtures` <- `store-files` en
 dev-dependency seulement (documents synthétiques des tests du classement, ADR-039).
 Le store est découpé de même (ADR-036) : `store-core` <- `store-<groupe>` <- `store` (assemblage, seul dépendu
-par `engine`, `api`, `cli` et `api-testkit`) ; un groupe du store ne dépend que de `store-core`.
+par `engine`, `api`, `cli`, `report` et `api-testkit`) ; un groupe du store ne dépend que de `store-core`.
 L'API est découpée en crates (ADR-033) : `store-core` + `geo` <- `api-core` <- `api-online`, crates de vues
 `api-<groupe>`, `api`; une crate de vues ne dépend que d'`api-core`, de `store-core`, du `store-<groupe>` de son
 groupe et de `geo`, jamais d'une autre crate de vues, d'`api-online` ni d'`api` (exception : `engine` <-
 `api-files`, miniatures à la demande) ;
 `api-online` (seule à tirer reqwest et rustls, imposé par `[bans]` de `deny.toml`) ne dépend que
-d'`api-core` et de `geo`; `api` assemble tout (`api-core`, `api-online`, crates de vues, `engine`, `store`,
-`geo`) et donne à `api-core` les étapes de fin d'import et la construction des plages
+d'`api-core` et de `geo`; `api` assemble tout (`api-core`, `api-online`, crates de vues, `engine`, `report`,
+`store`, `geo`) et donne à `api-core` les étapes de fin d'import et la construction des plages
 (`netsift_store::ASSEMBLY`). En dev-dependency : `api-testkit` (qui ne dépend que d'`api-core` et de `store`)
 pour les crates de vues, et `api-traffic` pour les tests qui lisent `/summary` ou `/credentials` (`api-local`,
 `api-files`, `api-messaging`), `engine` et `fixtures` pour importer des sessions de test. Groupes canoniques,
@@ -221,6 +224,9 @@ jusqu'à un réimport (ADR-013).
 - Save PCAP : `POST /sessions/{id}/exports/pcap` -> job (202), polling `GET /exports/{job}`,
   annulation `POST /exports/{job}/cancel`, fichier `GET /exports/{job}/file` (web) ; le fichier est
   écrit par un thread dédié dans `<données>/exports/` sous un nom choisi par le serveur (ADR-021).
+- Rapports : `POST /sessions/{id}/reports { kind, lang, sections?, from_us?, to_us?, show_credentials? }`
+  -> job (202), même cycle que Save PCAP (`/reports/{job}`, `/cancel`, `/file`), fichier HTML autonome écrit
+  dans `<données>/exports/` (ADR-045, `docs/specs/reports.md`) ; jamais rendu dans la webview.
 - Blobs : `GET /sessions/{id}/objects/{sha256}` en pièce jointe `application/octet-stream` avec
   `Content-Security-Policy: sandbox` ; la webview n'affiche que les PNG ré-encodés par le backend
   (`.../thumb`, `.../preview`), jamais l'original (ADR-016).

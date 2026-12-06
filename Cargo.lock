@@ -2843,6 +2843,7 @@ dependencies = [
  "netsift-engine",
  "netsift-fixtures",
  "netsift-geo",
+ "netsift-report",
  "netsift-store",
  "serde",
  "serde_json",
@@ -3033,9 +3034,11 @@ dependencies = [
  "anyhow",
  "axum",
  "clap",
+ "insta",
  "netsift-api",
  "netsift-engine",
  "netsift-fixtures",
+ "netsift-report",
  "netsift-store",
  "serde_json",
  "tempfile",
@@ -3140,6 +3143,23 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+]
+
+[[package]]
+name = "netsift-report"
+version = "0.2.0"
+dependencies = [
+ "base64 0.23.1",
+ "insta",
+ "netsift-engine",
+ "netsift-fixtures",
+ "netsift-store",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

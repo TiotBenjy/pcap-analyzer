@@ -12,6 +12,7 @@
 
 mod exports;
 mod imports;
+mod reports;
 mod sessions;
 mod watches;
 
@@ -54,6 +55,8 @@ pub(crate) struct ServerState {
     pub(crate) imports: imports::Registry,
     /// Save PCAP jobs.
     pub(crate) exports: exports::Registry,
+    /// Report jobs (ADR-045).
+    pub(crate) reports: reports::Registry,
     /// Folder watches (ADR-041).
     pub(crate) watches: watches::Registry,
     /// Options of every import (name, selection and recursion are set per request).
@@ -69,32 +72,37 @@ impl ServerState {
         let online = Arc::new(OnlineState::new(Arc::clone(&core)));
         if !core.config.read_only {
             exports::remove_orphans(&core.config.data_dir);
+            reports::remove_orphans(&core.config.data_dir);
         }
         Self {
             core,
             online,
             imports: imports::Registry::new(),
             exports: exports::Registry::new(),
+            reports: reports::Registry::new(),
             watches: watches::Registry::new(),
             ingest_template,
         }
     }
 
-    /// Ends the SSE streams, stops the folder watches and cancels the running imports and exports.
+    /// Ends the SSE streams, stops the folder watches and cancels the running imports, exports and
+    /// reports.
     pub(crate) fn begin_shutdown(&self) {
         self.core.signal_shutdown();
         self.watches.stop_all();
         self.imports.cancel_all();
         self.exports.cancel_all();
+        self.reports.cancel_all();
     }
 
-    /// Waits (at most `limit`) for every import, watch and export thread, and the update download,
+    /// Waits (at most `limit`) for every import, watch, export and report thread, and the update download,
     /// to end (a cancelled export or download removes its partial file). True if they all ended.
     pub(crate) async fn wait_imports(&self, limit: Duration) -> bool {
         let idle = async {
             self.watches.wait_idle().await;
             self.imports.wait_idle().await;
             self.exports.wait_idle().await;
+            self.reports.wait_idle().await;
             netsift_api_online::wait_download(&self.online).await;
         };
         tokio::time::timeout(limit, idle).await.is_ok()
@@ -139,6 +147,7 @@ pub(crate) fn build(config: ApiConfig, ingest: IngestOptions) -> (Router, Arc<Se
             Router::new()
                 .merge(exports::routes())
                 .merge(imports::routes())
+                .merge(reports::routes())
                 .merge(sessions::routes())
                 .merge(watches::routes())
                 .with_state(Arc::clone(&state)),

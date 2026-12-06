@@ -2101,3 +2101,57 @@ acceptée : la remplacer par une nouvelle qui la référence.
     (TLS) ne sont pas reconnus ;
   - un futur protocole sur WebSocket (STOMP, AMQP sur WebSocket...) dans un autre groupe réutiliserait
     `netsift_dissect::websocket` de la même façon, sans lien avec `mqtt`.
+
+## ADR-045 — Rapports : modèle indépendant du format, règles de risque explicites, HTML autonome
+
+- Contexte : P5.18. Deux rapports (synthèse non technique, rapport technique) en anglais ou en français,
+  sur une session ou une plage, produits par l'application et la CLI, remis à des tiers. P5.19 ajoutera un
+  PDF natif à partir du même modèle. Contraintes : sessions de plusieurs millions de paquets (mémoire
+  bornée), contenu de capture hostile, aucune ressource externe, jamais de rendu dans la webview
+  (ADR-006, ADR-016).
+- Décision :
+  - **crate `netsift-report`**, qui ne dépend que de `netsift-store` (plus `rusqlite`, `serde`, `sha2`,
+    `base64`) et que seules `netsift-api` et `netsift-cli` utilisent. Elle lit la base de la session en
+    SQL (lecture seule) plutôt que par les routes des vues : un rapport traverse tous les groupes d'onglets
+    (ADR-033, ADR-036), et une crate de vues ne peut pas dépendre des autres ;
+  - **trois étages** : `build` lit le **modèle** (`model::Report`, `serde::Serialize`), sans texte traduit
+    ni mise en forme (clés `MetricKey`, `ListKey`, `FactKey`, `RuleId`, nombres bruts, horodatages en ns,
+    textes de capture tels que lus mais coupés à 160 caractères) ; `compose` en fait un **document neutre**
+    (`doc::Document` : titres, paragraphes, paires, chiffres, tableaux, graphiques sous forme de données,
+    constats) dans une langue ; un **rendu** dessine le document (`html::render` en P5.18, un rendu PDF en
+    P5.19 sans toucher aux deux premiers étages). Les caractères invisibles (contrôles, remplacements
+    bidirectionnels, largeur nulle) sont écrits `[U+XXXX]` au moment de la composition, pour tous les
+    rendus ;
+  - **bornes** : top 10, 10 preuves par constat (plus le total), 25 fichiers sources, 20 anomalies,
+    50 identifiants, 120 points de série ; toutes les agrégations en SQL (`LIMIT`, `GROUP BY`) ; la taille
+    du modèle et du fichier ne dépend pas de la session. Période d'ADR-030 (ponctuel par horodatage,
+    replié par chevauchement) ; tables repliées en fin d'import sur la session entière, flux sommés sous
+    plage ;
+  - **sections par protocole déclarées comme des données** (`collect/modules.rs` : table qui dit si
+    l'analyseur a tourné, requêtes de chiffres, requêtes de listes) ; un nouveau protocole ajoute une entrée
+    et ses libellés, et un test exécute chaque requête sur le schéma courant ;
+  - **règles de risque explicites** (`rules.rs`) : identifiant stable, gravité fixe, requête de comptage et
+    requête de preuves (trame ou flux, extrémités, détails), condition exacte écrite dans l'annexe du
+    rapport ; aucune pondération ni score global. Quatorze règles en P5.18 (identifiants en clair et
+    cassables, Telnet et FTP sans TLS, TLS obsolète, suites faibles, certificats, balayage de ports, outil
+    de balayage SIP, services hors de leurs ports, MQTT sans authentification, IBM MQ sur canal système,
+    documents au nom trompeur, SMB1, conflits ARP), chacune testée sur des lignes positives et négatives ;
+  - **HTML autonome** : CSP `meta` dont la seule ouverture est l'empreinte SHA-256 de la feuille de style
+    intégrée (pas de `'unsafe-inline'`, donc aucun attribut `style`), toutes les autres directives à
+    `'none'` ; aucun script, aucune ressource, liens internes seulement ; tout texte échappé ; graphiques
+    SVG générés en Rust ; mise en page imprimable (A4). Heures en UTC, noms des fichiers sources sans
+    leur chemin ;
+  - **identifiants** : les secrets ne sont lus en base que si `show_credentials` est demandé (désactivé
+    par défaut, explicite dans l'UI et la CLI) ; la synthèse n'en imprime jamais ;
+  - **job comme Save PCAP** (ADR-021) : `POST /sessions/{id}/reports` (202), polling, annulation (drapeau
+    entre les étapes et `sqlite3_interrupt` sur la connexion pour une requête longue), fichier
+    `<données>/exports/netsift-<session>-<kind>-<lang>-<job>.html` nommé par le serveur, écrit en `.part`
+    puis renommé, jamais écrasé, au plus 2 rapports simultanés, refusé par un serveur `--read-only` ;
+    livraison par le plugin opener (fichier ou dossier, portée `exports/`) en desktop, pièce jointe en web ;
+  - **UI** : vue « Rapports » du groupe `session` (pas de carte de module dans l'Overview).
+- Conséquences : le rapport dépend du schéma des tables (requêtes SQL propres) : un changement de schéma
+  casse le test qui exécute toutes ses requêtes, pas la production en silence. Les jobs vivent en mémoire,
+  les fichiers restent dans `exports/` (aucune purge, comme les exports). Le rapport technique de la
+  démonstration est fixé par un instantané `insta` du modèle. Limites : balayages UDP non détectés,
+  conflits ARP légitimes (VRRP) signalés comme possibles, règles limitées à ce que les analyseurs
+  enregistrent. Mesures : `docs/perf/reports.md`.

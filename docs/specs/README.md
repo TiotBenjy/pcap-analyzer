@@ -41,6 +41,7 @@ Index, une ligne par spec, triée par nom de fichier (une nouvelle spec ajoute s
 - [`open-ports.md`](open-ports.md) : Open Ports (phase 3)
 - [`overview.md`](overview.md) : Data Overview (phase 2)
 - [`pictures.md`](pictures.md) : Pictures (phase 3)
+- [`reports.md`](reports.md) : Rapports, synthèse et rapport technique (phase 5)
 - [`servers.md`](servers.md) : Servers (phase 3)
 - [`sip.md`](sip.md) : SIP (phase 5)
 - [`smb.md`](smb.md) : SMB (phase 3)

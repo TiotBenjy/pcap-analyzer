@@ -261,7 +261,8 @@ contient que `[a-z0-9_]`, comme `non_ip`) pour UDP 1883 et 1884 dans `classify.r
   `connack_ts`, `connack_code`, `result` (`accepted`, `rejected`, NULL sans CONNACK), `last_state` (`active`,
   `asleep`, `awake`), `expires_ts` (échéance après le dernier message), `end_kind` (`disconnect`, `gateway`,
   `reconnect` écrits à l'import ; `asleep`, `timeout`, `capture` résolus par l'étape `mqttsn`), `end_ts`, `sleeps`, `sleep_max_s`, `last_sleep_s`,
-  `wakeups`, `port_changes`, `pings`, `last_ping_ts`, `flows` (flux UDP traversés), compteurs `datagrams_c2g`,
+  `wakeups`, `port_changes`, `inherited_from` (session dont la table a été reprise, ADR-038), `inherited_topics`,
+  `pings`, `last_ping_ts`, `flows` (flux UDP traversés), compteurs `datagrams_c2g`,
   `datagrams_g2c`, `bytes_c2g`, `bytes_g2c`, `publish_c2g`, `publish_g2c`, `qos_m1`, `payload_bytes_c2g`,
   `payload_bytes_g2c`, `registered`, `unresolved`, `subscribe_count`, `rejections`, `stored_messages`,
   `messages_truncated`, `malformed`, `protocol_errors`.
@@ -272,11 +273,13 @@ contient que `[a-z0-9_]`, comme `non_ip`) pour UDP 1883 et 1884 dans `classify.r
   `duration` (keep alive d'un CONNECT, veille d'un DISCONNECT), `client_id` (PINGREQ de réveil), `size`,
   `payload_len`, `payload` (BLOB, 512 octets), `ack_state`, `ack_code`, `ack_ns`, `buffered`, `malformed`.
   Stockés : tous les types sauf PINGREQ sans ClientId et PINGRESP.
-- `mqttsn_registry` : `session_id`, `topic_id`, `topic`, `source` (`client`, `gateway`, `suback`, `inherited`),
-  `ts`, `return_code` ; unique `(session_id, topic_id, ts)`.
+- `mqttsn_registry` : `session_id`, `topic_id`, `topic`, `source` (`client`, `gateway`, `suback`), `ts`,
+  `return_code` ; unique `(session_id, topic_id, ts, source)`. Les entrées héritées ne sont pas réécrites :
+  `inherited_from` de la session, table recomposée par la route de détail (source `inherited`).
 - `mqttsn_subscriptions` : `session_id`, `seq`, `ts`, `topic_type`, `filter` (nom ou filtre), `topic_id`
   (prédéfini ou court), `qos`, `granted_qos`, `granted_topic_id`, `return_code`, `wildcard`, `unsubscribed_ts`.
 - `mqttsn_topic_sessions` (agrégat par session, sens et topic, émis à la fin de la session) : `session_id`, `dir`,
+  `tkey` (clé triée de la liste des topics, index `(tkey, first_ts, last_ts)` pour la liste sous plage),
   `topic_type`, `topic_id`, `topic` (résolu, nom court, ou NULL : prédéfini ou non résolu, identifiés par
   `topic_id`), `messages`, `payload_bytes`, `qos_m1`, `qos0`, `qos1`, `qos2`, `retained`, `buffered`,
   `max_payload`, `first_ts`, `last_ts`. Compte tous les PUBLISH, même au-delà de la borne des messages stockés.
@@ -586,5 +589,7 @@ Retenues par l'orchestrateur le 2026-12-02 (les recommandations de la propositio
     URL) ; « Aussi client MQTT » est un badge, sans lien filtré (le filtre d'adresse des connexions MQTT n'existe pas) ;
   - « Voir la session » filtre la liste sur la session (pastille), sans la déplier ;
   - l'indice « n non résolus » de la carte Topics compte les PUBLISH non résolus ;
+  - « Voir la session » et l'ajout de chunks : une session vivante au moment de l'ajout n'est pas reprise
+    (ADR-040), l'étape `mqttsn` recalcule les fins qu'elle avait résolues ;
   - démonstration : les échanges courts de la vitrine et un capteur endormi pendant la pause de la capture découpée
     (la vitrine dure 12 minutes et changerait la longueur et les chunks de la démo), absents du fichier unique.

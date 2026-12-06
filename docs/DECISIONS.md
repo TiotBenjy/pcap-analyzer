@@ -1594,13 +1594,22 @@ acceptée : la remplacer par une nouvelle qui la référence.
     `reconnect`) sont écrites par l'analyseur ; les autres sessions sont émises avec `end_kind` NULL, leur
     échéance et leur dernier état, et l'étape `mqttsn` les résout contre le dernier horodatage de la capture
     (`stats.last_ts`, identique quel que soit le découpage) : `capture` si l'échéance ne l'a pas atteint, sinon
-    `asleep` si elle dormait, sinon `timeout`. Aucun état de fin ne dépend de l'horloge d'un shard ;
+    `asleep` si elle dormait, sinon `timeout`. Aucun état de fin ne dépend de l'horloge d'un shard. Un ajout de
+    chunks (ADR-040) déplace la fin de la capture : l'étape recalcule aussi les fins qu'elle avait résolues ;
   - **héritage dans une fenêtre fixe** : un `CONNECT` sans Clean Session reprend la table de la session du même
     ClientId entre les mêmes adresses et vers la même passerelle (adresse et port) dont le dernier message est le
     plus récent, s'il date d'au plus 1 h (`INHERIT_WINDOW`, temps paquet), quelle que soit la fin de cette
     session. Le shard garde la table de la dernière session finie de chaque (adresse du client, passerelle,
-    ClientId) au moins jusqu'à `last_ts + 1 h` et ne la purge que sur ce critère ; les sessions encore en mémoire
-    sont aussi candidates : le choix ne dépend que des horodatages ;
+    ClientId), **même vide**, au moins jusqu'à `last_ts + 1 h` et ne la purge que sur ce critère ; les sessions
+    encore en mémoire, même échues, sont aussi candidates : le choix ne dépend que des horodatages, jamais du
+    moment où le shard balaie ses sessions (test : mêmes paquets avec et sans un datagramme d'une autre paire qui
+    déclenche le balayage). Les candidates vivantes sont indexées par (adresse du client, passerelle, ClientId) :
+    ni l'héritage ni le réveil ne parcourent les sessions du shard ;
+  - **table héritée non recopiée** : les entrées héritées ne sont pas réécrites dans `mqttsn_registry` (un
+    `CONNECT` sans Clean Session peut se répéter toutes les quelques secondes : jusqu'à 1 024 lignes par paquet
+    sur une entrée hostile) ; la session note sa source (`inherited_from`) et le nombre d'identifiants repris
+    (`inherited_topics`), et le détail d'une session recompose sa table en remontant la chaîne des sources
+    (64 au plus, 1 024 entrées, le plus récent l'emporte) ;
   - **réveil depuis un autre port** : un `PINGREQ` avec ClientId sans session vivante de sa clé est rattaché à la
     session vivante endormie du même ClientId entre les mêmes adresses et vers le même port de passerelle
     (`port_changes`) ; jamais entre adresses différentes, faute de garantie de shard. Hors des ports 1883 et
@@ -1613,14 +1622,14 @@ acceptée : la remplacer par une nouvelle qui la référence.
   - un client silencieux plus longtemps que son keep alive ou sa veille annoncés, puis accepté par la passerelle,
     apparaît en deux sessions (la seconde `partial`) ; un identifiant enregistré avant la capture reste non résolu ;
   - réveil d'un client dont l'adresse change (NAT avec une autre adresse publique, DHCP) : nouvelle session ;
-  - la recherche d'un candidat à l'héritage ou au réveil parcourt les sessions du shard (bornées) : linéaire, mais
-    seulement sur un `CONNECT` sans Clean Session ou un `PINGREQ` avec ClientId sans session de sa clé ;
+  - une session vivante au moment d'un ajout de chunks n'est pas reprise par l'ajout (ADR-040, flux à cheval) ;
   - les identifiants de lignes (`mqttsn_messages.id`) suivent l'ordre d'arrivée au writer : les comparaisons
     entre imports portent sur `(session_id, seq)` ; l'identifiant d'une session est l'index de trame du message
     qui l'ouvre (ADR-022), stable ;
   - test d'équivalence fichier unique et chunks d'une minute (coupures pendant les veilles), 1, 4 et 7 shards,
-    avec une capture dont une paire d'adresses envoie beaucoup après l'échéance d'une session d'une autre paire
-    (`crates/netsift-engine/tests/ingest/mqtt_sn.rs`).
+    avec une capture dont une paire d'adresses envoie beaucoup après l'échéance d'une session d'une autre paire,
+    un réveil depuis un autre port, la borne de la fenêtre d'héritage (une heure exactement, une heure et une
+    microseconde) et deux candidates en concurrence (`crates/netsift-engine/tests/ingest/mqtt_sn.rs`).
 
 ## ADR-039 — Documents : objets non images retenus par HTTP, classés à la fin de l'import
 

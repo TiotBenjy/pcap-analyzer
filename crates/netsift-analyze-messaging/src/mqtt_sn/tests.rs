@@ -100,7 +100,7 @@ fn render(out: &Out) -> String {
             "== #{} {} -> {} node={} {} id={} clean={} ka={} will={}/{}/{} upd={} connack={} \
              state={} expires={} end={}@{} sleeps={}/{} wakeups={} ports={} pings={} flows={} \
              dg={}/{} pub={}/{} qos-1={} reg={} unresolved={} subs={} rej={} stored={} trunc={} \
-             malformed={} errors={}",
+             malformed={} errors={} inherited={}/{}",
             x.id,
             ep(x.client),
             ep(x.gateway),
@@ -137,6 +137,8 @@ fn render(out: &Out) -> String {
             x.messages_truncated,
             x.malformed,
             x.protocol_errors,
+            opt(x.inherited_from),
+            x.inherited_topics,
         );
         for m in out.messages.iter().filter(|m| m.session_id == x.id) {
             let _ = writeln!(
@@ -273,15 +275,12 @@ fn sleeping_sensor_outlives_its_udp_flows_and_inherits_its_topics() {
         .unwrap();
     assert_eq!(publish.topic.as_deref(), Some("plant/line1/temperature"));
     assert_eq!(publish.topic_source, Some(TopicSource::Inherited));
-    let inherited: Vec<_> = out
-        .registry
-        .iter()
-        .filter(|r| r.session_id == second.id)
-        .map(|r| (r.topic_id, r.source))
-        .collect();
-    assert!(inherited.iter().all(|(_, s)| *s == TopicSource::Inherited));
-    assert!(inherited.contains(&(1, TopicSource::Inherited)));
-    assert!(inherited.contains(&(11, TopicSource::Inherited)));
+    // The inherited entries are not written again: the session points at its source.
+    assert_eq!(
+        (second.inherited_from, second.inherited_topics),
+        (Some(first.id), 4)
+    );
+    assert!(out.registry.iter().all(|r| r.session_id != second.id));
     // Buffered deliveries during the wake-ups.
     let buffered = out
         .messages
@@ -648,4 +647,78 @@ fn round_continues_the_sensor() {
         4
     );
     assert_eq!(out.discovery.len(), 1);
+}
+
+/// The session `h` ends silently with an empty topic table after an older session of the same
+/// client that registered a topic; a CONNECT without clean session after the deadline of the
+/// first. Whether the shard swept its expired sessions in between (here: a datagram of another
+/// address pair) must not change what is inherited (ADR-038).
+#[test]
+fn the_inheritance_does_not_depend_on_the_sweep() {
+    let (c, g) = (hosts::sensor(), hosts::gateway());
+    let gw = (g, fx::GATEWAY_PORT);
+    let run = |sweep: bool| {
+        let mut sc = Scenario::new();
+        send(
+            &mut sc,
+            (c, 40_000),
+            gw,
+            &wire::connect(flags::CLEAN, 60, "h"),
+        );
+        send(&mut sc, (c, 40_000), gw, &wire::register(0, 1, "a/b"));
+        send(&mut sc, gw, (c, 40_000), &wire::regack(7, 1, rc::ACCEPTED));
+        send(&mut sc, (c, 40_000), gw, &wire::disconnect(None));
+        send(&mut sc, gw, (c, 40_000), &wire::disconnect(None));
+        // A second session without any topic, silent past its deadline (90 s).
+        let t = sc.now();
+        send(
+            &mut sc,
+            (c, 40_001),
+            gw,
+            &wire::connect(flags::CLEAN, 60, "h"),
+        );
+        sc.advance(t + 95 * NS_PER_SEC - sc.now());
+        if sweep {
+            send(
+                &mut sc,
+                (hosts::actuator(), 41_000),
+                gw,
+                &wire::pingreq(None),
+            );
+        }
+        sc.advance(t + 100 * NS_PER_SEC - sc.now());
+        send(&mut sc, (c, 40_002), gw, &wire::connect(0, 60, "h"));
+        send(
+            &mut sc,
+            (c, 40_002),
+            gw,
+            &wire::publish(flags::qos(0), 7, 0, b"1"),
+        );
+        let out = records(&sc);
+        let last = out
+            .sessions
+            .iter()
+            .find(|s| s.client.port == 40_002)
+            .cloned()
+            .unwrap();
+        // Frame numbers differ with the extra datagram: the source by its client port.
+        let source = out
+            .sessions
+            .iter()
+            .find(|s| Some(s.id) == last.inherited_from)
+            .map(|s| s.client.port);
+        let publish = out
+            .messages
+            .iter()
+            .find(|m| m.session_id == last.id && m.mtype == 0x0C)
+            .map(|m| (m.topic.clone(), m.topic_source));
+        (source, last.inherited_topics, publish)
+    };
+    let (quiet, busy) = (run(false), run(true));
+    assert_eq!(quiet, busy);
+    // The latest session of the client is the source, even with an empty table.
+    assert_eq!(
+        quiet,
+        (Some(40_001), 0, Some((None, Some(TopicSource::Unresolved))))
+    );
 }

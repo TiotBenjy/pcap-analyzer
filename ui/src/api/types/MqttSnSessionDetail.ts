@@ -11,6 +11,14 @@ import type { MqttSnWill } from "./MqttSnWill";
  */
 export type MqttSnSessionDetail = { session: MqttSnSessionInfo, connack_ts_us: number | null, will: MqttSnWill | null, sleep_max_s: number | null, last_sleep_s: number | null, last_ping_ts_us: number | null, datagrams_c2g: number, datagrams_g2c: number, bytes_c2g: number, bytes_g2c: number, state_dropped: number, 
 /**
+ * Session whose topic table this one took (CONNECT without clean session).
+ */
+inherited_from: number | null, 
+/**
+ * Topic ids taken from it (listed in `registry` as `inherited`).
+ */
+inherited_topics: number, 
+/**
  * At most 100.
  */
 cycles: Array<MqttSnSleepCycle>, registry: Array<MqttSnRegistration>, 

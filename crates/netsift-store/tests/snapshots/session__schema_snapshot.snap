@@ -1191,7 +1191,7 @@ CREATE TABLE mqttsn_registry (
     session_id  INTEGER NOT NULL,
     topic_id    INTEGER NOT NULL,
     topic       TEXT NOT NULL,
-    source      TEXT NOT NULL CHECK (source IN ('client', 'gateway', 'suback', 'inherited')),
+    source      TEXT NOT NULL CHECK (source IN ('client', 'gateway', 'suback')),
     ts          INTEGER NOT NULL,
     return_code INTEGER,
     PRIMARY KEY (session_id, topic_id, ts, source)
@@ -1233,6 +1233,8 @@ CREATE TABLE mqttsn_sessions (
     last_sleep_s       INTEGER,
     wakeups            INTEGER NOT NULL DEFAULT 0,
     port_changes       INTEGER NOT NULL DEFAULT 0,
+    inherited_from     INTEGER,                     -- session whose topic table it took (ADR-038)
+    inherited_topics   INTEGER NOT NULL DEFAULT 0,
     pings              INTEGER NOT NULL DEFAULT 0,
     last_ping_ts       INTEGER,
     flows              INTEGER NOT NULL DEFAULT 0,  -- UDP flows the session went through
@@ -1295,6 +1297,7 @@ CREATE INDEX mqttsn_subscriptions_filter ON mqttsn_subscriptions (filter);
 CREATE TABLE mqttsn_topic_sessions (
     session_id    INTEGER NOT NULL,
     dir           TEXT NOT NULL CHECK (dir IN ('c', 'g')),
+    tkey          TEXT,                             -- key of the topic list (NULL: bucket)
     topic_type    TEXT,
     topic_id      INTEGER,
     topic         TEXT,
@@ -1320,6 +1323,9 @@ CREATE INDEX mqttsn_topic_sessions_session ON mqttsn_topic_sessions (session_id)
 
 -- index mqttsn_topic_sessions_span
 CREATE INDEX mqttsn_topic_sessions_span ON mqttsn_topic_sessions (first_ts, last_ts);
+
+-- index mqttsn_topic_sessions_tkey
+CREATE INDEX mqttsn_topic_sessions_tkey ON mqttsn_topic_sessions (tkey, first_ts, last_ts);
 
 -- index mqttsn_topic_sessions_topic
 CREATE INDEX mqttsn_topic_sessions_topic ON mqttsn_topic_sessions (topic_type, topic, topic_id);

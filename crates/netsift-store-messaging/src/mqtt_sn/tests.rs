@@ -51,6 +51,8 @@ fn session(id: i64, client: IpAddr, gateway: IpAddr, first: i64, last: i64) -> M
         last_sleep_s: None,
         wakeups: 0,
         port_changes: 0,
+        inherited_from: None,
+        inherited_topics: 0,
         pings: 0,
         last_ping_ts: None,
         flows: 1,
@@ -645,4 +647,55 @@ fn tables_of_the_step_give_the_same_lists() {
         ..TopicFilter::default()
     };
     assert_eq!(count_topics(&conn, &unresolved).unwrap(), 1);
+}
+
+#[test]
+fn the_detail_recomposes_an_inherited_table_from_its_sources() {
+    let conn = db();
+    let (c, g) = (v4(192, 168, 1, 70), v4(192, 168, 1, 50));
+    let reg = |session_id: i64, topic_id: u16, topic: &str, ts: i64| {
+        MqttSnRow::Registration(MqttSnRegistrationRow {
+            session_id,
+            topic_id,
+            topic: topic.to_owned(),
+            source: "client",
+            ts: ts * S,
+            return_code: Some(0),
+        })
+    };
+    let mut second = session(2, c, g, 20, 30);
+    second.inherited_from = Some(1);
+    second.inherited_topics = 2;
+    let mut third = session(3, c, g, 40, 50);
+    third.inherited_from = Some(2);
+    third.inherited_topics = 3;
+    insert(
+        &conn,
+        vec![
+            MqttSnRow::Session(Box::new(session(1, c, g, 10, 15))),
+            MqttSnRow::Session(Box::new(second)),
+            MqttSnRow::Session(Box::new(third)),
+            reg(1, 1, "a/one", 11),
+            reg(1, 2, "a/two", 12),
+            // Id 2 registered again by the second session: its name wins.
+            reg(2, 2, "b/two", 21),
+            reg(2, 3, "b/three", 22),
+            reg(3, 4, "c/four", 41),
+        ],
+    );
+    let d = session_detail(&conn, 3).unwrap().unwrap();
+    let table: Vec<_> = d
+        .registry
+        .iter()
+        .map(|r| (r.topic_id, r.topic.as_str(), r.source.as_str()))
+        .collect();
+    assert_eq!(
+        table,
+        [
+            (1, "a/one", "inherited"),
+            (2, "b/two", "inherited"),
+            (3, "b/three", "inherited"),
+            (4, "c/four", "client"),
+        ]
+    );
 }

@@ -22,6 +22,10 @@ use netsift_store::{Catalog, OpenMode, Session, SessionId, SessionState};
 use tempfile::TempDir;
 
 const SEC: i64 = 1_000_000_000;
+/// Pause between two captures of the same traffic: longer than every state that outlives a flow
+/// (TCP timeout 300 s, MQTT-SN sessions asleep for an hour, deadline 1.5 h, inheritance window
+/// 1 h, ADR-038), so that nothing continues from one capture to the other.
+const GAP: i64 = 7_200 * SEC;
 
 fn options(shards: usize) -> IngestOptions {
     IngestOptions {
@@ -213,8 +217,8 @@ fn state(catalog: &Catalog, id: &SessionId) -> SessionState {
 }
 
 /// Traffic of every analyzer: demo rounds (NBNS, DNS, HTTP, TLS, SMB, SNMP, FTP) and the
-/// showcases of the other views (ARP, Ethernet, SSDP, SIP, Telnet, MQTT, servers, credentials,
-/// FTP transfers, images).
+/// showcases of the other views (ARP, Ethernet, SSDP, SIP, Telnet, MQTT, MQTT-SN, servers,
+/// credentials, FTP transfers, images).
 fn capture() -> Vec<Packet> {
     let mut packets = first_half(7);
     let span = packets.last().unwrap().ts_ns - packets[0].ts_ns;
@@ -251,12 +255,13 @@ fn first_half(seed: u64) -> Vec<Packet> {
     sorted(sc)
 }
 
-/// The MQTT, servers (DHCP, NTP, Kerberos, LDAP), credentials and FTP showcases and the image
-/// gallery: hosts, names and objects that [`first_half`] does not have.
+/// The MQTT, MQTT-SN, servers (DHCP, NTP, Kerberos, LDAP), credentials and FTP showcases and
+/// the image gallery: hosts, names and objects that [`first_half`] does not have.
 fn second_half(seed: u64) -> Vec<Packet> {
     let mut sc = Scenario::new().with_seed(seed);
-    let showcases: [fn(&mut Scenario); 4] = [
+    let showcases: [fn(&mut Scenario); 5] = [
         netsift_fixtures::mqtt::mqtt_showcase,
+        netsift_fixtures::mqtt_sn::mqtt_sn_showcase,
         netsift_fixtures::servers::servers_showcase,
         netsift_fixtures::credentials::credentials_showcase,
         |sc| {
@@ -277,12 +282,12 @@ fn sorted(sc: Scenario) -> Vec<Packet> {
     packets
 }
 
-/// Two captures of the same traffic, the second one starting 10 minutes after the end of the
-/// first: no flow continues from one to the other (the longest timeout is 300 s).
+/// Two captures of the same traffic, the second one starting [`GAP`] after the end of the
+/// first: no flow nor session continues from one to the other.
 fn two_captures() -> (Vec<Packet>, Vec<Packet>) {
     let a = capture();
     let span = a.last().unwrap().ts_ns - a.first().unwrap().ts_ns;
-    let b = shifted(a.clone(), span + 600 * SEC);
+    let b = shifted(a.clone(), span + GAP);
     (a, b)
 }
 
@@ -309,6 +314,7 @@ fn importing_a_then_appending_b_equals_importing_both() {
         "ftp_transfers",
         "http_transactions",
         "mqtt_connections",
+        "mqttsn_sessions",
         "network_hosts",
         "objects",
         "server_roles",
@@ -551,7 +557,7 @@ fn refused_appends_leave_the_session_untouched() {
         }
     );
     // Raw IP only, after the session: another capture.
-    let raw: Vec<Packet> = shifted(a.clone(), span + 600 * SEC)
+    let raw: Vec<Packet> = shifted(a.clone(), span + GAP)
         .into_iter()
         .filter(|p| p.data.get(12..14) == Some(&[0x08, 0x00]))
         .map(|p| Packet {
@@ -579,7 +585,7 @@ fn refused_appends_leave_the_session_untouched() {
         }
     );
     // Only ready and incomplete sessions take chunks.
-    let later = capture("later.pcapng", &shifted(a.clone(), span + 600 * SEC));
+    let later = capture("later.pcapng", &shifted(a.clone(), span + GAP));
     for state in [SessionState::Importing, SessionState::Failed] {
         catalog.set_state(id, state, None).unwrap();
         assert_eq!(
@@ -703,8 +709,8 @@ fn an_append_that_failed_leaves_the_session_browsable_and_appendable() {
     let catalog = Catalog::open(tmp.path().join("data")).unwrap();
     let a = generate(Kind::Demo, 3, 7);
     let span = a.last().unwrap().ts_ns - a[0].ts_ns;
-    let b = shifted(a.clone(), span + 600 * SEC);
-    let c = shifted(a.clone(), 2 * (span + 600 * SEC));
+    let b = shifted(a.clone(), span + GAP);
+    let c = shifted(a.clone(), 2 * (span + GAP));
     let write = |name: &str, packets: &[Packet]| {
         let path = tmp.path().join(name);
         netsift_fixtures::write_file(&path, packets, &netsift_fixtures::Encoding::pcapng())
@@ -764,7 +770,7 @@ fn an_append_stopped_by_a_crash_is_recovered_from_the_rows() {
     let catalog = Catalog::open(tmp.path().join("data")).unwrap();
     let a = generate(Kind::Demo, 3, 7);
     let span = a.last().unwrap().ts_ns - a[0].ts_ns;
-    let b = shifted(a.clone(), span + 600 * SEC);
+    let b = shifted(a.clone(), span + GAP);
     let path = tmp.path().join("a.pcapng");
     netsift_fixtures::write_file(&path, &a, &netsift_fixtures::Encoding::pcapng()).unwrap();
     let first = import(&catalog, &path, 2);
@@ -808,10 +814,10 @@ fn an_append_stopped_by_a_crash_is_recovered_from_the_rows() {
 fn findings_at_the_junction_are_those_of_a_single_import() {
     let tmp = TempDir::new().unwrap();
     let catalog = Catalog::open(tmp.path().join("data")).unwrap();
-    // Three captures 10 minutes apart; the chunk of the middle one is lost (ring buffer).
+    // Three captures `GAP` apart; the chunk of the middle one is lost (ring buffer).
     let (a, b) = two_captures();
     let span = b.last().unwrap().ts_ns - a[0].ts_ns;
-    let c = shifted(a.clone(), span + 600 * SEC);
+    let c = shifted(a.clone(), span + GAP);
     let all: Vec<Packet> = a.iter().chain(&b).chain(&c).cloned().collect();
     let full = tmp.path().join("full");
     let files = chunks(&full, &all, vec![a.len(), a.len() + b.len()]);
@@ -844,7 +850,7 @@ fn chunks_bringing_new_hosts_names_and_objects_equal_a_single_import() {
     // B has hosts, DNS and DHCP names, credentials and extracted objects that A has not.
     let a = first_half(3);
     let span = a.last().unwrap().ts_ns - a[0].ts_ns;
-    let b = shifted(second_half(5), span + 600 * SEC);
+    let b = shifted(second_half(5), span + GAP);
     let all: Vec<Packet> = a.iter().chain(&b).cloned().collect();
     let full = tmp.path().join("full");
     let files = chunks(&full, &all, vec![a.len()]);

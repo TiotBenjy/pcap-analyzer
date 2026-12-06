@@ -58,6 +58,8 @@ pub struct MqttSnSessionRow {
     pub last_sleep_s: Option<u16>,
     pub wakeups: u32,
     pub port_changes: u32,
+    pub inherited_from: Option<i64>,
+    pub inherited_topics: u32,
     pub pings: u64,
     pub last_ping_ts: Option<i64>,
     pub flows: u32,
@@ -261,8 +263,9 @@ impl MqttSnRow {
                 conn.prepare_cached(
                     "INSERT INTO mqttsn_topic_sessions (session_id, dir, topic_type, topic_id, \
                      topic, messages, payload_bytes, qos_m1, qos0, qos1, qos2, retained, \
-                     buffered, max_payload, first_ts, last_ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, \
-                     ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) ON CONFLICT DO NOTHING",
+                     buffered, max_payload, first_ts, last_ts, tkey) VALUES (?1, ?2, ?3, ?4, ?5, \
+                     ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) \
+                     ON CONFLICT DO NOTHING",
                 )?
                 .execute(params![
                     t.session_id,
@@ -281,6 +284,7 @@ impl MqttSnRow {
                     sat(t.max_payload),
                     t.first_ts,
                     t.last_ts,
+                    topic_key(t.topic_type, t.topic.as_deref(), t.topic_id),
                 ])?;
                 Ok(())
             }
@@ -334,6 +338,30 @@ impl MqttSnRow {
     }
 }
 
+/// Key of the topic list (`mqttsn_topic_sessions.tkey`): names (registered and short) by name,
+/// then predefined ids, then unresolved ids, each part separated by U+001F; `None` for the
+/// bucket of the topics beyond the bound.
+pub fn topic_key(
+    topic_type: Option<&str>,
+    topic: Option<&str>,
+    topic_id: Option<u16>,
+) -> Option<String> {
+    let kind = topic_type?;
+    let class = match (topic, kind) {
+        (Some(_), _) => '0',
+        (None, "predefined") => '1',
+        (None, _) => '2',
+    };
+    let id = match topic {
+        Some(_) => String::new(),
+        None => format!("{:05}", topic_id.unwrap_or(0)),
+    };
+    Some(format!(
+        "{class}\u{1f}{}\u{1f}{kind}\u{1f}{id}",
+        topic.unwrap_or("")
+    ))
+}
+
 fn insert_session(conn: &Connection, s: &MqttSnSessionRow) -> Result<()> {
     let result = s
         .connack_code
@@ -343,14 +371,15 @@ fn insert_session(conn: &Connection, s: &MqttSnSessionRow) -> Result<()> {
          gateway_port, node_id, kind, client_id, clean_session, keep_alive, will_topic, \
          will_qos, will_retain, will_payload_len, will_payload, will_updates, connack_ts, \
          connack_code, result, last_state, expires_ts, end_kind, end_ts, sleeps, sleep_max_s, \
-         last_sleep_s, wakeups, port_changes, pings, last_ping_ts, flows, datagrams_c2g, \
+         last_sleep_s, wakeups, port_changes, inherited_from, inherited_topics, pings, \
+         last_ping_ts, flows, datagrams_c2g, \
          datagrams_g2c, bytes_c2g, bytes_g2c, publish_c2g, publish_g2c, qos_m1, \
          payload_bytes_c2g, payload_bytes_g2c, registered, unresolved, subscribe_count, \
          rejections, stored_messages, messages_truncated, malformed, protocol_errors, \
          state_dropped) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, \
          ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, \
          ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, ?46, ?47, ?48, \
-         ?49, ?50, ?51) ON CONFLICT (id) DO NOTHING",
+         ?49, ?50, ?51, ?52, ?53) ON CONFLICT (id) DO NOTHING",
     )?
     .execute(params![
         s.id,
@@ -383,6 +412,8 @@ fn insert_session(conn: &Connection, s: &MqttSnSessionRow) -> Result<()> {
         s.last_sleep_s,
         s.wakeups,
         s.port_changes,
+        s.inherited_from,
+        s.inherited_topics,
         sat(s.pings),
         s.last_ping_ts,
         s.flows,
@@ -477,7 +508,8 @@ fn capture_end(conn: &Connection) -> Result<Option<i64>> {
     Ok(conn.query_row("SELECT max(last_ts) FROM chunks", [], |r| r.get(0))?)
 }
 
-/// End-of-import step `mqttsn`: the end of the sessions emitted without one (`end_kind` NULL),
+/// End-of-import step `mqttsn`: the end of the sessions emitted without one (`end_kind` NULL, or
+/// resolved by a previous run: an append of chunks moves the end of the capture, ADR-040),
 /// against the last timestamp of the capture, the same whatever the chunking: `capture` when
 /// the session was still live then (its deadline not passed), else `asleep` when it slept, else
 /// `timeout` (ended at its deadline), in one `UPDATE`; then the topics and gateways of the whole
@@ -497,7 +529,7 @@ fn resolve_ends(conn: &Connection, end: i64) -> Result<()> {
                          WHEN last_state = 'asleep' THEN 'asleep' ELSE 'timeout' END, \
          end_ts = CASE WHEN expires_ts >= ?1 OR last_state = 'asleep' THEN NULL \
                        ELSE expires_ts END \
-         WHERE end_kind IS NULL",
+         WHERE end_kind IS NULL OR end_kind IN ('capture', 'asleep', 'timeout')",
         params![end],
     )?;
     Ok(())

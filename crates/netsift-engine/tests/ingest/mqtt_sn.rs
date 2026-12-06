@@ -74,6 +74,89 @@ fn deadlines(sc: &mut Scenario) {
     );
 }
 
+fn host(last: u8) -> Host {
+    Host::v4([0x02, 0, 0x5e, 0x10, 0, last], [192, 168, 1, last])
+}
+
+/// A session of `client_id` from `(host, port)` that registers `name` as `topic_id` and
+/// disconnects; returns the time of its last message (the answer of the gateway).
+fn registered(
+    sc: &mut Scenario,
+    client: (Host, u16),
+    client_id: &str,
+    topic_id: u16,
+    name: &str,
+) -> i64 {
+    let gw = (hosts::gateway(), fx::GATEWAY_PORT);
+    send(
+        sc,
+        client,
+        gw,
+        &wire::connect(wire::flags::CLEAN, 60, client_id),
+    );
+    send(sc, gw, client, &wire::connack(wire::rc::ACCEPTED));
+    send(sc, client, gw, &wire::register(0, 1, name));
+    send(
+        sc,
+        gw,
+        client,
+        &wire::regack(topic_id, 1, wire::rc::ACCEPTED),
+    );
+    send(sc, client, gw, &wire::disconnect(None));
+    let last = sc.now();
+    send(sc, gw, client, &wire::disconnect(None));
+    last
+}
+
+/// A CONNECT without clean session and a PUBLISH on `topic_id`.
+fn resumed(sc: &mut Scenario, client: (Host, u16), client_id: &str, topic_id: u16) {
+    let gw = (hosts::gateway(), fx::GATEWAY_PORT);
+    send(sc, client, gw, &wire::connect(0, 60, client_id));
+    send(
+        sc,
+        client,
+        gw,
+        &wire::publish(wire::flags::qos(0), topic_id, 0, b"v"),
+    );
+}
+
+/// The cases of ADR-038 that cross flows: a wake-up from another client port, the bound of the
+/// inheritance window (a CONNECT exactly one hour after the last message of the previous session,
+/// another one microsecond later) and two candidates of the inheritance (the latest wins).
+fn inheritance(sc: &mut Scenario) {
+    let gw = (hosts::gateway(), fx::GATEWAY_PORT);
+    // Wake-up from another port, 150 s later (a new UDP flow).
+    let waker = host(0x83);
+    send(
+        sc,
+        (waker, 42_000),
+        gw,
+        &wire::connect(wire::flags::CLEAN, 60, "wake-1"),
+    );
+    send(sc, gw, (waker, 42_000), &wire::connack(wire::rc::ACCEPTED));
+    send(sc, (waker, 42_000), gw, &wire::disconnect(Some(200)));
+    send(sc, gw, (waker, 42_000), &wire::disconnect(None));
+    sc.advance(150 * NS_PER_SEC);
+    send(sc, (waker, 42_001), gw, &wire::pingreq(Some("wake-1")));
+    send(sc, gw, (waker, 42_001), &wire::pingresp());
+    // Two candidates: the later session of `dual` gives its name to id 5.
+    let dual = host(0x86);
+    registered(sc, (dual, 43_000), "dual", 5, "x/one");
+    sc.advance(10 * NS_PER_SEC);
+    registered(sc, (dual, 43_001), "dual", 5, "x/two");
+    sc.advance(10 * NS_PER_SEC);
+    resumed(sc, (dual, 43_002), "dual", 5);
+    // The window: one hour exactly (inherited), one hour and a microsecond (not inherited).
+    let (at, after) = (host(0x84), host(0x85));
+    let t_at = registered(sc, (at, 44_000), "edge-at", 7, "y/at");
+    let t_after = registered(sc, (after, 44_000), "edge-after", 7, "y/after");
+    let hour = 3_600 * NS_PER_SEC;
+    sc.advance(t_at + hour - sc.now());
+    resumed(sc, (at, 44_001), "edge-at", 7);
+    sc.advance(t_after + hour + 1_000 - sc.now());
+    resumed(sc, (after, 44_001), "edge-after", 7);
+}
+
 #[test]
 #[allow(clippy::too_many_lines)] // One capture, every table.
 fn mqtt_sn_tables_are_the_same_on_any_shard_count_and_chunking() {
@@ -87,6 +170,8 @@ fn mqtt_sn_tables_are_the_same_on_any_shard_count_and_chunking() {
     }
     sc.advance(5 * NS_PER_SEC);
     deadlines(&mut sc);
+    sc.advance(5 * NS_PER_SEC);
+    inheritance(&mut sc);
     let mut packets = traffic();
     packets.extend(sc.into_packets());
     packets.sort_by_key(|p| p.ts_ns);
@@ -183,6 +268,33 @@ fn mqtt_sn_tables_are_the_same_on_any_shard_count_and_chunking() {
             .any(|l| l.contains("meter-12") && l.contains(" 2 ")),
         "{want:#?}"
     );
+    let one = |sql: &str| scalar(&catalog, &reference, sql);
+    // Wake-up from another port: one session, its port changed.
+    assert_eq!(
+        one(
+            "SELECT count(*) FROM mqttsn_sessions WHERE client_id = 'wake-1' AND port_changes = 1 \
+             AND wakeups = 1 AND client_port = 42001"
+        ),
+        1
+    );
+    // The latest of two candidates, and the bound of the window.
+    let topic_of = |client: &str| {
+        one(&format!(
+            "SELECT count(*) FROM mqttsn_messages m JOIN mqttsn_sessions s ON s.id = m.session_id \
+             WHERE s.client_id = '{client}' AND s.clean_session = 0 AND m.mtype = 12 \
+             AND m.topic_source = 'inherited' AND m.topic IS NOT NULL"
+        ))
+    };
+    assert_eq!(topic_of("dual"), 1);
+    assert_eq!(
+        one(
+            "SELECT count(*) FROM mqttsn_messages m JOIN mqttsn_sessions s ON s.id = m.session_id \
+             WHERE s.client_id = 'dual' AND m.mtype = 12 AND m.topic = 'x/two'"
+        ),
+        1
+    );
+    assert_eq!(topic_of("edge-at"), 1);
+    assert_eq!(topic_of("edge-after"), 0);
     for shards in [1, 4, 7] {
         let chunked = run(&catalog, &dir, &options(shards));
         assert_eq!(dump(&chunked), want, "{shards} shards");

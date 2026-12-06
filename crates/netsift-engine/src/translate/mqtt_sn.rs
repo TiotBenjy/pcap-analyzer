@@ -72,6 +72,8 @@ fn session_row(s: MqttSnSession) -> MqttSnSessionRow {
         last_sleep_s: s.last_sleep_s,
         wakeups: s.wakeups,
         port_changes: s.port_changes,
+        inherited_from: s.inherited_from,
+        inherited_topics: s.inherited_topics,
         pings: s.pings,
         last_ping_ts: s.last_ping_ts,
         flows: s.flows,

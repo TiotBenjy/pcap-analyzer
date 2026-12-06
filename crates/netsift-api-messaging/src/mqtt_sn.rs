@@ -652,6 +652,10 @@ pub struct MqttSnSessionDetail {
     pub bytes_c2g: u64,
     pub bytes_g2c: u64,
     pub state_dropped: u32,
+    /// Session whose topic table this one took (CONNECT without clean session).
+    pub inherited_from: Option<i64>,
+    /// Topic ids taken from it (listed in `registry` as `inherited`).
+    pub inherited_topics: u32,
     /// At most 100.
     pub cycles: Vec<MqttSnSleepCycle>,
     pub registry: Vec<MqttSnRegistration>,
@@ -1235,6 +1239,8 @@ async fn session(
             bytes_c2g: e.bytes_c2g,
             bytes_g2c: e.bytes_g2c,
             state_dropped: e.state_dropped,
+            inherited_from: e.inherited_from,
+            inherited_topics: e.inherited_topics,
             cycles: d
                 .cycles
                 .iter()

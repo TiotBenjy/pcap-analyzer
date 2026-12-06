@@ -288,6 +288,10 @@ pub struct MqttSnSession {
     pub last_sleep_s: Option<u16>,
     pub wakeups: u32,
     pub port_changes: u32,
+    /// Session whose topic table a CONNECT without clean session took (ADR-038).
+    pub inherited_from: Option<i64>,
+    /// Topic ids taken from it.
+    pub inherited_topics: u32,
     pub pings: u64,
     pub last_ping_ts: Option<i64>,
     /// UDP flows the session went through.
@@ -486,6 +490,9 @@ pub struct MqttSnAnalyzer {
     config: MqttSnConfig,
     flows: HashMap<FlowId, Flow>,
     sessions: HashMap<SessionKey, Session>,
+    /// Live sessions with a client identifier, by (client address, gateway, client id): the
+    /// candidates of a wake-up from another port and of the inheritance, without a scan.
+    by_triple: HashMap<Triple, Vec<SessionKey>>,
     /// Topic tables of finished sessions, the latest per (client address, gateway, client id).
     retained: HashMap<Triple, session::Retained>,
     shared: Shared,
@@ -558,6 +565,7 @@ impl MqttSnAnalyzer {
             config: config.mqtt_sn.clone(),
             flows: HashMap::new(),
             sessions: HashMap::new(),
+            by_triple: HashMap::new(),
             retained: HashMap::new(),
             shared: Shared::new(&config.mqtt_sn),
             unfollowed_keys: HashSet::new(),
@@ -581,21 +589,57 @@ impl MqttSnAnalyzer {
         client_id: &str,
         ts: i64,
     ) -> Option<SessionKey> {
+        let triple = Triple {
+            client_ip: client.ip,
+            gateway,
+            client_id: session::clean_text(client_id),
+        };
         let mut found: Option<(&SessionKey, i64)> = None;
-        for (k, s) in &self.sessions {
-            if k.client.ip == client.ip
-                && k.client.port != client.port
-                && k.gateway == gateway
+        for k in self.by_triple.get(&triple).into_iter().flatten() {
+            let Some(s) = self.sessions.get(k) else {
+                continue;
+            };
+            if k.client.port != client.port
                 && k.node.as_deref() == node
                 && s.live_at(ts)
                 && s.asleep()
-                && s.client_id() == Some(client_id)
                 && found.is_none_or(|(_, id)| s.id() > id)
             {
                 found = Some((k, s.id()));
             }
         }
         found.map(|(k, _)| k.clone())
+    }
+
+    /// The triple of a session with a client identifier.
+    fn triple_of(key: &SessionKey, s: &Session) -> Option<Triple> {
+        s.client_id().map(|id| Triple {
+            client_ip: key.client.ip,
+            gateway: key.gateway,
+            client_id: id.to_owned(),
+        })
+    }
+
+    /// Removes the session of `key` from the map and from the index.
+    fn take_session(&mut self, key: &SessionKey) -> Option<Session> {
+        let s = self.sessions.remove(key)?;
+        if let Some(triple) = Self::triple_of(key, &s)
+            && let Some(keys) = self.by_triple.get_mut(&triple)
+        {
+            keys.retain(|k| k != key);
+            if keys.is_empty() {
+                self.by_triple.remove(&triple);
+            }
+        }
+        Some(s)
+    }
+
+    /// Puts a session under `key`, in the map and in the index.
+    fn put_session(&mut self, key: SessionKey, s: Session) {
+        if let Some(triple) = Self::triple_of(&key, &s) {
+            self.by_triple.entry(triple).or_default().push(key.clone());
+        }
+        self.sessions.insert(key, s);
     }
 
     /// Decision on the first datagram of a flow of another port.
@@ -679,7 +723,7 @@ impl MqttSnAnalyzer {
         end: Option<(EndKind, i64)>,
         out: &mut dyn RecordSink<MessagingRecord>,
     ) {
-        let Some(session) = self.sessions.remove(key) else {
+        let Some(session) = self.take_session(key) else {
             return;
         };
         let retained = session.finish(end, &mut self.shared, out);
@@ -700,13 +744,12 @@ impl MqttSnAnalyzer {
 
     /// The topic table a CONNECT without clean session inherits: the latest session of
     /// `triple` (live, or finished and retained) whose last message is in the window.
-    fn inheritance(&self, triple: &Triple, ts: i64) -> Option<Table> {
+    /// Returns the id of that session with its table.
+    fn inheritance(&self, triple: &Triple, ts: i64) -> Option<(i64, Table)> {
         let floor = ts.saturating_sub(INHERIT_WINDOW_NS);
         let mut best: Option<((i64, i64), Table)> = None;
-        for (k, s) in &self.sessions {
-            if k.client.ip == triple.client_ip
-                && k.gateway == triple.gateway
-                && s.client_id() == Some(triple.client_id.as_str())
+        for k in self.by_triple.get(triple).into_iter().flatten() {
+            if let Some(s) = self.sessions.get(k)
                 && s.last_ts() >= floor
                 && best
                     .as_ref()
@@ -721,25 +764,34 @@ impl MqttSnAnalyzer {
         {
             best = Some(((r.last_ts, r.id), r.table()));
         }
-        best.map(|(_, t)| t)
+        best.map(|((_, id), t)| (id, t))
     }
 
     /// Opens a session for `key`, or counts it as not followed.
-    fn open(&mut self, key: &SessionKey, id: i64, ts: i64, kind: SessionKind) -> bool {
+    /// `client_id`: the (cleaned) identifier of the CONNECT that opens it.
+    fn open(
+        &mut self,
+        key: &SessionKey,
+        id: i64,
+        ts: i64,
+        kind: SessionKind,
+        client_id: Option<String>,
+    ) -> bool {
         let base = session::BASE_COST;
         if self.shared.sessions >= self.config.max_sessions || !self.shared.charge(base) {
-            if self.unfollowed_keys.len() < MAX_UNFOLLOWED_KEYS {
-                if self.unfollowed_keys.insert(key.clone()) {
-                    self.counts.unfollowed = self.counts.unfollowed.saturating_add(1);
-                }
-            } else if !self.unfollowed_keys.contains(key) {
+            // A minimum: counted once per key remembered; past the bound of the remembered keys,
+            // the others are not counted (never counted twice).
+            if self.unfollowed_keys.len() < MAX_UNFOLLOWED_KEYS
+                && self.unfollowed_keys.insert(key.clone())
+            {
                 self.counts.unfollowed = self.counts.unfollowed.saturating_add(1);
             }
             return false;
         }
         self.shared.sessions = self.shared.sessions.saturating_add(1);
-        self.sessions
-            .insert(key.clone(), Session::new(id, key.clone(), ts, kind));
+        let mut s = Session::new(id, key.clone(), ts, kind);
+        s.set_client_id(client_id);
+        self.put_session(key.clone(), s);
         true
     }
 
@@ -781,19 +833,23 @@ impl MqttSnAnalyzer {
                     self.end_session(&key, Some((EndKind::Reconnect, d.ts)), out);
                 }
                 let id = i64::try_from(d.frame).unwrap_or(i64::MAX);
-                if !self.open(&key, id, d.ts, SessionKind::Connected) {
-                    return;
-                }
-                if !c.flags.clean_session() {
+                let client_id = session::clean_text(&c.client_id.value);
+                // The candidates before this session joins them.
+                let inherited = if c.flags.clean_session() {
+                    None
+                } else {
                     let triple = Triple {
                         client_ip: d.client.ip,
                         gateway: d.gateway,
-                        client_id: session::clean_text(&c.client_id.value),
+                        client_id: client_id.clone(),
                     };
-                    let table = self.inheritance(&triple, d.ts);
-                    if let (Some(table), Some(s)) = (table, self.sessions.get_mut(&key)) {
-                        s.inherit(table, d.ts, &mut self.shared);
-                    }
+                    self.inheritance(&triple, d.ts)
+                };
+                if !self.open(&key, id, d.ts, SessionKind::Connected, Some(client_id)) {
+                    return;
+                }
+                if let (Some((from, table)), Some(s)) = (inherited, self.sessions.get_mut(&key)) {
+                    s.inherit(from, table, &mut self.shared);
                 }
             }
             (
@@ -810,13 +866,13 @@ impl MqttSnAnalyzer {
                     d.ts,
                 );
                 if let Some(old) = found
-                    && let Some(mut s) = self.sessions.remove(&old)
+                    && let Some(mut s) = self.take_session(&old)
                 {
                     s.rekey(key.clone());
-                    self.sessions.insert(key.clone(), s);
+                    self.put_session(key.clone(), s);
                 } else {
                     let id = i64::try_from(d.frame).unwrap_or(i64::MAX);
-                    if !self.open(&key, id, d.ts, SessionKind::Partial) {
+                    if !self.open(&key, id, d.ts, SessionKind::Partial, None) {
                         return;
                     }
                 }
@@ -830,7 +886,7 @@ impl MqttSnAnalyzer {
                     SessionKind::Partial
                 };
                 let id = i64::try_from(d.frame).unwrap_or(i64::MAX);
-                if !self.open(&key, id, d.ts, kind) {
+                if !self.open(&key, id, d.ts, kind, None) {
                     return;
                 }
             }
@@ -1064,6 +1120,7 @@ impl Analyzer<MessagingRecord> for MqttSnAnalyzer {
             self.end_session(&key, None, out);
         }
         self.retained.clear();
+        self.by_triple.clear();
         if self.counts != MqttSnCounts::default() {
             out.emit(MessagingRecord::MqttSn(MqttSnRecord::Counts(self.counts)));
             self.counts = MqttSnCounts::default();

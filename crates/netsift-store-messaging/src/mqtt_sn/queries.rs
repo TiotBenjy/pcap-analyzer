@@ -351,6 +351,8 @@ pub struct SessionEntry {
     pub last_sleep_s: Option<u16>,
     pub wakeups: u32,
     pub port_changes: u32,
+    pub inherited_from: Option<i64>,
+    pub inherited_topics: u32,
     pub pings: u64,
     pub last_ping_ts: Option<i64>,
     pub flows: u32,
@@ -420,6 +422,8 @@ fn session_entry(r: &Row<'_>) -> rusqlite::Result<SessionEntry> {
         last_sleep_s: r.get("last_sleep_s")?,
         wakeups: r.get("wakeups")?,
         port_changes: r.get("port_changes")?,
+        inherited_from: r.get("inherited_from")?,
+        inherited_topics: r.get("inherited_topics")?,
         pings: u("pings")?,
         last_ping_ts: r.get("last_ping_ts")?,
         flows: r.get("flows")?,
@@ -605,6 +609,7 @@ pub fn session_detail(conn: &Connection, id: i64) -> Result<Option<SessionDetail
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let registry = with_inherited(conn, &entry, registry)?;
     let unknown_ids = conn
         .prepare(
             "SELECT DISTINCT topic_id FROM mqttsn_topic_sessions WHERE session_id = ?1 \
@@ -1558,14 +1563,12 @@ pub struct TopicEntry {
 }
 
 /// Order of the topic list: names (registered and short) by name, then predefined ids, then
-/// unresolved ids; the text key (`<class> <name> <type> <id>`) keeps that order.
-const TOPIC_KEY: &str = "CASE WHEN t.topic IS NOT NULL THEN '0' WHEN t.topic_type = 'predefined' \
-    THEN '1' ELSE '2' END || char(31) || coalesce(t.topic, '') || char(31) || t.topic_type || \
-    char(31) || CASE WHEN t.topic IS NULL THEN printf('%05d', t.topic_id) ELSE '' END";
+/// unresolved ids; the stored key (`super::topic_key`) keeps that order.
+const TOPIC_KEY: &str = "t.tkey";
 
 fn topic_conditions(f: &TopicFilter) -> Conditions {
     let mut c = Conditions::new();
-    c.push("t.topic_type IS NOT NULL", []);
+    c.push("t.tkey IS NOT NULL", []);
     if let Some(p) = like_pattern(f.q.as_deref()) {
         c.push(
             "t.topic LIKE ? ESCAPE '\\' OR CAST(t.topic_id AS TEXT) LIKE ? ESCAPE '\\'",
@@ -1582,7 +1585,12 @@ fn topic_conditions(f: &TopicFilter) -> Conditions {
         None => {}
     }
     if let Some(r) = f.range {
-        r.push_overlap(&mut c, "t.first_ts", "t.last_ts");
+        // Checked in the index `(tkey, first_ts, last_ts)` walked in key order, not by the
+        // index of the span: a page stops after its first groups.
+        c.push(
+            "+t.first_ts < ? AND +t.last_ts >= ?",
+            [Value::Integer(r.to_ns()), Value::Integer(r.from_ns())],
+        );
     }
     c
 }
@@ -1675,14 +1683,12 @@ pub fn topics_page(
     if filter.range.is_none() && super::FINALIZER.done(conn)? {
         return stored_topics_page(conn, filter, request);
     }
-    let c = topic_conditions(filter);
+    let mut c = topic_conditions(filter);
     let cursor = read_group_cursor(request.cursor.as_deref())?;
     let limit = limit_of(request);
-    let having = if cursor.is_some() {
-        " HAVING tkey > ?"
-    } else {
-        ""
-    };
+    if let Some((_, key)) = &cursor {
+        c.push("t.tkey > ?", [Value::Text(key.clone())]);
+    }
     let sql = format!(
         "SELECT {TOPIC_KEY} AS tkey, t.topic_type, t.topic, \
          CASE WHEN t.topic IS NULL THEN t.topic_id END, \
@@ -1690,14 +1696,11 @@ pub fn topics_page(
          coalesce(sum(CASE WHEN t.dir = 'g' THEN t.messages END), 0), sum(t.qos_m1), \
          count(DISTINCT t.session_id), sum(t.payload_bytes), max(t.last_ts), \
          json_group_array(DISTINCT t.session_id) \
-         FROM mqttsn_topic_sessions t{} GROUP BY tkey{having} ORDER BY tkey LIMIT ?",
+         FROM mqttsn_topic_sessions t{} GROUP BY t.tkey ORDER BY t.tkey LIMIT ?",
         where_sql(&c)
     );
     let fetch = i64::try_from(limit).unwrap_or(i64::MAX).saturating_add(1);
     let mut all: Vec<&dyn ToSql> = c.params();
-    if let Some((_, key)) = &cursor {
-        all.push(key);
-    }
     all.push(&fetch);
     type Raw = (
         String,
@@ -2158,10 +2161,68 @@ pub(crate) fn materialize(conn: &Connection) -> Result<()> {
              coalesce(sum(CASE WHEN t.dir = 'g' THEN t.messages END), 0), sum(t.qos_m1), \
              count(DISTINCT t.session_id), count(DISTINCT {CLIENT_KEY}), sum(t.payload_bytes), \
              min(t.first_ts), max(t.last_ts) FROM mqttsn_topic_sessions t \
-             JOIN mqttsn_sessions s ON s.id = t.session_id WHERE t.topic_type IS NOT NULL \
-             GROUP BY tkey"
+             JOIN mqttsn_sessions s ON s.id = t.session_id WHERE t.tkey IS NOT NULL \
+             GROUP BY t.tkey"
         ),
         [],
     )?;
     Ok(())
+}
+
+/// Sources followed back to recompose an inherited topic table.
+const MAX_INHERIT_HOPS: usize = 64;
+/// Entries of a recomposed topic table.
+const MAX_REGISTRY: usize = 1024;
+
+/// The topic table of a session: its own registrations, then the entries it took from its
+/// source session (CONNECT without clean session, ADR-038), recomposed from the chain of sources
+/// (newest first: an id registered again later wins), shown as `inherited` at the CONNECT.
+fn with_inherited(
+    conn: &Connection,
+    entry: &SessionEntry,
+    own: Vec<RegistryEntry>,
+) -> Result<Vec<RegistryEntry>> {
+    let out = own;
+    if entry.inherited_topics == 0 {
+        return Ok(out);
+    }
+    let mut seen: std::collections::HashSet<u16> = out.iter().map(|r| r.topic_id).collect();
+    let mut from = entry.inherited_from;
+    let mut inherited = Vec::new();
+    let mut rows = conn.prepare_cached(
+        "SELECT topic_id, topic FROM mqttsn_registry WHERE session_id = ?1 \
+         AND NOT (source = 'client' AND coalesce(return_code, 0) != 0) ORDER BY ts DESC, topic_id",
+    )?;
+    let mut parent = conn.prepare_cached(
+        "SELECT inherited_from, inherited_topics FROM mqttsn_sessions WHERE id = ?1",
+    )?;
+    for _ in 0..MAX_INHERIT_HOPS {
+        let Some(source) = from else { break };
+        let entries: Vec<(u16, String)> = rows
+            .query_map(params![source], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (topic_id, topic) in entries {
+            if out.len() + inherited.len() >= MAX_REGISTRY {
+                break;
+            }
+            if seen.insert(topic_id) {
+                inherited.push(RegistryEntry {
+                    topic_id,
+                    topic,
+                    source: "inherited".to_owned(),
+                    ts: entry.first_ts,
+                    return_code: None,
+                });
+            }
+        }
+        from = parent
+            .query_row(params![source], |r| {
+                Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, u32>(1)?))
+            })
+            .optional()?
+            .and_then(|(next, n)| (n > 0).then_some(next).flatten());
+    }
+    inherited.sort_by_key(|r| r.topic_id);
+    inherited.extend(out);
+    Ok(inherited)
 }

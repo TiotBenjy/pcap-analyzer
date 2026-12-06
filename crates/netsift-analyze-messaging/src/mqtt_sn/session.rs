@@ -203,6 +203,8 @@ impl Session {
             last_sleep_s: None,
             wakeups: 0,
             port_changes: 0,
+            inherited_from: None,
+            inherited_topics: 0,
             pings: 0,
             last_ping_ts: None,
             flows: 0,
@@ -255,6 +257,11 @@ impl Session {
         self.row.last_ts
     }
 
+    /// The identifier of the CONNECT that opens the session (set again by its handling).
+    pub fn set_client_id(&mut self, id: Option<String>) {
+        self.row.client_id = id;
+    }
+
     pub fn client_id(&self) -> Option<&str> {
         self.row.client_id.as_deref()
     }
@@ -303,7 +310,12 @@ impl Session {
     }
 
     /// The table of the previous session of the client (CONNECT without clean session).
-    pub fn inherit(&mut self, table: Vec<(u16, String)>, ts: i64, shared: &mut Shared) {
+    ///
+    /// The entries are not written again for this session (a CONNECT without clean session may
+    /// repeat every few seconds): the session records its source (`inherited_from`) and the count,
+    /// and the detail of a session recomposes its table from the chain of its sources.
+    pub fn inherit(&mut self, from: i64, table: Vec<(u16, String)>, shared: &mut Shared) {
+        self.row.inherited_from = Some(from);
         for (id, name) in table {
             if self.topics.len() >= MAX_TOPICS {
                 self.row.state_dropped = self.row.state_dropped.saturating_add(1);
@@ -313,17 +325,7 @@ impl Session {
             if !self.take(cost, shared) {
                 break;
             }
-            self.registry_push(
-                MqttSnRegistration {
-                    session_id: self.row.id,
-                    topic_id: id,
-                    topic: name.clone(),
-                    source: TopicSource::Inherited,
-                    ts,
-                    return_code: None,
-                },
-                shared,
-            );
+            self.row.inherited_topics = self.row.inherited_topics.saturating_add(1);
             self.topics.insert(
                 id,
                 TopicEntry {
@@ -1144,8 +1146,10 @@ impl Session {
         }
         shared.release(self.charged.saturating_add(BASE_COST));
         let table = self.topic_table();
-        let retained = match (&self.row.client_id, table.is_empty()) {
-            (Some(id), false) => {
+        // Kept even when the table is empty: whether a session is a candidate for the inheritance
+        // depends on its timestamps only, never on what the shard still holds (ADR-038).
+        let retained = match &self.row.client_id {
+            Some(id) => {
                 let cost = table
                     .iter()
                     .map(|(_, n)| n.len().saturating_add(48))
@@ -1168,7 +1172,7 @@ impl Session {
                     None
                 }
             }
-            _ => None,
+            None => None,
         };
         if retained.is_none() {
             shared.sessions = shared.sessions.saturating_sub(1);

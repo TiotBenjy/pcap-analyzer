@@ -38,6 +38,8 @@ CREATE TABLE mqttsn_sessions (
     last_sleep_s       INTEGER,
     wakeups            INTEGER NOT NULL DEFAULT 0,
     port_changes       INTEGER NOT NULL DEFAULT 0,
+    inherited_from     INTEGER,                     -- session whose topic table it took (ADR-038)
+    inherited_topics   INTEGER NOT NULL DEFAULT 0,
     pings              INTEGER NOT NULL DEFAULT 0,
     last_ping_ts       INTEGER,
     flows              INTEGER NOT NULL DEFAULT 0,  -- UDP flows the session went through
@@ -100,12 +102,13 @@ CREATE UNIQUE INDEX mqttsn_messages_seq ON mqttsn_messages (session_id, seq);
 CREATE INDEX mqttsn_messages_publish_ts ON mqttsn_messages (ts, id) WHERE mtype = 12;
 CREATE INDEX mqttsn_messages_publish_topic ON mqttsn_messages (topic, ts) WHERE mtype = 12;
 
--- Topic table of each session: registrations (client, gateway, SUBACK) and inherited entries.
+-- Registrations of each session (client, gateway, SUBACK). Entries taken from a previous session
+-- (CONNECT without clean session) are not written again: `mqttsn_sessions.inherited_from`.
 CREATE TABLE mqttsn_registry (
     session_id  INTEGER NOT NULL,
     topic_id    INTEGER NOT NULL,
     topic       TEXT NOT NULL,
-    source      TEXT NOT NULL CHECK (source IN ('client', 'gateway', 'suback', 'inherited')),
+    source      TEXT NOT NULL CHECK (source IN ('client', 'gateway', 'suback')),
     ts          INTEGER NOT NULL,
     return_code INTEGER,
     PRIMARY KEY (session_id, topic_id, ts, source)
@@ -135,6 +138,7 @@ CREATE INDEX mqttsn_subscriptions_filter ON mqttsn_subscriptions (filter);
 CREATE TABLE mqttsn_topic_sessions (
     session_id    INTEGER NOT NULL,
     dir           TEXT NOT NULL CHECK (dir IN ('c', 'g')),
+    tkey          TEXT,                             -- key of the topic list (NULL: bucket)
     topic_type    TEXT,
     topic_id      INTEGER,
     topic         TEXT,
@@ -153,6 +157,8 @@ CREATE TABLE mqttsn_topic_sessions (
 CREATE UNIQUE INDEX mqttsn_topic_sessions_key ON mqttsn_topic_sessions
     (session_id, dir, coalesce(topic_type, ''), coalesce(topic_id, -1), coalesce(topic, ''));
 CREATE INDEX mqttsn_topic_sessions_topic ON mqttsn_topic_sessions (topic_type, topic, topic_id);
+-- Topic list under a time range: groups in key order, the range checked in the index.
+CREATE INDEX mqttsn_topic_sessions_tkey ON mqttsn_topic_sessions (tkey, first_ts, last_ts);
 CREATE INDEX mqttsn_topic_sessions_span ON mqttsn_topic_sessions (first_ts, last_ts);
 CREATE INDEX mqttsn_topic_sessions_session ON mqttsn_topic_sessions (session_id);
 

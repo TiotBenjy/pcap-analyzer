@@ -37,8 +37,10 @@ la session (le rapport le dit). Une plage qui couvre la session est abandonnée 
 
 | Section | Contenu | Rapport |
 |---|---|---|
-| (toujours) | en-tête (session, identifiant, période, date de génération UTC, générateur, noms des sources), « En bref » (durée, paquets, volume, hôtes, flux, risques), trafic dans le temps, trafic par protocole | les deux |
-| `findings` | constats, du plus grave au moins grave, avec explication, recommandation et preuves (trame, flux, heure à la µs, source, cible, détails) | technique ; la synthèse les liste sans preuves |
+| (toujours) | en-tête (nom de la session, identifiant, période, date de génération UTC, générateur, noms des sources), « En bref » (durée, paquets, volume, hôtes, flux, risques), trafic dans le temps | les deux |
+| (synthèse) | « Ce qui a été observé » (phrases : volume, machines dont publiques, protocoles dominants, noms recherchés et joints, documents, identifiants, protocoles analysés, anomalies), risques (gravité, titre, nombre, explication), recommandations dédoublonnées dans l'ordre des risques | synthèse, environ deux pages |
+| (technique) | sommaire, trafic par protocole | technique |
+| `findings` | constats, du plus grave au moins grave, avec explication, recommandation et preuves (trame, flux, heure à la µs, source, cible, détails) | technique |
 | `sources` | fichiers (n°, nom seul, format, état, paquets, taille, début, fin, empreinte des 64 premiers Kio), états, types de liaison, ordre de lecture, anomalies par type et premières anomalies | technique |
 | `traffic` | hôtes principaux (nom, pays, catégorie, envoyé, reçu), catégories, pays, conversations, flux les plus volumineux, protocoles applicatifs, serveurs d'infrastructure par rôle, ports ouverts | technique |
 | `web` | DNS, HTTP, TLS | technique |
@@ -115,8 +117,9 @@ commence à 1) ; un flux porte le numéro de la trame de son premier paquet (ADR
 ### CLI
 
 `netsift report --data-dir D --session ID [--kind summary|technical] [--lang en|fr]
-[--sections a,b] [--from-ns A --to-ns B] [--show-credentials] -o FICHIER` (même code ; fichier jamais
-écrasé ; session `importing` ou `failed` refusée ; Ctrl-C annule, code 130).
+[--sections a,b] [--from-ns A --to-ns B] [--show-credentials] [--timings] -o FICHIER` (même code ;
+fichier jamais écrasé ; session `importing` ou `failed` refusée ; Ctrl-C annule, code 130 ; `--timings`
+donne la durée de chaque étape, pour les mesures).
 
 ## Mise en page
 

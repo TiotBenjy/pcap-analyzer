@@ -3378,6 +3378,7 @@ dependencies = [
  "netsift-engine",
  "netsift-fixtures",
  "netsift-store",
+ "proptest",
  "rusqlite",
  "serde",
  "serde_json",

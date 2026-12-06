@@ -359,3 +359,168 @@ fn write_sample() {
         std::fs::write(path, render(&sample(Lang::En)).unwrap()).unwrap();
     }
 }
+
+mod hostile {
+    //! Any document renders, whatever its texts, tables and charts (never a panic): the renderer
+    //! is also fed text of the capture.
+
+    use proptest::prelude::*;
+
+    use super::super::render;
+    use crate::doc::{Block, CellKind, Chart, Column, Document, FindingBlock, Table};
+    use crate::model::Severity;
+    use crate::options::Lang;
+
+    fn text() -> impl Strategy<Value = String> {
+        prop_oneof![
+            16 => proptest::collection::vec(any::<char>(), 0..40).prop_map(String::from_iter),
+            1 => (any::<char>(), 0..4200usize).prop_map(|(c, n)| c.to_string().repeat(n)),
+            1 => (0..250usize).prop_map(|n| "[2001:db8::1]:443 ".repeat(n)),
+        ]
+    }
+
+    fn kind() -> impl Strategy<Value = CellKind> {
+        prop_oneof![
+            Just(CellKind::Text),
+            Just(CellKind::Mono),
+            Just(CellKind::Id),
+            Just(CellKind::Address),
+            Just(CellKind::Time),
+            Just(CellKind::Number),
+        ]
+    }
+
+    fn table() -> impl Strategy<Value = Table> {
+        (
+            proptest::option::of(text()),
+            proptest::collection::vec((text(), kind()), 0..14),
+            proptest::collection::vec(proptest::collection::vec(text(), 0..16), 0..8),
+            text(),
+            proptest::option::of(text()),
+        )
+            .prop_map(|(caption, columns, rows, empty, more)| Table {
+                caption,
+                columns: columns
+                    .into_iter()
+                    .map(|(label, kind)| Column { label, kind })
+                    .collect(),
+                rows,
+                empty,
+                more,
+            })
+    }
+
+    fn chart() -> impl Strategy<Value = Chart> {
+        prop_oneof![
+            (
+                text(),
+                proptest::collection::vec((text(), any::<u64>(), text()), 0..14)
+            )
+                .prop_map(|(title, rows)| Chart::Bars { title, rows }),
+            (
+                text(),
+                proptest::collection::vec(any::<u64>(), 0..300),
+                text(),
+                text(),
+                text()
+            )
+                .prop_map(|(title, values, max_label, start_label, end_label)| {
+                    Chart::Series {
+                        title,
+                        values,
+                        max_label,
+                        start_label,
+                        end_label,
+                    }
+                }),
+        ]
+    }
+
+    fn severity() -> impl Strategy<Value = Severity> {
+        prop_oneof![
+            Just(Severity::High),
+            Just(Severity::Medium),
+            Just(Severity::Low)
+        ]
+    }
+
+    fn block() -> impl Strategy<Value = Block> {
+        prop_oneof![
+            (any::<u8>(), text(), proptest::option::of(text())).prop_map(
+                |(level, text, anchor)| Block::Heading {
+                    level,
+                    text,
+                    anchor
+                }
+            ),
+            text().prop_map(Block::Paragraph),
+            text().prop_map(Block::Note),
+            text().prop_map(Block::Warning),
+            proptest::collection::vec(text(), 0..8).prop_map(Block::List),
+            proptest::collection::vec((text(), text()), 0..9).prop_map(Block::Stats),
+            proptest::collection::vec((text(), text()), 0..6).prop_map(Block::Pairs),
+            table().prop_map(Block::Table),
+            chart().prop_map(Block::Chart),
+            proptest::collection::vec((text(), text()), 0..6).prop_map(Block::Contents),
+            (
+                severity(),
+                text(),
+                text(),
+                text(),
+                proptest::option::of((text(), text())),
+                text(),
+                proptest::option::of(table())
+            )
+                .prop_map(
+                    |(
+                        severity,
+                        severity_label,
+                        title,
+                        explanation,
+                        recommendation,
+                        total,
+                        evidence,
+                    )| {
+                        Block::Finding(FindingBlock {
+                            severity,
+                            severity_label,
+                            title,
+                            explanation,
+                            recommendation,
+                            total,
+                            evidence,
+                        })
+                    }
+                ),
+        ]
+    }
+
+    fn document() -> impl Strategy<Value = Document> {
+        (
+            any::<bool>(),
+            text(),
+            text(),
+            proptest::collection::vec((text(), text()), 0..6),
+            proptest::collection::vec(block(), 0..24),
+            text(),
+        )
+            .prop_map(|(fr, title, subtitle, header, blocks, footer)| Document {
+                lang: if fr { Lang::Fr } else { Lang::En },
+                title,
+                subtitle,
+                header,
+                blocks,
+                footer,
+            })
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(32))]
+
+        #[test]
+        fn any_document_renders(doc in document()) {
+            let bytes = render(&doc).unwrap();
+            prop_assert!(bytes.starts_with(b"%PDF-1."));
+        }
+    }
+}

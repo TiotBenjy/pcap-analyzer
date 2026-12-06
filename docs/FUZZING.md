@@ -60,7 +60,7 @@ trié, dans `fuzz/Cargo.toml`).
 | `flow_table` | linktype + trames horodatées | défragmentation IP, table de flux (expiration, LRU), réassemblage TCP, bornes réduites |
 | `http` | conversation, port 80 | analyseur HTTP : têtes, corps (longueur, chunked, fermeture), gzip / deflate / brotli, objets, identifiants |
 | `http_auth` | cible + en-têtes + corps | `http::auth` : Basic, NTLM / Negotiate, formulaires et chaînes de requête (`url_decode`) |
-| `ibm_mq` | sélecteur + conversation | parseur pur IBM MQ (`netsift_dissect::ibm_mq`) : détection stricte des données initiales, en-têtes `TSH ` / `TSHM` dans les deux ordres d'octets, corps des segments (données initiales, `UID`, appels MQI avec MQOD / MQMD / MQPMO / MQGMO / MQCSP, en-têtes MQXQH) ; bit 6 du sélecteur : nom de canal d'un SNI TLS (`channel_from_sni`) ; l'analyseur viendra avec la phase 2 de P5.17 |
+| `ibm_mq` | sélecteur + conversation | parseur pur IBM MQ (`netsift_dissect::ibm_mq`) : détection stricte des données initiales, en-têtes `TSH ` / `TSHM` dans les deux ordres d'octets, corps des segments (données initiales, `UID`, appels MQI avec MQOD / MQMD / MQPMO / MQGMO / MQCSP, en-têtes MQXQH) si le bit 7 du sélecteur est à 1 ; bit 6 : nom de canal d'un SNI TLS (`channel_from_sni`) ; bits 7 et 6 à 0 : `on_stream` de l'analyseur `ibm_mq` (bit 0 : port 1414 ou 1415) |
 | `ldap` | conversation, port 389 | `BerStream` + `ldap-parser` (simple bind) via l'analyseur credentials |
 | `lineproto` | port + conversation | `LineFlow` : FTP, SMTP AUTH, POP3, IMAP via l'analyseur credentials ; sur le port 21, analyseur `ftp` et parseurs `netsift_dissect::ftp` |
 | `mmdb` | fichier `.mmdb` ou `.mmdb.gz` | `netsift_geo` (décodage borné, décodeur `maxminddb`, recherches) |

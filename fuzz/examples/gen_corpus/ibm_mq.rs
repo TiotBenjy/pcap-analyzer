@@ -1,5 +1,6 @@
 //! `ibm_mq`: IBM MQ streams of the showcase, and segments written by hand (continued message,
-//! version-4 object descriptor, transmission queue header), behind a selector byte.
+//! version-4 object descriptor, transmission queue header), behind a selector byte (bit 7: pure
+//! parser, else the `ibm_mq` analyzer).
 
 use netsift_fixtures::ibm_mq::{self, wire};
 use netsift_fuzz::push_segment;
@@ -47,11 +48,14 @@ fn handmade(out: &mut Out) -> Result {
     xqh.extend(b"data");
     let xqh = Tsh::new(order, seg::MESSAGE_DATA).encode(&xqh);
     for (name, client) in [("id", vec![id.clone()]), ("put1", vec![id.clone(), put1]), ("xqh", vec![id, xqh])] {
-        let mut d = vec![0x80];
-        for s in &client {
-            push_segment(&mut d, true, 0, s);
+        // Parser (bit 7), then analyzer on port 1414.
+        for sel in [0x80, 0x00] {
+            let mut d = vec![sel];
+            for s in &client {
+                push_segment(&mut d, true, 0, s);
+            }
+            out.put("ibm_mq", name, &d)?;
         }
-        out.put("ibm_mq", name, &d)?;
     }
     // TLS server names (bit 6 of the selector), from the IBM MQ documentation examples.
     for sni in [

@@ -1185,3 +1185,53 @@ pub fn ibm_mq_showcase(sc: &mut Scenario) {
     sc.advance(step);
     not_mq(sc, intruder(), qm1());
 }
+
+/// One periodic background connection for long demo captures: `orders-service` puts one order
+/// on `ORDERS.IN` of `QM1` (shared conversations, no user ID data), every other round also gets
+/// a reply from `ORDERS.REPLY`.
+pub fn ibm_mq_round(sc: &mut Scenario, round: usize) {
+    use mq_hosts::{app, qm1};
+    let mut s = sc.tcp_open(app(), qm1(), &TcpOptions::new(PORT));
+    let mut ch = Channel {
+        s: &mut s,
+        order: Order::Little,
+        cs: Charset::Ascii,
+        conversation: Some(1),
+        request: 0,
+    };
+    let id = IdSpec::new("APP1.SVRCONN", "QM1");
+    ch.negotiate(&id, &id);
+    let conn = wire::conn(ch.order, "QM1", "orders-service", MQAT_JAVA, ch.cs);
+    ch.call(seg::CONN, 0, &conn, &Reply::OK);
+    let open = OdSpec::queue("ORDERS.IN").encode(ch.order, ch.cs);
+    ch.call(seg::OPEN, 0, &open, &Reply::ok(1, &open));
+    let text = format!("{{\"order\":{},\"qty\":{}}}", 100 + round, round % 5 + 1);
+    let seed = u8::try_from(round % 200).expect("small");
+    let md = MdSpec::datagram("appuser", MQAT_JAVA, "orders-service", seed);
+    let mut put = md.encode(ch.order, ch.cs);
+    put.extend(wire::pmo(ch.order, 2, 8, 0x44, ch.cs));
+    put.extend(ch.order.u32(u32::try_from(text.len()).expect("small")));
+    put.extend_from_slice(text.as_bytes());
+    let mut reply = md.encode(ch.order, ch.cs);
+    reply.extend(wire::pmo(ch.order, 2, 8, 0x44, ch.cs));
+    ch.call(seg::PUT, 1, &put, &Reply::ok(1, &reply));
+    if round % 2 == 0 {
+        let open = OdSpec::queue("ORDERS.REPLY").encode(ch.order, ch.cs);
+        ch.call(seg::OPEN, 0, &open, &Reply::ok(2, &open));
+        let mut md = MdSpec::datagram("", 0, "", 0);
+        md.format = String::new();
+        let mut get = md.encode(ch.order, ch.cs);
+        get.extend(wire::gmo(ch.order, 4, 0x4001, 5000, ch.cs));
+        get.extend(ch.order.u32(4096));
+        let mut reply_md = MdSpec::datagram("svcuser", MQAT_UNIX, "order-processor", seed);
+        reply_md.msg_type = 2;
+        let answer = format!("{{\"order\":{},\"status\":\"accepted\"}}", 100 + round);
+        let mut body = reply_md.encode(ch.order, ch.cs);
+        body.extend(wire::gmo(ch.order, 4, 0x4001, 5000, ch.cs));
+        body.extend(ch.order.u32(u32::try_from(answer.len()).expect("small")));
+        body.extend_from_slice(answer.as_bytes());
+        ch.call(seg::GET, 2, &get, &Reply::ok(2, &body));
+    }
+    ch.call(seg::DISC, 0, &[], &Reply::OK);
+    s.close();
+}

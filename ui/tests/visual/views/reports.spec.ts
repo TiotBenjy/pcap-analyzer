@@ -75,7 +75,7 @@ defineShots({
   'reports-range': {
     path: async (page) => rangedPath(page, 'reports'),
     check: async ({ page, D }) => {
-      await expect(page.getByRole('radio', { name: D.views.reports.form.range })).toBeChecked();
+      await expect(page.getByRole('radio', { name: D.views.exportPcap.dialog.range })).toBeChecked();
     },
   },
   'reports-jobs': {

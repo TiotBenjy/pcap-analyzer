@@ -2,12 +2,13 @@ import { Download, ExternalLink, FolderOpen, X } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useCancelReport } from '../../api/reportQueries';
-import { ApiError } from '../../api/client';
 import { deliversByFolder, openExportFolder } from '../../api/exports';
 import { openReportFile, reportFileUrl } from '../../api/reports';
 import type { ReportJob } from '../../api/types/ReportJob';
 import { Button } from '../../components/Button';
+import { CopyButton } from '../../components/CopyButton';
 import { ErrorNote } from '../../components/ErrorNote';
+import { MiddleTruncate } from '../../components/MiddleTruncate';
 import { formatBytes } from '../../lib/format';
 
 /** Progress, result or error of one report, with its actions (cancel, open, download). */
@@ -44,9 +45,13 @@ export function ReportStatus({ job, sessionId }: { job: ReportJob; sessionId: st
     );
   }
   if (job.state === 'failed') {
-    const e = job.error;
-    const error = e === null ? null : new ApiError(e.status, e.type, e.detail ?? e.title);
-    return <ErrorNote error={error} format={(message) => t('views.reports.status.failed', { message })} />;
+    // The cause stays in the server log: a message of the API is not translated.
+    const key = job.error?.status === 404 ? 'failedSession' : 'failed';
+    return (
+      <p role="alert" className="text-meta text-danger">
+        {t(`views.reports.status.${key}`)}
+      </p>
+    );
   }
   if (job.state === 'cancelled') {
     return (
@@ -66,12 +71,11 @@ export function ReportStatus({ job, sessionId }: { job: ReportJob; sessionId: st
       <p className="text-success">
         {t('views.reports.status.done', { count: job.findings ?? 0, size: formatBytes(job.bytes_written, i18n.language) })}
       </p>
-      <p className="flex min-w-0 items-center gap-1.5">
+      <div className="flex min-w-0 items-center gap-1.5">
         <span className="shrink-0 text-muted">{t('views.reports.status.file')}</span>
-        <span data-testid="truncatable" title={job.file_name} className="min-w-0 truncate font-mono">
-          {job.file_name}
-        </span>
-      </p>
+        <MiddleTruncate text={job.file_name} className="font-mono" />
+        <CopyButton value={job.file_name} name={t('views.reports.status.file')} />
+      </div>
       <div className="flex flex-wrap gap-2">
         {deliversByFolder() ? (
           <>

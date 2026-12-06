@@ -121,7 +121,7 @@ describe('Reports view', () => {
     await waitFor(() => {
       expect(reportsApi.startReport).toHaveBeenLastCalledWith(ID, expect.objectContaining({ from_us: range.fromUs, to_us: range.toUs }));
     });
-    await user.click(screen.getByText('Whole session'));
+    await user.click(screen.getByText('Whole session', { exact: true }));
     await user.click(screen.getByRole('button', { name: 'Generate' }));
     await waitFor(() => {
       expect(reportsApi.startReport).toHaveBeenCalledTimes(2);
@@ -164,6 +164,7 @@ describe('Reports view', () => {
     await user.click(screen.getByRole('button', { name: 'Open folder' }));
     expect(exportsApi.openExportFolder).toHaveBeenLastCalledWith('/data/exports');
     expect(screen.queryByRole('link', { name: 'Download' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Copy File' })).toBeInTheDocument();
   });
 
   it('explains a failure, a busy server and a read-only server', async () => {
@@ -173,9 +174,15 @@ describe('Reports view', () => {
     ]);
     vi.mocked(reportsApi.startReport).mockRejectedValue(new ApiError(409, reportsApi.TOO_MANY_REPORTS, 'Too many reports running'));
     renderApp(`/sessions/${ID}/reports`);
-    expect(await screen.findByText(/^Failed:/)).toBeInTheDocument();
+    expect(await screen.findByText('Failed: the report could not be written.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Generate' }));
     expect(await screen.findByText('Two reports are already being written; wait for one of them to finish.')).toBeInTheDocument();
+  });
+
+  it('says when the list cannot be loaded', async () => {
+    vi.mocked(reportsApi.listReports).mockRejectedValue(new ApiError(500, 'urn:netsift:problem:internal', 'Internal error'));
+    renderApp(`/sessions/${ID}/reports`);
+    expect(await screen.findByText('The reports could not be loaded')).toBeInTheDocument();
   });
 
   it('cannot write on a read-only server', async () => {

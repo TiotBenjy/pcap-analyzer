@@ -1,6 +1,6 @@
 import { getRouteApi } from '@tanstack/react-router';
 import { FileChartColumn, TriangleAlert } from 'lucide-react';
-import { useId, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useViewRange } from '../../app/timeRange';
 import { ApiError } from '../../api/client';
@@ -22,7 +22,7 @@ import { PageHeader } from '../../components/PageHeader';
 import { SegmentedControl } from '../../components/SegmentedControl';
 import { Skeleton } from '../../components/Skeleton';
 import { Toggle } from '../../components/Toggle';
-import { formatPeriod, formatTimestamp } from '../../lib/format';
+import { formatPeriod, formatTimestamp, timeZoneLabel } from '../../lib/format';
 import { ReportStatus } from './ReportStatus';
 
 const route = getRouteApi('/sessions/$sessionId');
@@ -41,7 +41,7 @@ const SECTIONS: readonly ReportSection[] = [
   'appendix',
 ];
 
-type Period = 'range' | 'session';
+type Period = 'session' | 'range';
 
 /** Reports view: choose a report and its options, then follow and open the files written. */
 export default function ReportsView() {
@@ -69,7 +69,7 @@ export default function ReportsView() {
             </div>
           ) : reports.isError ? (
             <ErrorState
-              message={t('views.reports.list.empty')}
+              message={t('views.reports.list.loadError')}
               onRetry={() => {
                 void reports.refetch();
               }}
@@ -106,7 +106,7 @@ function ReportItem({ job, sessionId }: { job: ReportJob; sessionId: string }) {
       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <h3 className="min-w-0 truncate font-medium">{title}</h3>
         <span className="num text-meta text-muted">
-          {t('views.reports.list.created', { time: formatTimestamp(job.created_at_us) })}
+          {t('views.reports.list.created', { time: formatTimestamp(job.created_at_us), zone: timeZoneLabel() })}
         </span>
       </div>
       {tags.length > 0 && (
@@ -166,6 +166,10 @@ function ReportForm({ sessionId, range, firstUs, lastUs }: ReportFormProps) {
   const startError = start.error;
   const tooMany = startError instanceof ApiError && startError.kind === TOO_MANY_REPORTS;
 
+  const periodText = rangeChosen
+    ? t('views.reports.form.rangeValue', { period: formatPeriod(range.fromUs, range.toUs), zone: timeZoneLabel() })
+    : t('views.reports.form.sessionValue', { period: formatPeriod(firstUs, lastUs), zone: timeZoneLabel() });
+
   return (
     <Card title={t('views.reports.form.title')}>
       <form
@@ -176,8 +180,9 @@ function ReportForm({ sessionId, range, firstUs, lastUs }: ReportFormProps) {
           submit();
         }}
       >
-        <div className="flex flex-col gap-1.5">
+        <Field label={t('views.reports.form.kind')} hint={kind === 'summary' ? t('views.reports.form.summaryHint') : t('views.reports.form.technicalHint')}>
           <SegmentedControl
+            hideLabel
             label={t('views.reports.form.kind')}
             value={kind}
             options={[
@@ -186,44 +191,35 @@ function ReportForm({ sessionId, range, firstUs, lastUs }: ReportFormProps) {
             ]}
             onChange={setKind}
           />
-          <p className="text-meta text-muted">
-            {kind === 'summary' ? t('views.reports.form.summaryHint') : t('views.reports.form.technicalHint')}
-          </p>
-        </div>
-        <SegmentedControl
-          label={t('views.reports.form.lang')}
-          value={lang}
-          options={[
-            { value: 'en', label: t('views.reports.form.en') },
-            { value: 'fr', label: t('views.reports.form.fr') },
-          ]}
-          onChange={setLang}
-        />
-        {range === null ? (
-          <p className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1">
-            <span className="mr-4 w-28 shrink-0 text-muted">{t('views.reports.form.period')}</span>
-            <span className="num min-w-0 text-meta text-muted [overflow-wrap:anywhere]">
-              {t('views.reports.form.sessionValue', { period: formatPeriod(firstUs, lastUs) })}
-            </span>
-          </p>
-        ) : (
-          <div className="flex flex-col gap-1.5">
+        </Field>
+        <Field label={t('views.reports.form.lang')}>
+          <SegmentedControl
+            hideLabel
+            label={t('views.reports.form.lang')}
+            value={lang}
+            options={[
+              { value: 'en', label: t('views.reports.form.en') },
+              { value: 'fr', label: t('views.reports.form.fr') },
+            ]}
+            onChange={setLang}
+          />
+        </Field>
+        <Field label={t('views.exportPcap.dialog.scope')} hint={periodText}>
+          {range === null ? (
+            <p className="py-1">{t('views.exportPcap.dialog.session')}</p>
+          ) : (
             <SegmentedControl
-              label={t('views.reports.form.period')}
+              hideLabel
+              label={t('views.exportPcap.dialog.scope')}
               value={period}
               options={[
-                { value: 'range', label: t('views.reports.form.range') },
-                { value: 'session', label: t('views.reports.form.session') },
+                { value: 'session', label: t('views.exportPcap.dialog.session') },
+                { value: 'range', label: t('views.exportPcap.dialog.range') },
               ]}
               onChange={setPeriod}
             />
-            <p className="num text-meta text-muted [overflow-wrap:anywhere]">
-              {rangeChosen
-                ? t('views.reports.form.rangeValue', { period: formatPeriod(range.fromUs, range.toUs) })
-                : t('views.reports.form.sessionValue', { period: formatPeriod(firstUs, lastUs) })}
-            </p>
-          </div>
-        )}
+          )}
+        </Field>
         {kind === 'technical' && (
           <fieldset aria-describedby={noSection ? sectionsId : undefined} className="flex min-w-0 flex-col gap-2">
             <legend className="flex w-full flex-wrap items-center justify-between gap-2">
@@ -300,9 +296,27 @@ function ReportForm({ sessionId, range, firstUs, lastUs }: ReportFormProps) {
               {t('views.reports.form.tooMany')}
             </p>
           ) : (
-            <ErrorNote error={startError} format={(message) => t('views.reports.form.failed', { message })} />
+            <ErrorNote error={startError} format={(message) => t('views.reports.form.failed', { message: lowerFirst(message) })} />
           ))}
       </form>
     </Card>
+  );
+}
+
+/** `Message` -> `message`, after a colon (French and English typography). */
+function lowerFirst(message: string): string {
+  return message.charAt(0).toLocaleLowerCase() + message.slice(1);
+}
+
+/** A labelled row of the form: label above under 640 px, at the left from 640 px; hint below. */
+function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="grid min-w-0 grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-[7rem_minmax(0,1fr)] sm:items-center">
+      <span aria-hidden className="text-muted">
+        {label}
+      </span>
+      <div className="min-w-0">{children}</div>
+      {hint !== undefined && <p className="num text-meta text-muted [overflow-wrap:anywhere] sm:col-span-2">{hint}</p>}
+    </div>
   );
 }

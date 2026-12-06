@@ -133,10 +133,12 @@ export function ProgressStep({ imp }: { imp: TrackedImport }) {
 
         <dl className="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-x-4 gap-y-2">
           {!finished && <Stat label={t('views.import.packets')}>{p === null ? '' : formatCount(p.packets)}</Stat>}
-          <Stat label={t('views.import.rate')}>{p === null ? '' : formatRate(p.rate_bps)}</Stat>
-          {active && (
+          {/* Once reading is over the throughput and the estimate no longer mean anything: the
+              finalizing steps are counted by the bar ("Step n of N"). */}
+          {!readingOver && <Stat label={t('views.import.rate')}>{p === null ? '' : formatRate(p.rate_bps)}</Stat>}
+          {active && !readingOver && (
             <Stat label={t('views.import.eta')}>
-              {p === null ? '' : p.eta_s === null ? t('views.import.unknown') : formatDuration(p.eta_s)}
+              {p === null ? '' : p.eta_s === null ? t('views.import.estimating') : formatDuration(p.eta_s)}
             </Stat>
           )}
         </dl>

@@ -55,6 +55,19 @@ function detailUs(detail: Record<string, unknown>, name: string): number | null 
 }
 
 /**
+ * How far the clock went back, as a sentence. Below 1 µs the duration itself is `< 1 µs`, which
+ * reads badly after "at least" or "up to": one sentence says it instead.
+ */
+function backwardsText(
+  t: TFunction,
+  key: 'anomalies.backwards' | 'anomalies.backwardsAtLeast' | 'anomalies.backwardsUpTo',
+  us: number,
+): string {
+  if (us < 1) return t('anomalies.backwardsBelowMicro');
+  return t(key, { duration: formatPreciseDuration(us) });
+}
+
+/**
  * How far the clock went back, in microseconds: `previous - ts` of a `timestamp_backwards`
  * anomaly, the largest step of an `out_of_order` one; `null` for other codes or without detail.
  * Microseconds or milliseconds usually come from a multi-interface capture or NIC timestamping;
@@ -113,7 +126,7 @@ export function anomalyDetail(t: TFunction, a: AnomalyInfo): string {
     }
     case 'timestamp_backwards': {
       const step = backwardStepUs(a);
-      return step === null ? '' : t('anomalies.backwards', { duration: formatPreciseDuration(step) });
+      return step === null ? '' : backwardsText(t, 'anomalies.backwards', step);
     }
     case 'out_of_order': {
       const packets = num(d, 'packets');
@@ -193,10 +206,10 @@ export function groupAnomalies(t: TFunction, anomalies: readonly AnomalyInfo[], 
     const capped = cutShort || (truncated && count >= WARNINGS_PER_KIND);
     let detail: string;
     if (maxStep !== null && first.code === 'timestamp_backwards' && capped)
-      detail = t('anomalies.backwardsAtLeast', { duration: formatPreciseDuration(maxStep) });
+      detail = backwardsText(t, 'anomalies.backwardsAtLeast', maxStep);
     else if (count === 1) detail = anomalyDetail(t, first);
     else if (maxStep !== null && first.code === 'timestamp_backwards')
-      detail = t('anomalies.backwardsUpTo', { duration: formatPreciseDuration(maxStep) });
+      detail = backwardsText(t, 'anomalies.backwardsUpTo', maxStep);
     else detail = details.size === 1 ? ([...details][0] ?? '') : '';
     return { first, count, capped, detail };
   });

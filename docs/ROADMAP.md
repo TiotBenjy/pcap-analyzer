@@ -804,8 +804,15 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
       (`smb_files`, `smb_sessions.encrypted`), origine SMB dans Documents et Pictures, sessions SMB3 chiffrées signalées.
       Bornes : 64 Mio par objet, 128 Mio partagés (capacité débitée), 4 096 fichiers ouverts. Hors périmètre : SMB1,
       SMB 3.1.1 compressé, multicanal.
-- [~] **P5.12** `feat/hosts` — Sans référence. Fiche par hôte agrégeant tout (noms, MAC et constructeur, pays,
+- [x] **P5.12** `feat/hosts` — Sans référence. Fiche par hôte agrégeant tout (noms, MAC et constructeur, pays,
       flux, DNS, services, identifiants, fichiers) ; le composant `Endpoint` ouvre la fiche partout.
+      Fusionné le 2026-12-06 (7618bfc, ADR-043) : liste des hôtes (recherche, catégorie, pays, tris) et fiche
+      `/hosts/{ip}` en 8 sections repliables, chacune servie par la crate de vues du groupe qui possède ses tables
+      (modules `host_<groupe>` du store) ; `HostLinkContext` posé une fois, adresses en texte dans les éléments
+      interactifs (`NoHostLink`, filet automatique) ; migration 2400 (index couvrants des flux par adresse à la place de
+      `flows_src_ip`/`flows_dst_ip`, index client HTTP, TLS et DNS, `INDEXED BY` vérifié avec repli). Suivis : filtre
+      d'hôte complet dans Credentials ; index par adresse sur `objects` ; coût de la migration à la première ouverture
+      d'une grosse session ancienne (non mesuré) ; serveur à 200 000 transactions HTTP au-delà de 300 ms.
 
 ### Vague 5.D — Moteur (indépendante des onglets)
 

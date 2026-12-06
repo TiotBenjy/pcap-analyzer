@@ -100,6 +100,7 @@ showcases! {
     ibm_mq,
     mqtt,
     mqtt_sn,
+    mqtt_ws,
     sip,
     smb,
     ssdp,

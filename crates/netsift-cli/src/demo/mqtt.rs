@@ -40,11 +40,12 @@ fn add(packets: &mut Vec<Packet>, start: i64, seconds: i64) {
 /// The showcase, periodic rounds, signals and credentials.
 #[cfg(test)]
 fn check(session: &netsift_store::Session) {
+    // Credentials over TCP (the WebSocket showcase, `mqtt_ws`, adds its own).
     let (connections, rejected, creds, topics): (i64, i64, i64, i64) = session
         .conn()
         .query_row(
             "SELECT count(*), sum(login = 'rejected'), (SELECT count(*) FROM credentials \
-             WHERE protocol = 'mqtt'), (SELECT count(*) FROM mqtt_topics WHERE is_topic = 1) \
+             WHERE protocol = 'mqtt' AND server_port IN (1883, 11883)), (SELECT count(*) FROM mqtt_topics WHERE is_topic = 1) \
              FROM mqtt_connections",
             [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),

@@ -14,6 +14,9 @@
 //!
 //! The crate reads the store only (`netsift-store`): the API and the CLI call it.
 
+// The PDF layout indexes columns and lines: never by `[]` (a hostile table cannot panic).
+#![deny(clippy::indexing_slicing)]
+
 pub mod chart;
 pub mod collect;
 pub mod compose;

@@ -17,7 +17,17 @@ const PAD_Y: f32 = 2.6;
 /// Narrowest text column (inner width), unless its longest word is narrower.
 const MIN_TEXT: f32 = 44.0;
 /// Text sizes tried for a table with many columns, largest first.
-const SCALES: [f32; 4] = [1.0, 0.92, 0.84, 0.76];
+const SCALES: [f32; 4] = [1.0, 0.92, 0.84, SMALLEST];
+const SMALLEST: f32 = 0.76;
+/// Lines of a header cell; the last one ends with an ellipsis when cut.
+const MAX_HEAD_LINES: usize = 3;
+/// Lines of a body cell (a secret of 4,096 characters takes fewer in a narrow column); beyond, an
+/// ellipsis: a hostile cell cannot fill hundreds of pages.
+pub(crate) const MAX_CELL_LINES: usize = 240;
+/// Lines of a caption.
+const MAX_CAPTION_LINES: usize = 3;
+/// Narrowest column (inner width) of a table too wide for the page, when the page allows it.
+const MIN_COLUMN: f32 = 24.0;
 
 /// Font and size of the cells of a column, at a scale of the table.
 fn cell_font(kind: CellKind, scale: f32) -> (FontId, f32) {
@@ -67,8 +77,8 @@ fn widths(
     let inner = width - 2.0 * PAD_X * count(n);
     let bold = fonts.get(FontId::Bold);
     let head_size = HEAD_SIZE * scale;
-    let mut natural = vec![0.0f32; n];
-    let mut minimum = vec![0.0f32; n];
+    let mut natural = Vec::with_capacity(n);
+    let mut minimum = Vec::with_capacity(n);
     for (i, col) in t.columns.iter().enumerate() {
         let head = heads.get(i).map_or("", String::as_str);
         let (font, size) = cell_font(col.kind, scale);
@@ -92,8 +102,8 @@ fn widths(
             });
         }
         // A little slack: widths are sums of glyph advances.
-        natural[i] = nat + 0.5;
-        minimum[i] = min + 0.5;
+        natural.push(nat + 0.5);
+        minimum.push(min + 0.5);
     }
     let flexible = |i: usize| {
         matches!(
@@ -114,8 +124,11 @@ fn widths(
     }
     let lack: Vec<f32> = natural.iter().zip(&minimum).map(|(n, m)| n - m).collect();
     // Identifiers, figures, addresses and times whole, the text columns sharing the rest.
-    let mut w: Vec<f32> = (0..n)
-        .map(|i| if flexible(i) { minimum[i] } else { natural[i] })
+    let mut w: Vec<f32> = natural
+        .iter()
+        .zip(&minimum)
+        .enumerate()
+        .map(|(i, (nat, min))| if flexible(i) { *min } else { *nat })
         .collect();
     let fixed: f32 = w.iter().sum();
     if fixed <= inner {
@@ -147,7 +160,7 @@ fn plan(
             return (scale, w);
         }
     }
-    let scale = SCALES[SCALES.len() - 1];
+    let scale = SMALLEST;
     let n = t.columns.len();
     let inner = (width - 2.0 * PAD_X * count(n)).max(count(n));
     let natural: Vec<f32> = t
@@ -167,10 +180,16 @@ fn plan(
                 .min(inner / 2.0)
         })
         .collect();
+    // Every column gets a floor (when the page allows it), the rest in proportion to the content.
+    let floor = MIN_COLUMN.min(inner / count(n.max(1)));
+    let spare = inner - floor * count(n);
     let total: f32 = natural.iter().sum();
     (
         scale,
-        natural.iter().map(|w| inner * w / total.max(1.0)).collect(),
+        natural
+            .iter()
+            .map(|w| floor + spare * w / total.max(1.0))
+            .collect(),
     )
 }
 
@@ -312,16 +331,20 @@ pub(crate) fn table(flow: &mut Flow<'_>, t: &Table, x: f32, width: f32) {
         .iter()
         .map(|c| fonts.get(FontId::Bold).cover(&c.label).into_owned())
         .collect();
+    // One cell per column: a missing cell is empty, an extra one is dropped.
     let cells: Vec<Vec<String>> = t
         .rows
         .iter()
         .map(|row| {
-            row.iter()
+            kinds
+                .iter()
                 .enumerate()
-                .map(|(i, cell)| {
-                    let kind = kinds.get(i).copied().unwrap_or(CellKind::Text);
-                    let (font, _) = cell_font(kind, 1.0);
-                    fonts.get(font).cover(cell).into_owned()
+                .map(|(i, kind)| {
+                    let (font, _) = cell_font(*kind, 1.0);
+                    fonts
+                        .get(font)
+                        .cover(row.get(i).map_or("", String::as_str))
+                        .into_owned()
                 })
                 .collect()
         })
@@ -331,7 +354,11 @@ pub(crate) fn table(flow: &mut Flow<'_>, t: &Table, x: f32, width: f32) {
     let head: Vec<Vec<String>> = heads
         .iter()
         .zip(&widths)
-        .map(|(h, w)| wrap::text(fonts, FontId::Bold, h, HEAD_SIZE * scale, *w))
+        .map(|(h, w)| {
+            let size = HEAD_SIZE * scale;
+            let lines = wrap::text(fonts, FontId::Bold, h, size, *w);
+            wrap::cap(fonts, FontId::Bold, lines, MAX_HEAD_LINES, size, *w)
+        })
         .collect();
     let head_lines = head.iter().map(Vec::len).max().unwrap_or(1);
     let layout = Layout {
@@ -352,7 +379,8 @@ pub(crate) fn table(flow: &mut Flow<'_>, t: &Table, x: f32, width: f32) {
                     let kind = layout.kinds.get(i).copied().unwrap_or(CellKind::Text);
                     let (font, size) = cell_font(kind, scale);
                     let w = layout.widths.get(i).copied().unwrap_or(0.0);
-                    wrap::cell(fonts, font, kind, cell, size, w)
+                    let lines = wrap::cell(fonts, font, kind, cell, size, w);
+                    wrap::cap(fonts, font, lines, MAX_CELL_LINES, size, w)
                 })
                 .collect()
         })
@@ -362,7 +390,16 @@ pub(crate) fn table(flow: &mut Flow<'_>, t: &Table, x: f32, width: f32) {
     // Caption, header and the first row together.
     let caption_lines = t.caption.as_ref().map(|c| {
         let covered = fonts.get(FontId::Bold).cover(c).into_owned();
-        wrap::runs(fonts, &[(FontId::Bold, covered)], 8.5, width)
+        let lines = wrap::text(fonts, FontId::Bold, &covered, 8.5, width);
+        wrap::cap(fonts, FontId::Bold, lines, MAX_CAPTION_LINES, 8.5, width)
+            .into_iter()
+            .map(|l| {
+                vec![wrap::Span {
+                    font: FontId::Bold,
+                    text: l,
+                }]
+            })
+            .collect::<Vec<_>>()
     });
     let caption_h = caption_lines
         .as_ref()
@@ -581,6 +618,45 @@ mod tests {
         let all = texts(&flow.pages[0]);
         assert!(all.contains(&"intranet.example.test"), "{all:?}");
         assert!(all.contains(&"printer.example.test"), "{all:?}");
+    }
+
+    /// Found by the proptest of `pdf::tests::hostile`: a header and cells of thousands of characters
+    /// in many columns. The header was taller than a page and repeated on each of thousands of pages.
+    #[test]
+    fn huge_headers_and_cells_stay_bounded() {
+        let fonts = Fonts::load().unwrap();
+        let mut flow = Flow::new(&fonts);
+        let kinds = [
+            CellKind::Text,
+            CellKind::Mono,
+            CellKind::Id,
+            CellKind::Address,
+            CellKind::Time,
+            CellKind::Number,
+        ];
+        let t = Table {
+            caption: Some("c".repeat(3000)),
+            columns: (0..14)
+                .map(|i| Column {
+                    label: "h".repeat(3000),
+                    kind: kinds[i % kinds.len()],
+                })
+                .collect(),
+            rows: vec![vec!["x".repeat(3000); 16]; 8],
+            empty: String::new(),
+            more: Some("m".repeat(3000)),
+        };
+        table(&mut flow, &t, LEFT, WIDTH);
+        let ops: usize = flow.pages.iter().map(Vec::len).sum();
+        assert!(flow.pages.len() < 150, "{} pages", flow.pages.len());
+        assert!(ops < 60_000, "{ops} operations");
+        for page in &flow.pages {
+            for op in page {
+                if let Op::Text { y, .. } = op {
+                    assert!(*y < BOTTOM, "text below the text box");
+                }
+            }
+        }
     }
 
     #[test]

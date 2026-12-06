@@ -1330,10 +1330,7 @@ pub fn count_tls(conn: &Connection, q: Option<&str>, range: Option<TimeRange>) -
     let c = tls_conditions(q, range);
     count(
         conn,
-        &format!(
-            "SELECT count(*) FROM tls_sessions t{}",
-            where_sql(&c)
-        ),
+        &format!("SELECT count(*) FROM tls_sessions t{}", where_sql(&c)),
         &c,
     )
 }

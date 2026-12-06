@@ -43,7 +43,7 @@ pub const EXPORTS_DIR: &str = "exports";
 /// Exports allowed to run at the same time.
 pub(crate) const MAX_RUNNING: usize = 2;
 /// Finished jobs kept in memory.
-const MAX_FINISHED: usize = 32;
+pub(crate) const MAX_FINISHED: usize = 32;
 /// Read size of the download stream.
 const STREAM_CHUNK: usize = 256 * 1024;
 
@@ -164,7 +164,7 @@ pub(crate) struct Registry {
     active: watch::Sender<usize>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -256,7 +256,7 @@ pub(crate) fn exports_dir(state: &ServerState) -> PathBuf {
     state.config.data_dir.join(EXPORTS_DIR)
 }
 
-fn now_us() -> i64 {
+pub(crate) fn now_us() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_micros()).unwrap_or(i64::MAX))
@@ -317,7 +317,7 @@ fn export_error(e: ExportError) -> ApiError {
     }
 }
 
-fn failure(e: &ApiError) -> ExportFailure {
+pub(crate) fn failure(e: &ApiError) -> ExportFailure {
     let (kind, detail) = e.problem();
     ExportFailure {
         kind,
@@ -489,7 +489,7 @@ async fn file(
     Ok(attachment(stream(file), len, &snapshot.file_name))
 }
 
-fn stream(file: tokio::fs::File) -> Body {
+pub(crate) fn stream(file: tokio::fs::File) -> Body {
     let chunks = futures_util::stream::unfold(Some(file), |file| async move {
         let mut file = file?;
         let mut buf = vec![0u8; STREAM_CHUNK];
@@ -505,7 +505,7 @@ fn stream(file: tokio::fs::File) -> Body {
     Body::from_stream(chunks)
 }
 
-fn attachment(body: Body, len: u64, name: &str) -> Response {
+pub(crate) fn attachment(body: Body, len: u64, name: &str) -> Response {
     let mut res = body.into_response();
     let headers = res.headers_mut();
     headers.insert(

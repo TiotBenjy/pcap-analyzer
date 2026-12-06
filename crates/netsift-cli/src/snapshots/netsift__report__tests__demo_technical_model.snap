@@ -1,0 +1,4380 @@
+---
+source: crates/netsift-cli/src/report.rs
+assertion_line: 215
+expression: report
+---
+{
+  "kind": "technical",
+  "lang": "en",
+  "generator": "NetSift test",
+  "generated_at_ns": 0,
+  "session": {
+    "id": "demo",
+    "name": "Demo chunked capture",
+    "state": "ready",
+    "sources": [
+      "chunked"
+    ]
+  },
+  "period": {
+    "session_first_ns": 1700000000000000000,
+    "session_last_ns": 1700000800975000000,
+    "range_from_ns": null,
+    "range_to_ns": null
+  },
+  "sections": [
+    "findings",
+    "sources",
+    "traffic",
+    "web",
+    "files",
+    "messaging",
+    "local",
+    "indicators",
+    "credentials",
+    "appendix"
+  ],
+  "show_credentials": false,
+  "volume": {
+    "packets": 23941,
+    "bytes": 12028285,
+    "flows": 1651,
+    "hosts": 75,
+    "public_hosts": 4,
+    "chunks": 50,
+    "anomalies": 3
+  },
+  "traffic": {
+    "start_s": 1700000000,
+    "step_s": 10,
+    "bytes": [
+      3953960,
+      1475067,
+      618682,
+      352436,
+      384756,
+      335964,
+      395899,
+      329936,
+      247819,
+      324239,
+      388914,
+      348529,
+      41515,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      329690,
+      347873,
+      358966,
+      367976,
+      337565,
+      365828,
+      346147,
+      355417,
+      21107
+    ],
+    "protocols": [
+      {
+        "label": "http",
+        "value": 9408887
+      },
+      {
+        "label": "tcp",
+        "value": 1386507
+      },
+      {
+        "label": "tls",
+        "value": 311818
+      },
+      {
+        "label": "ftp",
+        "value": 239422
+      },
+      {
+        "label": "dns",
+        "value": 115675
+      },
+      {
+        "label": "ibm_mq",
+        "value": 93869
+      },
+      {
+        "label": "netbios",
+        "value": 83790
+      },
+      {
+        "label": "other",
+        "value": 388317
+      }
+    ]
+  },
+  "findings": [
+    {
+      "rule": "cleartext-credentials",
+      "severity": "high",
+      "total": 54,
+      "evidence": [
+        {
+          "frame": null,
+          "flow": 56,
+          "ts_ns": 1700000000278000000,
+          "source": "192.168.1.10:49165",
+          "target": "192.168.1.1:161",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "snmp"
+            },
+            {
+              "key": "kind",
+              "value": "snmp"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 58,
+          "ts_ns": 1700000000333500000,
+          "source": "192.168.1.10:49166",
+          "target": "192.168.1.21:21",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "ftp"
+            },
+            {
+              "key": "kind",
+              "value": "ftp"
+            },
+            {
+              "key": "user",
+              "value": "alice"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 78,
+          "ts_ns": 1700000001133500000,
+          "source": "192.168.1.24:49312",
+          "target": "198.51.100.31:80",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "http"
+            },
+            {
+              "key": "kind",
+              "value": "http-form"
+            },
+            {
+              "key": "user",
+              "value": "alice"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 301,
+          "ts_ns": 1700000001250000000,
+          "source": "192.168.1.21:49315",
+          "target": "203.0.113.10:80",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "http"
+            },
+            {
+              "key": "kind",
+              "value": "http-form"
+            },
+            {
+              "key": "user",
+              "value": "alice"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 315,
+          "ts_ns": 1700000001283000000,
+          "source": "192.168.1.22:49316",
+          "target": "203.0.113.11:8080",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "http"
+            },
+            {
+              "key": "kind",
+              "value": "http-basic"
+            },
+            {
+              "key": "user",
+              "value": "demo"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 564,
+          "ts_ns": 1700000003004500000,
+          "source": "192.168.1.31:49776",
+          "target": "192.168.1.33:21",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "ftp"
+            },
+            {
+              "key": "kind",
+              "value": "ftp"
+            },
+            {
+              "key": "user",
+              "value": "alice"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 689,
+          "ts_ns": 1700000003736500000,
+          "source": "192.168.1.32:49779",
+          "target": "192.168.1.33:21",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "ftp"
+            },
+            {
+              "key": "kind",
+              "value": "ftp"
+            },
+            {
+              "key": "user",
+              "value": "bob"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 737,
+          "ts_ns": 1700000004001500000,
+          "source": "192.168.1.60:49788",
+          "target": "192.168.1.40:1883",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "mqtt"
+            },
+            {
+              "key": "kind",
+              "value": "mqtt"
+            },
+            {
+              "key": "user",
+              "value": "sensor-01"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 827,
+          "ts_ns": 1700000004257500000,
+          "source": "[2001:db8:1::31]:49780",
+          "target": "[2001:db8:1::33]:21",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "ftp"
+            },
+            {
+              "key": "kind",
+              "value": "ftp"
+            },
+            {
+              "key": "user",
+              "value": "anonymous"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 900,
+          "ts_ns": 1700000004776500000,
+          "source": "192.168.1.32:49782",
+          "target": "203.0.113.21:21",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "ftp"
+            },
+            {
+              "key": "kind",
+              "value": "ftp"
+            },
+            {
+              "key": "user",
+              "value": "admin"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rule": "cleartext-remote-access",
+      "severity": "medium",
+      "total": 184,
+      "evidence": [
+        {
+          "frame": null,
+          "flow": 58,
+          "ts_ns": 1700000000329000000,
+          "source": "192.168.1.10:49166",
+          "target": "192.168.1.21:21",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "ftp"
+            },
+            {
+              "key": "user",
+              "value": "alice"
+            },
+            {
+              "key": "login",
+              "value": "accepted"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 431,
+          "ts_ns": 1700000001668000000,
+          "source": "192.168.1.10:49174",
+          "target": "192.168.1.21:21",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "ftp"
+            },
+            {
+              "key": "user",
+              "value": "alice"
+            },
+            {
+              "key": "login",
+              "value": "accepted"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 564,
+          "ts_ns": 1700000003000000000,
+          "source": "192.168.1.31:49776",
+          "target": "192.168.1.33:21",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "ftp"
+            },
+            {
+              "key": "user",
+              "value": "alice"
+            },
+            {
+              "key": "login",
+              "value": "accepted"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 565,
+          "ts_ns": 1700000003000000000,
+          "source": "192.168.1.10:49814",
+          "target": "192.168.1.23:23",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "telnet"
+            },
+            {
+              "key": "user",
+              "value": "fake"
+            },
+            {
+              "key": "login",
+              "value": "accepted"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 593,
+          "ts_ns": 1700000003007000000,
+          "source": "192.168.1.10:49182",
+          "target": "192.168.1.21:21",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "ftp"
+            },
+            {
+              "key": "user",
+              "value": "alice"
+            },
+            {
+              "key": "login",
+              "value": "accepted"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 689,
+          "ts_ns": 1700000003732000000,
+          "source": "192.168.1.32:49779",
+          "target": "192.168.1.33:21",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "ftp"
+            },
+            {
+              "key": "user",
+              "value": "bob"
+            },
+            {
+              "key": "login",
+              "value": "accepted"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 827,
+          "ts_ns": 1700000004253000000,
+          "source": "[2001:db8:1::31]:49780",
+          "target": "[2001:db8:1::33]:21",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "ftp"
+            },
+            {
+              "key": "user",
+              "value": "anonymous"
+            },
+            {
+              "key": "login",
+              "value": "accepted"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 869,
+          "ts_ns": 1700000004346000000,
+          "source": "192.168.1.10:49190",
+          "target": "192.168.1.21:21",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "ftp"
+            },
+            {
+              "key": "user",
+              "value": "alice"
+            },
+            {
+              "key": "login",
+              "value": "accepted"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 900,
+          "ts_ns": 1700000004772000000,
+          "source": "192.168.1.32:49782",
+          "target": "203.0.113.21:21",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "ftp"
+            },
+            {
+              "key": "user",
+              "value": "admin"
+            },
+            {
+              "key": "login",
+              "value": "rejected"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 1055,
+          "ts_ns": 1700000005286000000,
+          "source": "192.168.1.31:49783",
+          "target": "203.0.113.21:21",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "ftp"
+            },
+            {
+              "key": "user",
+              "value": "carol"
+            },
+            {
+              "key": "login",
+              "value": "accepted"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rule": "weak-cipher",
+      "severity": "medium",
+      "total": 24,
+      "evidence": [
+        {
+          "frame": null,
+          "flow": 1008,
+          "ts_ns": 1700000005172500000,
+          "source": "192.168.1.10:40004",
+          "target": "198.51.100.43:443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "legacy.example.test"
+            },
+            {
+              "key": "cipher",
+              "value": "TLS_RSA_WITH_AES_128_CBC_SHA (cbc_sha1)"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 1029,
+          "ts_ns": 1700000005228500000,
+          "source": "192.168.1.10:40005",
+          "target": "192.168.1.20:4443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "printer.example.test"
+            },
+            {
+              "key": "cipher",
+              "value": "TLS_RSA_WITH_3DES_EDE_CBC_SHA (3des)"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 1050,
+          "ts_ns": 1700000005285500000,
+          "source": "192.168.1.10:40006",
+          "target": "192.168.1.20:8443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "intranet.example.test"
+            },
+            {
+              "key": "cipher",
+              "value": "TLS_RSA_WITH_RC4_128_SHA (rc4)"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 7234,
+          "ts_ns": 1700000025172500000,
+          "source": "192.168.1.10:40014",
+          "target": "198.51.100.43:443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "legacy.example.test"
+            },
+            {
+              "key": "cipher",
+              "value": "TLS_RSA_WITH_AES_128_CBC_SHA (cbc_sha1)"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 7250,
+          "ts_ns": 1700000025228500000,
+          "source": "192.168.1.10:40015",
+          "target": "192.168.1.20:4443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "printer.example.test"
+            },
+            {
+              "key": "cipher",
+              "value": "TLS_RSA_WITH_3DES_EDE_CBC_SHA (3des)"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 7264,
+          "ts_ns": 1700000025285500000,
+          "source": "192.168.1.10:40016",
+          "target": "192.168.1.20:8443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "intranet.example.test"
+            },
+            {
+              "key": "cipher",
+              "value": "TLS_RSA_WITH_RC4_128_SHA (rc4)"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 9502,
+          "ts_ns": 1700000045172500000,
+          "source": "192.168.1.10:40024",
+          "target": "198.51.100.43:443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "legacy.example.test"
+            },
+            {
+              "key": "cipher",
+              "value": "TLS_RSA_WITH_AES_128_CBC_SHA (cbc_sha1)"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 9514,
+          "ts_ns": 1700000045228500000,
+          "source": "192.168.1.10:40025",
+          "target": "192.168.1.20:4443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "printer.example.test"
+            },
+            {
+              "key": "cipher",
+              "value": "TLS_RSA_WITH_3DES_EDE_CBC_SHA (3des)"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 9528,
+          "ts_ns": 1700000045285500000,
+          "source": "192.168.1.10:40026",
+          "target": "192.168.1.20:8443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "intranet.example.test"
+            },
+            {
+              "key": "cipher",
+              "value": "TLS_RSA_WITH_RC4_128_SHA (rc4)"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 11303,
+          "ts_ns": 1700000065172500000,
+          "source": "192.168.1.10:40034",
+          "target": "198.51.100.43:443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "legacy.example.test"
+            },
+            {
+              "key": "cipher",
+              "value": "TLS_RSA_WITH_AES_128_CBC_SHA (cbc_sha1)"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rule": "obsolete-tls",
+      "severity": "medium",
+      "total": 8,
+      "evidence": [
+        {
+          "frame": null,
+          "flow": 1029,
+          "ts_ns": 1700000005228500000,
+          "source": "192.168.1.10:40005",
+          "target": "192.168.1.20:4443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "printer.example.test"
+            },
+            {
+              "key": "version",
+              "value": "TLS 1.0"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 7250,
+          "ts_ns": 1700000025228500000,
+          "source": "192.168.1.10:40015",
+          "target": "192.168.1.20:4443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "printer.example.test"
+            },
+            {
+              "key": "version",
+              "value": "TLS 1.0"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 9514,
+          "ts_ns": 1700000045228500000,
+          "source": "192.168.1.10:40025",
+          "target": "192.168.1.20:4443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "printer.example.test"
+            },
+            {
+              "key": "version",
+              "value": "TLS 1.0"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 11315,
+          "ts_ns": 1700000065228500000,
+          "source": "192.168.1.10:40035",
+          "target": "192.168.1.20:4443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "printer.example.test"
+            },
+            {
+              "key": "version",
+              "value": "TLS 1.0"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 12899,
+          "ts_ns": 1700000085228500000,
+          "source": "192.168.1.10:40045",
+          "target": "192.168.1.20:4443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "printer.example.test"
+            },
+            {
+              "key": "version",
+              "value": "TLS 1.0"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 14752,
+          "ts_ns": 1700000105228500000,
+          "source": "192.168.1.10:40055",
+          "target": "192.168.1.20:4443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "printer.example.test"
+            },
+            {
+              "key": "version",
+              "value": "TLS 1.0"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 16848,
+          "ts_ns": 1700000725228500000,
+          "source": "192.168.1.10:40065",
+          "target": "192.168.1.20:4443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "printer.example.test"
+            },
+            {
+              "key": "version",
+              "value": "TLS 1.0"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 18686,
+          "ts_ns": 1700000745228500000,
+          "source": "192.168.1.10:40075",
+          "target": "192.168.1.20:4443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "printer.example.test"
+            },
+            {
+              "key": "version",
+              "value": "TLS 1.0"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rule": "crackable-hashes",
+      "severity": "medium",
+      "total": 4,
+      "evidence": [
+        {
+          "frame": null,
+          "flow": 23689,
+          "ts_ns": 1700000800855000000,
+          "source": "192.168.1.10:49469",
+          "target": "192.168.1.20:445",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "smb"
+            },
+            {
+              "key": "kind",
+              "value": "ntlmv2"
+            },
+            {
+              "key": "user",
+              "value": "jdoe"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 23785,
+          "ts_ns": 1700000800903000000,
+          "source": "192.168.1.11:49481",
+          "target": "192.168.1.80:80",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "http"
+            },
+            {
+              "key": "kind",
+              "value": "ntlmv2"
+            },
+            {
+              "key": "user",
+              "value": "mmartin"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 23803,
+          "ts_ns": 1700000800912000000,
+          "source": "192.168.1.11:49482",
+          "target": "192.168.1.20:445",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "smb"
+            },
+            {
+              "key": "kind",
+              "value": "ntlmv1"
+            },
+            {
+              "key": "user",
+              "value": "svc_backup"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 23869,
+          "ts_ns": 1700000800946000000,
+          "source": "192.168.1.11:49485",
+          "target": "192.168.1.25:587",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "smtp"
+            },
+            {
+              "key": "kind",
+              "value": "mail"
+            },
+            {
+              "key": "user",
+              "value": "carol"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rule": "ibm-mq-system-channel",
+      "severity": "medium",
+      "total": 2,
+      "evidence": [
+        {
+          "frame": null,
+          "flow": 7482,
+          "ts_ns": 1700000026823000000,
+          "source": "192.168.1.72:50102",
+          "target": "192.168.1.45:1414",
+          "facts": [
+            {
+              "key": "channel",
+              "value": "SYSTEM.DEF.SVRCONN"
+            },
+            {
+              "key": "queue_manager",
+              "value": "QM1"
+            },
+            {
+              "key": "user",
+              "value": "mqm"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 7702,
+          "ts_ns": 1700000028923000000,
+          "source": "192.168.1.70:50103",
+          "target": "192.168.1.45:1414",
+          "facts": [
+            {
+              "key": "channel",
+              "value": "SYSTEM.ADMIN.SVRCONN"
+            },
+            {
+              "key": "queue_manager",
+              "value": "QM1"
+            },
+            {
+              "key": "user",
+              "value": "opsuser"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rule": "misleading-document",
+      "severity": "medium",
+      "total": 2,
+      "evidence": [
+        {
+          "frame": null,
+          "flow": 3597,
+          "ts_ns": 1700000007240500000,
+          "source": "192.168.1.91",
+          "target": "198.51.100.92:80",
+          "facts": [
+            {
+              "key": "file",
+              "value": "invoice.pdf"
+            },
+            {
+              "key": "format",
+              "value": "exe"
+            },
+            {
+              "key": "declared_type",
+              "value": "application/pdf"
+            },
+            {
+              "key": "protocol",
+              "value": "http"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 3813,
+          "ts_ns": 1700000007912500000,
+          "source": "192.168.1.91",
+          "target": "192.168.1.93:21",
+          "facts": [
+            {
+              "key": "file",
+              "value": "update.doc"
+            },
+            {
+              "key": "format",
+              "value": "msi"
+            },
+            {
+              "key": "protocol",
+              "value": "ftp"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rule": "arp-conflict",
+      "severity": "medium",
+      "total": 2,
+      "evidence": [
+        {
+          "frame": 452,
+          "flow": null,
+          "ts_ns": 1700000002000000000,
+          "source": null,
+          "target": "192.168.1.10",
+          "facts": [
+            {
+              "key": "mac",
+              "value": "02:00:5e:10:00:10, 02:00:5e:10:00:66"
+            }
+          ]
+        },
+        {
+          "frame": 454,
+          "flow": null,
+          "ts_ns": 1700000002000500000,
+          "source": null,
+          "target": "192.168.1.1",
+          "facts": [
+            {
+              "key": "mac",
+              "value": "02:00:5e:10:00:01, 02:00:5e:10:00:66"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rule": "sip-scanner",
+      "severity": "medium",
+      "total": 1,
+      "evidence": [
+        {
+          "frame": null,
+          "flow": 5056,
+          "ts_ns": 1700000015190500000,
+          "source": "203.0.113.66",
+          "target": null,
+          "facts": [
+            {
+              "key": "tool",
+              "value": "SIPVicious"
+            },
+            {
+              "key": "attempts",
+              "value": "4"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rule": "mqtt-no-auth",
+      "severity": "medium",
+      "total": 1,
+      "evidence": [
+        {
+          "frame": null,
+          "flow": 4127,
+          "ts_ns": 1700000009119000000,
+          "source": "192.168.1.62:49790",
+          "target": "82.165.30.12:1883",
+          "facts": [
+            {
+              "key": "client_id",
+              "value": "legacy-gw"
+            },
+            {
+              "key": "protocol",
+              "value": "tcp"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rule": "certificate-issues",
+      "severity": "low",
+      "total": 171,
+      "evidence": [
+        {
+          "frame": null,
+          "flow": 45,
+          "ts_ns": 1700000000174000000,
+          "source": "192.168.1.10:49164",
+          "target": "198.51.100.43:443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "secure.example.test"
+            },
+            {
+              "key": "issues",
+              "value": "self-signed"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 418,
+          "ts_ns": 1700000001513000000,
+          "source": "192.168.1.10:49172",
+          "target": "198.51.100.43:443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "secure.example.test"
+            },
+            {
+              "key": "issues",
+              "value": "self-signed"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 550,
+          "ts_ns": 1700000002852000000,
+          "source": "192.168.1.10:49180",
+          "target": "198.51.100.43:443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "secure.example.test"
+            },
+            {
+              "key": "issues",
+              "value": "self-signed"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 814,
+          "ts_ns": 1700000004191000000,
+          "source": "192.168.1.10:49188",
+          "target": "198.51.100.43:443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "secure.example.test"
+            },
+            {
+              "key": "issues",
+              "value": "self-signed"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 1008,
+          "ts_ns": 1700000005172500000,
+          "source": "192.168.1.10:40004",
+          "target": "198.51.100.43:443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "legacy.example.test"
+            },
+            {
+              "key": "issues",
+              "value": "expired, self-signed"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 1029,
+          "ts_ns": 1700000005228500000,
+          "source": "192.168.1.10:40005",
+          "target": "192.168.1.20:4443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "printer.example.test"
+            },
+            {
+              "key": "issues",
+              "value": "self-signed"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 1050,
+          "ts_ns": 1700000005285500000,
+          "source": "192.168.1.10:40006",
+          "target": "192.168.1.20:8443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "intranet.example.test"
+            },
+            {
+              "key": "issues",
+              "value": "self-signed"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 1205,
+          "ts_ns": 1700000005530000000,
+          "source": "192.168.1.10:49196",
+          "target": "198.51.100.43:443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "secure.example.test"
+            },
+            {
+              "key": "issues",
+              "value": "self-signed"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 3580,
+          "ts_ns": 1700000006869000000,
+          "source": "192.168.1.10:49204",
+          "target": "198.51.100.43:443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "secure.example.test"
+            },
+            {
+              "key": "issues",
+              "value": "self-signed"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 3979,
+          "ts_ns": 1700000008208000000,
+          "source": "192.168.1.10:49212",
+          "target": "198.51.100.43:443",
+          "facts": [
+            {
+              "key": "server_name",
+              "value": "secure.example.test"
+            },
+            {
+              "key": "issues",
+              "value": "self-signed"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "observed": {
+    "dns_names": 6,
+    "server_names": 18,
+    "documents": 47,
+    "document_bytes": 3165586,
+    "credentials": 65,
+    "plaintext_credentials": 54,
+    "modules": [
+      [
+        "dns",
+        885
+      ],
+      [
+        "http",
+        686
+      ],
+      [
+        "tls",
+        213
+      ],
+      [
+        "smb",
+        2
+      ],
+      [
+        "ftp",
+        175
+      ],
+      [
+        "documents",
+        47
+      ],
+      [
+        "mqtt",
+        23
+      ],
+      [
+        "mqtt_sn",
+        11
+      ],
+      [
+        "ibm_mq",
+        25
+      ],
+      [
+        "sip",
+        150
+      ],
+      [
+        "telnet",
+        10
+      ],
+      [
+        "arp",
+        135
+      ],
+      [
+        "ethernet",
+        56
+      ],
+      [
+        "ssdp",
+        234
+      ]
+    ]
+  },
+  "sources": {
+    "chunks": 50,
+    "chunks_read": 50,
+    "file_bytes": 12838384,
+    "statuses": [
+      {
+        "label": "ok",
+        "value": 50
+      }
+    ],
+    "link_types": [
+      1
+    ],
+    "read_in_time_order": true,
+    "files": [
+      {
+        "seq": 1,
+        "name": "demo_00001_20231114221320.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 737,
+        "file_size": 384752,
+        "first_ns": 1700000000000000000,
+        "last_ns": 1700000003980000000,
+        "head_hash": "fd2ef05eea19c3bc4f02d4029cfa97fb5fc51dc471ce67b938ab19373e324533"
+      },
+      {
+        "seq": 2,
+        "name": "demo_00002_20231114221324.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 3171,
+        "file_size": 3599368,
+        "first_ns": 1700000004000000000,
+        "last_ns": 1700000007971000000,
+        "head_hash": "f1879ff0f33afc5753bf10c2f03e5d8550cb0284639a2e59d37df6ffc0b3694a"
+      },
+      {
+        "seq": 3,
+        "name": "demo_00003_20231114221328.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 537,
+        "file_size": 171400,
+        "first_ns": 1700000008034000000,
+        "last_ns": 1700000012013500000,
+        "head_hash": "f306f9fe7be0eff41339e6d316d2f9b8d556d8f77a37c0b54a6b4b49b98fb32f"
+      },
+      {
+        "seq": 4,
+        "name": "demo_00004_20231114221332.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 653,
+        "file_size": 193912,
+        "first_ns": 1700000012051000000,
+        "last_ns": 1700000016007000000,
+        "head_hash": "af71bcc2c89330052e8db07d3d5c74c6f4955991feaf5adc4084c026480c3491"
+      },
+      {
+        "seq": 5,
+        "name": "demo_00005_20231114221336.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 1335,
+        "file_size": 1297548,
+        "first_ns": 1700000016068000000,
+        "last_ns": 1700000019953000000,
+        "head_hash": "aabd60ac8a93ce00537a3f19c8070187584a89fd3745f9286886488456a0cde3"
+      },
+      {
+        "seq": 6,
+        "name": "demo_00006_20231114221340.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 459,
+        "file_size": 166072,
+        "first_ns": 1700000020085000000,
+        "last_ns": 1700000024055000000,
+        "head_hash": "7a640e16d9b6a93a488c36c78bd455b51083d536762a24aff115296ed22b378f"
+      },
+      {
+        "seq": 7,
+        "name": "demo_00007_20231114221344.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 714,
+        "file_size": 405360,
+        "first_ns": 1700000024085500000,
+        "last_ns": 1700000028037500000,
+        "head_hash": "9af568b04bfc8da379bd79d7794fc688fbc37efcfe5f02ede174874ed22b1b0e"
+      },
+      {
+        "seq": 8,
+        "name": "demo_00008_20231114221348.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 371,
+        "file_size": 148088,
+        "first_ns": 1700000028119000000,
+        "last_ns": 1700000032088000000,
+        "head_hash": "8eef50c9a596349435d290bd50458774b7675f2323b125ff99173d64edcf8cc5"
+      },
+      {
+        "seq": 9,
+        "name": "demo_00009_20231114221352.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 518,
+        "file_size": 180136,
+        "first_ns": 1700000032136000000,
+        "last_ns": 1700000036107500000,
+        "head_hash": "380ef74fe6308e01d00d3a45cc05b7ceb606a807b2a6d17406a6f128e4d85508"
+      },
+      {
+        "seq": 10,
+        "name": "demo_00010_20231114221356.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 390,
+        "file_size": 155132,
+        "first_ns": 1700000036153000000,
+        "last_ns": 1700000040096500000,
+        "head_hash": "69c98b96cd3acf012b31c7559cef51fdad2e499dd3abfa37e6d189fb474ea8cf"
+      },
+      {
+        "seq": 11,
+        "name": "demo_00011_20231114221400.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 400,
+        "file_size": 151380,
+        "first_ns": 1700000040170000000,
+        "last_ns": 1700000043186500000,
+        "head_hash": "c62636f72908bef71375f4c9884eb7b10c03bd6c85b6cff42f6d88927ea8f7a7"
+      },
+      {
+        "seq": 12,
+        "name": "demo_00012_20231114221404.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 459,
+        "file_size": 178628,
+        "first_ns": 1700000044187000000,
+        "last_ns": 1700000048165500000,
+        "head_hash": "bf5c86331b09a02de5ce1e551c8a236e6f6a4e1f64054079d76d07cffb4f9351"
+      },
+      {
+        "seq": 13,
+        "name": "demo_00013_20231114221408.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 414,
+        "file_size": 161352,
+        "first_ns": 1700000048204000000,
+        "last_ns": 1700000052041500000,
+        "head_hash": "6a833964ae99edbfbef3e574304108a80c385d60df44d72078e16bf3c2d7e37b"
+      },
+      {
+        "seq": 14,
+        "name": "demo_00014_20231114221412.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 250,
+        "file_size": 136888,
+        "first_ns": 1700000052221000000,
+        "last_ns": 1700000055237500000,
+        "head_hash": "cd6161f374b0b728c3fbb509b8f29b56b41608172ac0a3e67b6ee5198d55cf21"
+      },
+      {
+        "seq": 15,
+        "name": "demo_00015_20231114221416.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 381,
+        "file_size": 157204,
+        "first_ns": 1700000056238000000,
+        "last_ns": 1700000060171000000,
+        "head_hash": "4000831e60daa6eab8a280ec85fd347b8b48221bf346f9ec7133f634f9821575"
+      },
+      {
+        "seq": 16,
+        "name": "demo_00016_20231114221420.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 394,
+        "file_size": 162640,
+        "first_ns": 1700000060255000000,
+        "last_ns": 1700000063297000000,
+        "head_hash": "8aea37b36adb3bbbe8705e00236c804a675ff2980e9f1a605748df60bab6ede1"
+      },
+      {
+        "seq": 17,
+        "name": "demo_00017_20231114221424.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 364,
+        "file_size": 158516,
+        "first_ns": 1700000064272000000,
+        "last_ns": 1700000067288500000,
+        "head_hash": "6fe50cad81e6ed56cd916fa5dcfb72c91b2ecde928585fc77e6f1daf4e774f91"
+      },
+      {
+        "seq": 18,
+        "name": "demo_00018_20231114221428.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 383,
+        "file_size": 155632,
+        "first_ns": 1700000068289000000,
+        "last_ns": 1700000072055500000,
+        "head_hash": "c8e456badddf6154ca831e5359c06a508e1bc97e8bb4dcc6d9e2d0aad8734c50"
+      },
+      {
+        "seq": 19,
+        "name": "demo_00019_20231114221432.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 476,
+        "file_size": 170812,
+        "first_ns": 1700000072306000000,
+        "last_ns": 1700000076300500000,
+        "head_hash": "811a15cf00d3e36b51b98b286f939fd1d0ab4297b50a7191fc8f221956e3d3a0"
+      },
+      {
+        "seq": 20,
+        "name": "demo_00020_20231114221436.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 361,
+        "file_size": 144016,
+        "first_ns": 1700000076323000000,
+        "last_ns": 1700000079339500000,
+        "head_hash": "2333d6784844196e2fa7d60529bff18bc5b1482474fa82f8fbf148f84d85357b"
+      },
+      {
+        "seq": 22,
+        "name": "demo_00022_20231114221444.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 498,
+        "file_size": 182868,
+        "first_ns": 1700000084357000000,
+        "last_ns": 1700000088065000000,
+        "head_hash": "5e47ba92ab0857c0bcf7a8ea768474121455e7081739232e5f3e7f2eea5a9578"
+      },
+      {
+        "seq": 23,
+        "name": "demo_00023_20231114221448.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 248,
+        "file_size": 133664,
+        "first_ns": 1700000088374000000,
+        "last_ns": 1700000092069500000,
+        "head_hash": "aec76f4cb592b351dac5ea0ff4b590a9ded5fcee5f7c1d1ef411852fac7a2293"
+      },
+      {
+        "seq": 24,
+        "name": "demo_00024_20231114221452.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 423,
+        "file_size": 164368,
+        "first_ns": 1700000092376000000,
+        "last_ns": 1700000096366000000,
+        "head_hash": "2aa6af6ba92dea33b10cbdffa4460177dbe729b8c205409364213235f0ab6c98"
+      },
+      {
+        "seq": 25,
+        "name": "demo_00025_20231114221456.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 335,
+        "file_size": 150044,
+        "first_ns": 1700000096396500000,
+        "last_ns": 1700000100391000000,
+        "head_hash": "ca6f738b6bf21858c56ccee34a992519a38419c3e3c10b2d38e129eae9973fae"
+      },
+      {
+        "seq": 26,
+        "name": "demo_00026_20231114221500.pcapng",
+        "format": "pcapng",
+        "compressed": false,
+        "status": "ok",
+        "packets": 311,
+        "file_size": 147864,
+        "first_ns": 1700000100411500000,
+        "last_ns": 1700000103441500000,
+        "head_hash": "8e14dff2fe35f13d7868fe4023b5edbf6c16621d6694b282c8ad1df2906fb335"
+      }
+    ],
+    "anomalies": [
+      {
+        "label": "time_gap",
+        "value": 2
+      },
+      {
+        "label": "missing_sequence",
+        "value": 1
+      }
+    ],
+    "anomaly_examples": [
+      {
+        "kind": "missing_sequence",
+        "ts_ns": 1700000084357000000,
+        "file": "demo_00022_20231114221444.pcapng"
+      },
+      {
+        "kind": "time_gap",
+        "ts_ns": 1700000084357000000,
+        "file": "demo_00022_20231114221444.pcapng"
+      },
+      {
+        "kind": "time_gap",
+        "ts_ns": 1700000721494000000,
+        "file": "demo_00032_20231114222521.pcapng"
+      }
+    ]
+  },
+  "hosts": {
+    "categories": [
+      {
+        "label": "private",
+        "value": 47
+      },
+      {
+        "label": "reserved",
+        "value": 18
+      },
+      {
+        "label": "multicast",
+        "value": 4
+      },
+      {
+        "label": "public",
+        "value": 4
+      },
+      {
+        "label": "broadcast",
+        "value": 1
+      },
+      {
+        "label": "link_local",
+        "value": 1
+      }
+    ],
+    "countries": [],
+    "top_hosts": [
+      {
+        "ip": "192.168.1.10",
+        "name": null,
+        "country": null,
+        "category": "private",
+        "bytes_sent": 386987,
+        "bytes_received": 5846106
+      },
+      {
+        "ip": "203.0.113.80",
+        "name": "www.example.test",
+        "country": null,
+        "category": "reserved",
+        "bytes_sent": 5467775,
+        "bytes_received": 87237
+      },
+      {
+        "ip": "192.168.1.91",
+        "name": null,
+        "country": null,
+        "category": "private",
+        "bytes_sent": 11337,
+        "bytes_received": 3286814
+      },
+      {
+        "ip": "198.51.100.91",
+        "name": null,
+        "country": null,
+        "category": "reserved",
+        "bytes_sent": 3269710,
+        "bytes_received": 4060
+      },
+      {
+        "ip": "192.168.1.40",
+        "name": null,
+        "country": null,
+        "category": "private",
+        "bytes_sent": 48923,
+        "bytes_received": 1104366
+      },
+      {
+        "ip": "192.168.1.63",
+        "name": null,
+        "country": null,
+        "category": "private",
+        "bytes_sent": 1089623,
+        "bytes_received": 2062
+      },
+      {
+        "ip": "192.168.1.20",
+        "name": "FILESRV01",
+        "country": null,
+        "category": "private",
+        "bytes_sent": 166932,
+        "bytes_received": 200519
+      },
+      {
+        "ip": "192.168.1.70",
+        "name": null,
+        "country": null,
+        "category": "private",
+        "bytes_sent": 271676,
+        "bytes_received": 49971
+      },
+      {
+        "ip": "192.168.1.11",
+        "name": null,
+        "country": null,
+        "category": "private",
+        "bytes_sent": 19982,
+        "bytes_received": 233961
+      },
+      {
+        "ip": "192.168.1.21",
+        "name": null,
+        "country": null,
+        "category": "private",
+        "bytes_sent": 129349,
+        "bytes_received": 116007
+      }
+    ],
+    "conversations": [
+      {
+        "client": "192.168.1.10",
+        "server": "203.0.113.80",
+        "bytes": 5555012,
+        "packets": 5302,
+        "flows": 171
+      },
+      {
+        "client": "192.168.1.91",
+        "server": "198.51.100.91",
+        "bytes": 3273770,
+        "packets": 2212,
+        "flows": 1
+      },
+      {
+        "client": "192.168.1.63",
+        "server": "192.168.1.40",
+        "bytes": 1091685,
+        "packets": 796,
+        "flows": 1
+      },
+      {
+        "client": "192.168.1.10",
+        "server": "198.51.100.43",
+        "bytes": 233498,
+        "packets": 1742,
+        "flows": 171
+      },
+      {
+        "client": "192.168.1.11",
+        "server": "192.168.1.70",
+        "bytes": 221238,
+        "packets": 263,
+        "flows": 1
+      },
+      {
+        "client": "192.168.1.10",
+        "server": "192.168.1.21",
+        "bytes": 181744,
+        "packets": 2960,
+        "flows": 148
+      },
+      {
+        "client": "192.168.1.24",
+        "server": "198.51.100.31",
+        "bytes": 176911,
+        "packets": 164,
+        "flows": 1
+      },
+      {
+        "client": "192.168.1.20",
+        "server": "198.51.100.20",
+        "bytes": 167338,
+        "packets": 496,
+        "flows": 31
+      },
+      {
+        "client": "192.168.1.22",
+        "server": "203.0.113.11",
+        "bytes": 117893,
+        "packets": 1054,
+        "flows": 31
+      },
+      {
+        "client": "192.168.1.10",
+        "server": "192.168.1.1",
+        "bytes": 115328,
+        "packets": 1178,
+        "flows": 589
+      }
+    ],
+    "flows": [
+      {
+        "id": 933,
+        "transport": "TCP",
+        "client": "192.168.1.91:49419",
+        "server": "198.51.100.91:80",
+        "app_proto": "http",
+        "bytes": 3273770,
+        "packets": 2212,
+        "first_ns": 1700000005000000000,
+        "last_ns": 1700000006664500000
+      },
+      {
+        "id": 5228,
+        "transport": "TCP",
+        "client": "192.168.1.63:49799",
+        "server": "192.168.1.40:11883",
+        "app_proto": null,
+        "bytes": 1091685,
+        "packets": 796,
+        "first_ns": 1700000017018000000,
+        "last_ns": 1700000017415500000
+      },
+      {
+        "id": 6609,
+        "transport": "TCP",
+        "client": "192.168.1.11:49817",
+        "server": "192.168.1.70:2323",
+        "app_proto": null,
+        "bytes": 221238,
+        "packets": 263,
+        "first_ns": 1700000021692000000,
+        "last_ns": 1700000025423000000
+      },
+      {
+        "id": 78,
+        "transport": "TCP",
+        "client": "192.168.1.24:49312",
+        "server": "198.51.100.31:80",
+        "app_proto": "http",
+        "bytes": 176911,
+        "packets": 164,
+        "first_ns": 1700000001000000000,
+        "last_ns": 1700000001136500000
+      },
+      {
+        "id": 11,
+        "transport": "TCP",
+        "client": "192.168.1.10:49163",
+        "server": "203.0.113.80:80",
+        "app_proto": "http",
+        "bytes": 37404,
+        "packets": 34,
+        "first_ns": 1700000000105500000,
+        "last_ns": 1700000000122000000
+      },
+      {
+        "id": 384,
+        "transport": "TCP",
+        "client": "192.168.1.10:49171",
+        "server": "203.0.113.80:80",
+        "app_proto": "http",
+        "bytes": 37404,
+        "packets": 34,
+        "first_ns": 1700000001444500000,
+        "last_ns": 1700000001461000000
+      },
+      {
+        "id": 516,
+        "transport": "TCP",
+        "client": "192.168.1.10:49179",
+        "server": "203.0.113.80:80",
+        "app_proto": "http",
+        "bytes": 37404,
+        "packets": 34,
+        "first_ns": 1700000002783500000,
+        "last_ns": 1700000002800000000
+      },
+      {
+        "id": 780,
+        "transport": "TCP",
+        "client": "192.168.1.10:49187",
+        "server": "203.0.113.80:80",
+        "app_proto": "http",
+        "bytes": 37404,
+        "packets": 34,
+        "first_ns": 1700000004122500000,
+        "last_ns": 1700000004139000000
+      },
+      {
+        "id": 1167,
+        "transport": "TCP",
+        "client": "192.168.1.10:49195",
+        "server": "203.0.113.80:80",
+        "app_proto": "http",
+        "bytes": 37404,
+        "packets": 34,
+        "first_ns": 1700000005461500000,
+        "last_ns": 1700000005478000000
+      },
+      {
+        "id": 3544,
+        "transport": "TCP",
+        "client": "192.168.1.10:49203",
+        "server": "203.0.113.80:80",
+        "app_proto": "http",
+        "bytes": 37404,
+        "packets": 34,
+        "first_ns": 1700000006800500000,
+        "last_ns": 1700000006817000000
+      }
+    ],
+    "app_protocols": [
+      {
+        "label": "dns",
+        "value": 593
+      },
+      {
+        "label": "http",
+        "value": 308
+      },
+      {
+        "label": "tls",
+        "value": 203
+      },
+      {
+        "label": "ftp",
+        "value": 176
+      },
+      {
+        "label": "snmp",
+        "value": 148
+      },
+      {
+        "label": "",
+        "value": 81
+      },
+      {
+        "label": "ssdp",
+        "value": 38
+      },
+      {
+        "label": "ibm_mq",
+        "value": 26
+      },
+      {
+        "label": "mqtt",
+        "value": 23
+      },
+      {
+        "label": "mqtt_sn",
+        "value": 14
+      }
+    ],
+    "servers": [
+      {
+        "role": "dhcp",
+        "ip": "192.168.1.1",
+        "name": null
+      },
+      {
+        "role": "dns",
+        "ip": "192.168.1.1",
+        "name": null
+      },
+      {
+        "role": "dns",
+        "ip": "2001:db8:1::1",
+        "name": null
+      },
+      {
+        "role": "http",
+        "ip": "203.0.113.11",
+        "name": null
+      },
+      {
+        "role": "http",
+        "ip": "203.0.113.10",
+        "name": null
+      },
+      {
+        "role": "http",
+        "ip": "203.0.113.80",
+        "name": "www.example.test"
+      },
+      {
+        "role": "http",
+        "ip": "198.51.100.20",
+        "name": null
+      },
+      {
+        "role": "http",
+        "ip": "198.51.100.91",
+        "name": null
+      },
+      {
+        "role": "http",
+        "ip": "198.51.100.31",
+        "name": null
+      },
+      {
+        "role": "http",
+        "ip": "198.51.100.92",
+        "name": null
+      },
+      {
+        "role": "http",
+        "ip": "198.51.100.32",
+        "name": null
+      },
+      {
+        "role": "http",
+        "ip": "192.168.1.80",
+        "name": null
+      },
+      {
+        "role": "http",
+        "ip": "192.168.1.3",
+        "name": null
+      },
+      {
+        "role": "kerberos",
+        "ip": "192.168.1.5",
+        "name": "dc.corp.example"
+      },
+      {
+        "role": "ldap",
+        "ip": "192.168.1.5",
+        "name": "dc.corp.example"
+      },
+      {
+        "role": "ntp",
+        "ip": "203.0.113.123",
+        "name": null
+      },
+      {
+        "role": "smb",
+        "ip": "192.168.1.20",
+        "name": "FILESRV01"
+      }
+    ],
+    "open_ports": [
+      {
+        "ip": "192.168.1.21",
+        "transport": "TCP",
+        "port": 21,
+        "service": "ftp",
+        "detected": "ftp",
+        "banner": "220 (vsFTPd 3.0.5)"
+      },
+      {
+        "ip": "192.168.1.33",
+        "transport": "TCP",
+        "port": 21,
+        "service": "ftp",
+        "detected": "ftp",
+        "banner": "220 (vsFTPd 3.0.5)"
+      },
+      {
+        "ip": "192.168.1.93",
+        "transport": "TCP",
+        "port": 21,
+        "service": "ftp",
+        "detected": "ftp",
+        "banner": "220 (vsFTPd 3.0.5)"
+      },
+      {
+        "ip": "2001:db8:1::33",
+        "transport": "TCP",
+        "port": 21,
+        "service": "ftp",
+        "detected": "ftp",
+        "banner": "220 (vsFTPd 3.0.5)"
+      },
+      {
+        "ip": "203.0.113.21",
+        "transport": "TCP",
+        "port": 21,
+        "service": "ftp",
+        "detected": "ftp",
+        "banner": "220 (vsFTPd 3.0.5)"
+      },
+      {
+        "ip": "192.168.1.2",
+        "transport": "TCP",
+        "port": 23,
+        "service": "telnet",
+        "detected": null,
+        "banner": null
+      },
+      {
+        "ip": "192.168.1.23",
+        "transport": "TCP",
+        "port": 23,
+        "service": "telnet",
+        "detected": null,
+        "banner": null
+      },
+      {
+        "ip": "192.168.1.1",
+        "transport": "UDP",
+        "port": 53,
+        "service": "domain",
+        "detected": null,
+        "banner": null
+      },
+      {
+        "ip": "2001:db8:1::1",
+        "transport": "UDP",
+        "port": 53,
+        "service": "domain",
+        "detected": null,
+        "banner": null
+      },
+      {
+        "ip": "192.168.1.80",
+        "transport": "TCP",
+        "port": 80,
+        "service": "http",
+        "detected": "http",
+        "banner": null
+      },
+      {
+        "ip": "198.51.100.20",
+        "transport": "TCP",
+        "port": 80,
+        "service": "http",
+        "detected": "http",
+        "banner": null
+      },
+      {
+        "ip": "198.51.100.31",
+        "transport": "TCP",
+        "port": 80,
+        "service": "http",
+        "detected": "http",
+        "banner": null
+      },
+      {
+        "ip": "198.51.100.32",
+        "transport": "TCP",
+        "port": 80,
+        "service": "http",
+        "detected": "http",
+        "banner": null
+      },
+      {
+        "ip": "198.51.100.91",
+        "transport": "TCP",
+        "port": 80,
+        "service": "http",
+        "detected": "http",
+        "banner": null
+      },
+      {
+        "ip": "198.51.100.92",
+        "transport": "TCP",
+        "port": 80,
+        "service": "http",
+        "detected": "http",
+        "banner": null
+      },
+      {
+        "ip": "203.0.113.10",
+        "transport": "TCP",
+        "port": 80,
+        "service": "http",
+        "detected": "http",
+        "banner": null
+      },
+      {
+        "ip": "203.0.113.12",
+        "transport": "TCP",
+        "port": 80,
+        "service": "http",
+        "detected": null,
+        "banner": null
+      },
+      {
+        "ip": "203.0.113.80",
+        "transport": "TCP",
+        "port": 80,
+        "service": "http",
+        "detected": "http",
+        "banner": null
+      },
+      {
+        "ip": "192.168.1.5",
+        "transport": "TCP",
+        "port": 88,
+        "service": "kerberos",
+        "detected": null,
+        "banner": null
+      },
+      {
+        "ip": "192.168.1.5",
+        "transport": "UDP",
+        "port": 88,
+        "service": "kerberos",
+        "detected": null,
+        "banner": null
+      }
+    ],
+    "open_port_count": 94
+  },
+  "modules": [
+    {
+      "module": "dns",
+      "analyzed": true,
+      "metrics": [
+        {
+          "key": "dns_messages",
+          "value": 885
+        },
+        {
+          "key": "dns_names",
+          "value": 7
+        },
+        {
+          "key": "dns_errors",
+          "value": 147
+        },
+        {
+          "key": "dns_unanswered",
+          "value": 0
+        }
+      ],
+      "lists": [
+        {
+          "key": "dns_names",
+          "rows": [
+            {
+              "label": "filesrv01",
+              "value": 294
+            },
+            {
+              "label": "www.example.test",
+              "value": 294
+            },
+            {
+              "label": "missing.example.test",
+              "value": 147
+            },
+            {
+              "label": "secure.example.test",
+              "value": 147
+            },
+            {
+              "label": "_kerberos._tcp.corp.example",
+              "value": 1
+            },
+            {
+              "label": "_ldap._tcp.dc._msdcs.corp.example",
+              "value": 1
+            },
+            {
+              "label": "dc.corp.example",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "key": "dns_servers",
+          "rows": [
+            {
+              "label": "192.168.1.1",
+              "value": 444
+            },
+            {
+              "label": "2001:db8:1::1",
+              "value": 147
+            }
+          ]
+        },
+        {
+          "key": "dns_codes",
+          "rows": [
+            {
+              "label": "NOERROR",
+              "value": 591
+            },
+            {
+              "label": "",
+              "value": 147
+            },
+            {
+              "label": "NXDOMAIN",
+              "value": 147
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "module": "http",
+      "analyzed": true,
+      "metrics": [
+        {
+          "key": "http_transactions",
+          "value": 686
+        },
+        {
+          "key": "http_hosts",
+          "value": 9
+        },
+        {
+          "key": "http_client_errors",
+          "value": 64
+        },
+        {
+          "key": "http_server_errors",
+          "value": 31
+        }
+      ],
+      "lists": [
+        {
+          "key": "http_hosts",
+          "rows": [
+            {
+              "label": "api.example.test:8080",
+              "value": 217
+            },
+            {
+              "label": "portal.example.test",
+              "value": 186
+            },
+            {
+              "label": "www.example.test",
+              "value": 147
+            },
+            {
+              "label": "updates.example.net",
+              "value": 62
+            },
+            {
+              "label": "cdn.example.test",
+              "value": 37
+            },
+            {
+              "label": "intranet.example.test",
+              "value": 17
+            },
+            {
+              "label": "images.example.test",
+              "value": 12
+            },
+            {
+              "label": "downloads.example.test",
+              "value": 7
+            },
+            {
+              "label": "updates.example.test",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "key": "http_user_agents",
+          "rows": [
+            {
+              "label": "curl/8.5.0",
+              "value": 219
+            },
+            {
+              "label": "Mozilla/5.0 (X11; Linux x86_64) NetSiftFixtures/1.0",
+              "value": 147
+            },
+            {
+              "label": "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0",
+              "value": 142
+            },
+            {
+              "label": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+              "value": 93
+            },
+            {
+              "label": "Updater/2.3 (compatible)",
+              "value": 62
+            },
+            {
+              "label": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0",
+              "value": 20
+            }
+          ]
+        },
+        {
+          "key": "http_status",
+          "rows": [
+            {
+              "label": "200",
+              "value": 404
+            },
+            {
+              "label": "204",
+              "value": 62
+            },
+            {
+              "label": "404",
+              "value": 62
+            },
+            {
+              "label": "302",
+              "value": 32
+            },
+            {
+              "label": "",
+              "value": 31
+            },
+            {
+              "label": "201",
+              "value": 31
+            },
+            {
+              "label": "301",
+              "value": 31
+            },
+            {
+              "label": "500",
+              "value": 31
+            },
+            {
+              "label": "401",
+              "value": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "module": "tls",
+      "analyzed": true,
+      "metrics": [
+        {
+          "key": "tls_sessions",
+          "value": 213
+        },
+        {
+          "key": "tls_server_names",
+          "value": 11
+        },
+        {
+          "key": "tls_obsolete",
+          "value": 8
+        },
+        {
+          "key": "tls_weak_ciphers",
+          "value": 24
+        },
+        {
+          "key": "tls_certificate_issues",
+          "value": 171
+        }
+      ],
+      "lists": [
+        {
+          "key": "tls_versions",
+          "rows": [
+            {
+              "label": "TLS 1.2",
+              "value": 171
+            },
+            {
+              "label": "TLS 1.3",
+              "value": 18
+            },
+            {
+              "label": "0x0000",
+              "value": 16
+            },
+            {
+              "label": "TLS 1.0",
+              "value": 8
+            }
+          ]
+        },
+        {
+          "key": "tls_server_names",
+          "rows": [
+            {
+              "label": "secure.example.test",
+              "value": 147
+            },
+            {
+              "label": "api.example.test",
+              "value": 8
+            },
+            {
+              "label": "blocked.example.test",
+              "value": 8
+            },
+            {
+              "label": "intranet.example.test",
+              "value": 8
+            },
+            {
+              "label": "legacy.example.test",
+              "value": 8
+            },
+            {
+              "label": "printer.example.test",
+              "value": 8
+            },
+            {
+              "label": "refused.example.test",
+              "value": 8
+            },
+            {
+              "label": "shop.example.test",
+              "value": 8
+            },
+            {
+              "label": "www.example.test",
+              "value": 8
+            },
+            {
+              "label": "app12e-svrconn.chl.mq.ibm.com",
+              "value": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "module": "smb",
+      "analyzed": true,
+      "metrics": [
+        {
+          "key": "smb_sessions",
+          "value": 2
+        },
+        {
+          "key": "smb_accounts",
+          "value": 2
+        },
+        {
+          "key": "smb_unsigned",
+          "value": 0
+        },
+        {
+          "key": "smb_announcements",
+          "value": 1
+        }
+      ],
+      "lists": [
+        {
+          "key": "smb_dialects",
+          "rows": [
+            {
+              "label": "SMB 3.1.1",
+              "value": 2
+            }
+          ]
+        },
+        {
+          "key": "smb_servers",
+          "rows": [
+            {
+              "label": "192.168.1.20",
+              "value": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "module": "ftp",
+      "analyzed": true,
+      "metrics": [
+        {
+          "key": "ftp_sessions",
+          "value": 175
+        },
+        {
+          "key": "ftp_logins",
+          "value": 173
+        },
+        {
+          "key": "ftp_downloads",
+          "value": 27
+        },
+        {
+          "key": "ftp_uploads",
+          "value": 4
+        }
+      ],
+      "lists": [
+        {
+          "key": "ftp_servers",
+          "rows": [
+            {
+              "label": "192.168.1.21",
+              "value": 148
+            },
+            {
+              "label": "192.168.1.33",
+              "value": 23
+            },
+            {
+              "label": "203.0.113.21",
+              "value": 2
+            },
+            {
+              "label": "192.168.1.93",
+              "value": 1
+            },
+            {
+              "label": "2001:db8:1::33",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "key": "ftp_files",
+          "rows": [
+            {
+              "label": "backup/site.tar.gz",
+              "value": 1
+            },
+            {
+              "label": "exports/ledger.csv",
+              "value": 1
+            },
+            {
+              "label": "files/0.txt",
+              "value": 1
+            },
+            {
+              "label": "files/1.txt",
+              "value": 1
+            },
+            {
+              "label": "files/10.txt",
+              "value": 1
+            },
+            {
+              "label": "files/11.txt",
+              "value": 1
+            },
+            {
+              "label": "files/12.txt",
+              "value": 1
+            },
+            {
+              "label": "files/13.txt",
+              "value": 1
+            },
+            {
+              "label": "files/14.txt",
+              "value": 1
+            },
+            {
+              "label": "files/15.txt",
+              "value": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "module": "documents",
+      "analyzed": true,
+      "metrics": [
+        {
+          "key": "document_objects",
+          "value": 47
+        },
+        {
+          "key": "document_bytes",
+          "value": 3165586
+        },
+        {
+          "key": "document_mismatches",
+          "value": 2
+        }
+      ],
+      "lists": [
+        {
+          "key": "document_formats",
+          "rows": [
+            {
+              "label": "txt",
+              "value": 22
+            },
+            {
+              "label": "elf",
+              "value": 2
+            },
+            {
+              "label": "exe",
+              "value": 2
+            },
+            {
+              "label": "pdf",
+              "value": 2
+            },
+            {
+              "label": "zip",
+              "value": 2
+            },
+            {
+              "label": "apk",
+              "value": 1
+            },
+            {
+              "label": "csv",
+              "value": 1
+            },
+            {
+              "label": "dll",
+              "value": 1
+            },
+            {
+              "label": "doc",
+              "value": 1
+            },
+            {
+              "label": "docm",
+              "value": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "module": "mqtt",
+      "analyzed": true,
+      "metrics": [
+        {
+          "key": "mqtt_connections",
+          "value": 23
+        },
+        {
+          "key": "mqtt_brokers",
+          "value": 2
+        },
+        {
+          "key": "mqtt_anonymous",
+          "value": 1
+        },
+        {
+          "key": "mqtt_topics",
+          "value": 17
+        }
+      ],
+      "lists": [
+        {
+          "key": "mqtt_brokers",
+          "rows": [
+            {
+              "label": "192.168.1.40:1883",
+              "value": 21
+            },
+            {
+              "label": "192.168.1.40:11883",
+              "value": 1
+            },
+            {
+              "label": "82.165.30.12:1883",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "key": "mqtt_topics",
+          "rows": [
+            {
+              "label": "plant/line2/pressure",
+              "value": 11
+            },
+            {
+              "label": "plant/line1/humidity",
+              "value": 9
+            },
+            {
+              "label": "plant/line1/temperature",
+              "value": 9
+            },
+            {
+              "label": "$SYS/broker/clients/connected",
+              "value": 1
+            },
+            {
+              "label": "$SYS/broker/version",
+              "value": 1
+            },
+            {
+              "label": "firmware/gw-7/image",
+              "value": 1
+            },
+            {
+              "label": "firmware/gw-7/state",
+              "value": 1
+            },
+            {
+              "label": "firmware/gw-7/version",
+              "value": 1
+            },
+            {
+              "label": "plant/line1/alarm",
+              "value": 1
+            },
+            {
+              "label": "plant/line1/note",
+              "value": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "module": "mqtt_sn",
+      "analyzed": true,
+      "metrics": [
+        {
+          "key": "mqtt_sn_sessions",
+          "value": 11
+        },
+        {
+          "key": "mqtt_sn_gateways",
+          "value": 2
+        }
+      ],
+      "lists": [
+        {
+          "key": "mqtt_sn_gateways",
+          "rows": [
+            {
+              "label": "192.168.1.50:1884",
+              "value": 10
+            },
+            {
+              "label": "82.165.30.13:1883",
+              "value": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "module": "ibm_mq",
+      "analyzed": true,
+      "metrics": [
+        {
+          "key": "ibm_mq_connections",
+          "value": 25
+        },
+        {
+          "key": "ibm_mq_queue_managers",
+          "value": 4
+        },
+        {
+          "key": "ibm_mq_system_channels",
+          "value": 8
+        }
+      ],
+      "lists": [
+        {
+          "key": "ibm_mq_channels",
+          "rows": [
+            {
+              "label": "APP1.SVRCONN",
+              "value": 13
+            },
+            {
+              "label": "SYSTEM.DEF.SVRCONN",
+              "value": 7
+            },
+            {
+              "label": "",
+              "value": 1
+            },
+            {
+              "label": "BATCH.SVRCONN",
+              "value": 1
+            },
+            {
+              "label": "CLOUD.SVRCONN",
+              "value": 1
+            },
+            {
+              "label": "QM1.TO.QM2",
+              "value": 1
+            },
+            {
+              "label": "SYSTEM.ADMIN.SVRCONN",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "key": "ibm_mq_queue_managers",
+          "rows": [
+            {
+              "label": "QM1",
+              "value": 21
+            },
+            {
+              "label": "",
+              "value": 1
+            },
+            {
+              "label": "QM2",
+              "value": 1
+            },
+            {
+              "label": "QMCLOUD",
+              "value": 1
+            },
+            {
+              "label": "QMZ1",
+              "value": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "module": "sip",
+      "analyzed": true,
+      "metrics": [
+        {
+          "key": "sip_messages",
+          "value": 150
+        },
+        {
+          "key": "sip_dialogs",
+          "value": 30
+        },
+        {
+          "key": "sip_scanner_messages",
+          "value": 4
+        }
+      ],
+      "lists": [
+        {
+          "key": "sip_user_agents",
+          "rows": [
+            {
+              "label": "Deskphone 7.4.2",
+              "value": 54
+            },
+            {
+              "label": "Softphone/3.1",
+              "value": 51
+            },
+            {
+              "label": "Example PBX 18.2",
+              "value": 23
+            },
+            {
+              "label": "Conference Unit 2.0",
+              "value": 17
+            },
+            {
+              "label": "friendly-scanner",
+              "value": 4
+            },
+            {
+              "label": "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX…",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "key": "sip_methods",
+          "rows": [
+            {
+              "label": "INVITE",
+              "value": 63
+            },
+            {
+              "label": "REGISTER",
+              "value": 32
+            },
+            {
+              "label": "BYE",
+              "value": 30
+            },
+            {
+              "label": "ACK",
+              "value": 17
+            },
+            {
+              "label": "OPTIONS",
+              "value": 6
+            },
+            {
+              "label": "CANCEL",
+              "value": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "module": "telnet",
+      "analyzed": true,
+      "metrics": [
+        {
+          "key": "telnet_sessions",
+          "value": 10
+        },
+        {
+          "key": "telnet_logins",
+          "value": 9
+        }
+      ],
+      "lists": [
+        {
+          "key": "telnet_servers",
+          "rows": [
+            {
+              "label": "192.168.1.2",
+              "value": 5
+            },
+            {
+              "label": "192.168.1.23",
+              "value": 3
+            },
+            {
+              "label": "192.168.1.70",
+              "value": 2
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "module": "arp",
+      "analyzed": true,
+      "metrics": [
+        {
+          "key": "arp_messages",
+          "value": 135
+        },
+        {
+          "key": "arp_bindings",
+          "value": 7
+        },
+        {
+          "key": "arp_conflicts",
+          "value": 2
+        }
+      ],
+      "lists": [
+        {
+          "key": "arp_senders",
+          "rows": [
+            {
+              "label": "192.168.1.10",
+              "value": 66
+            },
+            {
+              "label": "192.168.1.1",
+              "value": 39
+            },
+            {
+              "label": "192.168.1.20",
+              "value": 27
+            },
+            {
+              "label": "0.0.0.0",
+              "value": 1
+            },
+            {
+              "label": "192.168.1.30",
+              "value": 1
+            },
+            {
+              "label": "192.168.1.66",
+              "value": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "module": "ethernet",
+      "analyzed": true,
+      "metrics": [
+        {
+          "key": "ethernet_macs",
+          "value": 56
+        },
+        {
+          "key": "ethernet_vendors",
+          "value": 8
+        },
+        {
+          "key": "ethernet_vlans",
+          "value": 2
+        }
+      ],
+      "lists": [
+        {
+          "key": "ethernet_vendors",
+          "rows": [
+            {
+              "label": "ICANN, IANA Department",
+              "value": 2
+            },
+            {
+              "label": "IEEE 802.1 Working Group",
+              "value": 2
+            },
+            {
+              "label": "PCS Systemtechnik GmbH",
+              "value": 2
+            },
+            {
+              "label": "Cisco Systems, Inc",
+              "value": 1
+            },
+            {
+              "label": "Intel Corporate",
+              "value": 1
+            },
+            {
+              "label": "Philips Personal Health Solutions",
+              "value": 1
+            },
+            {
+              "label": "Raspberry Pi Foundation",
+              "value": 1
+            },
+            {
+              "label": "SOREDI touch systems GmbH",
+              "value": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "module": "ssdp",
+      "analyzed": true,
+      "metrics": [
+        {
+          "key": "ssdp_messages",
+          "value": 234
+        },
+        {
+          "key": "ssdp_devices",
+          "value": 5
+        }
+      ],
+      "lists": [
+        {
+          "key": "ssdp_servers",
+          "rows": [
+            {
+              "label": "Linux/4.19 UPnP/1.0 ExampleTV/7.3",
+              "value": 104
+            },
+            {
+              "label": "Linux/5.10 UPnP/1.0 ExampleGateway/2.1",
+              "value": 103
+            },
+            {
+              "label": "Windows/10.0 UPnP/2.0 ExampleClient/1.0",
+              "value": 11
+            },
+            {
+              "label": "ExampleOS/1.0 UPnP/1.0 ExamplePrinter/4.0",
+              "value": 5
+            },
+            {
+              "label": "Linux/6.1 DLNADOC/1.50 UPnP/1.0 ExampleNAS/1.4",
+              "value": 5
+            },
+            {
+              "label": "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX…",
+              "value": 1
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "indicators": {
+    "public_ips": [
+      {
+        "ip": "91.198.174.12",
+        "country": null,
+        "name": null,
+        "bytes": 4333
+      },
+      {
+        "ip": "82.165.30.45",
+        "country": null,
+        "name": null,
+        "bytes": 2785
+      },
+      {
+        "ip": "82.165.30.12",
+        "country": null,
+        "name": null,
+        "bytes": 886
+      },
+      {
+        "ip": "82.165.30.13",
+        "country": null,
+        "name": null,
+        "bytes": 205
+      }
+    ],
+    "dns_names": [
+      {
+        "label": "www.example.test",
+        "value": 294
+      },
+      {
+        "label": "missing.example.test",
+        "value": 147
+      },
+      {
+        "label": "secure.example.test",
+        "value": 147
+      },
+      {
+        "label": "_kerberos._tcp.corp.example",
+        "value": 1
+      },
+      {
+        "label": "_ldap._tcp.dc._msdcs.corp.example",
+        "value": 1
+      },
+      {
+        "label": "dc.corp.example",
+        "value": 1
+      }
+    ],
+    "server_names": [
+      {
+        "label": "secure.example.test",
+        "value": 147
+      },
+      {
+        "label": "api.example.test",
+        "value": 8
+      },
+      {
+        "label": "blocked.example.test",
+        "value": 8
+      },
+      {
+        "label": "intranet.example.test",
+        "value": 8
+      },
+      {
+        "label": "legacy.example.test",
+        "value": 8
+      },
+      {
+        "label": "printer.example.test",
+        "value": 8
+      },
+      {
+        "label": "refused.example.test",
+        "value": 8
+      },
+      {
+        "label": "shop.example.test",
+        "value": 8
+      },
+      {
+        "label": "www.example.test",
+        "value": 8
+      },
+      {
+        "label": "app12e-svrconn.chl.mq.ibm.com",
+        "value": 1
+      }
+    ],
+    "http_hosts": [
+      {
+        "label": "api.example.test:8080",
+        "value": 217
+      },
+      {
+        "label": "portal.example.test",
+        "value": 186
+      },
+      {
+        "label": "www.example.test",
+        "value": 147
+      },
+      {
+        "label": "updates.example.net",
+        "value": 62
+      },
+      {
+        "label": "cdn.example.test",
+        "value": 37
+      },
+      {
+        "label": "intranet.example.test",
+        "value": 17
+      },
+      {
+        "label": "images.example.test",
+        "value": 12
+      },
+      {
+        "label": "downloads.example.test",
+        "value": 7
+      },
+      {
+        "label": "updates.example.test",
+        "value": 1
+      }
+    ],
+    "ja3": [
+      {
+        "label": "c0011c90372353269993bf46e40562eb",
+        "value": 155
+      },
+      {
+        "label": "c3b36fb53dc4dfc8c007ea36ff350480",
+        "value": 32
+      },
+      {
+        "label": "3e9b550027d9baf64729f990f298353d",
+        "value": 8
+      },
+      {
+        "label": "44dd28a054ffd0e8c02553c506ffff84",
+        "value": 8
+      },
+      {
+        "label": "bc5f6c8db9d6a736fcea80d84d88f121",
+        "value": 8
+      },
+      {
+        "label": "bb41a76b8a0e50193806e5fbe187e6ed",
+        "value": 2
+      }
+    ],
+    "ja4": [
+      {
+        "label": "t12d1207h2_d34a8e72043a_bb157cc35868",
+        "value": 147
+      },
+      {
+        "label": "t13d0809h2_e84746f5673c_3a1aba1cf808",
+        "value": 32
+      },
+      {
+        "label": "t10d030600_4c8807af48f0_bb157cc35868",
+        "value": 8
+      },
+      {
+        "label": "t12d0207h2_0c4df421b05e_bb157cc35868",
+        "value": 8
+      },
+      {
+        "label": "t12d030600_5704bdfc91c6_bb157cc35868",
+        "value": 8
+      },
+      {
+        "label": "t12d1207h1_d34a8e72043a_bb157cc35868",
+        "value": 8
+      },
+      {
+        "label": "t13d080800_e84746f5673c_3a1aba1cf808",
+        "value": 2
+      }
+    ],
+    "certificates": [
+      {
+        "sha256": "335c9243b2707e015ff8a5fd2b72819d1b6ab99f429f3fe388ef59fa6d7762a4",
+        "subject": "secure.example.test",
+        "issuer": "secure.example.test",
+        "not_after_ns": 1988150400000000000,
+        "sessions": 147
+      },
+      {
+        "sha256": "00d684bf22cb0c4010fab406b31bf21be8709379032d02dfbe1717fb9565b03a",
+        "subject": "legacy.example.test",
+        "issuer": "legacy.example.test",
+        "not_after_ns": 1577836800000000000,
+        "sessions": 8
+      },
+      {
+        "sha256": "039c498ca9eb0ac5cadc4be187f7d3b45d7aed22be0db971753ca80f22a505c2",
+        "subject": "printer.example.test",
+        "issuer": "printer.example.test",
+        "not_after_ns": 1988150400000000000,
+        "sessions": 8
+      },
+      {
+        "sha256": "5db5f4d1cb472d04e9661b38a4b565a15cd295de18b7d85767e89a5041871d61",
+        "subject": "shop.example.test",
+        "issuer": "NetSift Test CA",
+        "not_after_ns": 1988150400000000000,
+        "sessions": 8
+      },
+      {
+        "sha256": "d64cd010889c47f169fcc80e6d69e43e02e8755dcfac2c3fe57b579c5cec022b",
+        "subject": "intranet.example.test",
+        "issuer": "intranet.example.test",
+        "not_after_ns": 1988150400000000000,
+        "sessions": 8
+      }
+    ],
+    "files": [
+      {
+        "sha256": "da97e1080eb87dac0eda66d5e593a3085f041c312652f55c302e538c5eb9dd65",
+        "name": "dataset-2026-q4.zip",
+        "format": "zip",
+        "size": 3145864
+      },
+      {
+        "sha256": "6d3bea157c81703933f865b89ea383d201eb59eb75af1cfcffbf2fbc9049ed38",
+        "name": "latest.bin",
+        "format": "elf",
+        "size": 4100
+      },
+      {
+        "sha256": "054da2c9858573a5393466d15849744f2c67f007d6690a1c37bdfbc14e7cbb10",
+        "name": "update.doc",
+        "format": "msi",
+        "size": 1536
+      },
+      {
+        "sha256": "115110ddd07c44b7577eab21d51b93bfe465125eb2e2202c303cc272f9ad1ac3",
+        "name": "contract.doc",
+        "format": "doc",
+        "size": 1536
+      },
+      {
+        "sha256": "4d1b96d1dcfa2bb226e8ce46b8f82aa3f50f4305ed5f1fa2decfb72aa965f9a9",
+        "name": "inventory.xls",
+        "format": "xls",
+        "size": 1536
+      },
+      {
+        "sha256": "529e638e553b43b02c7c5573ff55e672cca36b2e3a408ad51eb71eb2b6d18ae5",
+        "name": "request.msg",
+        "format": "msg",
+        "size": 1536
+      },
+      {
+        "sha256": "5dcc6c8c28a78cf2a2ed4abd4781238afeec01996fa22e0cb2eae5d6dbee1f26",
+        "name": "invoice.pdf",
+        "format": "exe",
+        "size": 1031
+      },
+      {
+        "sha256": "b399806bcbeee9d903eb7e0f97a3a24771d27e11aef7ac52a8fb6dfa60570b64",
+        "name": "setup.exe",
+        "format": "exe",
+        "size": 1024
+      },
+      {
+        "sha256": "eff4f830cbd2f2229e7d0c661ac09a74e19d130c832d2226a91d564f25e1bfbe",
+        "name": "helper.dll",
+        "format": "dll",
+        "size": 1024
+      },
+      {
+        "sha256": "f9fde1332e27ad772f0c4646cdfbecae2b4cad92b3dcb7d00cba1ba31314cbe0",
+        "name": "download",
+        "format": "docm",
+        "size": 773
+      }
+    ]
+  },
+  "credentials": {
+    "total": 65,
+    "plaintext": 54,
+    "recoverable": 4,
+    "by_protocol": [
+      {
+        "label": "ftp",
+        "value": 13
+      },
+      {
+        "label": "ibm-mq",
+        "value": 13
+      },
+      {
+        "label": "mqtt",
+        "value": 11
+      },
+      {
+        "label": "telnet",
+        "value": 11
+      },
+      {
+        "label": "http",
+        "value": 6
+      },
+      {
+        "label": "smtp",
+        "value": 3
+      },
+      {
+        "label": "sip",
+        "value": 2
+      },
+      {
+        "label": "smb",
+        "value": 2
+      },
+      {
+        "label": "imap",
+        "value": 1
+      },
+      {
+        "label": "ldap",
+        "value": 1
+      }
+    ],
+    "items": [
+      {
+        "protocol": "snmp",
+        "kind": "snmp",
+        "state": "plaintext",
+        "client": "192.168.1.10:49165",
+        "server": "192.168.1.1:161",
+        "username": null,
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 56,
+        "first_ns": 1700000000278000000,
+        "seen": 296
+      },
+      {
+        "protocol": "ftp",
+        "kind": "ftp",
+        "state": "plaintext",
+        "client": "192.168.1.10:49166",
+        "server": "192.168.1.21:21",
+        "username": "alice",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 58,
+        "first_ns": 1700000000333500000,
+        "seen": 148
+      },
+      {
+        "protocol": "http",
+        "kind": "http-form",
+        "state": "plaintext",
+        "client": "192.168.1.24:49312",
+        "server": "198.51.100.31:80",
+        "username": "alice",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 78,
+        "first_ns": 1700000001133500000,
+        "seen": 1
+      },
+      {
+        "protocol": "http",
+        "kind": "http-form",
+        "state": "plaintext",
+        "client": "192.168.1.21:49315",
+        "server": "203.0.113.10:80",
+        "username": "alice",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 301,
+        "first_ns": 1700000001250000000,
+        "seen": 31
+      },
+      {
+        "protocol": "http",
+        "kind": "http-basic",
+        "state": "plaintext",
+        "client": "192.168.1.22:49316",
+        "server": "203.0.113.11:8080",
+        "username": "demo",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 315,
+        "first_ns": 1700000001283000000,
+        "seen": 186
+      },
+      {
+        "protocol": "ftp",
+        "kind": "ftp",
+        "state": "plaintext",
+        "client": "192.168.1.31:49776",
+        "server": "192.168.1.33:21",
+        "username": "alice",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 564,
+        "first_ns": 1700000003004500000,
+        "seen": 1
+      },
+      {
+        "protocol": "ftp",
+        "kind": "ftp",
+        "state": "plaintext",
+        "client": "192.168.1.32:49779",
+        "server": "192.168.1.33:21",
+        "username": "bob",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 689,
+        "first_ns": 1700000003736500000,
+        "seen": 1
+      },
+      {
+        "protocol": "mqtt",
+        "kind": "mqtt",
+        "state": "plaintext",
+        "client": "192.168.1.60:49788",
+        "server": "192.168.1.40:1883",
+        "username": "sensor-01",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 737,
+        "first_ns": 1700000004001500000,
+        "seen": 8
+      },
+      {
+        "protocol": "ftp",
+        "kind": "ftp",
+        "state": "plaintext",
+        "client": "[2001:db8:1::31]:49780",
+        "server": "[2001:db8:1::33]:21",
+        "username": "anonymous",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 827,
+        "first_ns": 1700000004257500000,
+        "seen": 1
+      },
+      {
+        "protocol": "ftp",
+        "kind": "ftp",
+        "state": "plaintext",
+        "client": "192.168.1.32:49782",
+        "server": "203.0.113.21:21",
+        "username": "admin",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 900,
+        "first_ns": 1700000004776500000,
+        "seen": 1
+      },
+      {
+        "protocol": "ftp",
+        "kind": "ftp",
+        "state": "plaintext",
+        "client": "192.168.1.32:49782",
+        "server": "203.0.113.21:21",
+        "username": "admin",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 900,
+        "first_ns": 1700000004780500000,
+        "seen": 1
+      },
+      {
+        "protocol": "telnet",
+        "kind": "telnet",
+        "state": "plaintext",
+        "client": "192.168.1.10:49814",
+        "server": "192.168.1.23:23",
+        "username": "fake",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 565,
+        "first_ns": 1700000005189500000,
+        "seen": 1
+      },
+      {
+        "protocol": "ftp",
+        "kind": "ftp",
+        "state": "plaintext",
+        "client": "192.168.1.31:49783",
+        "server": "203.0.113.21:21",
+        "username": "carol",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 1055,
+        "first_ns": 1700000005290500000,
+        "seen": 1
+      },
+      {
+        "protocol": "ibm-mq",
+        "kind": "ibm-mq",
+        "state": "plaintext",
+        "client": "192.168.1.70:50089",
+        "server": "192.168.1.45:1414",
+        "username": "appuser",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 2184,
+        "first_ns": 1700000006033500000,
+        "seen": 1
+      },
+      {
+        "protocol": "mqtt",
+        "kind": "mqtt",
+        "state": "plaintext",
+        "client": "192.168.1.61:49789",
+        "server": "192.168.1.40:1883",
+        "username": "plc",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 3640,
+        "first_ns": 1700000007064500000,
+        "seen": 4
+      },
+      {
+        "protocol": "ftp",
+        "kind": "ftp",
+        "state": "plaintext",
+        "client": "192.168.1.91:49421",
+        "server": "192.168.1.93:21",
+        "username": "backup",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 3813,
+        "first_ns": 1700000007587500000,
+        "seen": 1
+      },
+      {
+        "protocol": "ibm-mq",
+        "kind": "ibm-mq",
+        "state": "plaintext",
+        "client": "192.168.1.72:50091",
+        "server": "192.168.1.45:1414",
+        "username": "guest",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 4258,
+        "first_ns": 1700000010521500000,
+        "seen": 1
+      },
+      {
+        "protocol": "mqtt",
+        "kind": "mqtt",
+        "state": "plaintext",
+        "client": "192.168.1.10:49791",
+        "server": "192.168.1.40:1883",
+        "username": "dashboard",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 4385,
+        "first_ns": 1700000011127500000,
+        "seen": 1
+      },
+      {
+        "protocol": "telnet",
+        "kind": "telnet",
+        "state": "plaintext",
+        "client": "192.168.1.10:49815",
+        "server": "192.168.1.2:23",
+        "username": "netadmin",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 4225,
+        "first_ns": 1700000012556500000,
+        "seen": 1
+      },
+      {
+        "protocol": "mqtt",
+        "kind": "mqtt",
+        "state": "plaintext",
+        "client": "91.198.174.12:49792",
+        "server": "192.168.1.40:1883",
+        "username": "admin",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 4586,
+        "first_ns": 1700000013183500000,
+        "seen": 1
+      },
+      {
+        "protocol": "mqtt",
+        "kind": "mqtt",
+        "state": "plaintext",
+        "client": "91.198.174.12:49793",
+        "server": "192.168.1.40:1883",
+        "username": "admin",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 4615,
+        "first_ns": 1700000013488500000,
+        "seen": 1
+      },
+      {
+        "protocol": "mqtt",
+        "kind": "mqtt",
+        "state": "plaintext",
+        "client": "91.198.174.12:49794",
+        "server": "192.168.1.40:1883",
+        "username": "admin",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 4798,
+        "first_ns": 1700000013793500000,
+        "seen": 1
+      },
+      {
+        "protocol": "mqtt",
+        "kind": "mqtt",
+        "state": "plaintext",
+        "client": "91.198.174.12:49795",
+        "server": "192.168.1.40:1883",
+        "username": "admin",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 4812,
+        "first_ns": 1700000014098500000,
+        "seen": 1
+      },
+      {
+        "protocol": "mqtt",
+        "kind": "mqtt",
+        "state": "plaintext",
+        "client": "91.198.174.12:49796",
+        "server": "192.168.1.40:1883",
+        "username": "admin",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 4828,
+        "first_ns": 1700000014403500000,
+        "seen": 1
+      },
+      {
+        "protocol": "ibm-mq",
+        "kind": "ibm-mq",
+        "state": "plaintext",
+        "client": "192.168.1.70:50093",
+        "server": "192.168.1.45:1415",
+        "username": "appuser",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 4840,
+        "first_ns": 1700000014656500000,
+        "seen": 1
+      },
+      {
+        "protocol": "mqtt",
+        "kind": "mqtt",
+        "state": "plaintext",
+        "client": "91.198.174.12:49797",
+        "server": "192.168.1.40:1883",
+        "username": "admin",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 4863,
+        "first_ns": 1700000014708500000,
+        "seen": 1
+      },
+      {
+        "protocol": "ftp",
+        "kind": "ftp",
+        "state": "plaintext",
+        "client": "192.168.1.31:49786",
+        "server": "192.168.1.33:21",
+        "username": "user0",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 4901,
+        "first_ns": 1700000014823500000,
+        "seen": 4
+      },
+      {
+        "protocol": "mqtt",
+        "kind": "mqtt",
+        "state": "plaintext",
+        "client": "91.198.174.12:49798",
+        "server": "192.168.1.40:1883",
+        "username": "admin",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 5016,
+        "first_ns": 1700000015013500000,
+        "seen": 1
+      },
+      {
+        "protocol": "telnet",
+        "kind": "telnet",
+        "state": "plaintext",
+        "client": "192.168.1.10:49815",
+        "server": "192.168.1.2:23",
+        "username": "netadmin",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 4225,
+        "first_ns": 1700000015471500000,
+        "seen": 1
+      },
+      {
+        "protocol": "telnet",
+        "kind": "telnet",
+        "state": "plaintext",
+        "client": "192.168.1.11:49816",
+        "server": "192.168.1.23:23",
+        "username": "jdoe",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 6299,
+        "first_ns": 1700000019685500000,
+        "seen": 1
+      },
+      {
+        "protocol": "ibm-mq",
+        "kind": "ibm-mq",
+        "state": "plaintext",
+        "client": "192.168.1.72:50097",
+        "server": "192.168.1.45:1414",
+        "username": "guest",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 6793,
+        "first_ns": 1700000023516500000,
+        "seen": 1
+      },
+      {
+        "protocol": "telnet",
+        "kind": "telnet",
+        "state": "plaintext",
+        "client": "192.168.1.11:49817",
+        "server": "192.168.1.70:2323",
+        "username": "root",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 6609,
+        "first_ns": 1700000023758500000,
+        "seen": 1
+      },
+      {
+        "protocol": "ibm-mq",
+        "kind": "ibm-mq",
+        "state": "plaintext",
+        "client": "192.168.1.72:50098",
+        "server": "192.168.1.45:1414",
+        "username": "guest",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 6813,
+        "first_ns": 1700000023784500000,
+        "seen": 1
+      },
+      {
+        "protocol": "ftp",
+        "kind": "ftp",
+        "state": "plaintext",
+        "client": "192.168.1.31:49788",
+        "server": "192.168.1.33:21",
+        "username": "user1",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 6833,
+        "first_ns": 1700000023842500000,
+        "seen": 4
+      },
+      {
+        "protocol": "ibm-mq",
+        "kind": "ibm-mq",
+        "state": "plaintext",
+        "client": "192.168.1.72:50099",
+        "server": "192.168.1.45:1414",
+        "username": "guest",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 6879,
+        "first_ns": 1700000024052500000,
+        "seen": 1
+      },
+      {
+        "protocol": "ibm-mq",
+        "kind": "ibm-mq",
+        "state": "plaintext",
+        "client": "192.168.1.72:50100",
+        "server": "192.168.1.45:1414",
+        "username": "guest",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 6958,
+        "first_ns": 1700000024320500000,
+        "seen": 1
+      },
+      {
+        "protocol": "ibm-mq",
+        "kind": "ibm-mq",
+        "state": "plaintext",
+        "client": "192.168.1.72:50101",
+        "server": "192.168.1.45:1414",
+        "username": "guest",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 7005,
+        "first_ns": 1700000024588500000,
+        "seen": 1
+      },
+      {
+        "protocol": "ibm-mq",
+        "kind": "ibm-mq",
+        "state": "plaintext",
+        "client": "192.168.1.72:50102",
+        "server": "192.168.1.45:1414",
+        "username": "mqm",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 7482,
+        "first_ns": 1700000026856500000,
+        "seen": 1
+      },
+      {
+        "protocol": "telnet",
+        "kind": "telnet",
+        "state": "plaintext",
+        "client": "192.168.1.10:49818",
+        "server": "192.168.1.70:2323",
+        "username": "admin",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 7577,
+        "first_ns": 1700000029854000000,
+        "seen": 1
+      },
+      {
+        "protocol": "ftp",
+        "kind": "ftp",
+        "state": "plaintext",
+        "client": "192.168.1.31:49790",
+        "server": "192.168.1.33:21",
+        "username": "user2",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 8171,
+        "first_ns": 1700000032861500000,
+        "seen": 4
+      },
+      {
+        "protocol": "telnet",
+        "kind": "telnet",
+        "state": "plaintext",
+        "client": "192.168.1.10:49818",
+        "server": "192.168.1.70:2323",
+        "username": "admin",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 7577,
+        "first_ns": 1700000033283000000,
+        "seen": 1
+      },
+      {
+        "protocol": "telnet",
+        "kind": "telnet",
+        "state": "plaintext",
+        "client": "192.168.1.10:49818",
+        "server": "192.168.1.70:2323",
+        "username": "admin",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 7577,
+        "first_ns": 1700000036712000000,
+        "seen": 1
+      },
+      {
+        "protocol": "ftp",
+        "kind": "ftp",
+        "state": "plaintext",
+        "client": "192.168.1.31:49792",
+        "server": "192.168.1.33:21",
+        "username": "user3",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 9111,
+        "first_ns": 1700000041880500000,
+        "seen": 4
+      },
+      {
+        "protocol": "telnet",
+        "kind": "telnet",
+        "state": "plaintext",
+        "client": "192.168.1.10:49819",
+        "server": "192.168.1.23:23",
+        "username": "ops",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 8842,
+        "first_ns": 1700000041913000000,
+        "seen": 1
+      },
+      {
+        "protocol": "ftp",
+        "kind": "ftp",
+        "state": "plaintext",
+        "client": "192.168.1.31:49794",
+        "server": "192.168.1.33:21",
+        "username": "user4",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 10023,
+        "first_ns": 1700000050899500000,
+        "seen": 4
+      },
+      {
+        "protocol": "telnet",
+        "kind": "telnet",
+        "state": "plaintext",
+        "client": "192.168.1.10:49820",
+        "server": "192.168.1.2:23",
+        "username": "monitor",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 11998,
+        "first_ns": 1700000075445000000,
+        "seen": 2
+      },
+      {
+        "protocol": "telnet",
+        "kind": "telnet",
+        "state": "plaintext",
+        "client": "192.168.1.11:49821",
+        "server": "192.168.1.2:23",
+        "username": "monitor",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 15126,
+        "first_ns": 1700000111782000000,
+        "seen": 2
+      },
+      {
+        "protocol": "http",
+        "kind": "http-basic",
+        "state": "plaintext",
+        "client": "192.168.1.10:49479",
+        "server": "192.168.1.80:80",
+        "username": "admin",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 23765,
+        "first_ns": 1700000800889000000,
+        "seen": 1
+      },
+      {
+        "protocol": "http",
+        "kind": "http-basic",
+        "state": "plaintext",
+        "client": "192.168.1.11:49480",
+        "server": "192.168.1.3:3128",
+        "username": "proxyuser",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 23775,
+        "first_ns": 1700000800894000000,
+        "seen": 1
+      },
+      {
+        "protocol": "smtp",
+        "kind": "mail",
+        "state": "plaintext",
+        "client": "192.168.1.10:49483",
+        "server": "192.168.1.25:587",
+        "username": "alice@example.test",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 23821,
+        "first_ns": 1700000800920000000,
+        "seen": 1
+      }
+    ]
+  }
+}

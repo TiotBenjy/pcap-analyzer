@@ -20,6 +20,7 @@ netsift-api-traffic.workspace = true
 netsift-api-web.workspace = true
 netsift-engine.workspace = true
 netsift-geo.workspace = true
+netsift-report.workspace = true
 netsift-store.workspace = true
 serde.workspace = true
 serde_json.workspace = true

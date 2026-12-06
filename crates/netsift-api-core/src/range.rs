@@ -168,7 +168,7 @@ fn ranges_dir(state: &AppState, id: &SessionId, session: &Session) -> Result<Pat
 pub const RANGES_DIR: &str = "ranges";
 
 impl RangeParams {
-    fn validate(self) -> Result<(), ApiError> {
+    pub fn validate(self) -> Result<(), ApiError> {
         for v in [self.from_us, self.to_us].into_iter().flatten() {
             if v.checked_abs().is_none_or(|a| a > MAX_ABS_US) {
                 return Err(ApiError::BadRequest("range: out of bounds".to_owned()));

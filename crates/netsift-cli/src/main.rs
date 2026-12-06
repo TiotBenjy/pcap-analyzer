@@ -7,6 +7,7 @@ mod bench;
 mod demo;
 mod export;
 mod ingest;
+mod report;
 mod watch;
 
 use std::io::IsTerminal;
@@ -38,6 +39,8 @@ enum Command {
     /// Export data of a session (`pcap`: packets to a pcapng file).
     #[command(subcommand)]
     Export(export::ExportCommand),
+    /// Write the summary or the technical report of a session to an HTML file (ADR-045).
+    Report(report::ReportArgs),
     /// Watch a folder of chunks and append its new closed chunks to a session (ADR-041).
     Watch(watch::WatchArgs),
     /// Serve the HTTP API (used by `./x.sh dev`, screenshots, and for debugging with curl).
@@ -206,6 +209,15 @@ fn main() -> Result<ExitCode> {
         Command::Ingest(args) => ingest_command(&runtime, &args),
         Command::Export(command) => {
             export::run(&command, &signal_token(&runtime), &mut std::io::stdout())
+        }
+        Command::Report(args) => {
+            let cancel = netsift_report::CancelFlag::new();
+            let on_signal = cancel.clone();
+            runtime.spawn(async move {
+                shutdown_signal().await;
+                on_signal.cancel();
+            });
+            report::run(&args, &cancel, &mut std::io::stdout())
         }
         Command::Serve(args) => runtime.block_on(serve(args)).map(|()| ExitCode::SUCCESS),
         Command::Watch(args) => watch::run(

@@ -1071,7 +1071,11 @@ fn ws_timings() {
         .map(|i| m.publish(&format!("site/{}/sensor{}", i % 50, i % 997), &[b'x'; 80]))
         .collect();
     let mut tcp = Scenario::new();
-    let mut s = tcp.tcp_open(ws_hosts::browser(), mqtt_hosts::broker(), &TcpOptions::new(1883));
+    let mut s = tcp.tcp_open(
+        ws_hosts::browser(),
+        mqtt_hosts::broker(),
+        &TcpOptions::new(1883),
+    );
     s.client_send(&ConnectSpec::v311("bench").encode());
     s.server_send(&m.connack(false, 0, None));
     for p in &publishes {
@@ -1079,10 +1083,17 @@ fn ws_timings() {
     }
     s.close();
     let mut wsc = Scenario::new();
-    let mut s = wsc.tcp_open(ws_hosts::browser(), mqtt_hosts::broker(), &TcpOptions::new(9001));
+    let mut s = wsc.tcp_open(
+        ws_hosts::browser(),
+        mqtt_hosts::broker(),
+        &TcpOptions::new(9001),
+    );
     s.client_send(&ws::request("/mqtt", "b", &["mqtt"], None));
     s.server_send(&ws::response(Some("mqtt"), None));
-    s.client_send(&ws::binary(Some([1, 2, 3, 4]), &ConnectSpec::v311("bench").encode()));
+    s.client_send(&ws::binary(
+        Some([1, 2, 3, 4]),
+        &ConnectSpec::v311("bench").encode(),
+    ));
     s.server_send(&ws::binary(None, &m.connack(false, 0, None)));
     for (i, p) in publishes.iter().enumerate() {
         let key = u32::try_from(i).unwrap().to_be_bytes();
@@ -1091,7 +1102,11 @@ fn ws_timings() {
     s.close();
     let mut http = Scenario::new();
     for _ in 0..20_000 {
-        let mut s = http.tcp_open(ws_hosts::browser(), mqtt_hosts::broker(), &TcpOptions::new(80));
+        let mut s = http.tcp_open(
+            ws_hosts::browser(),
+            mqtt_hosts::broker(),
+            &TcpOptions::new(80),
+        );
         s.client_send(b"GET /index.html HTTP/1.1\r\nHost: www.example\r\nUser-Agent: bench\r\nAccept: */*\r\n\r\n");
         s.server_send(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
         s.close();

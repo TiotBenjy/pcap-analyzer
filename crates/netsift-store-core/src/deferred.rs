@@ -30,8 +30,8 @@ pub const FINALIZER: Finalizer = Finalizer {
     run: finalize,
 };
 
-/// Drops every non-unique secondary index of an empty session and records its definition, in one
-/// transaction. Returns the number of indexes dropped. The indexes of the tables that the
+/// Drops every non-unique secondary index of a session being imported or appended to and records
+/// its definition (next to those still recorded by an earlier run), in one transaction. Returns the number of indexes dropped. The indexes of the tables that the
 /// end-of-import steps fill ([`Finalizer::fills`] of `steps`) stay: those tables are empty
 /// during the import, and a step may name its index (`INDEXED BY`) even when `indexes` failed.
 pub fn defer(conn: &Connection, steps: &[Finalizer]) -> Result<usize> {
@@ -56,12 +56,29 @@ pub fn defer(conn: &Connection, steps: &[Finalizer]) -> Result<usize> {
     if defs.is_empty() {
         return Ok(0);
     }
+    // Definitions still pending from an earlier run (an import or append whose step `indexes`
+    // has not run yet) are kept: an append to such a session must not forget them (ADR-040).
+    let mut recorded: Vec<(String, String)> = match conn
+        .query_row("SELECT value FROM meta WHERE key = ?1", [META_KEY], |r| {
+            r.get::<_, String>(0)
+        })
+        .optional()?
+    {
+        Some(raw) => serde_json::from_str(&raw)?,
+        None => Vec::new(),
+    };
+    for def in &defs {
+        if !recorded.iter().any(|(name, _)| *name == def.0) {
+            recorded.push(def.clone());
+        }
+    }
+    recorded.sort();
     conn.execute_batch("BEGIN IMMEDIATE")?;
     let result = (|| -> Result<()> {
         conn.execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2) \
              ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            params![META_KEY, serde_json::to_string(&defs)?],
+            params![META_KEY, serde_json::to_string(&recorded)?],
         )?;
         for (name, _) in &defs {
             conn.execute_batch(&format!("DROP INDEX {}", quote(name)))?;
@@ -181,6 +198,29 @@ mod tests {
         assert!(names.contains(&"flows_kept".to_owned()));
         assert!(!names.contains(&"flows_gone".to_owned()));
         assert!(crate::query::get_meta(conn, META_KEY).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_second_deferral_keeps_the_definitions_still_pending() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = Session::open(dir.path(), OpenMode::ReadWrite).unwrap();
+        let conn = session.conn();
+        let all = indexes(conn);
+        let first = defer(conn, &[]).unwrap();
+        assert!(first > 0);
+        // An append starts before the step `indexes` ran: nothing left to drop, nothing forgotten.
+        assert_eq!(defer(conn, &[]).unwrap(), 0);
+        conn.execute_batch("CREATE INDEX flows_extra ON flows (src_port)")
+            .unwrap();
+        assert_eq!(defer(conn, &[]).unwrap(), 1);
+        finalize(conn).unwrap();
+        let mut expected = all;
+        expected.push((
+            "flows_extra".to_owned(),
+            "CREATE INDEX flows_extra ON flows (src_port)".to_owned(),
+        ));
+        expected.sort();
+        assert_eq!(indexes(conn), expected);
     }
 
     #[test]

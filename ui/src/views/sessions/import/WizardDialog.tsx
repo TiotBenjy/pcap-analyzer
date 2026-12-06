@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { closeImportWizard, type PickKind } from '../../../app/importTracker';
+import { closeImportWizard, type PickKind, useImportState } from '../../../app/importTracker';
 import { Dialog } from '../../../components/Dialog';
 
 const STEP_LABELS = {
@@ -19,12 +19,15 @@ interface WizardDialogProps {
 /** Frame shared by the wizard steps. Closing it never stops a running import. */
 export function WizardDialog({ step, kind, children, footer }: WizardDialogProps) {
   const { t } = useTranslation();
+  const { appendTo } = useImportState();
   const title =
     step === 3
       ? t('views.import.titleProgress')
-      : kind === 'folder'
-        ? t('views.import.titleFolder')
-        : t('views.import.titleFile');
+      : appendTo !== null
+        ? t('views.import.titleAppend', { name: appendTo.name })
+        : kind === 'folder'
+          ? t('views.import.titleFolder')
+          : t('views.import.titleFile');
   return (
     <Dialog
       open

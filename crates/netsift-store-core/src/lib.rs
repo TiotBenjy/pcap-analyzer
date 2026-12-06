@@ -1,5 +1,6 @@
 //! Core of the session store (ADR-036): what every group of tabs shares.
 //!
+//! - [`append`]: appending chunks to a finished session (ADR-040);
 //! - [`Catalog`]: `catalog.db`, the list of sessions of a data directory;
 //! - [`Session`]: one `sessions/<id>/` directory (`session.db` in WAL mode, `blobs/`, `thumbs/`),
 //!   its pragmas and the upgrade of older sessions (ADR-013);
@@ -19,6 +20,7 @@
 //! `netsift-store` assembles them: the enum of every record, the list of every step and the
 //! [`Assembly`] given to the API.
 
+pub mod append;
 pub mod catalog;
 pub mod deferred;
 mod error;

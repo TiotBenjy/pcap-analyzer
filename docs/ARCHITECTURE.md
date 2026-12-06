@@ -207,6 +207,8 @@ jusqu'à un réimport (ADR-013).
 - Graphiques : endpoints dédiés qui renvoient des données **déjà agrégées et bornées**
   (top N + « autres », séries rééchantillonnées ≤ 2 000 points).
 - Import : `POST /sessions/import { path }` -> id ; progression via SSE `GET /sessions/{id}/events`.
+  Ajout de chunks à une session prête ou incomplète : `POST /sessions/{id}/append { path }`, même flux
+  (index de trame et chunks qui reprennent où la session s'arrêtait, étapes de fin d'import rejouées, ADR-040).
 - Save PCAP : `POST /sessions/{id}/exports/pcap` -> job (202), polling `GET /exports/{job}`,
   annulation `POST /exports/{job}/cancel`, fichier `GET /exports/{job}/file` (web) ; le fichier est
   écrit par un thread dédié dans `<données>/exports/` sous un nom choisi par le serveur (ADR-021).

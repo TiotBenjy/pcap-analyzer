@@ -233,6 +233,59 @@ impl Catalog {
         )
     }
 
+    /// Starts an append to a finished session (P5.13, ADR-040): moves it to `importing` (detail
+    /// cleared) and adds `source` to its sources unless already listed, in one statement, **only if
+    /// the entry is still `expected`** (same state and same `updated_ns`): the entry read before the
+    /// caller computed what the session holds. Returns false, modifying nothing, when the entry
+    /// changed since (another append started or ended, rename, state change) or is not `ready` or
+    /// `incomplete`. [`StoreError::SessionNotFound`] when it no longer exists.
+    pub fn begin_append(&self, expected: &SessionInfo, source: &Path) -> Result<bool> {
+        let id = &expected.id;
+        if !matches!(
+            expected.state,
+            SessionState::Ready | SessionState::Incomplete
+        ) {
+            return Ok(false);
+        }
+        let mut sources = expected.sources.clone();
+        if !sources.iter().any(|s| s == source) {
+            sources.push(source.to_path_buf());
+        }
+        let changed = self.conn.execute(
+            "UPDATE sessions SET state = ?2, state_detail = NULL, sources = ?3, updated_ns = ?4 \
+             WHERE id = ?1 AND state = ?5 AND updated_ns = ?6",
+            params![
+                id.as_str(),
+                SessionState::Importing.as_str(),
+                serde_json::to_string(&sources)?,
+                now_ns().max(expected.updated_ns.saturating_add(1)),
+                expected.state.as_str(),
+                expected.updated_ns
+            ],
+        )?;
+        if changed == 0 && self.get(id)?.is_none() {
+            return Err(StoreError::SessionNotFound(id.to_string()));
+        }
+        Ok(changed == 1)
+    }
+
+    /// Puts back the state, detail and sources of `before` (an append that failed before writing
+    /// anything to the session, ADR-040).
+    pub fn restore(&self, before: &SessionInfo) -> Result<()> {
+        self.update(
+            &before.id,
+            "UPDATE sessions SET state = ?2, state_detail = ?3, sources = ?4, updated_ns = ?5 \
+             WHERE id = ?1",
+            params![
+                before.id.as_str(),
+                before.state.as_str(),
+                before.state_detail,
+                serde_json::to_string(&before.sources)?,
+                now_ns()
+            ],
+        )
+    }
+
     /// Records the sizes of a session (sources, and the session directory on disk).
     pub fn set_sizes(&self, id: &SessionId, source_bytes: u64, session_bytes: u64) -> Result<()> {
         self.update(

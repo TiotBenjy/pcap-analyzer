@@ -374,4 +374,48 @@ describe('Import wizard', () => {
     expect(m.scanImport).toHaveBeenCalledWith({ path: '/home/user/caps', recursive: false }, expect.anything());
     expect(m.browse).not.toHaveBeenCalled();
   });
+
+  it('adds chunks to a finished session and explains a refusal', async () => {
+    mockStream();
+    m.listSessions.mockResolvedValue(
+      page([session({ id: 'S9', name: 'office-uplink' }), session({ id: 'S8', name: 'busy', state: 'importing' })]),
+    );
+    m.appendChunks.mockRejectedValueOnce(
+      new ApiError(409, 'urn:netsift:problem:append-overlap', 'ring_00001_20261108.pcapng'),
+    );
+    m.appendChunks.mockResolvedValueOnce({ session_id: 'S9' });
+    const user = setupUser();
+    renderApp('/captures');
+    await user.click(await screen.findByRole('button', { name: 'Add chunks to office-uplink' }));
+    // A session being imported takes no chunks.
+    expect(screen.queryByRole('button', { name: 'Add chunks to busy' })).not.toBeInTheDocument();
+
+    // Step 1: a folder by default, a file on demand.
+    let dialog = await screen.findByRole('dialog', { name: 'Add chunks to office-uplink' });
+    expect(within(dialog).getByRole('radio', { name: 'Folder' })).toBeChecked();
+    await user.click(within(dialog).getByRole('radio', { name: 'File' }));
+    expect(within(dialog).getByRole('button', { name: 'Select file' })).toBeDisabled();
+    await user.click(within(dialog).getByRole('radio', { name: 'Folder' }));
+    await user.click(await within(dialog).findByRole('button', { name: /office/ }));
+    await within(dialog).findByText('ring_00001_20261108.pcapng');
+    await user.click(within(dialog).getByRole('button', { name: 'Select this folder' }));
+
+    // Step 2: no session name, the rule of the junction.
+    dialog = await screen.findByRole('dialog', { name: 'Add chunks to office-uplink' });
+    expect(dialog).toHaveAccessibleDescription('Step 2 of 3: Review');
+    await within(dialog).findAllByTestId('scan-group');
+    expect(within(dialog).queryByLabelText('Session name')).not.toBeInTheDocument();
+    expect(within(dialog).getByText(/already in the session are skipped/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Add chunks' }));
+    expect(
+      await within(dialog).findByText('ring_00001_20261108.pcapng starts before the end of the session.'),
+    ).toBeInTheDocument();
+    expect(m.appendChunks).toHaveBeenCalledWith('S9', { path: '/captures/office', group_ids: [0], recursive: false });
+
+    // Accepted: the progress of the session is followed like an import.
+    await user.click(within(dialog).getByRole('button', { name: 'Add chunks' }));
+    await screen.findByRole('dialog', { name: 'Import progress' });
+    expect(m.streamImportEvents).toHaveBeenCalledWith('S9', expect.any(Function), expect.any(AbortSignal));
+    expect(m.startImport).not.toHaveBeenCalled();
+  });
 });

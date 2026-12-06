@@ -47,6 +47,13 @@ pub enum ApiError {
     ExportSourceMissing(String),
     #[error("export source modified: {0}")]
     ExportSourceModified(String),
+    /// Append of chunks refused before the session is touched (ADR-040): problem type
+    /// `urn:netsift:problem:append-<code>`; detail: the file name concerned, when one is.
+    #[error("append refused: {code}")]
+    AppendRefused {
+        code: &'static str,
+        detail: Option<String>,
+    },
     /// Problem of an online feature (ADR-025), without a variant of its own: problem type
     /// `urn:netsift:problem:<kind>`, fixed title. See `OutboundError::into_problem`.
     #[error("{title}")]
@@ -147,6 +154,7 @@ impl ApiError {
                 "export-source-modified",
                 "A capture file of the session changed since the import",
             ),
+            Self::AppendRefused { code, .. } => append_parts(code),
             Self::Feature {
                 status,
                 kind,
@@ -161,6 +169,38 @@ impl ApiError {
     }
 }
 
+/// Status, kind and title of a refused append, by refusal code (`netsift_engine::AppendRefusal`).
+fn append_parts(code: &str) -> (StatusCode, &'static str, &'static str) {
+    let (kind, title) = match code {
+        "not-appendable" => (
+            "append-not-appendable",
+            "Only a ready or incomplete session takes new chunks",
+        ),
+        "nothing-new" => (
+            "append-nothing-new",
+            "Every chunk of this input is already in the session",
+        ),
+        "modified" => (
+            "append-modified",
+            "A chunk of the session changed since it was read",
+        ),
+        "earlier" => ("append-earlier", "A chunk starts before the session"),
+        "overlap" => (
+            "append-overlap",
+            "A chunk starts before the end of the session",
+        ),
+        "linktype" => (
+            "append-linktype",
+            "The link types of the chunks do not match those of the session",
+        ),
+        _ => (
+            "append-refused",
+            "The chunks cannot be appended to the session",
+        ),
+    };
+    (StatusCode::CONFLICT, kind, title)
+}
+
 impl ApiError {
     /// Problem type URI (`urn:netsift:problem:<kind>`) and detail, as sent in the response.
     pub fn problem(&self) -> (String, Option<String>) {
@@ -171,6 +211,7 @@ impl ApiError {
             | Self::ExportSourceMissing(d)
             | Self::ExportSourceModified(d) => Some(d.clone()),
             Self::Forbidden(d) => Some((*d).to_owned()),
+            Self::AppendRefused { detail, .. } => detail.clone(),
             _ => None,
         };
         (format!("urn:netsift:problem:{kind}"), detail)

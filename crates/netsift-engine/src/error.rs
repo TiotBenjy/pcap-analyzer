@@ -36,6 +36,9 @@ pub enum EngineError {
         index: usize,
         groups: Vec<GroupSummary>,
     },
+    /// An append refused before the session is touched ([`crate::append`], ADR-040).
+    #[error("cannot append to the session: {0}")]
+    AppendRefused(crate::append::AppendRefusal),
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error("import of session {session} failed: {reason}")]

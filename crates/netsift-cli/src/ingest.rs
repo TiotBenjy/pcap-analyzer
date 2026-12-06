@@ -1,4 +1,5 @@
-//! `netsift ingest`: import a capture file or a folder of chunks into a data directory.
+//! `netsift ingest`: import a capture file or a folder of chunks into a data directory, or append
+//! new chunks to one of its sessions (`--append <session>`, ADR-040).
 
 use std::fmt::Write as _;
 use std::io::Write;
@@ -9,9 +10,10 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use clap::Args;
 use netsift_engine::{
-    CancelToken, GroupSelection, IngestOptions, IngestReport, Phase, Progress, ingest,
+    AppendReport, CancelToken, GroupSelection, IngestOptions, IngestReport, Phase, Progress,
+    append, ingest,
 };
-use netsift_store::{Catalog, SessionState};
+use netsift_store::{Catalog, SessionId, SessionState};
 
 /// Exit code of an import cancelled by the user (session kept, marked incomplete).
 pub const EXIT_INCOMPLETE: u8 = 130;
@@ -25,8 +27,12 @@ pub struct IngestArgs {
     #[arg(long)]
     pub out: PathBuf,
     /// Session name (default: chunk set label).
-    #[arg(long)]
+    #[arg(long, conflicts_with = "append")]
     pub name: Option<String>,
+    /// Append the chunks to this session of the data directory instead of creating one (the
+    /// session must be ready or incomplete; chunks it already holds are skipped).
+    #[arg(long, value_name = "SESSION")]
+    pub append: Option<String>,
     /// Number of flow shards (default: cores - 2, at least 1).
     #[arg(long, value_parser = clap::value_parser!(u16).range(1..=256))]
     pub shards: Option<u16>,
@@ -71,16 +77,49 @@ pub fn run(
     let catalog = Catalog::open(&args.out)
         .with_context(|| format!("cannot open the catalog in {}", args.out.display()))?;
     let mut printer = ProgressPrinter::new(interactive);
-    let result = ingest(
-        &catalog,
-        &args.input,
-        &args.options(),
-        cancel,
-        &mut |p: &Progress| printer.print(err, p),
-    );
+    let target = args
+        .append
+        .as_deref()
+        .map(|id| {
+            id.parse::<SessionId>()
+                .with_context(|| format!("invalid session id {id}"))
+        })
+        .transpose()?;
+    let mut on_progress = |p: &Progress| printer.print(err, p);
+    let result = match &target {
+        None => ingest(
+            &catalog,
+            &args.input,
+            &args.options(),
+            cancel,
+            &mut on_progress,
+        )
+        .map(|r| (r, None)),
+        Some(id) => append(
+            &catalog,
+            id,
+            &args.input,
+            &args.options(),
+            cancel,
+            &mut on_progress,
+        )
+        .map(|r| {
+            let AppendReport {
+                report,
+                chunks_skipped,
+                first_frame,
+                ..
+            } = r;
+            (report, Some((chunks_skipped, first_frame)))
+        }),
+    };
     printer.end(err);
-    let report = result?;
+    let (report, appended) = result?;
     write_report(out, &report, &args.out)?;
+    if let Some((skipped, first_frame)) = appended {
+        writeln!(out, "{:<11} {skipped} already in the session", "skipped")?;
+        writeln!(out, "{:<11} {first_frame}", "first frame")?;
+    }
     Ok(match report.state {
         SessionState::Incomplete => ExitCode::from(EXIT_INCOMPLETE),
         _ => ExitCode::SUCCESS,

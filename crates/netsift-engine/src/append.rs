@@ -1,0 +1,586 @@
+//! Appending chunks to an existing session (P5.13, ADR-040).
+//!
+//! [`append`] reads a new capture file or folder into a session that is `ready` or `incomplete`:
+//!
+//! 1. what the session holds ([`netsift_store::append::read_tail`]): chunk rows, statistics, next
+//!    frame index;
+//! 2. the new chunk set: the members already in the session (same path and unchanged, or same size
+//!    and first 64 KiB) are skipped, so a folder that grew can be given again; the rest is checked
+//!    ([`AppendRefusal`]): nothing new, a chunk read before that changed since, a chunk that starts
+//!    before the end of the session (earlier, or overlapping: chunks already analyzed cannot be
+//!    merged by timestamp with new ones), link types that share nothing with the session;
+//! 3. the import pipeline of [`crate::ingest`], with the chunk ids and frame indexes that follow
+//!    those of the session (flow ids never collide, ADR-022), the continuity findings between the
+//!    last chunk of the session and the new ones, cumulated statistics, and the end-of-import steps
+//!    run again over the whole session.
+//!
+//! The flow table is not kept between two runs: a flow active at the end of the session ended
+//! there (`EndOfCapture` or `Timeout`, as at the end of any import) and its packets in the new
+//! chunks open a new flow (ADR-040).
+
+use std::fmt;
+use std::path::Path;
+use std::time::Instant;
+
+use netsift_capture::PacketSource;
+use netsift_capture::chunkset::{
+    Anomaly, AnomalyKind, ChunkGroup, ChunkSpan, ChunkStats, ContinuityConfig, InventoryEntry,
+    MemberStatus, timing_checks,
+};
+use netsift_store::append::{Tail, read_tail};
+use netsift_store::finalize::SESSION_FINALIZERS;
+use netsift_store::{
+    Catalog, ChunkRow, ChunkStatus, MetaRow, OpenMode, Session, SessionId, SessionInfo,
+    SessionState, Upgrade,
+};
+
+use crate::error::EngineError;
+use crate::ingest::{Base, IngestReport, RunCtx, dir_size, meta_rows, set_final_state};
+use crate::options::{CancelToken, IngestOptions, Progress};
+use crate::pipeline::ReaderOutcome;
+use crate::plan::{kind_name, plan_input};
+
+/// State detail of a session whose append failed: it stays browsable (`incomplete`) with what was
+/// written, since the rows it held before are intact.
+pub const APPEND_FAILED_DETAIL: &str = "append interrupted by an error";
+
+/// Why an append is refused before the session is touched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AppendRefusal {
+    /// The session is being imported or failed (only `ready` and `incomplete` take chunks).
+    NotAppendable { state: SessionState },
+    /// Every chunk of the input is already in the session.
+    NothingNew,
+    /// A chunk already read into the session changed since (size, modification time or first
+    /// 64 KiB): it cannot be read again without counting its packets twice.
+    Modified { name: String },
+    /// A chunk starts before the first packet of the session.
+    Earlier { name: String },
+    /// A chunk starts before the last packet of the session: the chunks already analyzed cannot
+    /// be merged by timestamp with it.
+    Overlap { name: String },
+    /// The link types of the new chunks share nothing with those of the session (another
+    /// capture: import it as a session of its own).
+    Linktype { session: Vec<u32>, chunks: Vec<u32> },
+}
+
+impl AppendRefusal {
+    /// Stable identifier (API problem types, UI messages).
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotAppendable { .. } => "not-appendable",
+            Self::NothingNew => "nothing-new",
+            Self::Modified { .. } => "modified",
+            Self::Earlier { .. } => "earlier",
+            Self::Overlap { .. } => "overlap",
+            Self::Linktype { .. } => "linktype",
+        }
+    }
+
+    /// File name concerned, when one is.
+    pub fn chunk(&self) -> Option<&str> {
+        match self {
+            Self::Modified { name } | Self::Earlier { name } | Self::Overlap { name } => Some(name),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for AppendRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotAppendable { state } => {
+                write!(
+                    f,
+                    "the session is {state}: only a ready or incomplete session takes new chunks"
+                )
+            }
+            Self::NothingNew => f.write_str("every chunk of the input is already in the session"),
+            Self::Modified { name } => {
+                write!(
+                    f,
+                    "{name} was already read into the session and changed since"
+                )
+            }
+            Self::Earlier { name } => write!(f, "{name} starts before the session"),
+            Self::Overlap { name } => write!(
+                f,
+                "{name} starts before the end of the session: chunks already analyzed cannot be merged with it"
+            ),
+            Self::Linktype { session, chunks } => write!(
+                f,
+                "the link types of the new chunks ({chunks:?}) share nothing with those of the session ({session:?})"
+            ),
+        }
+    }
+}
+
+/// Summary of an append.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppendReport {
+    /// The run: `chunks`, `packets`, `bytes_read` and `anomalies` count the new chunks only;
+    /// `flows` and `hosts` the whole session; `state` is the state of the session.
+    pub report: IngestReport,
+    /// Members of the input skipped because the session already holds them.
+    pub chunks_skipped: usize,
+    /// Session id of the first new chunk.
+    pub first_chunk: u32,
+    /// Global index of the first new frame (flow ids of the new flows start there).
+    pub first_frame: u64,
+    /// True when the next frame index was rebuilt from the rows (interrupted earlier run).
+    pub recovered: bool,
+}
+
+/// What an append knows of the session it extends, and the continuity findings it computes at the
+/// junction.
+#[derive(Debug)]
+pub(crate) struct Extension {
+    tail: Tail,
+    previous: SessionState,
+    /// Session id of the first new chunk.
+    base: u32,
+    /// Findings known before reading (session ids): link type and snaplen change, sequence hole
+    /// or reuse between the last chunk of the session and the first new one.
+    static_findings: Vec<Anomaly>,
+}
+
+impl Extension {
+    pub(crate) fn was_incomplete(&self) -> bool {
+        self.previous == SessionState::Incomplete
+    }
+
+    /// Start of a chunk by session id: the new ones from `stats` (ids of the run), the others
+    /// from their row.
+    pub(crate) fn chunk_start(&self, chunk: u32, stats: &[ChunkStats]) -> Option<i64> {
+        match chunk.checked_sub(self.base) {
+            Some(local) => stats.get(usize::try_from(local).ok()?)?.min_ts,
+            None => self
+                .tail
+                .chunks
+                .iter()
+                .find(|c| c.id == chunk)
+                .and_then(|c| c.first_ts),
+        }
+    }
+
+    /// Continuity findings between the chunks of the session and the new ones, in session ids:
+    /// the static ones, then the time gaps found by the same check as an import over every chunk
+    /// span, kept when a new chunk follows a chunk of the session.
+    pub(crate) fn junction(&self, stats: &[ChunkStats], config: &ContinuityConfig) -> Vec<Anomaly> {
+        let mut spans: Vec<ChunkSpan> = self
+            .tail
+            .chunks
+            .iter()
+            .filter_map(|c| {
+                Some(ChunkSpan {
+                    chunk: c.id,
+                    start_ns: c.first_ts?,
+                    end_ns: c.last_ts?,
+                })
+            })
+            .collect();
+        spans.extend(
+            stats
+                .iter()
+                .enumerate()
+                .filter_map(|(i, s)| s.span(self.base.saturating_add(u32::try_from(i).ok()?))),
+        );
+        let mut out = self.static_findings.clone();
+        out.extend(timing_checks(&spans, config).into_iter().filter(|a| {
+            let new = a.chunk.is_some_and(|c| c >= self.base);
+            let previous = match a.kind {
+                AnomalyKind::TimeGap { previous, .. } | AnomalyKind::Overlap { previous, .. } => {
+                    Some(previous)
+                }
+                _ => None,
+            };
+            new && previous.is_some_and(|p| p < self.base)
+        }));
+        out
+    }
+}
+
+fn read_status(status: ChunkStatus) -> bool {
+    matches!(status, ChunkStatus::Ok | ChunkStatus::Truncated)
+}
+
+fn hex(entry: &InventoryEntry) -> Option<String> {
+    entry.fingerprint.map(|f| f.to_hex())
+}
+
+/// True when `row` describes the file of `entry` as it is now.
+fn unchanged(row: &ChunkRow, entry: &InventoryEntry) -> bool {
+    row.file_size == entry.size
+        && (row.mtime_ns.is_none() || entry.mtime_ns.is_none() || row.mtime_ns == entry.mtime_ns)
+        && (row.head_hash.is_none() || row.head_hash == hex(entry))
+}
+
+/// The new chunks of `group` (members already in the session removed) and the number skipped.
+fn new_members(tail: &Tail, group: &ChunkGroup) -> Result<(ChunkGroup, usize), AppendRefusal> {
+    let mut entries = Vec::new();
+    let mut skipped = 0usize;
+    for member in &group.members {
+        let entry = &member.entry;
+        let path = entry.path.to_string_lossy();
+        let same_path = tail.chunks.iter().find(|c| c.path == path);
+        let present = match same_path {
+            Some(row) if unchanged(row, entry) => true,
+            // Read before and changed since: reading it again would count its packets twice.
+            Some(row) if read_status(row.status) => {
+                return Err(AppendRefusal::Modified {
+                    name: entry.name.clone(),
+                });
+            }
+            // Listed but never read (duplicate, ignored) and changed: a new chunk.
+            Some(_) => false,
+            // A copy of a chunk already read, under another name or folder.
+            None => tail.chunks.iter().any(|c| {
+                read_status(c.status)
+                    && c.file_size == entry.size
+                    && c.head_hash.is_some()
+                    && c.head_hash == hex(entry)
+            }),
+        };
+        if present {
+            skipped += 1;
+        } else {
+            entries.push((entry.clone(), member.seq));
+        }
+    }
+    if entries.is_empty() {
+        return Err(AppendRefusal::NothingNew);
+    }
+    Ok((
+        ChunkGroup::new(group.kind, group.label.clone(), entries),
+        skipped,
+    ))
+}
+
+/// Refusals that need the new chunks: start before the session, foreign link types.
+fn check_order(tail: &Tail, group: &ChunkGroup) -> Result<(), AppendRefusal> {
+    for (_, member) in group.active() {
+        let Some(first) = member.entry.first_ts() else {
+            continue;
+        };
+        let name = || member.entry.name.clone();
+        if tail.first_ts.is_some_and(|f| first < f) {
+            return Err(AppendRefusal::Earlier { name: name() });
+        }
+        if tail.last_ts.is_some_and(|l| first < l) {
+            return Err(AppendRefusal::Overlap { name: name() });
+        }
+    }
+    let mut session: Vec<u32> = tail
+        .chunks
+        .iter()
+        .filter(|c| read_status(c.status))
+        .flat_map(|c| c.linktypes.iter().copied())
+        .collect();
+    session.sort_unstable();
+    session.dedup();
+    let mut chunks: Vec<u32> = group
+        .active()
+        .filter_map(|(_, m)| m.entry.capture())
+        .flat_map(|m| m.info.linktypes.iter().copied())
+        .collect();
+    chunks.sort_unstable();
+    chunks.dedup();
+    if !session.is_empty() && !chunks.is_empty() && !chunks.iter().any(|l| session.contains(l)) {
+        return Err(AppendRefusal::Linktype { session, chunks });
+    }
+    Ok(())
+}
+
+/// Findings known before reading between the last chunk of the session and the first new one,
+/// as an import of every chunk would report them (`static_checks` of `netsift-capture`): link
+/// type and snaplen change between consecutive read chunks, sequence hole or reuse when the new
+/// chunks continue the same named set.
+fn static_findings(tail: &Tail, group: &ChunkGroup, base: u32) -> Vec<Anomaly> {
+    let mut out = Vec::new();
+    let previous = tail.chunks.iter().rev().find(|c| read_status(c.status));
+    let first = group.active().next();
+    if let (Some(prev), Some((local, member))) = (previous, first)
+        && let Some(meta) = member.entry.capture()
+    {
+        let chunk = Some(base.saturating_add(local));
+        if prev.linktypes != meta.info.linktypes {
+            out.push(Anomaly {
+                chunk,
+                kind: AnomalyKind::LinktypeChange {
+                    previous: prev.linktypes.clone(),
+                    current: meta.info.linktypes.clone(),
+                },
+            });
+        }
+        if prev.snaplen != meta.info.snaplen {
+            out.push(Anomaly {
+                chunk,
+                kind: AnomalyKind::SnaplenChange {
+                    previous: prev.snaplen,
+                    current: meta.info.snaplen,
+                },
+            });
+        }
+    }
+    let same_set = tail.group.as_deref() == Some(group.label.as_str())
+        && tail.group_kind.as_deref() == Some(kind_name(group.kind));
+    let old_max = tail
+        .chunks
+        .iter()
+        .filter(|c| c.status != ChunkStatus::Duplicate)
+        .filter_map(|c| u64::try_from(c.seq?).ok())
+        .max();
+    let new_min = group
+        .members
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| !matches!(m.status, MemberStatus::Duplicate { .. }))
+        .filter_map(|(i, m)| Some((m.seq?, u32::try_from(i).ok()?)))
+        .min();
+    if same_set && let (Some(old), Some((new, local))) = (old_max, new_min) {
+        let chunk = Some(base.saturating_add(local));
+        if new == old {
+            out.push(Anomaly {
+                chunk,
+                kind: AnomalyKind::SequenceReused { seq: new },
+            });
+        } else if new > old.saturating_add(1) {
+            out.push(Anomaly {
+                chunk,
+                kind: AnomalyKind::MissingSequence {
+                    first: old + 1,
+                    last: new - 1,
+                },
+            });
+        }
+    }
+    out
+}
+
+/// Appends the chunks of `input` (a capture file or a folder) to `session`, which must be `ready`
+/// or `incomplete`.
+///
+/// Refusals ([`EngineError::AppendRefused`]) and input errors are returned before the session is
+/// touched. Then the session is `importing` until the end of the run, which leaves it `ready`
+/// (`incomplete` if it was, or if the run is cancelled through `cancel`). A run that fails before
+/// its first write gives the catalog entry back as it was; one that fails later leaves the session
+/// `incomplete` with [`APPEND_FAILED_DETAIL`] (its earlier rows are intact). Both return
+/// [`EngineError::ImportFailed`]. Refusals and input errors leave the data untouched, but the
+/// opening that reads the session first applies its pending migrations and steps (ADR-013). `progress` is called as by [`crate::ingest`];
+/// chunk numbers and counts are those of the new chunks.
+pub fn append(
+    catalog: &Catalog,
+    session: &SessionId,
+    input: &Path,
+    options: &IngestOptions,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(&Progress),
+) -> Result<AppendReport, EngineError> {
+    let started = Instant::now();
+    let refused = |r| Err(EngineError::AppendRefused(r));
+    let Some(info) = catalog.get(session)? else {
+        return Err(EngineError::Store(
+            netsift_store::StoreError::SessionNotFound(session.to_string()),
+        ));
+    };
+    if !matches!(info.state, SessionState::Ready | SessionState::Incomplete) {
+        return refused(AppendRefusal::NotAppendable { state: info.state });
+    }
+    let plan = plan_input(input, options.recursive)?;
+    let selected = plan.select(options.selection)?;
+    // Migrations and pending steps first, so the rows read are those of this build.
+    let dir = catalog.session_dir(session);
+    let db = dir.join(netsift_store::session::SESSION_DB);
+    if !db.is_file() {
+        return Err(EngineError::Store(
+            netsift_store::StoreError::SessionFilesMissing { path: db },
+        ));
+    }
+    let tail = {
+        let opened = Session::open_finished(&dir, Upgrade::Apply, SESSION_FINALIZERS)?;
+        read_tail(opened.conn())?
+    };
+    let (group, skipped) = match new_members(&tail, &selected) {
+        Ok(found) => found,
+        Err(r) => return refused(r),
+    };
+    if let Err(r) = check_order(&tail, &group) {
+        return refused(r);
+    }
+    let base = Base {
+        chunk: tail.next_chunk,
+        frame: tail.next_frame,
+    };
+    // Only if the entry is still the one read before `read_tail`: another append that started or
+    // ended meanwhile changed what the session holds.
+    if !catalog.begin_append(&info, &plan.root)? {
+        let state = catalog.get(session)?.map_or(info.state, |i| i.state);
+        return refused(AppendRefusal::NotAppendable { state });
+    }
+    let before = info;
+    let recovered = tail.recovered;
+    let extension = Extension {
+        static_findings: static_findings(&tail, &group, base.chunk),
+        tail,
+        previous: before.state,
+        base: base.chunk,
+    };
+    // Range databases of the previous content (ADR-030): never valid again (their fingerprint
+    // changes too); removed to free the space.
+    let _ = std::fs::remove_dir_all(dir.join(RANGES_DIR));
+
+    let ctx = RunCtx {
+        catalog,
+        session,
+        root: &plan.root,
+        group: &group,
+        options,
+        cancel,
+        started,
+        base,
+        append: Some(&extension),
+        begun: std::cell::Cell::new(false),
+    };
+    let result = ctx.run(progress);
+    finish(catalog, &before, &group, result, ctx.begun.get()).map(|mut report| {
+        report.name.clone_from(&before.name);
+        AppendReport {
+            report,
+            chunks_skipped: skipped,
+            first_chunk: base.chunk,
+            first_frame: base.frame,
+            recovered,
+        }
+    })
+}
+
+/// Directory of the range databases of a session (`netsift_api_core::range::RANGES_DIR`).
+const RANGES_DIR: &str = "ranges";
+
+fn finish(
+    catalog: &Catalog,
+    before: &SessionInfo,
+    group: &ChunkGroup,
+    result: Result<IngestReport, String>,
+    begun: bool,
+) -> Result<IngestReport, EngineError> {
+    let session = &before.id;
+    // The writer is done (steps run): openings may run pending steps again (ADR-040).
+    if begun
+        && let Err(e) = catalog
+            .open_session(session, OpenMode::ReadWrite)
+            .and_then(|s| netsift_store::append::end(s.conn()))
+    {
+        tracing::warn!(session = %session, "cannot mark the append as ended: {e}");
+    }
+    let source_bytes = before.source_bytes.saturating_add(group.total_bytes());
+    let record_sizes = || {
+        let size = dir_size(&catalog.session_dir(session));
+        if let Err(e) = catalog.set_sizes(session, source_bytes, size) {
+            tracing::warn!(session = %session, "cannot record session sizes: {e}");
+        }
+    };
+    match result {
+        Ok(report) => {
+            set_final_state(catalog, session, report.state, None)?;
+            record_sizes();
+            Ok(report)
+        }
+        Err(reason) if !begun => {
+            // Nothing was written: the session is as it was.
+            if let Err(e) = catalog.restore(before) {
+                tracing::error!(session = %session, "cannot restore the session entry: {e}");
+            }
+            Err(EngineError::ImportFailed {
+                session: session.clone(),
+                reason,
+            })
+        }
+        Err(reason) => {
+            // The rows of the session before the append are intact: it stays browsable.
+            let _ = set_final_state(
+                catalog,
+                session,
+                SessionState::Incomplete,
+                Some(APPEND_FAILED_DETAIL),
+            );
+            record_sizes();
+            Err(EngineError::ImportFailed {
+                session: session.clone(),
+                reason,
+            })
+        }
+    }
+}
+
+impl RunCtx<'_> {
+    /// `meta` rows of an append: the statistics of the session plus those of the run, the next
+    /// frame index and the state. The import options (`import.source`, `import.group`...) stay
+    /// those of the first import.
+    pub(crate) fn append_meta(
+        &self,
+        ext: &Extension,
+        reader: &ReaderOutcome,
+        stats: &[ChunkStats],
+        state: SessionState,
+        junction: usize,
+    ) -> Vec<MetaRow> {
+        let t = &ext.tail.totals;
+        let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+        let first_ts = stats
+            .iter()
+            .filter_map(|s| s.min_ts)
+            .chain(t.first_ts)
+            .min();
+        let last_ts = stats.iter().filter_map(|s| s.max_ts).chain(t.last_ts).max();
+        let captured: u64 = stats.iter().map(|s| s.captured_bytes).sum();
+        let anomalies = count(reader.source.anomalies().len()).saturating_add(count(junction));
+        let opt = |v: Option<i64>| v.map_or_else(String::new, |v| v.to_string());
+        let elapsed = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        meta_rows(vec![
+            ("engine.version", env!("CARGO_PKG_VERSION").to_owned()),
+            ("import.state", state.as_str().to_owned()),
+            (
+                "stats.packets",
+                t.packets.saturating_add(reader.packets).to_string(),
+            ),
+            (
+                "stats.bytes_read",
+                t.bytes_read
+                    .saturating_add(reader.source.bytes_read())
+                    .to_string(),
+            ),
+            (
+                "stats.captured_bytes",
+                t.captured_bytes.saturating_add(captured).to_string(),
+            ),
+            (
+                "stats.chunks",
+                t.chunks
+                    .saturating_add(count(self.group.members.len()))
+                    .to_string(),
+            ),
+            (
+                "stats.chunks_read",
+                t.chunks_read
+                    .saturating_add(count(self.group.active().count()))
+                    .to_string(),
+            ),
+            (
+                "stats.anomalies",
+                t.anomalies.saturating_add(anomalies).to_string(),
+            ),
+            ("stats.first_ts", opt(first_ts)),
+            ("stats.last_ts", opt(last_ts)),
+            (
+                "stats.duration_ms",
+                t.duration_ms.saturating_add(elapsed).to_string(),
+            ),
+            (
+                netsift_store::append::NEXT_FRAME_KEY,
+                self.base.frame.saturating_add(reader.packets).to_string(),
+            ),
+        ])
+    }
+}

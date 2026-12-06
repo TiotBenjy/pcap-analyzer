@@ -11,13 +11,14 @@ use std::time::{Duration, Instant};
 use netsift_analyze::flow::FlowTable;
 use netsift_analyze::geo;
 use netsift_capture::PacketSource;
-use netsift_capture::chunkset::{ChunkGroup, ChunkSetSource, ChunkStats};
+use netsift_capture::chunkset::{Anomaly, ChunkGroup, ChunkSetSource, ChunkStats};
 use netsift_store::session::BLOBS_DIR;
 use netsift_store::{
-    Catalog, MetaRow, OpenMode, SessionId, SessionState, StoreError, StoreRecord, StoreSender,
-    StoreWriter, WriterStats,
+    AnomalyRow, Catalog, MetaRow, OpenMode, SessionId, SessionState, StoreError, StoreRecord,
+    StoreSender, StoreWriter, WriterStats,
 };
 
+use crate::append::Extension;
 use crate::blobs::BlobBudget;
 use crate::error::EngineError;
 use crate::options::{CancelToken, IngestOptions, Phase, Progress};
@@ -26,7 +27,7 @@ use crate::pipeline::{
     ShardSetup, Shared, WriterFault, run_decoder, run_reader, run_shard,
 };
 use crate::plan::{GroupSelection, kind_name, plan_input};
-use crate::translate::{anomaly_row, chunk_rows};
+use crate::translate::{anomaly_row_with, chunk_rows_at, shift_anomaly_row};
 
 /// Summary of a finished import (state `ready` or `incomplete`).
 #[derive(Debug, Clone, PartialEq)]
@@ -103,6 +104,9 @@ pub fn ingest(
         options,
         cancel,
         started,
+        base: Base::default(),
+        append: None,
+        begun: std::cell::Cell::new(false),
     };
     match ctx.run(progress) {
         Ok(mut report) => {
@@ -130,7 +134,7 @@ pub fn ingest(
 /// Leaves `importing` for good: one retry (e.g. the catalog was briefly locked), then the
 /// error is logged and returned. A session still `importing` after that is recovered as
 /// `incomplete` by [`recover_interrupted`] at the next start.
-fn set_final_state(
+pub(crate) fn set_final_state(
     catalog: &Catalog,
     session: &SessionId,
     state: SessionState,
@@ -160,6 +164,19 @@ pub fn recover_interrupted(catalog: &Catalog) -> Result<Vec<SessionId>, EngineEr
     for info in catalog.list()? {
         if info.state == SessionState::Importing {
             catalog.set_state(&info.id, SessionState::Incomplete, Some(INTERRUPTED_DETAIL))?;
+            // An append stopped by the crash: its steps run again at the next opening (ADR-040).
+            // Its session has the current schema (the append migrated it).
+            let appending = catalog
+                .open_session(&info.id, OpenMode::ReadOnly)
+                .and_then(|s| netsift_store::append::is_running(s.conn()))
+                .unwrap_or(false);
+            if appending
+                && let Err(e) = catalog
+                    .open_session(&info.id, OpenMode::ReadWrite)
+                    .and_then(|s| netsift_store::append::end(s.conn()))
+            {
+                tracing::warn!(session = %info.id, "cannot clear an interrupted append: {e}");
+            }
             recovered.push(info.id);
         }
     }
@@ -178,7 +195,7 @@ fn default_name(root: &Path, group: &ChunkGroup) -> String {
 }
 
 /// Disk usage of a directory tree (best effort).
-fn dir_size(dir: &Path) -> u64 {
+pub(crate) fn dir_size(dir: &Path) -> u64 {
     let mut total = 0u64;
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -266,14 +283,28 @@ fn note(failure: &mut Option<String>, reason: String) {
     failure.get_or_insert(reason);
 }
 
-struct RunCtx<'a> {
-    catalog: &'a Catalog,
-    session: &'a SessionId,
-    root: &'a Path,
-    group: &'a ChunkGroup,
-    options: &'a IngestOptions,
-    cancel: &'a CancelToken,
-    started: Instant,
+/// Where a run starts in its session: session ids of its first chunk and of its first frame
+/// (0 for an import; after what the session holds for an append, ADR-022, ADR-040).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Base {
+    pub chunk: u32,
+    pub frame: u64,
+}
+
+pub(crate) struct RunCtx<'a> {
+    pub catalog: &'a Catalog,
+    pub session: &'a SessionId,
+    pub root: &'a Path,
+    /// The chunks read by this run (for an append: the new ones only).
+    pub group: &'a ChunkGroup,
+    pub options: &'a IngestOptions,
+    pub cancel: &'a CancelToken,
+    pub started: Instant,
+    pub base: Base,
+    /// Set for an append: what the session already holds.
+    pub append: Option<&'a Extension>,
+    /// Set once the session was first written (for an append: `append::begin` committed).
+    pub begun: std::cell::Cell<bool>,
 }
 
 /// What the threads produced.
@@ -286,15 +317,11 @@ struct Threads {
 
 impl RunCtx<'_> {
     /// Runs the pipeline; any error becomes the `failed` detail of the session.
-    fn run(&self, progress: &mut dyn FnMut(&Progress)) -> Result<IngestReport, String> {
-        let session = self
-            .catalog
-            .open_session(self.session, OpenMode::Import)
-            .map_err(|e| e.to_string())?;
-        let writer = StoreWriter::spawn(session, self.options.writer).map_err(|e| e.to_string())?;
+    pub(crate) fn run(&self, progress: &mut dyn FnMut(&Progress)) -> Result<IngestReport, String> {
+        let writer = self.open_writer().map_err(|e| e.to_string())?;
         let sender = writer.sender();
         // Chunk rows first, so that a running import already lists its files.
-        let initial: Vec<StoreRecord> = chunk_rows(self.group, &[], &[])
+        let initial: Vec<StoreRecord> = chunk_rows_at(self.group, &[], &[], self.base.chunk)
             .into_iter()
             .map(StoreRecord::Chunk)
             .collect();
@@ -322,17 +349,20 @@ impl RunCtx<'_> {
         } = threads;
         let stats: Vec<ChunkStats> = reader.source.chunk_stats().cloned().collect();
         let anomalies = reader.source.anomalies();
-        let mut tail: Vec<StoreRecord> = chunk_rows(self.group, &stats, anomalies)
-            .into_iter()
-            .map(StoreRecord::Chunk)
-            .collect();
+        let mut tail: Vec<StoreRecord> =
+            chunk_rows_at(self.group, &stats, anomalies, self.base.chunk)
+                .into_iter()
+                .map(StoreRecord::Chunk)
+                .collect();
+        let junction = self.junction(&stats);
         tail.extend(
-            anomalies
-                .iter()
-                .map(|a| StoreRecord::Anomaly(anomaly_row(a, &stats))),
+            self.anomaly_rows(anomalies, &junction, &stats)
+                .into_iter()
+                .map(StoreRecord::Anomaly),
         );
         let cancelled = reader.cancelled;
-        let state = if cancelled {
+        // An incomplete session stays incomplete: what it missed is still missing.
+        let state = if cancelled || self.append.is_some_and(Extension::was_incomplete) {
             SessionState::Incomplete
         } else {
             SessionState::Ready
@@ -342,11 +372,11 @@ impl RunCtx<'_> {
         } else {
             state
         };
-        tail.extend(
-            self.meta(&reader, &stats, shards, recorded_state)
-                .into_iter()
-                .map(StoreRecord::Meta),
-        );
+        let meta = match self.append {
+            Some(ext) => self.append_meta(ext, &reader, &stats, recorded_state, junction.len()),
+            None => self.meta(&reader, &stats, shards, recorded_state),
+        };
+        tail.extend(meta.into_iter().map(StoreRecord::Meta));
         // A send error is reported by `finish` below.
         let _ = sender.send_batch(tail);
         drop(sender);
@@ -361,7 +391,7 @@ impl RunCtx<'_> {
         }
 
         let mut anomaly_kinds = BTreeMap::new();
-        for a in anomalies {
+        for a in anomalies.iter().chain(&junction) {
             *anomaly_kinds.entry(a.kind.code()).or_insert(0) += 1;
         }
         let panicked = usize::try_from(panicked).unwrap_or(usize::MAX);
@@ -376,7 +406,10 @@ impl RunCtx<'_> {
             group: self.group.label.clone(),
             chunks: self.group.members.len(),
             chunks_read: self.group.active().count(),
-            anomalies: anomalies.len().saturating_add(panicked),
+            anomalies: anomalies
+                .len()
+                .saturating_add(junction.len())
+                .saturating_add(panicked),
             anomaly_kinds,
             packets: reader.packets,
             bytes_read: reader.source.bytes_read(),
@@ -388,6 +421,54 @@ impl RunCtx<'_> {
         };
         progress(&self.done_progress(&report, reader.source.total_bytes()));
         Ok(report)
+    }
+
+    /// Opens the session for the run and starts its writer (which drops the secondary indexes).
+    fn open_writer(&self) -> netsift_store::Result<StoreWriter> {
+        let mode = if self.append.is_some() {
+            OpenMode::Append
+        } else {
+            OpenMode::Import
+        };
+        let session = self.catalog.open_session(self.session, mode)?;
+        if self.append.is_some() {
+            // Before the writer drops the indexes: steps to replay, next frame unknown (ADR-040).
+            let readable = self.group.active().next().is_some();
+            netsift_store::append::begin(session.conn(), readable)?;
+        }
+        self.begun.set(true);
+        StoreWriter::spawn(session, self.options.writer)
+    }
+
+    /// Continuity findings between the chunks of the session and the new ones, in session ids
+    /// (none for an import).
+    fn junction(&self, stats: &[ChunkStats]) -> Vec<Anomaly> {
+        self.append
+            .map(|ext| ext.junction(stats, &self.options.read.continuity))
+            .unwrap_or_default()
+    }
+
+    /// `anomalies` rows of the run: the findings of the source (ids of the run, moved to session
+    /// ids), then those of the junction.
+    fn anomaly_rows(
+        &self,
+        anomalies: &[Anomaly],
+        junction: &[Anomaly],
+        stats: &[ChunkStats],
+    ) -> Vec<AnomalyRow> {
+        let start = |c: u32| stats.get(usize::try_from(c).ok()?).and_then(|s| s.min_ts);
+        let mut rows: Vec<AnomalyRow> = anomalies
+            .iter()
+            .map(|a| shift_anomaly_row(anomaly_row_with(a, start), self.base.chunk))
+            .collect();
+        if let Some(ext) = self.append {
+            rows.extend(
+                junction
+                    .iter()
+                    .map(|a| anomaly_row_with(a, |c| ext.chunk_start(c, stats))),
+            );
+        }
+        rows
     }
 
     /// Progress of the end-of-import steps, before the first one (reading is over).
@@ -596,7 +677,7 @@ impl RunCtx<'_> {
     ) -> Result<Threads, String> {
         let source = self.source();
         let total = source.total_bytes();
-        let shared = Shared::default();
+        let shared = Shared::new(self.base.chunk);
         // Inventory findings (missing files, duplicates...) reach the first progress callback.
         shared.update(&source, 0);
         let parts = self.parts(shards);
@@ -669,6 +750,7 @@ impl RunCtx<'_> {
                     budget: Arc::clone(&budget),
                     limits,
                     end_ts: Arc::clone(&end_ts),
+                    frame_base: self.base.frame,
                 };
                 match thread::Builder::new()
                     .name("netsift-reader".into())
@@ -750,6 +832,11 @@ impl RunCtx<'_> {
                 "stats.duration_ms",
                 self.started.elapsed().as_millis().to_string(),
             ),
+            // Base of the frame indexes of a later append (ADR-022, ADR-040).
+            (
+                netsift_store::append::NEXT_FRAME_KEY,
+                reader.packets.to_string(),
+            ),
         ];
         pairs
             .into_iter()
@@ -759,6 +846,16 @@ impl RunCtx<'_> {
             })
             .collect()
     }
+}
+
+pub(crate) fn meta_rows(pairs: Vec<(&str, String)>) -> Vec<MetaRow> {
+    pairs
+        .into_iter()
+        .map(|(k, v)| MetaRow {
+            key: k.to_owned(),
+            value: v,
+        })
+        .collect()
 }
 
 fn path_text(p: &Path) -> String {

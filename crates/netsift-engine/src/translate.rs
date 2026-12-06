@@ -397,6 +397,17 @@ pub fn chunk_rows(
     stats: &[ChunkStats],
     anomalies: &[Anomaly],
 ) -> Vec<ChunkRow> {
+    chunk_rows_at(group, stats, anomalies, 0)
+}
+
+/// Same as [`chunk_rows`] for a group whose first member has session id `base` (an append,
+/// ADR-040). `stats` and `anomalies` use the ids of the group (0-based).
+pub fn chunk_rows_at(
+    group: &ChunkGroup,
+    stats: &[ChunkStats],
+    anomalies: &[Anomaly],
+    base: u32,
+) -> Vec<ChunkRow> {
     group
         .members
         .iter()
@@ -413,7 +424,7 @@ pub fn chunk_rows(
                 MemberStatus::Skipped => ChunkStatus::Ignored,
             };
             ChunkRow {
-                id,
+                id: id.saturating_add(base),
                 seq: member.seq.and_then(|s| i64::try_from(s).ok()),
                 path: entry.path.to_string_lossy().into_owned(),
                 format: meta.map(|m| match m.info.format {
@@ -434,6 +445,28 @@ pub fn chunk_rows(
             }
         })
         .collect()
+}
+
+/// Moves the chunk ids of an anomaly row of a group whose first member has session id `base`
+/// (an append, ADR-040): `chunk_id`, and the chunk named in the detail (`previous` of `time_gap`
+/// and `overlap`, `of` of `duplicate`). A new kind of anomaly that names another chunk in its
+/// detail must be added here.
+pub fn shift_anomaly_row(mut row: AnomalyRow, base: u32) -> AnomalyRow {
+    if base == 0 {
+        return row;
+    }
+    row.chunk_id = row.chunk_id.map(|c| c.saturating_add(base));
+    let key = match row.kind.as_str() {
+        "time_gap" | "overlap" => Some("previous"),
+        "duplicate" => Some("of"),
+        _ => None,
+    };
+    if let Some(value) = key.and_then(|k| row.detail.get_mut(k))
+        && let Some(chunk) = value.as_u64()
+    {
+        *value = json!(chunk.saturating_add(u64::from(base)));
+    }
+    row
 }
 
 /// `anomalies` row of a continuity finding. `stats` give the start time of the chunk concerned.

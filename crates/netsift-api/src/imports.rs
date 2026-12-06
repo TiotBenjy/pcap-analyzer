@@ -1,6 +1,7 @@
 //! Import routes: scan, background import, cancellation and the SSE progress stream.
 //!
-//! An import runs on a dedicated thread around [`netsift_engine::ingest`]. Its state is kept in
+//! An import runs on a dedicated thread around [`netsift_engine::ingest`] (an append of chunks
+//! to an existing session around [`netsift_engine::append`], ADR-040, with the same events). Its state is kept in
 //! an in-memory [`Registry`]: the latest progress, the warnings (continuity anomalies as the
 //! engine finds them, see `Progress::new_anomalies`) and the final event, published
 //! through a `watch` channel that any number of SSE subscribers read (each one at most every
@@ -22,15 +23,15 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::Stream;
 use netsift_api_core::contract::{
-    AnomalyInfo, GroupPattern, ImportEvent, ImportProgress, ImportRequest, ImportResponse,
-    ScanGroup, ScanRequest, ScanResponse, ScanSkippedFile,
+    AnomalyInfo, AppendRequest, GroupPattern, ImportEvent, ImportProgress, ImportRequest,
+    ImportResponse, ScanGroup, ScanRequest, ScanResponse, ScanSkippedFile,
 };
 use netsift_api_core::extract::ApiJson;
 use netsift_api_core::session::{Stats, info, parse_id, session_dir};
 use netsift_api_core::{ApiError, blocking, convert, fs};
 use netsift_engine::{
-    CancelToken, EngineError, GroupSelection, IngestOptions, InputPlan, Phase, Progress, ingest,
-    kind_name, plan_input,
+    AppendRefusal, CancelToken, EngineError, GroupSelection, IngestOptions, InputPlan, Phase,
+    Progress, append, ingest, kind_name, plan_input,
 };
 use netsift_store::catalog::MAX_NAME_LEN;
 use netsift_store::{AnomalyRow, Catalog, SessionId, SessionState as StoreState};
@@ -70,6 +71,7 @@ pub(crate) fn routes() -> Router<Arc<ServerState>> {
     Router::new()
         .route("/sessions/import", post(start))
         .route("/sessions/import/scan", post(scan))
+        .route("/sessions/{id}/append", post(start_append))
         .route("/sessions/{id}/cancel", post(cancel))
         .route("/sessions/{id}/events", get(events))
 }
@@ -293,11 +295,25 @@ impl Drop for Running {
 
 fn input_error(e: &EngineError) -> ApiError {
     match e {
+        EngineError::AppendRefused(r) => refused(r),
+        // Deleted between the checks of the route and the import thread.
+        EngineError::Store(
+            netsift_store::StoreError::SessionNotFound(_)
+            | netsift_store::StoreError::SessionFilesMissing { .. },
+        ) => ApiError::NotFound,
         EngineError::Store(inner) => {
             tracing::error!("store error before import: {inner}");
             ApiError::Internal
         }
         other => ApiError::BadRequest(other.to_string()),
+    }
+}
+
+/// Problem of a refused append: its code, and the file concerned (a name, never a path).
+fn refused(r: &AppendRefusal) -> ApiError {
+    ApiError::AppendRefused {
+        code: r.code(),
+        detail: r.chunk().map(str::to_owned),
     }
 }
 
@@ -459,6 +475,8 @@ fn session_name(name: Option<String>) -> Result<Option<String>, ApiError> {
 struct Job {
     root: PathBuf,
     options: IngestOptions,
+    /// Session to append to (`None`: a new session).
+    append_to: Option<SessionId>,
 }
 
 async fn start(
@@ -488,6 +506,48 @@ async fn start(
         Ok(Job {
             root: plan.root,
             options,
+            append_to: None,
+        })
+    })
+    .await?;
+    let session_id = spawn_import(&state, job).await?;
+    Ok((StatusCode::ACCEPTED, Json(ImportResponse { session_id })))
+}
+
+/// `POST /sessions/{id}/append`: reads new chunks into a `ready` or `incomplete` session
+/// (ADR-040). Refusals (409 `append-*`) and input errors (400) are answered before the session
+/// changes; then 202, and the progress is the event stream of the session.
+async fn start_append(
+    State(state): State<Arc<ServerState>>,
+    UrlPath(id): UrlPath<String>,
+    ApiJson(req): ApiJson<AppendRequest>,
+) -> Result<(StatusCode, Json<ImportResponse>), ApiError> {
+    if state.is_shutting_down() {
+        return Err(ApiError::Conflict("the server is shutting down".to_owned()));
+    }
+    let id = parse_id(&id)?;
+    if lock(&state.imports.running).len() >= state.config.max_imports.max(1) {
+        return Err(ApiError::TooManyImports);
+    }
+    let job = blocking(&state, move |s| {
+        let session = info(s, &id)?;
+        if !matches!(session.state, StoreState::Ready | StoreState::Incomplete) {
+            return Err(refused(&AppendRefusal::NotAppendable {
+                state: session.state,
+            }));
+        }
+        let root = fs::resolve_input(s, &req.path)?;
+        let plan = plan_input(&root, req.recursive).map_err(|e| input_error(&e))?;
+        let selection = selection(&req.group_ids, plan.grouping.groups.len())?;
+        plan.select(selection).map_err(|e| input_error(&e))?;
+        let mut options = s.ingest_template.clone();
+        options.analyzers.config_mut().geo = s.online.geoip_db();
+        options.selection = selection;
+        options.recursive = req.recursive;
+        Ok(Job {
+            root: plan.root,
+            options,
+            append_to: Some(id),
         })
     })
     .await?;
@@ -567,17 +627,23 @@ fn run_import(state: &ServerState, job: &Job, cancel: &CancelToken, reply: Reply
     };
     let mut reply = Some(reply);
     let mut handle: Option<Arc<ImportHandle>> = None;
-    let result = ingest(
-        &catalog,
-        &job.root,
-        &job.options,
-        cancel,
-        &mut |p: &Progress| {
-            // The first callback names the session: the client gets its id right away.
-            let h = handle.get_or_insert_with(|| attach(state, &p.session, cancel, &mut reply));
-            h.publish(progress_dto(p), &p.new_anomalies);
-        },
-    );
+    let mut on_progress = |p: &Progress| {
+        // The first callback names the session: the client gets its id right away.
+        let h = handle.get_or_insert_with(|| attach(state, &p.session, cancel, &mut reply));
+        h.publish(progress_dto(p), &p.new_anomalies);
+    };
+    let result = match &job.append_to {
+        None => ingest(&catalog, &job.root, &job.options, cancel, &mut on_progress),
+        Some(id) => append(
+            &catalog,
+            id,
+            &job.root,
+            &job.options,
+            cancel,
+            &mut on_progress,
+        )
+        .map(|r| r.report),
+    };
     match result {
         Ok(report) => {
             let h = handle.unwrap_or_else(|| attach(state, &report.session, cancel, &mut reply));
@@ -591,6 +657,7 @@ fn run_import(state: &ServerState, job: &Job, cancel: &CancelToken, reply: Reply
         }
         Err(EngineError::ImportFailed { session, reason }) => {
             tracing::warn!(session = %session, "import failed: {reason}");
+            // An append that failed leaves its session `incomplete` (its rows are intact).
             let h = handle.unwrap_or_else(|| attach(state, &session, cancel, &mut reply));
             h.finish(ImportEvent::Failed {
                 message: FAILED_MESSAGE.to_owned(),
@@ -972,6 +1039,33 @@ mod tests {
                 .as_ref()
                 .map(|p| p.warnings_found),
             Some(45 * 12 + 4 + 50)
+        );
+    }
+
+    #[test]
+    fn a_session_deleted_before_the_append_thread_is_not_found() {
+        use netsift_store::StoreError;
+        for e in [
+            StoreError::SessionNotFound("x".to_owned()),
+            StoreError::SessionFilesMissing {
+                path: PathBuf::from("/data/sessions/x/session.db"),
+            },
+        ] {
+            assert!(matches!(
+                input_error(&EngineError::Store(e)),
+                ApiError::NotFound
+            ));
+        }
+        let refusal = input_error(&EngineError::AppendRefused(AppendRefusal::Overlap {
+            name: "b.pcap".to_owned(),
+        }));
+        assert_eq!(refusal.status(), 409);
+        assert_eq!(
+            refusal.problem(),
+            (
+                "urn:netsift:problem:append-overlap".to_owned(),
+                Some("b.pcap".to_owned())
+            )
         );
     }
 

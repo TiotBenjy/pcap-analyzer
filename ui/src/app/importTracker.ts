@@ -35,13 +35,20 @@ export interface TrackedImport {
   cancelError: Error | null;
 }
 
+/** Session that the wizard adds chunks to (ADR-040), instead of creating one. */
+export interface AppendTarget {
+  sessionId: string;
+  name: string;
+}
+
 export interface ImportState {
   current: TrackedImport | null;
   wizardOpen: boolean;
   wizardKind: PickKind;
+  appendTo: AppendTarget | null;
 }
 
-let state: ImportState = { current: null, wizardOpen: false, wizardKind: 'folder' };
+let state: ImportState = { current: null, wizardOpen: false, wizardKind: 'folder', appendTo: null };
 let controller: AbortController | null = null;
 const listeners = new Set<() => void>();
 const settledListeners = new Set<(imp: TrackedImport) => void>();
@@ -250,7 +257,16 @@ export function clearTrackedImport(): void {
 /** Opens the wizard: progress of the running import if any, else a new import of `kind`. */
 export function openImportWizard(kind: PickKind): void {
   if (!isActive(state.current)) clearTrackedImport();
-  set({ wizardOpen: true, wizardKind: kind });
+  set({ wizardOpen: true, wizardKind: kind, appendTo: null });
+}
+
+/**
+ * Opens the wizard to add chunks to `target` (a folder by default; the first step offers a file
+ * too). Shows the progress of the running import instead, if any.
+ */
+export function openAppendWizard(target: AppendTarget): void {
+  if (!isActive(state.current)) clearTrackedImport();
+  set({ wizardOpen: true, wizardKind: 'folder', appendTo: target });
 }
 
 export function reopenImportProgress(): void {
@@ -259,7 +275,7 @@ export function reopenImportProgress(): void {
 
 /** Closes the wizard; a running import goes on, a finished one is forgotten. */
 export function closeImportWizard(): void {
-  set({ wizardOpen: false });
+  set({ wizardOpen: false, appendTo: null });
   if (state.current !== null && !isActive(state.current)) clearTrackedImport();
 }
 
@@ -267,7 +283,7 @@ export function closeImportWizard(): void {
 export function resetImportTracker(): void {
   controller?.abort();
   controller = null;
-  state = { current: null, wizardOpen: false, wizardKind: 'folder' };
+  state = { current: null, wizardOpen: false, wizardKind: 'folder', appendTo: null };
   listeners.forEach((l) => {
     l();
   });

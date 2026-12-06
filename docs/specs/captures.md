@@ -20,6 +20,11 @@ suivre l'import et vérifier la continuité des chunks.
   ne masque pas les autres types ; `warnings_found` les compte tous. `phase` vaut
   `reading`, `finishing` (dernières lignes écrites) puis `finalizing` (étapes de fin d'import : index, appariement
   DNS, tables dérivées, index de recherche ; `step` nomme l'étape en cours, `steps_done` / `steps_total` les comptent).
+- `POST /api/v1/sessions/{id}/append { path, group_ids, recursive }` -> `{ session_id }` (202) : ajoute les
+  nouveaux chunks d'un fichier ou d'un dossier à une session `ready` ou `incomplete` (ADR-040) ; les chunks
+  déjà présents sont ignorés ; progression par le même flux SSE que l'import. Refus en 409
+  `urn:netsift:problem:append-<code>` (`detail` : nom du fichier concerné) : `not-appendable`, `nothing-new`,
+  `modified`, `earlier`, `overlap`, `linktype`. Pendant l'ajout, la session est `importing`.
 - `DELETE /api/v1/sessions/{id}` (supprime la base et les blobs, jamais les captures sources).
 - `GET /api/v1/sessions/{id}/chunks`, `GET /api/v1/sessions/{id}/anomalies`.
 
@@ -27,7 +32,8 @@ suivre l'import et vérifier la continuité des chunks.
 
 1. En-tête : « Captures », bouton principal « Importer un dossier », secondaire « Importer un fichier ».
 2. Tableau des sessions : nom, période capturée, durée, taille, paquets, chunks, état (badge), anomalies (compteur),
-   actions (ouvrir, renommer, supprimer avec confirmation). Ligne cliquable -> Overview de la session.
+   actions (ouvrir, ajouter des chunks pour une session prête ou incomplète, renommer, supprimer avec
+   confirmation). Ligne cliquable -> Overview de la session.
 3. Assistant d'import (panneau latéral ou modale large) :
    - étape 1 : choix du dossier (dialogue natif en desktop ; explorateur limité à `/captures` en mode dev) ;
    - étape 2 : résultat du scan — groupes détectés, pour chacun : motif reconnu (dumpcap, tcpdump -C, ...),
@@ -40,6 +46,10 @@ suivre l'import et vérifier la continuité des chunks.
      en cours (« Finalisation : construction des index ») et le pourcentage devient « Étape n sur N ».
      L'utilisateur peut fermer l'assistant, l'import continue (indicateur dans l'en-tête, « Finalisation n/N »
      pendant les étapes).
+   - ajout de chunks (« Ajouter des chunks à <session> ») : même assistant ; l'étape 1 propose dossier ou fichier,
+     l'étape 2 n'a pas de nom de session mais rappelle la règle (chunks déjà présents ignorés, nouveaux chunks
+     après la fin de la session, flux en cours à la jonction scindés en deux flux) ; un refus est expliqué dans
+     l'étape 2 (« <fichier> commence avant la fin de la session. ») ; l'étape 3 est la progression de l'import.
 4. Détail de session (onglet « Sources » accessible depuis l'Overview) : frise de couverture des chunks
    (un segment par chunk, trous en hachures, chevauchements en surbrillance), tableau des chunks, anomalies.
 
@@ -52,3 +62,5 @@ Responsive : sous 768 px, le tableau des sessions passe en cartes ; la frise res
 - Deux groupes de préfixes différents dans un dossier -> deux groupes proposés au scan.
 - Annulation à 50 % -> session `incomplete` consultable.
 - Supprimer une session ne touche pas aux fichiers sources (test).
+- Importer A puis ajouter B donne la même session qu'importer A+B (ADR-040, test d'équivalence) ; un ajout
+  refusé ne modifie pas la session.

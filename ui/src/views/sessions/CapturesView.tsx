@@ -1,12 +1,19 @@
 import { useNavigate } from '@tanstack/react-router';
 import type { ColumnDef } from '@tanstack/react-table';
-import { Activity, ArrowRight, File, FolderOpen, Lock, Pencil, Trash2 } from 'lucide-react';
+import { Activity, ArrowRight, File, FolderOpen, FolderPlus, Lock, Pencil, Trash2 } from 'lucide-react';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useServerInfo } from '../../api/queries';
 import { useSessions } from '../../api/sessionQueries';
 import type { SessionSummary } from '../../api/types/SessionSummary';
-import { isActive, openImportWizard, reopenImportProgress, trackImport, useImportState } from '../../app/importTracker';
+import {
+  isActive,
+  openAppendWizard,
+  openImportWizard,
+  reopenImportProgress,
+  trackImport,
+  useImportState,
+} from '../../app/importTracker';
 import { Badge } from '../../components/Badge';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
@@ -174,7 +181,7 @@ function SessionTable({ sessions, readOnly, onRename, onDelete }: ListProps) {
         id: 'name',
         accessorFn: (s) => s.name,
         header: t('views.captures.col.name'),
-        size: 176,
+        size: 160,
         cell: ({ row }) => (
           <span data-testid="truncatable" title={row.original.name} className="block truncate font-medium">
             {row.original.name}
@@ -185,7 +192,7 @@ function SessionTable({ sessions, readOnly, onRename, onDelete }: ListProps) {
         id: 'period',
         accessorFn: (s) => s.first_ts_us ?? Number.MAX_SAFE_INTEGER,
         header: t('views.captures.col.period'),
-        size: 236,
+        size: 224,
         cell: ({ row }) => <Period session={row.original} />,
       },
       {
@@ -239,7 +246,7 @@ function SessionTable({ sessions, readOnly, onRename, onDelete }: ListProps) {
         id: 'actions',
         header: t('views.captures.col.actions'),
         enableSorting: false,
-        size: 124,
+        size: 152,
         cell: ({ row }) => (
           <SessionActions
             session={row.original}
@@ -351,6 +358,8 @@ function SessionActions({ session, readOnly, onOpen, onRename, onDelete }: Actio
   const { t } = useTranslation();
   const { current } = useImportState();
   const importing = session.state === 'importing';
+  // Only a finished session takes new chunks (ADR-040).
+  const appendable = session.state === 'ready' || session.state === 'incomplete';
   const name = session.name;
   const icon = { 'aria-hidden': true, size: 16, strokeWidth: 1.75 } as const;
 
@@ -393,6 +402,20 @@ function SessionActions({ session, readOnly, onOpen, onRename, onDelete }: Actio
       >
         <ArrowRight {...icon} />
       </Button>
+      {appendable && (
+        <Button
+          variant="ghost"
+          icon
+          disabled={readOnly}
+          aria-label={t('views.captures.addChunks', { name })}
+          title={t('views.captures.addChunks', { name })}
+          onClick={() => {
+            openAppendWizard({ sessionId: session.id, name: session.name });
+          }}
+        >
+          <FolderPlus {...icon} />
+        </Button>
+      )}
       <Button
         variant="ghost"
         icon

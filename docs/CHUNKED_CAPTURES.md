@@ -94,13 +94,37 @@ conventions de nommage dumpcap (les deux ordres), editcap et tcpdump `-C`. Cas �
 - chevauchement (deux interfaces) -> fusion k-voies, ordre global croissant vérifié ;
 - résultat identique (snapshot `insta` des tables) entre « fichier unique » et « même trafic découpé ».
 
-Ce dernier test est le critère d'acceptation principal de la fonctionnalité.
+Ce dernier test est le critère d'acceptation principal de la fonctionnalité. Pour l'ajout de chunks
+(`netsift-engine/tests/append.rs`) : importer A puis ajouter B donne la session de l'import de A+B, table
+par table, quel que soit le nombre de shards ; jonction (fichier manquant, trou) ; flux coupés ; refus ;
+annulation ; échec et plantage d'un ajout.
+
+## Ajout de chunks à une session (P5.13, ADR-040)
+
+Une session `ready` ou `incomplete` accepte de nouveaux chunks (`POST /sessions/{id}/append`,
+`netsift ingest --append <session>`, action « Ajouter des chunks » de la vue Captures) :
+
+1. **Inventaire et groupe** comme un import. Les membres déjà dans la session sont ignorés : même chemin
+   et inchangés (taille, date de modification, empreinte des 64 premiers Kio), ou copie d'un chunk lu
+   (même taille et même empreinte). Redonner un dossier qui a grandi n'ajoute que ses nouveaux fichiers.
+2. **Refus** avant toute écriture : rien de nouveau ; chunk déjà lu modifié depuis ; chunk qui commence
+   avant le début de la session ou avant la fin de ce qu'elle contient (les chunks déjà analysés ne peuvent
+   pas être fusionnés par horodatage avec lui) ; types de lien sans rien de commun avec la session.
+3. **Numérotation** : les chunks suivent `max(chunks.id)`, les trames `meta.import.next_frame` (index de
+   la prochaine trame, écrit à la fin de chaque passe) : les identifiants de flux ne se répètent jamais
+   (ADR-022). Après un plantage, la clé manque et l'index repart d'un plancher calculé sur les lignes.
+4. **Jonction** : trou temporel, numéros manquants (même jeu nommé), changement de types de lien ou de
+   snaplen entre le dernier chunk de la session et le premier nouveau, comme dans un import unique.
+5. **Lecture** par le pipeline de l'import, puis étapes de fin d'import rejouées sur toute la session,
+   statistiques cumulées, bases de plages supprimées.
+
+**Flux à cheval** : l'état des flux n'est pas conservé entre deux passes. Un flux actif à la fin de la
+session s'y est terminé ; ses paquets suivants ouvrent un nouveau flux, repris en cours (TCP sans SYN). Une
+transaction coupée reste coupée (requête HTTP ou DNS sans réponse d'un côté, réponse seule de l'autre).
+Hors ces flux, le résultat est celui de l'import unique de tous les chunks, table par table ; les
+agrégats par paquet (séries temporelles) sont toujours identiques.
 
 ## Plus tard (phase 5)
 
-- Ajout de nouveaux chunks à une session existante (append si `first_ts` > dernier ts analysé).
-  Le compteur de trames globales doit alors reprendre au nombre de paquets déjà importés : l'index
-  de trame sert d'identifiant de flux (ADR-022), et repartir de 0 ferait entrer les nouveaux flux en
-  collision avec les lignes existantes, fusionnées sans erreur par les upserts.
-- Surveillance d'un dossier en cours d'écriture par dumpcap (analyse au fil de l'eau).
-- `.zst` / `.lz4`.
+- Surveillance d'un dossier en cours d'écriture par dumpcap (analyse au fil de l'eau, P5.14, sur l'ajout
+  de chunks : ne lire un fichier qu'une fois fermé, regrouper les nouveaux fichiers d'un ajout).

@@ -4,10 +4,11 @@ import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useServerInfo } from '../../../api/queries';
 import { sessionKeys } from '../../../api/sessionQueries';
-import { scanImport, startImport } from '../../../api/sessions';
+import { ApiError } from '../../../api/client';
+import { appendChunks, scanImport, startImport } from '../../../api/sessions';
 import type { ScanGroup } from '../../../api/types/ScanGroup';
 import type { ScanResponse } from '../../../api/types/ScanResponse';
-import { type PickKind, trackImport } from '../../../app/importTracker';
+import { type AppendTarget, type PickKind, trackImport } from '../../../app/importTracker';
 import { Badge } from '../../../components/Badge';
 import { Button } from '../../../components/Button';
 import { ErrorNote } from '../../../components/ErrorNote';
@@ -34,14 +35,29 @@ function groupIds(scan: ScanResponse, choice: GroupChoice | null): number[] {
   return id === undefined ? [] : [id];
 }
 
+/** Refusals of an append (`urn:netsift:problem:append-<code>`, ADR-040). */
+const APPEND_PROBLEM = 'urn:netsift:problem:append-';
+const APPEND_CODES = new Set(['not-appendable', 'nothing-new', 'modified', 'earlier', 'overlap', 'linktype'] as const);
+type AppendCode = typeof APPEND_CODES extends Set<infer S> ? S : never;
+const isAppendCode = (c: string): c is AppendCode => (APPEND_CODES as Set<string>).has(c);
+
+/** Code of a refused append, `null` for any other error. */
+function appendRefusal(error: unknown): AppendCode | null {
+  if (!(error instanceof ApiError) || !error.kind.startsWith(APPEND_PROBLEM)) return null;
+  const code = error.kind.slice(APPEND_PROBLEM.length);
+  return isAppendCode(code) ? code : null;
+}
+
 interface ReviewStepProps {
   kind: PickKind;
   path: string;
+  /** Session the chunks are added to; `null` or absent: a new session. */
+  appendTo?: AppendTarget | null;
   onBack: () => void;
 }
 
-/** Step 2: scan result (detected groups), group choice, session name, start. */
-export function ReviewStep({ kind, path, onBack }: ReviewStepProps) {
+/** Step 2: scan result (detected groups), group choice, session name (or target session), start. */
+export function ReviewStep({ kind, path, appendTo = null, onBack }: ReviewStepProps) {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const readOnly = useServerInfo().data?.read_only === true;
@@ -63,17 +79,21 @@ export function ReviewStep({ kind, path, onBack }: ReviewStepProps) {
 
   const start = useMutation({
     mutationFn: () =>
-      startImport({
-        path,
-        group_ids: selected,
-        name: name.trim() === '' ? null : name.trim(),
-        recursive,
-      }),
+      appendTo === null
+        ? startImport({
+            path,
+            group_ids: selected,
+            name: name.trim() === '' ? null : name.trim(),
+            recursive,
+          })
+        : appendChunks(appendTo.sessionId, { path, group_ids: selected, recursive }),
     onSuccess: (res) => {
-      trackImport(res.session_id, name.trim() === '' ? baseName(path) : name.trim());
+      const label = appendTo?.name ?? (name.trim() === '' ? baseName(path) : name.trim());
+      trackImport(res.session_id, label);
       void qc.invalidateQueries({ queryKey: sessionKeys.all });
     },
   });
+  const refusal = appendRefusal(start.error);
 
   return (
     <WizardDialog
@@ -90,7 +110,11 @@ export function ReviewStep({ kind, path, onBack }: ReviewStepProps) {
               start.mutate();
             }}
           >
-            {start.isPending ? t('views.import.starting') : t('views.import.start')}
+            {start.isPending
+              ? t('views.import.starting')
+              : appendTo === null
+                ? t('views.import.start')
+                : t('views.import.startAppend')}
           </Button>
         </>
       }
@@ -185,25 +209,42 @@ export function ReviewStep({ kind, path, onBack }: ReviewStepProps) {
                 </ul>
               </details>
             )}
-            <div className="flex min-w-0 flex-col gap-1.5">
-              <label htmlFor={nameId} className="text-meta font-medium text-muted">
-                {t('views.import.sessionName')}
-              </label>
-              <input
-                id={nameId}
-                value={name}
-                maxLength={200}
-                onChange={(e) => {
-                  setName(e.target.value);
-                }}
-                className="h-8 w-full min-w-0 rounded-md border border-line bg-surface px-2"
-              />
-            </div>
+            {appendTo === null ? (
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <label htmlFor={nameId} className="text-meta font-medium text-muted">
+                  {t('views.import.sessionName')}
+                </label>
+                <input
+                  id={nameId}
+                  value={name}
+                  maxLength={200}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                  }}
+                  className="h-8 w-full min-w-0 rounded-md border border-line bg-surface px-2"
+                />
+              </div>
+            ) : (
+              <p className="text-body text-muted">{t('views.import.appendNote')}</p>
+            )}
           </>
         )}
-        {start.isError && (
-          <ErrorNote error={start.error} format={(message) => t('views.import.startError', { message })} />
-        )}
+        {start.isError &&
+          (refusal === null ? (
+            <ErrorNote
+              error={start.error}
+              format={(message) =>
+                t(appendTo === null ? 'views.import.startError' : 'views.import.appendError', { message })
+              }
+            />
+          ) : (
+            <p role="alert" className="min-w-0 text-meta text-danger [overflow-wrap:anywhere]">
+              {/* The file concerned (a name, never a path) for the codes that name one. */}
+              {t(`views.import.appendRefused.${refusal}`, {
+                name: start.error instanceof ApiError ? start.error.message : '',
+              })}
+            </p>
+          ))}
       </div>
     </WizardDialog>
   );

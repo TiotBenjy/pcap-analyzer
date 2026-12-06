@@ -6,6 +6,7 @@
 
 import { apiGet, apiSend, apiSendEmpty, apiStream } from './client';
 import type { AnomalyInfo } from './types/AnomalyInfo';
+import type { AppendRequest } from './types/AppendRequest';
 import type { BrowseResponse } from './types/BrowseResponse';
 import type { ChunkInfo } from './types/ChunkInfo';
 import type { ImportEvent } from './types/ImportEvent';
@@ -60,6 +61,14 @@ export function scanImport(req: ScanRequest, signal?: AbortSignal): Promise<Scan
 /** Starts an import in the background; follow it with `streamImportEvents`. */
 export function startImport(req: ImportRequest): Promise<ImportResponse> {
   return apiSend('POST', '/sessions/import', req);
+}
+
+/**
+ * Appends new chunks to a ready or incomplete session (ADR-040); follow it with
+ * `streamImportEvents` on the same session. Refusals are 409 `urn:netsift:problem:append-*`.
+ */
+export function appendChunks(id: string, req: AppendRequest): Promise<ImportResponse> {
+  return apiSend('POST', `${sessionPath(id)}/append`, req);
 }
 
 export function cancelImport(id: string): Promise<void> {

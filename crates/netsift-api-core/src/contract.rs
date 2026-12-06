@@ -176,6 +176,19 @@ pub struct ImportResponse {
     pub session_id: String,
 }
 
+/// Chunks to append to an existing session (`POST /sessions/{id}/append`, ADR-040). Answered
+/// by an [`ImportResponse`]; the progress is the event stream of the session, as for an import.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AppendRequest {
+    pub path: String,
+    /// Groups of the input to append, as for an import. Empty: the only group.
+    #[serde(default)]
+    pub group_ids: Vec<u32>,
+    #[serde(default)]
+    pub recursive: bool,
+}
+
 /// Import progress snapshot (event `progress`, at most a few per second).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]

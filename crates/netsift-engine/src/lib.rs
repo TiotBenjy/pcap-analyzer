@@ -1,6 +1,7 @@
 //! Ingestion pipeline orchestration: threads, progress, cancellation.
 //!
-//! [`ingest`] imports a capture file or a folder of chunks into a new session:
+//! [`ingest`] imports a capture file or a folder of chunks into a new session ([`append`] adds
+//! chunks to an existing one, ADR-040):
 //!
 //! 1. [`plan_input`]: inventory, grouping into chunk sets, [`GroupSelection`];
 //! 2. one reader thread (`ChunkSetSource`: ordering, k-way merge, continuity checks);
@@ -19,6 +20,7 @@
     clippy::panic
 )]
 
+mod append;
 mod blobs;
 mod error;
 pub mod export;
@@ -29,6 +31,7 @@ mod plan;
 pub mod thumbs;
 pub mod translate;
 
+pub use append::{APPEND_FAILED_DETAIL, AppendRefusal, AppendReport, append};
 pub use error::EngineError;
 pub use export::{
     ExportError, ExportPlan, ExportProgress, ExportReport, Selection as ExportSelection,

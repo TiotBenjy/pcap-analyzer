@@ -69,6 +69,8 @@ Les branches suivantes se rebasent sur le `main` à jour (le `merge` le fait), d
 plus structurante.
 
 ## 6. Pousser et clôturer
+- La CI ne lance pas les captures visuelles : avant un `--push` qui touche l'UI ou la démo, lancer
+  `./x.sh -C <worktree> shots all all` sur la branche rebasée (toutes les vues, pas seulement les siennes).
 - Si un remote existe : `scripts/wt.sh merge <dernière> --push`, ou `scripts/wt.sh push <branche>` au fil de l'eau
   (déclenche la CI). Pas de `gh` : l'utilisateur regarde l'onglet Actions de GitHub.
 - Quand toute la vague est `[x]`, résume à l'utilisateur ce qui a été fusionné et propose de montrer le

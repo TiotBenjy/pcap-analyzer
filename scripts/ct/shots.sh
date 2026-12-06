@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Exécuté DANS le conteneur par `./x.sh shots [vue] [langue]` (et en CI par scripts/ci/shots.sh).
+# Exécuté DANS le conteneur par `./x.sh shots [vue] [langue]` (hors CI depuis le 2026-12-06 : à lancer en local avant de pousser main).
 # Démarre l'API en lecture seule, construit l'UI, la sert avec `vite preview` (dont le proxy
 # ajoute le jeton), puis Playwright capture chaque vue en 375/768/1280/1920, clair et sombre,
 # et applique les assertions anti-débordement et anti-chevauchement de docs/UI_GUIDELINES.md.

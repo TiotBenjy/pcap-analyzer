@@ -127,6 +127,11 @@ utilisation) : `wt.sh rm` / `merge --cleanup` suppriment le target du worktree r
 - Le push d'une branche déclenche `ci.yml` ; le push d'un tag `vX.Y.Z` (par `scripts/release.sh`
   uniquement) déclenche `release.yml`. Pas de `gh` : suivi par `scripts/release-status.sh` (API
   publique GitHub) ou l'onglet Actions.
+- La CI ne lance pas les captures visuelles (trop longues, décision de l'utilisateur du 2026-12-06), et
+  le gate `./x.sh check` non plus. Avant de pousser `main` (`wt.sh merge --push`) une branche qui touche
+  l'UI, la démo (`crates/netsift-cli/src/demo/`) ou les fixtures qu'elle utilise, lancer
+  `./x.sh -C <worktree> shots all all` sur la branche rebasée : la démo est partagée par les captures de
+  toutes les vues, une branche peut donc casser celles d'une autre vue.
 
 ## Publier une version
 

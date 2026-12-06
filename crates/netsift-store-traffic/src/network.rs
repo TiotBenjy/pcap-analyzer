@@ -510,7 +510,10 @@ fn finish(
     (nodes, edges, edges_total)
 }
 
-fn endpoint_infos(conn: &Connection, ips: &[String]) -> Result<HashMap<IpAddr, EndpointInfo>> {
+pub(crate) fn endpoint_infos(
+    conn: &Connection,
+    ips: &[String],
+) -> Result<HashMap<IpAddr, EndpointInfo>> {
     let mut stmt = conn.prepare_cached(
         "SELECT ip, names, category, country FROM hosts \
          WHERE ip IN (SELECT value FROM json_each(?1))",
@@ -993,10 +996,11 @@ const HOST_LABELS: &str = "SELECT DISTINCT j.value FROM conversations c, json_ea
     WHERE c.src_ip = ?1 UNION SELECT DISTINCT j.value FROM conversations c, \
     json_each(c.protocols) j WHERE c.dst_ip = ?1";
 
-fn neighbors(conn: &Connection, text: &str) -> Result<(u64, Vec<Neighbor>)> {
+/// Number of peers of a host and the `limit` with the most bytes (no endpoint info yet).
+pub(crate) fn neighbors(conn: &Connection, text: &str, limit: u32) -> Result<(u64, Vec<Neighbor>)> {
     let sql = neighbors_sql();
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![text, MAX_NEIGHBORS], |r| {
+    let rows = stmt.query_map(params![text, limit], |r| {
         let peer: String = r.get(0)?;
         let raw: Option<String> = r.get(3)?;
         let labels: BTreeSet<String> = match raw {
@@ -1083,7 +1087,7 @@ pub fn node_detail(conn: &Connection, ip: IpAddr) -> Result<Option<NodeDetail>> 
         .collect::<rusqlite::Result<_>>()?;
     drop(stmt);
 
-    let (peers, mut neighbors) = neighbors(conn, &text)?;
+    let (peers, mut neighbors) = neighbors(conn, &text, MAX_NEIGHBORS)?;
     detail.peers = peers;
     let mut protocols = BTreeSet::new();
     // Every label of the host (the neighbors above are only the top ones).

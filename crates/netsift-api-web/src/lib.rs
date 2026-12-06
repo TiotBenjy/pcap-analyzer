@@ -4,6 +4,7 @@
 //! A new tab of the group adds its module here: one `mod` line and one `.merge` line, sorted.
 
 mod dns;
+mod hosts;
 mod http;
 mod tls;
 
@@ -16,6 +17,7 @@ use netsift_api_core::AppState;
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .merge(dns::routes())
+        .merge(hosts::routes())
         .merge(http::routes())
         .merge(tls::routes())
 }

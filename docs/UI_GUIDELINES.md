@@ -116,8 +116,11 @@ Points de rupture : `sm` 640, `md` 768, `lg` 1024, `xl` 1280, `2xl` 1536.
 Une vue n'invente pas de composant visuel ad hoc s'il en existe un. En particulier :
 
 - toute adresse IP passe par `Endpoint` (DTO ou adresse seule ; `show` : `name` par défaut, `address`,
-  `both`, `stacked` ; `copy` dans les panneaux de détail). Le lien vers la fiche hôte (P5.12) se
-  branchera par `HostLinkContext` (`components/hostLink.ts`), sans toucher aux vues ;
+  `both`, `stacked` ; `copy` dans les panneaux de détail). Elle ouvre la fiche de l'hôte (P5.12) grâce au
+  `HostLinkContext` posé par le layout de session (`components/hostLink.ts`), sans toucher aux vues ; dans
+  un élément déjà interactif (ligne cliquable de `DataTable`, ligne sélectionnable de `BarList`, ligne de
+  `ExpandableList`, tout bouton ou lien parent), elle reste du texte : mode sans lien automatique, ou
+  `link={false}` / `NoHostLink` ;
 - toute copie passe par `CopyButton` (icône 16 px, cible 32 px, « Copier <nom> » puis « Copié ») ;
 - toutes les barres horizontales avec valeurs passent par `BarList` (libellé tronqué + infobulle,
   valeur jamais tronquée, segments pour les deux sens d'une paire, lignes cliquables pour filtrer) ;

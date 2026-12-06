@@ -1991,6 +1991,62 @@ acceptée : la remplacer par une nouvelle qui la référence.
   créée vide par la mise à niveau, donc « non analysée » jusqu'à un réimport (ADR-013) ; la vue SMB le dit
   (`SmbStats.files_analyzed`).
 
+## ADR-043 — Fiche hôte : une route par section dans la crate du groupe qui possède les tables
+
+- Contexte : P5.12 (onglet Hosts, `docs/specs/hosts.md`). La fiche d'un hôte agrège ce que tous les groupes
+  savent de lui : flux, conversations, ports et rôles (`traffic`), DNS, HTTP et TLS (`web`), MAC et ARP
+  (`local`), fichiers, SMB et FTP (`files`), MQTT, SIP, Telnet et IBM MQ (`messaging`). ADR-033 et ADR-036
+  interdisent à une crate de vues de dépendre d'une autre crate de vues ou du store d'un autre groupe ; une
+  requête par section est demandée (moins de 300 ms chacune sur une grosse session).
+- Options écartées :
+  - **une route unique d'agrégation dans `netsift-api`** (qui dépend de tout) : une requête monstre dont le
+    temps est la somme des sections, sans chargement progressif, ni section repliée sans coût ; elle grossirait
+    la crate d'assemblage, recompilée par toute modification d'une vue, et irait contre ADR-033 (les routes
+    de vues vivent dans leurs crates) ;
+  - **une crate `netsift-api-hosts` dépendant de tous les stores de groupes** : nouvelle exception au graphe
+    des dépendances, et chaque branche qui change une table d'un groupe recompilerait cette crate et
+    éditerait son code ;
+  - **une table d'hôtes enrichie en fin d'import** (compteurs par protocole) : coût à chaque import et à
+    chaque ajout de chunks (ADR-040) pour une fiche ouverte de temps en temps, colonne à ajouter par
+    protocole, sessions anciennes non couvertes.
+- Décision :
+  - **une route par section, dans la crate de vues du groupe qui possède ses tables**, sous le préfixe
+    commun `/sessions/{id}/hosts/{ip}` : `traffic` sert la liste (`/hosts`, `/hosts/stats`), l'identité
+    (`/hosts/{ip}`), la série (`/timeline`), les pairs (`/peers`) et les services (`/services`), et filtre les
+    identifiants par hôte sur sa route existante (`/credentials?host=`) ; `web` sert `/web`, `local`
+    `/local`, `files` `/files`, `messaging` `/messaging`. Chaque crate ajoute un module `hosts` (une ligne
+    `mod`, une ligne `.merge`, points d'assemblage d'ADR-033) et son store un module `host_<groupe>` (`hosts`
+    pour `traffic`), réexporté par `netsift-store` (ADR-036). L'UI assemble les sections : une requête
+    chacune, en parallèle, une section repliée n'étant pas demandée ;
+  - **socle commun** : la ligne d'activité (« l'hôte apparaît N fois dans tel protocole, avec tel rôle, tant
+    de pairs, de telle date à telle date ») est décrite par chaque groupe en constantes
+    (`netsift_store_core::host::ActivitySpec` : table, colonnes de l'adresse, du pair et des dates, unité,
+    vue qui détaille) et comptée par une seule fonction du socle du store ; son DTO (`HostActivity`,
+    `HostRole`, `ActivityUnit`) et l'analyse de l'adresse du chemin (`parse_ip`, 400 si invalide) sont dans
+    `netsift-api-core::host`. Un protocole ajouté à un groupe ajoute une ligne à la liste de son groupe,
+    rien ailleurs ;
+  - **index** (migration `2400_hosts.sql`) : deux index couvrants des flux par adresse source et destination
+    (`first_ts, last_ts, bytes_fwd, bytes_rev`), qui remplacent les index sur l'adresse seule, les index
+    client de HTTP et TLS, et un index couvrant partiel des requêtes DNS d'un client ; celui-ci est nommé par la
+    requête (`INDEXED BY`) après vérification de son existence dans `sqlite_master`, seule exception à la règle
+    d'ADR-023 et ADR-030, parce que SQLite lui préfère un parcours par saut cinq fois plus lent sur un client
+    chargé ; les autres lectures par adresse avaient déjà leur index ou portent sur des tables petites. Aucune table, aucune étape de fin d'import : la vue est analysée dès que ses sources le sont,
+    sessions anciennes comprises ;
+  - **plage temporelle** (ADR-030) : les sections lues dans des tables repliées par la base de plage (liste,
+    identité, pairs, services) l'ouvrent comme les vues agrégées ; les autres filtrent leurs enregistrements
+    ponctuels par leur date, leurs lignes repliées par chevauchement ; la série répartit le volume de chaque
+    flux uniformément sur sa durée et ne garde que la part dans la période ;
+  - **lien depuis toutes les vues** : le layout de session pose une fois `HostLinkContext`, `Endpoint` devient
+    un lien vers `/sessions/{id}/hosts/{ip}` ; mode sans lien (`link={false}`, `NoHostLink`) dans un élément
+    déjà interactif (`DataTable` à lignes cliquables, `BarList` sélectionnable, en-têtes dépliables).
+- Conséquences : aucune crate ni dépendance nouvelle ; une section nouvelle est une route de plus dans la
+  crate de son groupe et un composant dans `ui/src/views/hosts/`. Une fiche ouverte envoie jusqu'à neuf
+  requêtes (dont certaines partagées entre sections) au lieu d'une ; chacune est bornée (top 10, 20, 200) et
+  lit un hôte par un index qui commence par son adresse, sauf la série, linéaire en nombre de flux de l'hôte
+  par index couvrant (`docs/perf/hosts.md`). Les index couvrants des flux ajoutent les colonnes de dates et
+  d'octets aux deux index par adresse qu'ils remplacent. La source de chaque nom (DNS, NBNS, DHCP) n'est pas
+  stockée : `hosts.names` reste réuni, la section DNS dit quels noms résolvent vers l'adresse.
+
 ## ADR-044 — MQTT sur WebSocket : l'analyseur `mqtt` lit lui-même l'Upgrade
 
 - Contexte : P5.15b (`docs/specs/mqtt.md`). MQTT passe aussi par WebSocket (RFC 6455, section 6 des specs

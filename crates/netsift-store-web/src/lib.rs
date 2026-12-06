@@ -3,6 +3,7 @@
 //! the records and the steps of every group.
 
 pub mod dns;
+pub mod host_web;
 pub mod http;
 pub mod tls;
 

@@ -9,11 +9,12 @@ import {
 } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp } from 'lucide-react';
-import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/cn';
 import { MD_QUERY, useMediaQuery } from '../lib/useMediaQuery';
 import { EmptyState } from './EmptyState';
+import { NoHostLink } from './NoHostLink';
 
 declare module '@tanstack/react-table' {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- signature imposed by TanStack
@@ -128,9 +129,12 @@ export function DataTable<T>({
           },
         };
 
+  // Rows that open something: their addresses are not links (no button in the row's action).
+  const wrap = (node: ReactNode) => (onRowClick === undefined ? node : <NoHostLink>{node}</NoHostLink>);
+
   if (asCards) {
     const headers = new Map(table.getFlatHeaders().map((h) => [h.column.id, h]));
-    return (
+    return wrap(
       <div ref={scrollRef} className="relative w-full min-w-0 overflow-auto" style={{ maxHeight }} data-testid="datatable">
         <ul aria-label={ariaLabel} className="divide-y divide-line">
           {padTop > 0 && <li aria-hidden style={{ height: padTop }} />}
@@ -191,7 +195,7 @@ export function DataTable<T>({
     );
   }
 
-  return (
+  return wrap(
     <div ref={scrollRef} className="relative w-full min-w-0 overflow-auto" style={{ maxHeight }} data-testid="datatable">
       <table
         aria-label={ariaLabel}

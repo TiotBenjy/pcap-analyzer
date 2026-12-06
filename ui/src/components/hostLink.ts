@@ -1,9 +1,9 @@
 import { createContext } from 'react';
 
 /**
- * Extension point of `Endpoint` for the host page (P5.12, not implemented yet): a provider
- * placed around a view turns every address into a button that opens the page of that host.
- * Without a provider (today), an address is plain text.
+ * Extension point of `Endpoint` for the host page (P5.12, docs/specs/hosts.md): the session layout
+ * provides it once, so that every address becomes a button that opens the page of that host. Without
+ * a provider (outside a session, tests), or under `NoHostLink`, an address is plain text.
  */
 export interface HostLink {
   /** Opens the host page of `ip`. */

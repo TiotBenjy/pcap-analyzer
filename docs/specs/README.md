@@ -15,7 +15,7 @@ Règles transverses (sauf mention contraire) :
   lignes filtrées).
 - Les filtres d'une vue sont reflétés dans l'URL (partage d'état, retour arrière).
 - Toute IP affichée utilise le composant `Endpoint` (IP mono, port grisé, drapeau, nom résolu en infobulle,
-  clic -> fiche hôte quand l'onglet Hosts existera ; d'ici là, copie).
+  clic -> fiche hôte, `hosts.md` ; texte seul dans un élément déjà interactif).
 - Toute liste longue est paginée côté serveur (keyset) et virtualisée côté UI.
 - Le bouton flottant « To Details » de la référence est remplacé par une navigation interne
   (ancres de section dans l'en-tête de page).
@@ -31,6 +31,7 @@ Index, une ligne par spec, triée par nom de fichier (une nouvelle spec ajoute s
 - [`ethernet.md`](ethernet.md) : Ethernet (phase 5)
 - [`export-pcap.md`](export-pcap.md) : Save PCAP, Overview et Connections (phase 4)
 - [`ftp.md`](ftp.md) : FTP (phase 5)
+- [`hosts.md`](hosts.md) : Hosts, liste des hôtes et fiche par hôte (phase 5)
 - [`http-headers.md`](http-headers.md) : HTTP Headers (phase 3)
 - [`http.md`](http.md) : HTTP (phase 3)
 - [`ibm-mq.md`](ibm-mq.md) : IBM MQ (phase 5)

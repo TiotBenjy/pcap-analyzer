@@ -10,10 +10,12 @@ interface SearchInputProps {
   /** Width rules of the field in its bar (it grows by default, up to 20 rem from `sm`). */
   className?: string;
   autoFocus?: boolean;
+  /** Longest text accepted (the limit of the API route). */
+  maxLength?: number;
 }
 
 /** The only search field of the UI: magnifier icon, 32 px high, grows in a wrapping filter bar. */
-export function SearchInput({ value, onChange, placeholder, className, autoFocus = false }: SearchInputProps) {
+export function SearchInput({ value, onChange, placeholder, className, autoFocus = false, maxLength }: SearchInputProps) {
   const { t } = useTranslation();
   const label = placeholder ?? t('common.search');
   return (
@@ -25,6 +27,7 @@ export function SearchInput({ value, onChange, placeholder, className, autoFocus
         value={value}
         placeholder={label}
         {...(autoFocus ? { 'data-autofocus': true } : {})}
+        {...(maxLength === undefined ? {} : { maxLength })}
         onChange={(e) => {
           onChange(e.target.value);
         }}

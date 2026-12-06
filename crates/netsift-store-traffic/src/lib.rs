@@ -4,6 +4,7 @@
 
 pub mod connections;
 pub mod credentials;
+pub mod hosts;
 pub mod network;
 pub mod ports;
 pub mod ranges;

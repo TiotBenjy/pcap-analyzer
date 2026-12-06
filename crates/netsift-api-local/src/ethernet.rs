@@ -53,7 +53,7 @@ pub enum MacKind {
 }
 
 impl MacKind {
-    fn parse(s: &str) -> Self {
+    pub(crate) fn parse(s: &str) -> Self {
         match s {
             "multicast" => Self::Multicast,
             "broadcast" => Self::Broadcast,

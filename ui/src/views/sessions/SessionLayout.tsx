@@ -1,6 +1,6 @@
-import { getRouteApi, Link, Outlet } from '@tanstack/react-router';
+import { getRouteApi, Link, Outlet, useNavigate } from '@tanstack/react-router';
 import { SearchX } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../api/client';
 import { useSession } from '../../api/sessionQueries';
@@ -9,7 +9,9 @@ import { useRangeGuard } from '../../app/timeRange';
 import { preloadChartRenderer } from '../../charts/loadRenderer';
 import { Card } from '../../components/Card';
 import { EmptyState } from '../../components/EmptyState';
+import { type HostLink, HostLinkContext } from '../../components/hostLink';
 import { PageHeader } from '../../components/PageHeader';
+import { hostPath } from '../hosts/hostPath';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -34,6 +36,19 @@ export default function SessionLayout() {
   // Most session views draw charts: their renderer is loaded once the session is shown.
   useEffect(() => preloadChartRenderer(), []);
 
+  // Every address of the session views opens the page of its host (P5.12): set once here. The
+  // time range of the URL is kept (`retainSearchParams` of the session route).
+  const navigate = useNavigate();
+  const hostLink = useMemo<HostLink>(
+    () => ({
+      open: (ip) => {
+        void navigate({ to: hostPath(sessionId, ip) } as never);
+      },
+      label: (ip) => t('views.hosts.openHost', { ip }),
+    }),
+    [navigate, sessionId, t],
+  );
+
   if (notFound) {
     return (
       <div className="flex flex-col gap-4">
@@ -53,5 +68,9 @@ export default function SessionLayout() {
       </div>
     );
   }
-  return <Outlet />;
+  return (
+    <HostLinkContext value={hostLink}>
+      <Outlet />
+    </HostLinkContext>
+  );
 }

@@ -192,3 +192,42 @@ fn filters_stats_and_paging() {
     assert_eq!((top[0].entries, top[0].seen, top[0].plaintext), (5, 5, 5));
     assert_eq!(others, 1);
 }
+
+#[test]
+fn the_host_filter_keeps_the_entries_of_either_side() {
+    let conn = db();
+    row("a", "ftp", "plaintext", 1, 1).insert(&conn).unwrap();
+    let mut other = row("b", "snmp", "plaintext", 2, 2);
+    other.client_ip = Some(ip(20));
+    other.server_ip = Some(ip(30));
+    other.insert(&conn).unwrap();
+    let mut served = row("c", "http", "plaintext", 3, 3);
+    served.client_ip = Some(ip(40));
+    served.server_ip = Some(ip(10));
+    served.insert(&conn).unwrap();
+
+    let host = |last: u8| CredentialFilter {
+        host: Some(ip(last)),
+        ..CredentialFilter::default()
+    };
+    let fps = |f: &CredentialFilter| -> Vec<String> {
+        page(&conn, f, &PageRequest::first(10))
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|e| fp_of(&conn, &e.id))
+            .collect()
+    };
+    // Client of "a", server of "c".
+    assert_eq!(fps(&host(10)), vec!["a", "c"]);
+    assert_eq!(count(&conn, &host(10)).unwrap(), 2);
+    assert_eq!(fps(&host(30)), vec!["b"]);
+    assert_eq!(count(&conn, &host(99)).unwrap(), 0);
+    // Combined with the other filters and the range.
+    let ftp = CredentialFilter {
+        protocol: Some("ftp".to_owned()),
+        range: TimeRange::new(0, 2),
+        ..host(10)
+    };
+    assert_eq!(fps(&ftp), vec!["a"]);
+}

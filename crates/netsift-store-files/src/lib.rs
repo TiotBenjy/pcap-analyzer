@@ -4,6 +4,7 @@
 
 pub mod documents;
 pub mod ftp;
+pub mod host_files;
 pub mod objects;
 pub mod smb;
 

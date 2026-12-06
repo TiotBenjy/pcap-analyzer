@@ -9,6 +9,7 @@
 //! - [`StoreWriter`]: single writer thread committing [`WriteRecord`]s in batches;
 //! - [`finalize`]: end-of-import steps (ADR-014) and their markers in `meta`; [`deferred`]: the
 //!   first step, `indexes` (ADR-023);
+//! - [`host`]: activity of one host in the tables of a group (host page);
 //! - [`query`]: base read queries (chunks, anomalies, flows, `meta`) and keyset pagination;
 //! - [`range`]: time ranges of the filtered routes (ADR-030); [`ranges`]: cache of the range
 //!   databases of the aggregated views;
@@ -25,6 +26,7 @@ pub mod catalog;
 pub mod deferred;
 mod error;
 pub mod finalize;
+pub mod host;
 mod id;
 pub mod migrate;
 pub mod query;

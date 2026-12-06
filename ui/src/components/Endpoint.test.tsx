@@ -5,6 +5,7 @@ import { setupUser } from '../test/user';
 import { Endpoint } from './Endpoint';
 import { endpointAddress, endpointTitle, toEndpoint } from './endpointText';
 import { HostLinkContext } from './hostLink';
+import { NoHostLink } from './NoHostLink';
 
 const host = { ip: '2001:db8::1', names: ['web.example.test', 'alias.test'], category: 'public' as const, country: 'FR' };
 
@@ -71,5 +72,36 @@ describe('Endpoint', () => {
     );
     await user.click(screen.getByRole('button', { name: 'Open 2001:db8::1' }));
     expect(open).toHaveBeenCalledWith('2001:db8::1');
+  });
+
+  it('stays plain text without link, or under NoHostLink', () => {
+    const link = { open: vi.fn(), label: (ip: string) => `Open ${ip}` };
+    render(
+      <HostLinkContext value={link}>
+        <Endpoint endpoint={host} link={false} />
+        <NoHostLink>
+          <button type="button">
+            <Endpoint endpoint="10.0.0.1" />
+          </button>
+        </NoHostLink>
+      </HostLinkContext>,
+    );
+    expect(screen.queryByRole('button', { name: /^Open/ })).toBeNull();
+    // No button inside the button of the row.
+    expect(document.querySelectorAll('button button')).toHaveLength(0);
+  });
+
+  it('stays plain text inside an interactive element, even without NoHostLink', () => {
+    const link = { open: vi.fn(), label: (ip: string) => `Open ${ip}` };
+    render(
+      <HostLinkContext value={link}>
+        <button type="button" aria-expanded="false">
+          <Endpoint endpoint="10.0.0.2" />
+        </button>
+        <Endpoint endpoint="10.0.0.3" />
+      </HostLinkContext>,
+    );
+    expect(document.querySelectorAll('button button')).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Open 10.0.0.3' })).toBeInTheDocument();
   });
 });

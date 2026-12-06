@@ -246,22 +246,31 @@ pub struct CredentialFilter {
     /// Only entries whose span (`first_ts`, `last_ts`) overlaps this range; their `seen_count`
     /// stays that of the session.
     pub range: Option<TimeRange>,
+    /// Only entries whose client or server is this host (host page, P5.12).
+    pub host: Option<IpAddr>,
 }
 
 impl CredentialFilter {
     /// `WHERE` text and its values: the static variant of [`Self::static_sql`], plus the range.
     fn sql(&self) -> (Option<String>, Vec<Box<dyn ToSql>>) {
         let (clause, mut values) = self.static_sql();
-        let Some(r) = self.range else {
-            return (clause.map(str::to_owned), values);
-        };
-        values.push(Box::new(r.to_ns()));
-        values.push(Box::new(r.from_ns()));
-        let span = "c.first_ts < ? AND c.last_ts >= ?";
-        (
-            Some(clause.map_or_else(|| span.to_owned(), |c| format!("{c} AND {span}"))),
-            values,
-        )
+        let mut parts: Vec<&str> = clause.into_iter().collect();
+        if let Some(r) = self.range {
+            values.push(Box::new(r.to_ns()));
+            values.push(Box::new(r.from_ns()));
+            parts.push("c.first_ts < ? AND c.last_ts >= ?");
+        }
+        if let Some(host) = self.host {
+            let text = host.to_string();
+            values.push(Box::new(text.clone()));
+            values.push(Box::new(text));
+            parts.push("(c.client_ip = ? OR c.server_ip = ?)");
+        }
+        if parts.is_empty() {
+            (None, values)
+        } else {
+            (Some(parts.join(" AND ")), values)
+        }
     }
 
     /// Static `WHERE` text (one variant per combination, so indexes stay usable) and its values.

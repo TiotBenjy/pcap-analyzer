@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router';
 import { MousePointerClick } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -12,6 +13,7 @@ import { Flag } from '../../components/Flag';
 import { Skeleton } from '../../components/Skeleton';
 import { countryName } from '../../lib/countries';
 import { formatBytes, formatCount } from '../../lib/format';
+import { hostPath } from '../hosts/hostPath';
 import { cleanLabel, type NodeLabels, neighborsOf, nodeText } from './graphModel';
 import { Timestamp } from '../../components/Timestamp';
 
@@ -114,6 +116,9 @@ function HostDetail({ sessionId, node, resolveNames }: { sessionId: string; node
     <>
       <div className="flex min-w-0 flex-col gap-1">
         <Endpoint endpoint={endpoint} className="text-body font-medium" />
+        <Link to={hostPath(sessionId, endpoint.ip) as never} className="self-start text-meta text-accent hover:underline">
+          {t('views.network.panel.openHost')}
+        </Link>
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge>{t(`addressCategories.${endpoint.category}`)}</Badge>
           {roles.map((r) => (

@@ -275,6 +275,10 @@ CREATE TABLE dns_messages (
     is_error     INTEGER GENERATED ALWAYS AS (rcode IS NOT NULL AND rcode <> 'NOERROR') VIRTUAL
 );
 
+-- index dns_messages_client
+CREATE INDEX dns_messages_client ON dns_messages (client_ip, ts, qname, qtype, rcode, server_ip)
+    WHERE has_query = 1;
+
 -- index dns_messages_latency
 CREATE INDEX dns_messages_latency ON dns_messages (latency_ns, ts) WHERE latency_ns IS NOT NULL;
 
@@ -447,14 +451,17 @@ CREATE INDEX flows_bytes_total ON flows (bytes_total);
 -- index flows_conversation
 CREATE INDEX flows_conversation ON flows (src_ip, dst_ip, first_ts);
 
--- index flows_dst_ip
-CREATE INDEX flows_dst_ip ON flows (dst_ip);
-
 -- index flows_dst_port
 CREATE INDEX flows_dst_port ON flows (dst_port);
 
 -- index flows_first_ts
 CREATE INDEX flows_first_ts ON flows (first_ts, last_ts);
+
+-- index flows_host_dst
+CREATE INDEX flows_host_dst ON flows (dst_ip, first_ts, last_ts, bytes_fwd, bytes_rev);
+
+-- index flows_host_src
+CREATE INDEX flows_host_src ON flows (src_ip, first_ts, last_ts, bytes_fwd, bytes_rev);
 
 -- index flows_last_ts
 CREATE INDEX flows_last_ts ON flows (last_ts);
@@ -467,9 +474,6 @@ CREATE INDEX flows_packets_total ON flows (packets_total);
 
 -- index flows_service
 CREATE INDEX flows_service ON flows (dst_ip, dst_port, transport, src_ip);
-
--- index flows_src_ip
-CREATE INDEX flows_src_ip ON flows (src_ip);
 
 -- table ftp_lines
 CREATE TABLE ftp_lines (
@@ -663,6 +667,9 @@ CREATE TABLE http_transactions (
     resp_preview    TEXT,
     UNIQUE (flow_id, seq)
 );
+
+-- index http_transactions_client
+CREATE INDEX http_transactions_client ON http_transactions (client_ip, ts);
 
 -- index http_transactions_content_type
 CREATE INDEX http_transactions_content_type ON http_transactions (content_type, ts);
@@ -2209,6 +2216,9 @@ CREATE INDEX tls_sessions_cert_status ON tls_sessions (cert_status, cert_issues,
 
 -- index tls_sessions_cipher_suite
 CREATE INDEX tls_sessions_cipher_suite ON tls_sessions (cipher_suite, ts);
+
+-- index tls_sessions_client
+CREATE INDEX tls_sessions_client ON tls_sessions (client_ip, ts);
 
 -- index tls_sessions_ibm_mq
 CREATE INDEX tls_sessions_ibm_mq ON tls_sessions (ts, id) WHERE server_port = 1414 OR mq_channel IS NOT NULL;

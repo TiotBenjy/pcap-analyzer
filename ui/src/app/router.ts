@@ -21,6 +21,7 @@ import { validateRangeSearch } from './timeRange';
 //   /captures                         sessions list and import (no session)
 //   /settings                         preferences (no session)
 //   /sessions/$sessionId/<view>       analysis views of one session (overview, sources, dns...)
+//   /sessions/$sessionId/<view>/...   more routes of a view (`subPaths`: the page of one host)
 //   /overview, /dns, ...              legacy entry points: redirect to the last opened session
 //
 // Errors: every route renders `RouteError` (inside the shell, so the navigation stays usable);
@@ -76,12 +77,14 @@ const sessionIndexRoute = createRoute({
 // `views/<folder>/<id>.view.ts`, ADR-035), or the shared placeholder.
 const loadPlaceholder = () => import('../views/PlaceholderView');
 const SESSION_ITEMS = NAV_ITEMS.filter((i) => i.scope === 'session');
-const sessionViewRoutes = SESSION_ITEMS.map((item) =>
-  createRoute({
-    getParentRoute: () => sessionRoute,
-    path: item.path,
-    component: lazyRouteComponent(item.load ?? loadPlaceholder),
-  }),
+const sessionViewRoutes = SESSION_ITEMS.flatMap((item) =>
+  [item.path, ...(item.subPaths ?? []).map((sub) => `${item.path}${sub}`)].map((path) =>
+    createRoute({
+      getParentRoute: () => sessionRoute,
+      path,
+      component: lazyRouteComponent(item.load ?? loadPlaceholder),
+    }),
+  ),
 );
 
 // Legacy top-level paths (`/overview`, `/dns`...): last opened session, else the sessions list.

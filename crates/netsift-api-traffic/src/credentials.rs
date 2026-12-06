@@ -11,7 +11,8 @@
 //! | GET | `/sessions/{id}/credentials/{entry}` | [`CredentialDetail`] |
 //!
 //! Filters (list and export): `protocol=`, `state=` (`plaintext`, `recoverable`,
-//! `metadata-only`), `mode=` (hashcat mode). Export: `format=csv|hashcat` (hashcat needs
+//! `metadata-only`), `mode=` (hashcat mode); list only: `host=` (client or server address, host
+//! page). Export: `format=csv|hashcat` (hashcat needs
 //! `mode`), optional `ids=` (comma-separated entry ids, at most [`MAX_IDS`]); without `ids`,
 //! every entry matching the filters. An export is never truncated: above
 //! `netsift_store_traffic::credentials::MAX_EXPORT` matching entries it is refused (400).
@@ -29,6 +30,7 @@ use axum::{Json, Router};
 use netsift_api_core::contract::Page;
 use netsift_api_core::endpoint::Endpoint;
 use netsift_api_core::extract::ApiQuery;
+use netsift_api_core::host::parse_ip;
 use netsift_api_core::range::ApiRange;
 use netsift_api_core::session::{open_ready, parse_id};
 use netsift_api_core::{ApiError, AppState, blocking, convert};
@@ -204,6 +206,8 @@ struct ListQuery {
     protocol: Option<String>,
     state: Option<String>,
     mode: Option<u32>,
+    /// Only the entries whose client or server is this address (host page).
+    host: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -246,6 +250,7 @@ fn filter(
         secret_state: state,
         hashcat_mode: mode,
         range: None,
+        host: None,
     })
 }
 
@@ -264,6 +269,7 @@ async fn list(
 ) -> Result<Json<Page<CredentialInfo>>, ApiError> {
     let id = parse_id(&id)?;
     let mut f = filter(query.protocol, query.state, query.mode)?;
+    f.host = query.host.as_deref().map(parse_ip).transpose()?;
     let request = PageRequest {
         limit: query.limit.unwrap_or(0),
         cursor: query.cursor,

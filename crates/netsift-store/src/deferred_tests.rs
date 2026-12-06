@@ -71,5 +71,5 @@ fn indexes_of_tables_filled_by_steps_are_kept() {
         names.contains(&"network_hosts_bytes".to_owned()),
         "{names:?}"
     );
-    assert!(!names.contains(&"flows_src_ip".to_owned()), "{names:?}");
+    assert!(!names.contains(&"flows_host_src".to_owned()), "{names:?}");
 }

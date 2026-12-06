@@ -178,10 +178,18 @@ const BEFORE_0600: &str =
     "DROP TABLE credentials; DELETE FROM schema_migrations WHERE version = 600;";
 /// Undoes migration 0700 (objects) and its end-of-import step, and 1400 (FTP), which adds a
 /// column to `objects`: the session looks imported by a build that predates the Pictures view.
-const BEFORE_0700: &str = "DROP VIEW pictures; DROP TABLE objects; \
+const BEFORE_0700: &str = "DROP VIEW pictures; DROP VIEW documents; DROP TABLE objects; \
     DROP TABLE ftp_sessions; DROP TABLE ftp_lines; DROP TABLE ftp_transfers; \
-    DELETE FROM schema_migrations WHERE version IN (700, 1400); \
-    UPDATE meta SET value = replace(value, ',objects:1', '') WHERE key = 'finalizers';";
+    DELETE FROM schema_migrations WHERE version IN (700, 1400, 2000); \
+    UPDATE meta SET value = replace(value, ',objects:2', '') WHERE key = 'finalizers';";
+/// Undoes migration 2000 (documents) and version 2 of the `objects` step: the session looks
+/// imported by a build that predates the Documents view.
+const BEFORE_2000: &str = "DROP VIEW documents; DROP INDEX objects_category; \
+    DROP INDEX objects_format; DROP INDEX objects_source; \
+    ALTER TABLE objects DROP COLUMN format; ALTER TABLE objects DROP COLUMN category; \
+    ALTER TABLE objects DROP COLUMN mismatch; \
+    DELETE FROM schema_migrations WHERE version = 2000; \
+    UPDATE meta SET value = replace(value, ',objects:2', ',objects:1') WHERE key = 'finalizers';";
 /// Undoes migrations 0800 (servers) and 0801 (materialized roles), views included: the session
 /// looks imported by a build that predates the Servers view.
 const BEFORE_0800: &str = "DROP TABLE server_roles; DROP TABLE server_evidence; \
@@ -320,6 +328,34 @@ async fn pictures_added_on_upgrade_are_not_listed_as_run() {
     assert!(!module_ids(&summary).contains(&"pictures"), "{summary}");
     let (status, _, json) = env.get(&format!("/api/v1/sessions/{id}/objects")).await;
     assert_eq!(status, StatusCode::OK, "{json}");
+}
+
+#[tokio::test]
+async fn documents_added_on_upgrade_are_not_listed_as_run() {
+    // A session imported before P5.11 never stored HTTP documents: its Documents module is
+    // "not run", while its objects are classified by the replayed `objects` step.
+    let env = Env::new(false);
+    let id = env.import_showcase();
+    env.tamper(&id, BEFORE_2000);
+    assert!(env.outdated(&id));
+
+    let (status, _, summary) = env.get(&format!("/api/v1/sessions/{id}/summary")).await;
+    assert_eq!(status, StatusCode::OK, "{summary}");
+    assert!(!env.outdated(&id), "migrated by the read");
+    assert!(!module_ids(&summary).contains(&"documents"), "{summary}");
+    assert!(module_ids(&summary).contains(&"pictures"), "{summary}");
+    let (status, _, json) = env
+        .get(&format!("/api/v1/sessions/{id}/objects?kind=all"))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let items = json["items"].as_array().unwrap();
+    assert!(!items.is_empty(), "{json}");
+    assert!(
+        items
+            .iter()
+            .all(|o| o["category"] == "image" && o["format"] == "png"),
+        "{json}"
+    );
 }
 
 #[tokio::test]

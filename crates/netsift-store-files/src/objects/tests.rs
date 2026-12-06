@@ -222,7 +222,7 @@ fn pages_filters_and_stats() {
     };
     assert_eq!(count(sizes), 1);
 
-    let st = stats(conn, true, 10, None).unwrap();
+    let st = stats(conn, ObjectKind::Images, 10, None).unwrap();
     assert_eq!((st.count, st.bytes, st.occurrences), (3, 6400, 5));
     assert_eq!(st.types.len(), 3);
     assert_eq!(st.hosts, vec![("www.test".to_owned(), 3)]);
@@ -231,4 +231,322 @@ fn pages_filters_and_stats() {
         .query_row("SELECT count(*) FROM pictures", [], |r| r.get(0))
         .unwrap();
     assert_eq!(pictures, 3);
+}
+
+// ------------------------------------------------------------------------------------------
+// Documents (P5.11)
+// ------------------------------------------------------------------------------------------
+
+/// A 64-hex digest made of `c` (the blobs of these tests are named, not hashed).
+fn digest(c: char) -> String {
+    std::iter::repeat_n(c, 64).collect()
+}
+
+/// Writes `data` as the blob `sha` of the session.
+fn blob(s: &Session, sha: &str, data: &[u8]) {
+    let path = s.blob_path(sha).unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, data).unwrap();
+}
+
+/// An HTTP response body `sha` (sniffed as `mime`) of `uri` at `ts`, stored as a blob.
+fn http_doc(s: &Session, flow: i64, ts: i64, uri: &str, mime: &str, sha: &str, data: &[u8]) {
+    s.conn()
+        .execute(
+            "INSERT INTO http_transactions (flow_id, seq, client_ip, client_port, server_ip, \
+             server_port, ts, end_ts, method, method_group, uri, host, status, status_key, \
+             status_class, content_type, resp_ts, resp_body_len, resp_body_state, \
+             resp_mime_magic, resp_sha256) \
+             VALUES (?1, 0, '10.0.0.1', 40000, '10.0.0.2', 80, ?2, ?2, 'GET', 'GET', ?3, \
+             'files.test', 200, 200, '2xx', 'application/octet-stream', ?2, ?4, 'complete', ?5, ?6)",
+            params![flow, ts, uri, data.len(), mime, sha],
+        )
+        .unwrap();
+    blob(s, sha, data);
+}
+
+/// An FTP download of `path` (sniffed as `mime`) at `ts`, stored as a blob.
+fn ftp_doc(s: &Session, flow: i64, ts: i64, path: &str, mime: &str, sha: &str, data: &[u8]) {
+    s.conn()
+        .execute_batch(&format!(
+            "INSERT INTO ftp_sessions (flow_id, client_ip, client_port, server_ip, server_port, \
+             first_ts, last_ts) VALUES ({flow}, '10.0.0.3', 40001, '10.0.0.4', 21, {ts}, {ts}); \
+             INSERT INTO ftp_transfers (flow_id, seq, ts, command, path, direction, bytes, \
+             sha256, mime) VALUES ({flow}, 0, {ts}, 'RETR', '{path}', 'download', {}, '{sha}', \
+             '{mime}');",
+            data.len()
+        ))
+        .unwrap();
+    blob(s, sha, data);
+}
+
+/// A session with an image and documents of every kind, two of them misleading.
+fn documents_session() -> (tempfile::TempDir, Session) {
+    use netsift_fixtures::documents as fx;
+    let (dir, s) = session();
+    let png = netsift_fixtures::images::png(8, 8, 0);
+    http_doc(&s, 1, 100, "/logo.png", "image/png", &digest('1'), &png);
+    http_doc(
+        &s,
+        2,
+        200,
+        "/docs/report.pdf?v=2",
+        "application/pdf",
+        &digest('2'),
+        &fx::pdf("r"),
+    );
+    http_doc(
+        &s,
+        3,
+        300,
+        "/docs/notes.docx",
+        "application/zip",
+        &digest('3'),
+        &fx::docx("n"),
+    );
+    http_doc(
+        &s,
+        4,
+        400,
+        "/mail/invoice.pdf",
+        "application/vnd.microsoft.portable-executable",
+        &digest('4'),
+        &fx::pe(false),
+    );
+    http_doc(
+        &s,
+        5,
+        500,
+        "/pub/a.zip",
+        "application/zip",
+        &digest('5'),
+        &fx::plain_zip(),
+    );
+    ftp_doc(
+        &s,
+        6,
+        600,
+        "shared/update.doc",
+        "application/x-ole-storage",
+        &digest('6'),
+        &fx::msi(),
+    );
+    ftp_doc(
+        &s,
+        7,
+        700,
+        "exports/ledger.csv",
+        "application/octet-stream",
+        &digest('7'),
+        fx::CSV,
+    );
+    // A blob missing on disk: classified from its type and name only.
+    http_doc(
+        &s,
+        8,
+        800,
+        "/tools/viewer.jar",
+        "application/zip",
+        &digest('8'),
+        b"",
+    );
+    std::fs::remove_file(s.blob_path(&digest('8')).unwrap()).unwrap();
+    finalize(s.conn()).unwrap();
+    (dir, s)
+}
+
+#[test]
+fn objects_are_classified_from_their_blob() {
+    let (_d, s) = documents_session();
+    let rows: Vec<String> = s
+        .conn()
+        .prepare(
+            "SELECT substr(sha256, 1, 1) || ' ' || format || ' ' || category || ' ' || mismatch \
+             || ' ' || thumb FROM objects ORDER BY id",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            "1 png image 0 pending",
+            "2 pdf document 0 none",
+            "3 docx document 0 none",
+            "4 exe executable 1 none",
+            "5 zip archive 0 none",
+            "6 msi executable 1 none",
+            "7 csv text 0 none",
+            "8 jar executable 0 none",
+        ]
+    );
+    // No thumbnail is ever generated for a document.
+    let pending = pending_thumbs(s.conn(), 0, 10).unwrap();
+    assert_eq!(pending.len(), 1);
+    // A replay classifies only what is not classified yet, and keeps the rest.
+    s.conn()
+        .execute_batch("UPDATE objects SET category = NULL, format = NULL WHERE id = 3")
+        .unwrap();
+    finalize(s.conn()).unwrap();
+    let o = object(s.conn(), &digest('3')).unwrap().unwrap();
+    assert_eq!(
+        (o.format.as_deref(), o.category.as_deref()),
+        (Some("docx"), Some("document"))
+    );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn documents_filters_and_stats() {
+    let (_d, s) = documents_session();
+    let conn = s.conn();
+    let docs = |f: ObjectFilter| ObjectFilter {
+        kind: ObjectKind::Documents,
+        ..f
+    };
+    let count = |f: ObjectFilter| count_objects(conn, &docs(f)).unwrap();
+    assert_eq!(count(ObjectFilter::default()), 7);
+    let text = |v: &str| Some(v.to_owned());
+    let by_category = ObjectFilter {
+        category: text("executable"),
+        ..ObjectFilter::default()
+    };
+    assert_eq!(count(by_category), 3);
+    let by_format = ObjectFilter {
+        format: text("docx"),
+        ..ObjectFilter::default()
+    };
+    assert_eq!(count(by_format), 1);
+    let ftp = ObjectFilter {
+        source: text("ftp"),
+        ..ObjectFilter::default()
+    };
+    assert_eq!(count(ftp), 2);
+    let misleading = ObjectFilter {
+        mismatch_only: true,
+        ..ObjectFilter::default()
+    };
+    assert_eq!(count(misleading), 2);
+    let digest_prefix = ObjectFilter {
+        q: text("666666"),
+        ..ObjectFilter::default()
+    };
+    assert_eq!(count(digest_prefix), 1, "digest prefix");
+    let short = ObjectFilter {
+        q: text("66"),
+        ..ObjectFilter::default()
+    };
+    assert_eq!(count(short), 0, "too short for a digest");
+    let path = ObjectFilter {
+        q: text("ledger"),
+        ..ObjectFilter::default()
+    };
+    assert_eq!(count(path), 1);
+    // Images and documents are complements.
+    let images = ObjectFilter {
+        kind: ObjectKind::Images,
+        ..ObjectFilter::default()
+    };
+    assert_eq!(count_objects(conn, &images).unwrap(), 1);
+    assert_eq!(count_objects(conn, &ObjectFilter::default()).unwrap(), 8);
+
+    // Largest first, by pages of 3.
+    let mut sizes = Vec::new();
+    let mut request = PageRequest::first(3);
+    loop {
+        let page = objects_page(
+            conn,
+            &docs(ObjectFilter::default()),
+            ObjectSort::Size,
+            true,
+            &request,
+        )
+        .unwrap();
+        sizes.extend(page.items.iter().map(|o| o.size));
+        match page.next_cursor {
+            Some(c) => {
+                request = PageRequest {
+                    limit: 3,
+                    cursor: Some(c),
+                }
+            }
+            None => break,
+        }
+    }
+    assert_eq!(sizes.len(), 7);
+    assert!(sizes.windows(2).all(|w| w[0] >= w[1]), "{sizes:?}");
+
+    let st = stats(conn, ObjectKind::Documents, 10, None).unwrap();
+    assert_eq!((st.count, st.occurrences, st.mismatches), (7, 7, 2));
+    assert_eq!(
+        st.categories,
+        vec![
+            ("executable".to_owned(), 3),
+            ("document".to_owned(), 2),
+            ("archive".to_owned(), 1),
+            ("text".to_owned(), 1),
+        ]
+    );
+    assert_eq!(
+        st.sources,
+        vec![("http".to_owned(), 5), ("ftp".to_owned(), 2)]
+    );
+    assert_eq!(st.formats.len(), 7);
+    // Under a range: the transactions and transfers of the range only.
+    let range = TimeRange::new(250, 650);
+    let st = stats(conn, ObjectKind::Documents, 10, range).unwrap();
+    assert_eq!((st.count, st.mismatches), (4, 2));
+    assert_eq!(
+        count_objects(
+            conn,
+            &docs(ObjectFilter {
+                range,
+                ..ObjectFilter::default()
+            })
+        )
+        .unwrap(),
+        4
+    );
+    // The view counted by the overview.
+    let n: i64 = conn
+        .query_row("SELECT count(*) FROM documents", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 7);
+}
+
+#[test]
+fn documents_page_snapshot() {
+    let (_d, s) = documents_session();
+    let page = objects_page(
+        s.conn(),
+        &ObjectFilter {
+            kind: ObjectKind::Documents,
+            ..ObjectFilter::default()
+        },
+        ObjectSort::Time,
+        false,
+        &PageRequest::first(10),
+    )
+    .unwrap();
+    let lines: Vec<String> = page
+        .items
+        .iter()
+        .map(|o| {
+            format!(
+                "{} {} {} {} {} {}B {} {} mismatch={}",
+                o.id,
+                o.source,
+                o.uri.as_deref().unwrap_or("-"),
+                o.mime,
+                o.format.as_deref().unwrap_or("-"),
+                o.size,
+                o.category.as_deref().unwrap_or("-"),
+                o.thumb,
+                o.mismatch
+            )
+        })
+        .collect();
+    insta::assert_snapshot!(lines.join("\n"));
 }

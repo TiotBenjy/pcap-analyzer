@@ -264,6 +264,8 @@ pub enum ModuleRows {
     ArpMessages,
     Credentials,
     DnsMessages,
+    /// Extracted objects that are not images (`documents`).
+    Documents,
     /// MAC addresses of the Ethernet view (`eth_macs`).
     EthernetMacs,
     /// FTP control sessions (`ftp_sessions`, overlap).
@@ -292,6 +294,12 @@ impl ModuleRows {
                 "SELECT count(*) FROM credentials WHERE first_ts < ?2 AND last_ts >= ?1"
             }
             Self::DnsMessages => "SELECT count(*) FROM dns_messages WHERE ts >= ?1 AND ts < ?2",
+            Self::Documents => {
+                "SELECT count(*) FROM objects o WHERE o.mime NOT LIKE 'image/%' AND o.sha256 IN \
+                 (SELECT t.resp_sha256 FROM http_transactions t WHERE t.ts >= ?1 AND t.ts < ?2 \
+                  AND t.resp_sha256 IS NOT NULL UNION ALL SELECT f.sha256 FROM ftp_transfers f \
+                  WHERE f.ts >= ?1 AND f.ts < ?2 AND f.sha256 IS NOT NULL)"
+            }
             Self::EthernetMacs => {
                 "SELECT count(*) FROM eth_macs WHERE first_ts < ?2 AND last_ts >= ?1"
             }

@@ -136,7 +136,10 @@ jobs:
         run: bash scripts/ct/licenses.sh --check
 
   ui:
-    name: UI (lint, typecheck, tests, visuels)
+    name: UI (lint, typecheck, tests)
+    # Les captures et vérifications visuelles (Playwright) ne tournent plus en CI : trop longues
+    # (demande de l'utilisateur, 2026-12-06). Elles se lancent en local, sur toutes les vues, avant
+    # de pousser main : `./x.sh shots all all` (docs/GIT_WORKFLOW.md).
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
@@ -145,14 +148,6 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: ui/package-lock.json
-      # Les tests visuels démarrent la vraie API (netsift serve) : toolchain Rust nécessaire,
-      # mais pas WebKitGTK (seul netsift-cli est compilé).
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ env.RUST_VERSION }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: ui
       - working-directory: ui
         run: npm ci
       - working-directory: ui
@@ -161,13 +156,6 @@ jobs:
         run: npm run typecheck
       - working-directory: ui
         run: npm run test -- --run
-      - name: Navigateurs Playwright (version de ui/package-lock.json ; WebKit pour le test de fumée desktop)
-        working-directory: ui
-        run: npx playwright install --with-deps chromium webkit
-      # Captures vérifiées mais jamais publiées en artefact (demande de l'utilisateur, 2026-11-16) :
-      # en cas d'échec, les relancer en local avec `./x.sh shots <vue>`.
-      - name: Captures et vérifications visuelles
-        run: bash scripts/ci/shots.sh
 
   fuzz:
     name: Fuzz (60 s par cible)

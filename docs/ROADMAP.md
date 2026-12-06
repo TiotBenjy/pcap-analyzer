@@ -784,7 +784,7 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
       (CREATE, READ, WRITE, CLOSE, recollage par identifiant de fichier, bornes de réassemblage et budget des objets
       ADR-016/ADR-023) vers la table `objects` (`source = 'smb'`), visibles dans Pictures et Documents. SMB1 hors périmètre
       sauf avis contraire. Après P5.11.
-- [ ] **P5.12** `feat/hosts` — Sans référence. Fiche par hôte agrégeant tout (noms, MAC et constructeur, pays,
+- [~] **P5.12** `feat/hosts` — Sans référence. Fiche par hôte agrégeant tout (noms, MAC et constructeur, pays,
       flux, DNS, services, identifiants, fichiers) ; le composant `Endpoint` ouvre la fiche partout.
 
 ### Vague 5.D — Moteur (indépendante des onglets)

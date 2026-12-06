@@ -839,7 +839,7 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
 
 ### Vague 5.E — Rapports (après 5.C)
 
-- [~] **P5.18** `feat/reports` — Deux rapports générés depuis une session (ou une plage temporelle, filtre de P5.2),
+- [x] **P5.18** `feat/reports` — Deux rapports générés depuis une session (ou une plage temporelle, filtre de P5.2),
       en `en` ou `fr`, écrits dans `<données>/exports/` par un job comme Save PCAP (progression, annulation), aussi par
       la CLI (`netsift report`) :
       **synthèse non technique** (1 à 2 pages : période, volume, ce qui a été observé, risques classés en langage
@@ -851,6 +851,12 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
       restrictive, tout contenu de capture échappé, graphiques SVG générés côté Rust, mise en page imprimable ; jamais
       rendu dans la webview (ouvert par `opener` comme les exports). Section « Rapports » dans l'UI (choix du rapport,
       de la langue, des sections, option « afficher les identifiants » explicite). ADR pour le modèle de rapport.
+      Fusionné le 2026-12-06 (aeea985, ADR-045) : crate `netsift-report` en trois étages (modèle borné et sérialisable,
+      document neutre traduit en/fr, rendu HTML avec CSP par hash de la feuille de style, SVG générés en Rust, impression
+      A4), 14 règles de risque testées et reliées à leurs preuves, synthèse de 2 pages et rapport technique ; jobs
+      `POST /sessions/{id}/reports` (2 simultanés, annulation avec `sqlite3_interrupt`, refus en lecture seule),
+      `netsift report`, vue « Rapports ». 5 s et 16 Mio pour le rapport technique d'une session de 5 Go. Suivis : le
+      rapport n'expose pas encore les fichiers SMB ni MQTT chiffré ; aide de l'étendue qui répète « Toute la session ».
 - [ ] **P5.19** `feat/reports-pdf` — PDF natif des deux rapports, généré côté Rust depuis le même modèle que P5.18
       (crate pure Rust à licence permissive à choisir et justifier dans un ADR : polices embarquées, tableaux,
       graphiques vectoriels, taille du binaire). Après P5.18.

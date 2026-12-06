@@ -750,7 +750,7 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
       Phase 1 fusionnée le 2026-12-03 (8c08611) : spec `specs/mqtt-sn.md` (décisions retenues : sous-onglet à sections,
       fins de session résolues à la fin de l'import pour un résultat identique quel que soit le nombre de shards, ADR-038
       réservé), parseur `netsift_dissect::mqtt_sn`, fixtures, cible de fuzz. Reste la phase 2 (analyseur, store, API, vue).
-- [~] **P5.17** `feat/ibm-mq` — MQSeries / IBM MQ (TCP 1414 et détection sur l'en-tête `TSH`) : canaux, gestionnaire
+- [x] **P5.17** `feat/ibm-mq` — MQSeries / IBM MQ (TCP 1414 et détection sur l'en-tête `TSH`) : canaux, gestionnaire
       de files, files, utilisateur annoncé (vers Credentials s'il est présent), opérations (CONNECT, OPEN, PUT, GET),
       tailles de messages, version et plateforme. Risque : pas de RFC, format documenté seulement en partie par IBM
       (structures MQMD, MQOD, TSH, ID) ; aucun portage du dissecteur GPL de Wireshark. La branche commence par
@@ -759,6 +759,14 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
       comme description de format, aucun code GPL), spec `specs/ibm-mq.md` avec hypothèses non publiées, parseur
       `netsift_dissect::ibm_mq` (TSH/TSHM, ID, UID, appels MQI, MQOD/MQMD/MQPMO/MQGMO), fixtures, cible de fuzz ; ADR-037
       réservé (provenance des formats sans RFC). Reste la phase 2. Validation sur une capture réelle recommandée.
+      Phase 2 fusionnée le 2026-12-06 (0d278ed, ADR-037) : analyseur `ibm_mq` (groupe messaging : détection 1414 ou donnée
+      initiale stricte, segments bornés avec resynchronisation, appariement par conversation, descripteurs, messages
+      continués, identifiants masqués, libellés et canal SNI calculés à l'import), migrations 1900/1901 (`mq_*`,
+      `tls_sessions.mq_channel`), 9 routes, vue « IBM MQ » (décodage partiel, 5 sous-onglets dont Chiffré), démo,
+      équivalence 1/4/7 shards, fuzz. Suivis : gestionnaires (260-480 ms) et files (410 ms) au-delà de 300 ms sur la
+      session entière (page de 50 pour les files, index couvrant ou étape idempotente) ; `Debug` manuel de `Side.buf` et
+      `Probe.data` ; segments de continuation inutilement en tampon ; chemins de budget atteint non testés ; lien « Voir
+      aussi IBM MQ » dans MQTT ; validation sur une capture réelle.
 
 ### Vague 5.C — Vues d'agrégation (après 5.A et 5.B)
 

@@ -1,0 +1,24 @@
+---
+source: crates/netsift-analyze-messaging/src/mqtt/tests.rs
+expression: render_ws(&out)
+---
+== 192.168.1.64:49152 -> 192.168.1.40:9001 v=3.1.1 partial=false id=web-dashboard user=dashboard auth=password login=accepted code=Some(0) end=disconnect pub=3/2 bytes=29/20 subs=1 pings=1 stored=9 malformed=0 errors=1 gaps=0 software=-
+  0 c CONNECT id=None qos=None r=false d=false topic=- src=None alias=None size=51 payload=None ack=None/None reason=None filters=[] props=[]
+  1 b CONNACK id=None qos=None r=false d=false topic=- src=None alias=None size=4 payload=None ack=None/None reason=Some(0) filters=[] props=[]
+  2 c SUBSCRIBE id=Some(1) qos=None r=false d=false topic=- src=None alias=None size=26 payload=None ack=None/None reason=None filters=[plant/+/temperature:0x00:Some(0)] props=[]
+  4 c PUBLISH id=Some(5) qos=Some(1) r=false d=false topic=plant/line1/setpoint src=Some("name") alias=None size=30 payload=Some(4) ack=Some("acked")/None reason=None filters=[] props=[]
+  6 c PUBLISH id=None qos=Some(0) r=false d=false topic=plant/line1/note src=Some("name") alias=None size=41 payload=Some(21) ack=Some("none")/None reason=None filters=[] props=[]
+  7 c PUBLISH id=None qos=Some(0) r=false d=false topic=plant/line1/mode src=Some("name") alias=None size=24 payload=Some(4) ack=Some("none")/None reason=None filters=[] props=[]
+  10 b PUBLISH id=None qos=Some(0) r=false d=false topic=plant/line1/temperature src=Some("name") alias=None size=37 payload=Some(10) ack=Some("none")/None reason=None filters=[] props=[]
+  11 b PUBLISH id=None qos=Some(0) r=false d=false topic=plant/line2/temperature src=Some("name") alias=None size=37 payload=Some(10) ack=Some("none")/None reason=None filters=[] props=[]
+  12 c DISCONNECT id=None qos=None r=false d=false topic=- src=None alias=None size=2 payload=None ack=None/None reason=None filters=[] props=[]
+== 192.168.1.65:49153 -> 192.168.1.40:9001 v=5.0 partial=false id=mobile-app user=mobile auth=password login=accepted code=Some(0) end=close pub=0/0 bytes=0/0 subs=0 pings=0 stored=2 malformed=0 errors=0 gaps=0 software=-
+  0 c CONNECT id=None qos=None r=false d=false topic=- src=None alias=None size=49 payload=None ack=None/None reason=None filters=[] props=[]
+  1 b CONNACK id=None qos=None r=false d=false topic=- src=None alias=None size=5 payload=None ack=None/None reason=Some(0) filters=[] props=[]
+== 192.168.1.65:49154 -> 192.168.1.40:8080 v=5.0 partial=false id=kiosk-3 user=- auth=none login=accepted code=Some(0) end=close pub=1/0 bytes=5/0 subs=0 pings=0 stored=3 malformed=0 errors=0 gaps=0 software=-
+  0 c CONNECT id=None qos=None r=false d=false topic=- src=None alias=None size=22 payload=None ack=None/None reason=None filters=[] props=[]
+  1 b CONNACK id=None qos=None r=false d=false topic=- src=None alias=None size=5 payload=None ack=None/None reason=Some(0) filters=[] props=[]
+  2 c PUBLISH id=None qos=Some(0) r=false d=false topic=kiosk/3/status src=Some("name") alias=None size=24 payload=Some(5) ack=Some("none")/None reason=None filters=[] props=[]
+ws 0 transport=ws path=Some("/mqtt") host=Some("192.168.1.40:9001") subprotocol=Some("mqtt") close=Some(1000) compressed=false
+ws 48 transport=ws path=Some("/mqtt") host=Some("broker.lan:9001") subprotocol=Some("mqtt") close=Some(1001) compressed=true
+ws 76 transport=ws path=Some("/ws") host=Some("broker.lan:8080") subprotocol=None close=None compressed=false

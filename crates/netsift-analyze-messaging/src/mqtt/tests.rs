@@ -861,3 +861,200 @@ fn nothing_is_decoded_after_a_malformed_packet() {
         out.packets
     );
 }
+
+// ---- MQTT over WebSocket (P5.15b, ADR-044) ---------------------------------------------------
+
+use netsift_fixtures::mqtt_ws::{self as wsfx, WS_SHOWCASE, ws, ws_hosts};
+
+fn ws_showcase() -> Scenario {
+    let mut sc = Scenario::new();
+    wsfx::mqtt_ws_showcase(&mut sc);
+    sc
+}
+
+/// [`render`] plus the WebSocket columns of each connection.
+fn render_ws(out: &Out) -> String {
+    let mut s = render(out);
+    for c in &out.conns {
+        let _ = writeln!(
+            s,
+            "ws {} transport={} path={:?} host={:?} subprotocol={:?} close={:?} compressed={}",
+            c.flow_id.0,
+            c.transport.as_str(),
+            c.ws_path,
+            c.ws_host,
+            c.ws_subprotocol,
+            c.ws_close_code,
+            c.ws_compressed,
+        );
+    }
+    s
+}
+
+#[test]
+fn ws_showcase_snapshot() {
+    let out = records(&ws_showcase());
+    insta::assert_snapshot!(render_ws(&out));
+}
+
+#[test]
+fn ws_connections_are_decoded_through_the_frames() {
+    let (out, analyzer) = records_with(&ws_showcase(), &MessagingConfig::default());
+    assert_eq!(out.conns.len() as u64, WS_SHOWCASE.ws_connections);
+    assert!(
+        out.conns
+            .iter()
+            .all(|c| c.transport == super::Transport::Ws)
+    );
+    let by_id = |id: &str| {
+        out.conns
+            .iter()
+            .find(|c| c.client_id.as_deref() == Some(id))
+            .unwrap_or_else(|| panic!("{id} missing"))
+    };
+    // Subprotocol `mqtt`: masked frames, packets cut between frames and messages, two packets
+    // in one frame, ping and pong inside a fragmented message, a text frame, close 1000.
+    let web = by_id("web-dashboard");
+    assert_eq!(web.server.port, wsfx::WS_PORT);
+    assert_eq!(web.ws_path.as_deref(), Some("/mqtt"));
+    assert_eq!(web.ws_host.as_deref(), Some("192.168.1.40:9001"));
+    assert_eq!(web.ws_subprotocol.as_deref(), Some("mqtt"));
+    assert_eq!(web.ws_close_code, Some(1000));
+    assert!(!web.ws_compressed);
+    assert_eq!(web.login, Some(Login::Accepted));
+    assert_eq!((web.publish_c2s, web.publish_s2c), (3, 2));
+    assert_eq!(web.pings, 1);
+    assert_eq!(web.protocol_errors, 1, "the text frame");
+    assert_eq!((web.malformed, web.gaps), (0, 0));
+    assert_eq!(web.end_kind, EndKind::Disconnect);
+    let topics: Vec<_> = packets_of(&out, web)
+        .iter()
+        .filter(|p| p.ptype == PacketType::Publish)
+        .map(|p| (p.topic.clone().unwrap(), p.ack_state))
+        .collect();
+    assert_eq!(
+        topics[..3],
+        [
+            ("plant/line1/setpoint".to_owned(), Some(AckState::Acked)),
+            ("plant/line1/note".to_owned(), Some(AckState::None)),
+            ("plant/line1/mode".to_owned(), Some(AckState::None)),
+        ]
+    );
+    // permessage-deflate: metadata, the uncompressed CONNECT and CONNACK, nothing after.
+    let mobile = by_id("mobile-app");
+    assert!(mobile.ws_compressed);
+    assert_eq!(mobile.version, Some(Version::V5));
+    assert_eq!(mobile.login, Some(Login::Accepted));
+    assert_eq!((mobile.publish_c2s, mobile.publish_s2c), (0, 0));
+    assert_eq!(
+        mobile.ws_close_code,
+        Some(1001),
+        "read after the compressed messages"
+    );
+    // Without subprotocol: recognized by its CONNECT.
+    let kiosk = by_id("kiosk-3");
+    assert_eq!(kiosk.ws_subprotocol, None);
+    assert_eq!(kiosk.ws_path.as_deref(), Some("/ws"));
+    assert_eq!(kiosk.server.port, wsfx::WS_PLAIN_PORT);
+    assert_eq!(kiosk.publish_c2s, 1);
+    // Credentials say the transport; the password is not in Debug.
+    let web_cred = out
+        .creds
+        .iter()
+        .find(|c| c.username.as_deref() == Some("dashboard"))
+        .unwrap();
+    assert!(
+        web_cred
+            .details
+            .contains(&("transport".to_owned(), "ws".to_owned()))
+    );
+    assert!(!format!("{web:?}").contains("web-fixture"));
+    // Everything given back.
+    assert_eq!(analyzer.probe_bytes, 0);
+    assert_eq!(
+        analyzer.shared.budgets(),
+        initial_budgets(&MessagingConfig::default())
+    );
+}
+
+#[test]
+fn ws_not_mqtt_is_ignored() {
+    let mut sc = Scenario::new();
+    wsfx::not_mqtt_ws(&mut sc, ws_hosts::browser(), mqtt_hosts::broker());
+    let (out, analyzer) = records_with(&sc, &MessagingConfig::default());
+    assert_eq!(out.conns.len(), 0);
+    assert_eq!(analyzer.probe_bytes, 0);
+}
+
+/// A WebSocket connection whose segments carry a few bytes each (the first one must hold `GET `):
+/// same records as in one piece.
+#[test]
+fn ws_segments_of_any_size_give_the_same_records() {
+    let build = |mss: u16| {
+        let mut sc = Scenario::new();
+        let m = Mqtt::V311;
+        let mut opts = TcpOptions::new(80);
+        opts.mss = mss;
+        let mut s = sc.tcp_open(ws_hosts::browser(), mqtt_hosts::broker(), &opts);
+        s.client_send(&ws::request("/", "b", &["mqttv3.1"], None));
+        s.server_send(&ws::response(None, None));
+        let connect = ConnectSpec::v31("tiny").encode();
+        s.client_send(&ws::binary(Some([1, 2, 3, 4]), &connect));
+        s.server_send(&ws::binary(None, &m.connack(false, 0, None)));
+        let body = vec![b'x'; 300];
+        s.client_send(&ws::binary(Some([5, 6, 7, 8]), &m.publish("a/b", &body)));
+        s.close();
+        sc
+    };
+    let whole = render_ws(&records(&build(1460)));
+    let tiny = render_ws(&records(&build(5)));
+    assert_eq!(whole, tiny);
+    assert!(whole.contains("v=3.1 "), "{whole}");
+    assert!(whole.contains("subprotocol=None"), "{whole}");
+}
+
+#[test]
+fn ws_beyond_the_maximum_is_counted_and_budgets_are_given_back() {
+    let mut sc = Scenario::new();
+    wsfx::dashboard_ws(
+        &mut sc,
+        ws_hosts::browser(),
+        mqtt_hosts::broker(),
+        "x-fixture",
+    );
+    let mut config = MessagingConfig::default();
+    config.mqtt.max_state_bytes = super::conn::BASE_COST + 16;
+    let (out, analyzer) = records_with(&sc, &config);
+    assert_eq!(out.conns.len(), 0);
+    assert_eq!(out.unfollowed, 1);
+    assert_eq!(analyzer.probe_bytes, 0);
+    assert_eq!(analyzer.shared.budgets(), initial_budgets(&config));
+}
+
+#[test]
+fn ws_hostile_frames_never_panic() {
+    let mut sc = Scenario::new();
+    let mut s = sc.tcp_open(
+        ws_hosts::browser(),
+        mqtt_hosts::broker(),
+        &TcpOptions::new(80),
+    );
+    s.client_send(&ws::request("/", "b", &["mqtt"], None));
+    s.server_send(&ws::response(Some("mqtt"), None));
+    // Reserved opcode: both directions stop, the connection stays with what it had.
+    s.client_send(&ws::binary(
+        Some([9, 9, 9, 9]),
+        &ConnectSpec::v311("h").encode(),
+    ));
+    s.client_send(&[0x83, 0x80, 1, 2, 3, 4]);
+    s.client_send(&ws::binary(
+        Some([9, 9, 9, 9]),
+        &Mqtt::V311.publish("t", b"x"),
+    ));
+    s.close();
+    let out = records(&sc);
+    let [c] = out.conns.as_slice() else { panic!() };
+    assert_eq!(c.client_id.as_deref(), Some("h"));
+    assert_eq!(c.publish_c2s, 0);
+    assert_eq!(c.protocol_errors, 1);
+}

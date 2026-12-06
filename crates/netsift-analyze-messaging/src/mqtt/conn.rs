@@ -729,8 +729,20 @@ impl Conn {
     /// Takes [`BASE_COST`] for a connection being followed (its buffers and fixed state); false
     /// when the state budget is spent: the connection is not followed.
     pub(crate) fn charge_base(&mut self, shared: &mut Shared) -> bool {
-        if shared.charge(BASE_COST) {
-            self.charged = self.charged.saturating_add(BASE_COST);
+        self.charge_fixed(shared, BASE_COST)
+    }
+
+    /// Gives back what a connection that will not be followed was charged.
+    pub(crate) fn discard(&mut self, shared: &mut Shared) {
+        shared.state_budget = shared.state_budget.saturating_add(self.charged);
+        self.charged = 0;
+    }
+
+    /// Takes `cost` bytes of fixed state (the transport's own, e.g. WebSocket decoders); false
+    /// when the state budget does not have them: the connection is not followed.
+    pub(crate) fn charge_fixed(&mut self, shared: &mut Shared, cost: usize) -> bool {
+        if shared.charge(cost) {
+            self.charged = self.charged.saturating_add(cost);
             true
         } else {
             false
@@ -754,6 +766,48 @@ impl Conn {
         self.row.partial = true;
         self.row.version = Some(version);
         self.version = version;
+    }
+
+    /// A connection over WebSocket: path and host of the Upgrade request, subprotocol chosen,
+    /// `permessage-deflate` negotiated. The values are bounded by the handshake reader and always
+    /// kept (charged to the state budget within what is left, like the CONNECT identity values).
+    pub(crate) fn set_websocket(
+        &mut self,
+        path: &str,
+        host: Option<&str>,
+        subprotocol: Option<&str>,
+        compressed: bool,
+        shared: &mut Shared,
+    ) {
+        let len = path
+            .len()
+            .saturating_add(host.map_or(0, str::len))
+            .saturating_add(subprotocol.map_or(0, str::len));
+        self.charged = self.charged.saturating_add(shared.take(len));
+        let r = &mut self.row;
+        r.ws_path = Some(clean(path));
+        r.ws_host = host.map(clean);
+        r.ws_subprotocol = subprotocol.map(clean);
+        r.ws_compressed = compressed;
+    }
+
+    /// Status code of the first WebSocket close frame (either side).
+    pub(crate) fn ws_close(&mut self, code: Option<u16>) {
+        if self.row.ws_close_code.is_none() {
+            self.row.ws_close_code = code;
+        }
+    }
+
+    /// A transport fault outside MQTT packets (a WebSocket text frame): counted in
+    /// `protocol_errors`.
+    pub(crate) fn protocol_error(&mut self) {
+        self.row.protocol_errors = self.row.protocol_errors.saturating_add(1);
+    }
+
+    /// Bytes of the transport lost for good (a reassembly hole inside WebSocket frames): counted
+    /// in `gaps`.
+    pub(crate) fn transport_gap(&mut self) {
+        self.row.gaps = self.row.gaps.saturating_add(1);
     }
 
     /// Bytes of direction `dir`, in order; `gap`: bytes lost just before.

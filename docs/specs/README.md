@@ -31,6 +31,7 @@ Index, une ligne par spec, triée par nom de fichier (une nouvelle spec ajoute s
 - [`ethernet.md`](ethernet.md) : Ethernet (phase 5)
 - [`export-pcap.md`](export-pcap.md) : Save PCAP, Overview et Connections (phase 4)
 - [`ftp.md`](ftp.md) : FTP (phase 5)
+- [`hosts.md`](hosts.md) : Hosts, liste des hôtes et fiche par hôte (phase 5)
 - [`http-headers.md`](http-headers.md) : HTTP Headers (phase 3)
 - [`http.md`](http.md) : HTTP (phase 3)
 - [`ibm-mq.md`](ibm-mq.md) : IBM MQ (phase 5)

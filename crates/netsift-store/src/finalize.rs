@@ -25,6 +25,7 @@ pub static SESSION_FINALIZERS: &[Finalizer] = &[
     crate::ports::FINALIZER,
     crate::sip::FINALIZER,
     crate::mqtt::FINALIZER,
+    crate::mqtt_sn::FINALIZER,
 ];
 
 /// True when the current version of step `id` of [`SESSION_FINALIZERS`] is recorded as done

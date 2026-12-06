@@ -272,10 +272,17 @@ pub enum ModuleRows {
     FtpSessions,
     HttpHeaders,
     HttpTransactions,
-    /// IBM MQ connections in clear text (folded: overlap) plus TLS sessions of IBM MQ (point).
+    /// IBM MQ connections in clear text (folded: overlap).
     IbmMq,
+    /// TLS sessions of IBM MQ (point: port 1414 or a channel name in the SNI), counted with the
+    /// IBM MQ view.
+    IbmMqTls,
     /// MQTT connections (folded: overlap).
     Mqtt,
+    /// MQTT-SN discovery aggregates (folded: overlap), counted with the MQTT view.
+    MqttSnDiscovery,
+    /// MQTT-SN sessions (folded: overlap), counted with the MQTT view.
+    MqttSnSessions,
     Pictures,
     /// Announcements and SMB sessions (`smb_items`).
     Smb,
@@ -314,14 +321,20 @@ impl ModuleRows {
                 "SELECT count(*) FROM http_transactions WHERE ts >= ?1 AND ts < ?2"
             }
             Self::IbmMq => {
-                "SELECT (SELECT count(*) FROM mq_connections WHERE first_ts < ?2 \
-                         AND last_ts >= ?1) \
-                      + (SELECT count(*) FROM tls_sessions \
-                         WHERE (server_port = 1414 OR mq_channel IS NOT NULL) \
-                         AND ts >= ?1 AND ts < ?2)"
+                "SELECT count(*) FROM mq_connections WHERE first_ts < ?2 AND last_ts >= ?1"
+            }
+            Self::IbmMqTls => {
+                "SELECT count(*) FROM tls_sessions \
+                 WHERE (server_port = 1414 OR mq_channel IS NOT NULL) AND ts >= ?1 AND ts < ?2"
             }
             Self::Mqtt => {
                 "SELECT count(*) FROM mqtt_connections WHERE first_ts < ?2 AND last_ts >= ?1"
+            }
+            Self::MqttSnDiscovery => {
+                "SELECT count(*) FROM mqttsn_discovery WHERE first_ts < ?2 AND last_ts >= ?1"
+            }
+            Self::MqttSnSessions => {
+                "SELECT count(*) FROM mqttsn_sessions WHERE first_ts < ?2 AND last_ts >= ?1"
             }
             Self::Pictures => {
                 "SELECT count(*) FROM objects o WHERE o.mime LIKE 'image/%' AND o.sha256 IN \
@@ -344,19 +357,16 @@ impl ModuleRows {
         }
     }
 
-    /// Rows of the module over the whole session, for the modules whose count is not the row
-    /// count of their table ([`Self::IbmMq`]); `None` for the others.
-    pub fn count_session(self, conn: &Connection) -> Result<Option<u64>> {
-        match self {
-            Self::IbmMq => Ok(Some(self.count(
-                conn,
-                TimeRange {
-                    from_ns: i64::MIN,
-                    to_ns: i64::MAX,
-                },
-            )?)),
-            _ => Ok(None),
-        }
+    /// Rows of the module over the whole session: the same rule without range, for the counts
+    /// that are not the row count of a table (a filtered subset, [`Self::IbmMqTls`]).
+    pub fn count_all(self, conn: &Connection) -> Result<u64> {
+        self.count(
+            conn,
+            TimeRange {
+                from_ns: i64::MIN,
+                to_ns: i64::MAX,
+            },
+        )
     }
 
     /// Rows of the module within `range`.

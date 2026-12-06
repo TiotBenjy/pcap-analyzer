@@ -24,6 +24,7 @@ mod ethernet;
 mod ftp;
 mod ibm_mq;
 mod mqtt;
+mod mqtt_sn;
 mod servers;
 mod sip;
 mod ssdp;
@@ -75,6 +76,7 @@ fn messaging_row(record: MessagingRecord) -> StoreRecord {
         MessagingRecord::Credential(c) => credential_row(c),
         MessagingRecord::IbmMq(m) => StoreRecord::IbmMq(Box::new(ibm_mq::ibm_mq_row(m))),
         MessagingRecord::Mqtt(m) => StoreRecord::Mqtt(Box::new(mqtt::mqtt_row(m))),
+        MessagingRecord::MqttSn(m) => StoreRecord::MqttSn(Box::new(mqtt_sn::mqtt_sn_row(m))),
         MessagingRecord::Sip(s) => StoreRecord::Sip(Box::new(sip::sip_row(*s))),
         MessagingRecord::Telnet(s) => StoreRecord::Telnet(Box::new(telnet::telnet_row(*s))),
     }

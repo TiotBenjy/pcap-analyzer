@@ -1103,6 +1103,210 @@ CREATE TABLE mqtt_topics (
 -- index mqtt_topics_parent
 CREATE INDEX mqtt_topics_parent ON mqtt_topics (parent, name);
 
+-- table mqttsn_discovery
+CREATE TABLE mqttsn_discovery (
+    flow_id   INTEGER NOT NULL,
+    mtype     INTEGER NOT NULL CHECK (mtype IN (0, 1, 2)),
+    src_ip    TEXT NOT NULL,
+    src_port  INTEGER NOT NULL,
+    dst_ip    TEXT NOT NULL,
+    dst_port  INTEGER NOT NULL,
+    broadcast INTEGER NOT NULL DEFAULT 0,
+    gw_id     INTEGER,                              -- NULL for SEARCHGW and the bucket
+    duration  INTEGER,                              -- last announced (ADVERTISE)
+    radius    INTEGER,                              -- last radius (SEARCHGW)
+    gw_add    TEXT,                                 -- `ip:port` if readable, else hexadecimal
+    messages  INTEGER NOT NULL,
+    first_ts  INTEGER NOT NULL,
+    last_ts   INTEGER NOT NULL
+);
+
+-- index mqttsn_discovery_gateway
+CREATE INDEX mqttsn_discovery_gateway ON mqttsn_discovery (src_ip, gw_id);
+
+-- index mqttsn_discovery_key
+CREATE UNIQUE INDEX mqttsn_discovery_key ON mqttsn_discovery (flow_id, mtype, coalesce(gw_id, -1));
+
+-- index mqttsn_discovery_span
+CREATE INDEX mqttsn_discovery_span ON mqttsn_discovery (first_ts, last_ts);
+
+-- table mqttsn_messages
+CREATE TABLE mqttsn_messages (
+    id           INTEGER PRIMARY KEY,
+    session_id   INTEGER NOT NULL,                  -- mqttsn_sessions.id
+    seq          INTEGER NOT NULL,                  -- order of arrival in the session
+    ts           INTEGER NOT NULL,
+    frame        INTEGER NOT NULL,
+    dir          TEXT NOT NULL CHECK (dir IN ('c', 'g')),
+    mtype        INTEGER NOT NULL,                  -- message type code (12 PUBLISH)
+    qos          INTEGER,                           -- -1 to 2
+    retain       INTEGER NOT NULL DEFAULT 0,
+    dup          INTEGER NOT NULL DEFAULT 0,
+    topic_type   TEXT,                              -- normal / predefined / short / name
+    topic_id     INTEGER,
+    topic        TEXT,
+    topic_source TEXT,                              -- client / gateway / suback / inherited / ...
+    msg_id       INTEGER,
+    return_code  INTEGER,
+    duration     INTEGER,                           -- keep alive (CONNECT), sleep (DISCONNECT)
+    client_id    TEXT,                              -- waking PINGREQ, CONNECT
+    size         INTEGER NOT NULL,
+    payload_len  INTEGER,
+    payload      BLOB,                              -- first 512 bytes
+    ack_state    TEXT,                              -- none / acked / received / missing / rejected
+    ack_code     INTEGER,
+    ack_ns       INTEGER,
+    buffered     INTEGER NOT NULL DEFAULT 0,        -- delivered at a wake-up
+    malformed    INTEGER NOT NULL DEFAULT 0
+);
+
+-- index mqttsn_messages_publish_topic
+CREATE INDEX mqttsn_messages_publish_topic ON mqttsn_messages (topic, ts) WHERE mtype = 12;
+
+-- index mqttsn_messages_publish_ts
+CREATE INDEX mqttsn_messages_publish_ts ON mqttsn_messages (ts, id) WHERE mtype = 12;
+
+-- index mqttsn_messages_seq
+CREATE UNIQUE INDEX mqttsn_messages_seq ON mqttsn_messages (session_id, seq);
+
+-- table mqttsn_registry
+CREATE TABLE mqttsn_registry (
+    session_id  INTEGER NOT NULL,
+    topic_id    INTEGER NOT NULL,
+    topic       TEXT NOT NULL,
+    source      TEXT NOT NULL CHECK (source IN ('client', 'gateway', 'suback', 'inherited')),
+    ts          INTEGER NOT NULL,
+    return_code INTEGER,
+    PRIMARY KEY (session_id, topic_id, ts, source)
+) WITHOUT ROWID;
+
+-- index mqttsn_registry_topic
+CREATE INDEX mqttsn_registry_topic ON mqttsn_registry (session_id, topic_id);
+
+-- table mqttsn_sessions
+CREATE TABLE mqttsn_sessions (
+    id                 INTEGER PRIMARY KEY,         -- frame of the message that opened it
+    first_ts           INTEGER NOT NULL,
+    last_ts            INTEGER NOT NULL,
+    client_ip          TEXT NOT NULL,
+    client_port        INTEGER NOT NULL,
+    gateway_ip         TEXT NOT NULL,
+    gateway_port       INTEGER NOT NULL,
+    node_id            TEXT,                        -- wireless node behind a forwarder (hex)
+    kind               TEXT NOT NULL CHECK (kind IN ('connected', 'partial', 'connectionless')),
+    client_id          TEXT,
+    clean_session      INTEGER,
+    keep_alive         INTEGER,
+    will_topic         TEXT,
+    will_qos           INTEGER,
+    will_retain        INTEGER,
+    will_payload_len   INTEGER,
+    will_payload       BLOB,                        -- first 512 bytes
+    will_updates       INTEGER NOT NULL DEFAULT 0,
+    connack_ts         INTEGER,
+    connack_code       INTEGER,
+    result             TEXT CHECK (result IN ('accepted', 'rejected')),
+    last_state         TEXT NOT NULL CHECK (last_state IN ('active', 'asleep', 'awake')),
+    expires_ts         INTEGER NOT NULL,            -- deadline after the last message
+    end_kind           TEXT CHECK (end_kind IN ('disconnect', 'gateway', 'reconnect', 'asleep',
+                                                'timeout', 'capture')),
+    end_ts             INTEGER,
+    sleeps             INTEGER NOT NULL DEFAULT 0,
+    sleep_max_s        INTEGER,
+    last_sleep_s       INTEGER,
+    wakeups            INTEGER NOT NULL DEFAULT 0,
+    port_changes       INTEGER NOT NULL DEFAULT 0,
+    pings              INTEGER NOT NULL DEFAULT 0,
+    last_ping_ts       INTEGER,
+    flows              INTEGER NOT NULL DEFAULT 0,  -- UDP flows the session went through
+    datagrams_c2g      INTEGER NOT NULL DEFAULT 0,
+    datagrams_g2c      INTEGER NOT NULL DEFAULT 0,
+    bytes_c2g          INTEGER NOT NULL DEFAULT 0,
+    bytes_g2c          INTEGER NOT NULL DEFAULT 0,
+    publish_c2g        INTEGER NOT NULL DEFAULT 0,
+    publish_g2c        INTEGER NOT NULL DEFAULT 0,
+    qos_m1             INTEGER NOT NULL DEFAULT 0,
+    payload_bytes_c2g  INTEGER NOT NULL DEFAULT 0,
+    payload_bytes_g2c  INTEGER NOT NULL DEFAULT 0,
+    registered         INTEGER NOT NULL DEFAULT 0,
+    unresolved         INTEGER NOT NULL DEFAULT 0,
+    subscribe_count    INTEGER NOT NULL DEFAULT 0,
+    rejections         INTEGER NOT NULL DEFAULT 0,
+    stored_messages    INTEGER NOT NULL DEFAULT 0,
+    messages_truncated INTEGER NOT NULL DEFAULT 0,
+    malformed          INTEGER NOT NULL DEFAULT 0,
+    protocol_errors    INTEGER NOT NULL DEFAULT 0,
+    state_dropped      INTEGER NOT NULL DEFAULT 0
+);
+
+-- index mqttsn_sessions_client
+CREATE INDEX mqttsn_sessions_client ON mqttsn_sessions (client_id, first_ts);
+
+-- index mqttsn_sessions_first_ts
+CREATE INDEX mqttsn_sessions_first_ts ON mqttsn_sessions (first_ts, id);
+
+-- index mqttsn_sessions_gateway
+CREATE INDEX mqttsn_sessions_gateway ON mqttsn_sessions (gateway_ip, gateway_port);
+
+-- index mqttsn_sessions_node
+CREATE INDEX mqttsn_sessions_node ON mqttsn_sessions (client_ip, node_id);
+
+-- index mqttsn_sessions_span
+CREATE INDEX mqttsn_sessions_span ON mqttsn_sessions (first_ts, last_ts);
+
+-- table mqttsn_subscriptions
+CREATE TABLE mqttsn_subscriptions (
+    session_id       INTEGER NOT NULL,
+    seq              INTEGER NOT NULL,              -- seq of the SUBSCRIBE
+    ts               INTEGER NOT NULL,
+    topic_type       TEXT NOT NULL,                 -- name / predefined / short
+    filter           TEXT,                          -- topic name or filter, or the short name
+    topic_id         INTEGER,                       -- predefined id, or the short name as an id
+    qos              INTEGER NOT NULL,
+    granted_qos      INTEGER,
+    granted_topic_id INTEGER,
+    return_code      INTEGER,
+    wildcard         INTEGER NOT NULL DEFAULT 0,    -- # or +/#
+    unsubscribed_ts  INTEGER,
+    PRIMARY KEY (session_id, seq)
+) WITHOUT ROWID;
+
+-- index mqttsn_subscriptions_filter
+CREATE INDEX mqttsn_subscriptions_filter ON mqttsn_subscriptions (filter);
+
+-- table mqttsn_topic_sessions
+CREATE TABLE mqttsn_topic_sessions (
+    session_id    INTEGER NOT NULL,
+    dir           TEXT NOT NULL CHECK (dir IN ('c', 'g')),
+    topic_type    TEXT,
+    topic_id      INTEGER,
+    topic         TEXT,
+    messages      INTEGER NOT NULL,
+    payload_bytes INTEGER NOT NULL,
+    qos_m1        INTEGER NOT NULL DEFAULT 0,
+    qos0          INTEGER NOT NULL DEFAULT 0,
+    qos1          INTEGER NOT NULL DEFAULT 0,
+    qos2          INTEGER NOT NULL DEFAULT 0,
+    retained      INTEGER NOT NULL DEFAULT 0,
+    buffered      INTEGER NOT NULL DEFAULT 0,
+    max_payload   INTEGER NOT NULL DEFAULT 0,
+    first_ts      INTEGER NOT NULL,
+    last_ts       INTEGER NOT NULL
+);
+
+-- index mqttsn_topic_sessions_key
+CREATE UNIQUE INDEX mqttsn_topic_sessions_key ON mqttsn_topic_sessions
+    (session_id, dir, coalesce(topic_type, ''), coalesce(topic_id, -1), coalesce(topic, ''));
+
+-- index mqttsn_topic_sessions_session
+CREATE INDEX mqttsn_topic_sessions_session ON mqttsn_topic_sessions (session_id);
+
+-- index mqttsn_topic_sessions_span
+CREATE INDEX mqttsn_topic_sessions_span ON mqttsn_topic_sessions (first_ts, last_ts);
+
+-- index mqttsn_topic_sessions_topic
+CREATE INDEX mqttsn_topic_sessions_topic ON mqttsn_topic_sessions (topic_type, topic, topic_id);
+
 -- table network_country_edges
 CREATE TABLE network_country_edges (
     a             TEXT NOT NULL,

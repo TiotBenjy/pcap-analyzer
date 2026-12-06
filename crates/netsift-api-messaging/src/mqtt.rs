@@ -611,6 +611,12 @@ pub struct MqttConnectionTopic {
 #[ts(export)]
 pub struct MqttConnectionDetail {
     pub connection: MqttConnectionInfo,
+    /// WebSocket: `Host` of the Upgrade request, subprotocol chosen, code of the first close
+    /// frame, `permessage-deflate` negotiated (compressed messages are not decoded).
+    pub ws_host: Option<String>,
+    pub ws_subprotocol: Option<String>,
+    pub ws_close_code: Option<u16>,
+    pub ws_compressed: bool,
     pub protocol_name: Option<String>,
     pub clean_start: Option<bool>,
     pub keep_alive: Option<u16>,
@@ -868,6 +874,8 @@ pub struct MqttBrokerInfo {
     pub broker: Endpoint,
     pub port: u16,
     pub transport: MqttTransport,
+    /// A WebSocket path of the broker (the first by text order), `null` over TCP.
+    pub ws_path: Option<String>,
     /// Public address (signal `public-broker`).
     pub public: bool,
     /// Non-public address joined from a public one (signal `exposed-broker`).
@@ -897,6 +905,7 @@ fn broker_info(b: BrokerEntry) -> MqttBrokerInfo {
         } else {
             MqttTransport::Tcp
         },
+        ws_path: b.ws_path,
         software: b.software,
         versions: versions(&b.versions),
         connections: b.connections,
@@ -1319,6 +1328,10 @@ fn detail_info(d: mqtt::ConnectionDetail) -> MqttConnectionDetail {
     };
     MqttConnectionDetail {
         connection: connection_info(&e),
+        ws_host: e.ws_host,
+        ws_subprotocol: e.ws_subprotocol,
+        ws_close_code: e.ws_close_code,
+        ws_compressed: e.ws_compressed,
         protocol_name: e.protocol_name,
         clean_start: e.clean_start,
         keep_alive: e.keep_alive,

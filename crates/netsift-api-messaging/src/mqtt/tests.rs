@@ -528,6 +528,10 @@ async fn websocket_and_tls() {
     let flow = ws["items"][0]["flow_id"].as_i64().unwrap();
     let detail = env.ok(&format!("/mqtt/connections/{flow}")).await;
     assert_eq!(detail["connection"]["transport"], "ws");
+    assert_eq!(detail["ws_subprotocol"], "mqtt");
+    assert_eq!(detail["ws_close_code"], 1000);
+    assert_eq!(detail["ws_compressed"], false);
+    assert_eq!(detail["ws_host"], "192.168.1.40:9001");
     // Brokers are grouped by transport too.
     let brokers = env.ok("/mqtt/brokers").await;
     assert!(
@@ -535,7 +539,7 @@ async fn websocket_and_tls() {
             .as_array()
             .unwrap()
             .iter()
-            .all(|b| b["transport"] == "ws")
+            .all(|b| b["transport"] == "ws" && b["ws_path"].is_string())
     );
     // TLS sessions of MQTT: port 8883, then ALPN (selected, offered).
     let tls = env.ok("/mqtt/tls").await;

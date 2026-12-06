@@ -1120,6 +1120,8 @@ pub struct BrokerEntry {
     pub ip: IpAddr,
     pub port: u16,
     pub transport: String,
+    /// First WebSocket path of the group (by text order), `None` over TCP.
+    pub ws_path: Option<String>,
     pub info: EndpointInfo,
     pub software: Option<String>,
     pub versions: Vec<u8>,
@@ -1158,7 +1160,7 @@ pub fn brokers_page(
          coalesce(sum(c.auth = 'none' AND c.login = 'accepted'), 0), \
          coalesce(sum(c.login = 'rejected'), 0), \
          coalesce(sum(c.login = 'accepted' AND c.client_ip IN {PUBLIC}), 0), \
-         sum(c.publish_c2s + c.publish_s2c), min(c.first_ts), max(c.last_ts) \
+         sum(c.publish_c2s + c.publish_s2c), min(c.first_ts), max(c.last_ts), min(c.ws_path) \
          FROM mqtt_connections c{} GROUP BY bkey{having} ORDER BY count(*) DESC, bkey LIMIT ?",
         where_sql(&c)
     );
@@ -1185,6 +1187,7 @@ pub fn brokers_page(
         i64,
         i64,
         i64,
+        Option<String>,
     );
     let raws: Vec<Raw> = conn
         .prepare(&sql)?
@@ -1204,6 +1207,7 @@ pub fn brokers_page(
                 r.get(11)?,
                 r.get(12)?,
                 r.get(13)?,
+                r.get(14)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1229,6 +1233,7 @@ pub fn brokers_page(
             messages,
             first,
             last,
+            ws_path,
         ) = raw;
         let addr: IpAddr = server_ip.parse().map_err(|_| StoreError::InvalidValue {
             field: "server_ip",
@@ -1243,6 +1248,7 @@ pub fn brokers_page(
             ip: addr,
             port,
             transport,
+            ws_path,
             info: host_info(conn, &server_ip)?,
             software,
             versions,

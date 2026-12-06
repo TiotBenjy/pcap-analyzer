@@ -8,6 +8,10 @@ import type { MqttVersion } from "./MqttVersion";
  */
 export type MqttBrokerInfo = { broker: Endpoint, port: number, transport: MqttTransport, 
 /**
+ * A WebSocket path of the broker (the first by text order), `null` over TCP.
+ */
+ws_path: string | null, 
+/**
  * Public address (signal `public-broker`).
  */
 public: boolean, 

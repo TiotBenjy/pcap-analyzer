@@ -2216,6 +2216,11 @@ CREATE INDEX tls_sessions_ibm_mq ON tls_sessions (ts, id) WHERE server_port = 14
 -- index tls_sessions_leaf
 CREATE INDEX tls_sessions_leaf ON tls_sessions (leaf_sha256);
 
+-- index tls_sessions_mqtt
+CREATE INDEX tls_sessions_mqtt ON tls_sessions (ts, id)
+    WHERE server_port = 8883 OR alpn IN ('mqtt', 'x-amzn-mqtt-ca')
+       OR instr(alpn_offered, '"mqtt"') > 0 OR instr(alpn_offered, '"x-amzn-mqtt-ca"') > 0;
+
 -- index tls_sessions_server_ip
 CREATE INDEX tls_sessions_server_ip ON tls_sessions (server_ip);
 

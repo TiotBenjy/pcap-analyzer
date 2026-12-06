@@ -3,6 +3,43 @@
 Modifications notables de NetSift, par version. Généré par [git-cliff](https://git-cliff.org)
 à partir des messages de commit (Conventional Commits) : ne pas éditer à la main.
 
+## [0.4.0](https://github.com/TiotBenjy/pcap-analyzer/releases/tag/v0.4.0) - 2026-12-06
+
+### Fonctionnalités
+
+- **report** : Render the reports as native PDF ([816d780](https://github.com/TiotBenjy/pcap-analyzer/commit/816d78031ac70061ef871c1eeaa0e0c9e3cbaa4f))
+- **ui** : Choose HTML or PDF in the Reports view ([2c33324](https://github.com/TiotBenjy/pcap-analyzer/commit/2c33324a2b0d3ff6197a29f2bc08ad49b950c499))
+
+### Corrections
+
+- **report** : Bound the texts once their invisible characters are shown ([05a5d28](https://github.com/TiotBenjy/pcap-analyzer/commit/05a5d28c0de6931f5bbb47666f4de3e92d4921ad))
+- **report** : Keep the PDF blocks inside their box ([d17097a](https://github.com/TiotBenjy/pcap-analyzer/commit/d17097a1fc3c59efe2de519f9d7bdd19de46d16c))
+- **report** : Bound the lines of a PDF table ([de52c48](https://github.com/TiotBenjy/pcap-analyzer/commit/de52c488ae3e88fe537f116cb3c4f55041394081))
+- **ui** : No throughput or estimate once reading is over, no "at least < 1 µs" ([d1c4857](https://github.com/TiotBenjy/pcap-analyzer/commit/d1c4857fe4d145d1ebfe4cd13225e217a93bf4ea))
+
+### Documentation
+
+- **report** : Describe the PDF reports (ADR-046) ([405f0e0](https://github.com/TiotBenjy/pcap-analyzer/commit/405f0e0ffa1057499aefc0e6fcced1300abd9897))
+- **perf** : Measure the PDF reports and the binary size ([e6d8f43](https://github.com/TiotBenjy/pcap-analyzer/commit/e6d8f43a2eea3d7604abef2e4ee8eebf9ecaf469))
+
+### Build/CI
+
+- Stop running the visual shots in CI ([778b564](https://github.com/TiotBenjy/pcap-analyzer/commit/778b5646b0f93b5dd48f1f6165881e8a39fe244d))
+
+### Tests
+
+- **report** : Fix the HTML and SVG of the demo reports ([e30a9f2](https://github.com/TiotBenjy/pcap-analyzer/commit/e30a9f2fc0d10d3763ff7fd081691d6268b1c6e4))
+- **api** : Cancel a PDF report ([edbecb2](https://github.com/TiotBenjy/pcap-analyzer/commit/edbecb2a1788864ca5ac66ea30323bff153a7bc0))
+- **report** : Read the PDF metadata back, align the spec ([a53f73e](https://github.com/TiotBenjy/pcap-analyzer/commit/a53f73e2c3106f8f5aa7a295eee1e0918d8219ce))
+- **report** : Render any document without a panic ([f7285d8](https://github.com/TiotBenjy/pcap-analyzer/commit/f7285d81f6e3a6e88175648621bbdb07d210df3f))
+
+### Autres
+
+- **report** : Share the chart geometry between renderers ([30c5055](https://github.com/TiotBenjy/pcap-analyzer/commit/30c5055b7ae9601e47c6db07b5b5c7efe52e76b7))
+- **licenses** : List the fonts embedded in the binary ([f617485](https://github.com/TiotBenjy/pcap-analyzer/commit/f61748563af4a88951576028da145723a7349ab3))
+
+**Comparaison** : [v0.3.0...v0.4.0](https://github.com/TiotBenjy/pcap-analyzer/compare/v0.3.0...v0.4.0)
+
 ## [0.3.0](https://github.com/TiotBenjy/pcap-analyzer/releases/tag/v0.3.0) - 2026-12-06
 
 ### Fonctionnalités

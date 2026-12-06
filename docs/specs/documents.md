@@ -59,13 +59,13 @@ aussi d'extension de téléchargement) et `category`, plus `mismatch` (nom et co
 
 | Catégorie | Formats (`format`) | Signal lu |
 |---|---|---|
-| `document` | `pdf`, `rtf`, `docx`, `xlsx`, `pptx`, `odt`, `ods`, `odp`, `odg`, `epub`, `doc`, `xls`, `ppt`, `msg`, `ole` | signature ; ZIP : noms du répertoire central (`word/`, `xl/`, `ppt/`) ou entrée `mimetype` non compressée en tête (ODF, EPUB) ; OLE : noms des entrées du premier secteur du répertoire (`WordDocument`, `Workbook`/`Book`, `PowerPoint Document`, `__substg1.0_`) |
+| `document` | `pdf`, `rtf`, `docx`, `docm`, `xlsx`, `xlsm`, `pptx`, `pptm`, `odt`, `ods`, `odp`, `odg`, `epub`, `doc`, `xls`, `ppt`, `msg` | signature ; ZIP : noms du répertoire central (`word/`, `xl/`, `ppt/`, avec `vbaProject.bin` pour les formats à macros) ou entrée `mimetype` non compressée en tête (ODF, EPUB) ; OLE : noms des entrées du premier secteur du répertoire (`WordDocument`, `Workbook`/`Book`, `PowerPoint Document`, `__substg1.0_`) |
 | `archive` | `zip`, `gz`, `bz2`, `xz`, `zst`, `7z`, `rar`, `tar`, `cab` | signature (`ustar` à l'octet 257 pour tar) |
-| `executable` | `exe`, `dll`, `elf`, `macho`, `msi`, `jar`, `apk`, `wasm`, `script` | PE : `MZ` puis `PE\0\0` à `e_lfanew`, bit `DLL` des caractéristiques ; ELF ; Mach-O ; OLE à CLSID MSI ; ZIP avec `AndroidManifest.xml` et `classes.dex` (APK) ou `META-INF/MANIFEST.MF` (JAR) ; texte dont l'extension est un script (`ps1`, `bat`, `cmd`, `vbs`, `js`, `hta`, `sh`, `py`) |
+| `executable` | `exe`, `dll`, `elf`, `macho`, `msi`, `jar`, `apk`, `wasm`, et l'extension d'un script (`ps1`, `bat`, `cmd`, `vbs`, `js`, `hta`, `sh`, `py`) | PE : `MZ` puis `PE\0\0` à `e_lfanew`, bit `DLL` des caractéristiques ; ELF ; Mach-O ; OLE à CLSID MSI ; ZIP avec `AndroidManifest.xml` et `classes.dex` (APK) ou `META-INF/MANIFEST.MF` (JAR) ; texte dont l'extension est un script (`ps1`, `bat`, `cmd`, `vbs`, `js`, `hta`, `sh`, `py`) |
 | `text` | `html`, `xml`, `json`, `csv`, `txt` | signature de balisage ; sinon UTF-8 valide sans NUL, au moins 95 % de caractères imprimables sur les 4 premiers Kio |
 | `media` | `audio`, `video`, `font` | signature (MP3, Ogg, MP4, WOFF) |
 | `image` | sous-type (`png`, `jpeg`...) | signature (Pictures) |
-| `other` | `bin` | rien de reconnu |
+| `other` | `bin`, `ole` | rien de reconnu, ou conteneur OLE sans entrée reconnue ni extension qui l'affine |
 
 Règles :
 
@@ -88,8 +88,9 @@ moteur ne les décode plus.
 - `objects.format TEXT`, `objects.category TEXT` (NULL tant que l'étape n'a pas classé la ligne),
   `objects.mismatch INTEGER NOT NULL DEFAULT 0`.
 - Index (différés pendant l'import, ADR-023) : `objects (category, id)`, `objects (source, id)`,
-  `objects (format, id)` (filtres en keyset sur l'ordre d'apparition) ; tri par taille par l'index existant
-  `objects (size, id)`.
+  `objects (format, id)`, et deux index partiels limités aux non-images, `objects (id)` et
+  `objects (size, id)` (`WHERE mime NOT LIKE 'image/%'`, condition écrite telle quelle par les requêtes de
+  la vue), pour les deux ordres de la liste.
 - Vue `documents` (`SELECT * FROM objects WHERE mime NOT LIKE 'image/%'`), comptée par l'Overview
   (`MODULES` : `("documents", "documents")`, `ModuleRows::Documents` sous plage, même règle que Pictures).
 - Étape `objects` : passe en version 2 (classification, `thumb = 'none'` hors images) ; rejouée à
@@ -126,19 +127,23 @@ identifiant). La vue s'inscrit avec `timeRange: true`.
 
 Keyset sur `id` (ordre d'apparition) ou `(size, id)`, jamais d'`OFFSET` ; le total est un `count(*)` avec
 les mêmes filtres. Sous plage, la page garde les `EXISTS` corrélés qui s'arrêtent avec elle, le total et les
-statistiques réunissent les empreintes de la plage une fois (`IN (... UNION ALL ...)`, `docs/perf/ftp.md`).
+statistiques réunissent les empreintes de la plage une fois (`IN (... UNION ALL ...)`, `docs/perf/ftp.md`),
+limitées aux transactions et transferts dont le type détecté n'est pas une image. Les statistiques sont
+une seule agrégation par (type, catégorie, format, origine), plus celle des hôtes.
 Cible : < 300 ms par requête sur une session riche en objets (200 000 images et 50 000 documents), mesurée
-dans `docs/perf/documents.md`. Coût de la classification : deux lectures bornées par objet non image, à la
+dans `docs/perf/documents.md` : liste sous 170 ms partout, statistiques 178 ms sur la session et 331 ms sur
+la moitié (au-dessus, comme Pictures sur une plage large). Coût de la classification : deux lectures bornées par objet non image, à la
 fin de l'import (mesuré au même endroit).
 
 ## Mise en page
 
 - En-tête : titre « Documents », sous-titre (nom de la session), compteur total.
-- Bandeau de statistiques (2 colonnes, 4 dès `lg`) : fichiers, taille totale, téléchargements (occurrences),
+- Bandeau de statistiques (2 colonnes, 4 dès `lg`) : fichiers (et nombre de formats), taille totale, transferts (occurrences),
   noms trompeurs (`mismatch`, ton d'avertissement s'il y en a).
-- Carte « Fichiers » : filtres en tête (recherche ; catégorie en contrôle segmenté dès `sm`, liste
-  déroulante en dessous ; protocole ; taille par tranches : < 100 Kio, 100 Kio-1 Mio, 1-10 Mio, > 10 Mio ;
-  case « Noms trompeurs » ; bouton « Effacer ») et tri (ordre d'apparition / taille) dans les actions.
+- Carte « Fichiers » : filtres en tête (recherche ; catégorie, liste déroulante avec les comptes, les
+  catégories absentes masquées ; protocole ; taille par tranches : < 100 Kio, 100 Kio-1 Mio, 1-10 Mio,
+  > 10 Mio ; interrupteur « Noms trompeurs » avec son compte ; bouton « Effacer ») ; total et tri (ordre
+  d'apparition / plus gros d'abord) dans les actions.
 - Liste dépliable (`ExpandableList`, pagination keyset, « charger plus ») :
   - ligne large (`md`+) : format (badge), nom de fichier tronqué au milieu, taille, protocole, client
     vers serveur (`xl`+), heure de première apparition ; badge « Nom trompeur » ;

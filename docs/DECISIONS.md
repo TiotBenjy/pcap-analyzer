@@ -1533,6 +1533,45 @@ acceptée : la remplacer par une nouvelle qui la référence.
   Liste centrale restante : `ModuleRows` (requêtes de comptage des cartes de l'Overview, dans le socle,
   une variante et une requête par module).
 
+## ADR-039 — Documents : objets non images retenus par HTTP, classés à la fin de l'import
+
+- Contexte : P5.11 (onglet Documents, `docs/specs/documents.md`). ADR-016 ne confiait au disque que les
+  images des réponses HTTP ; FTP stockait déjà tous les fichiers (ADR-032) ; SMB n'en extrait aucun. La vue
+  doit montrer le type réel des fichiers (DOCX dans un ZIP, Word dans un conteneur OLE, DLL parmi les PE)
+  et signaler les noms trompeurs, sans jamais exécuter, décompresser ni rendre un contenu.
+- Décision :
+  - **sélection HTTP** : en plus des images, les corps de réponse complets dont la signature est celle
+    d'un document, d'une archive ou d'un exécutable (`DOCUMENT_TYPES` : PDF, RTF, ZIP, OLE, gzip, bzip2,
+    xz, zstd, 7z, RAR, tar, CAB, PE, ELF, Mach-O) deviennent des objets, mêmes bornes (32 o à 16 Mio), même
+    budget de session et même rétention par shard (`Retain::Object`, ex-`Retain::Image`). Pages, XML,
+    scripts, polices, WebAssembly, audio, vidéo et corps de requête restent hors disque. `sniff_mime`
+    apprend RTF, bzip2, xz, zstd, CAB, tar et Mach-O ;
+  - **classement** : trois colonnes ajoutées à `objects` (migration `2000_documents.sql`) : `format`,
+    `category` (`image`, `document`, `archive`, `executable`, `text`, `media`, `other`), `mismatch`.
+    Remplies par l'étape de fin d'import `objects`, passée en version 2, pour les lignes non classées
+    (`netsift_store_files::documents::classify`, fonction pure sur des lectures bornées du blob : tête de
+    64 Kio, répertoire central ZIP de 256 Kio au plus trouvé par l'enregistrement de fin, premier secteur
+    du répertoire OLE, en-tête COFF du PE ; aucune décompression, aucune allocation tirée d'un champ lu,
+    décalages vérifiés). Le contenu décide ; l'extension n'affine qu'un conteneur générique (ZIP, OLE,
+    texte) et signale un désaccord de catégorie. Une image se classe sans lecture. L'étape donne
+    `thumb = 'none'` aux non-images (le moteur ne tente plus de les décoder) ;
+  - **un seul classement pour tous les protocoles**, à la fin de l'import plutôt que dans les analyseurs :
+    HTTP, FTP et un futur SMB partagent le code, les sessions existantes sont classées par le rejeu de
+    l'étape, et les tables des protocoles ne gagnent aucune colonne. Le store lit les blobs de sa session
+    (`blobs/` à côté de `session.db`) ; sans fichier, le type détecté et le nom suffisent ;
+  - **API** : routes d'objets existantes, `kind=document` (tout sauf les images) et filtres `category`,
+    `format`, `source`, `mismatch`, recherche par préfixe d'empreinte ; téléchargement inchangé
+    (`application/octet-stream`, `attachment`, `CSP: sandbox`), nom avec l'extension du format détecté et
+    `.bin` en plus pour un exécutable ; aucun rendu (`thumb` et `preview` répondent 404) ;
+  - **sessions antérieures** : la vue `documents` est créée par la mise à niveau, donc « non analysée »
+    jusqu'à un réimport (les documents HTTP n'avaient pas été stockés), même si l'étape rejouée classe
+    leurs objets.
+- Conséquences : les documents HTTP consomment le budget de blobs (1 Gio) et la rétention par shard au
+  même titre que les images ; quand le budget est atteint, les objets retenus dépendent de l'ordre
+  d'arrivée (déjà vrai, ADR-016). L'étape `objects` coûte environ 6 µs par objet et 60 µs par document lu
+  (`docs/perf/documents.md`). L'extraction de fichiers SMB2 reste à faire (analyseur), la vue l'accueillera
+  sans changement (`source = 'smb'`).
+
 ## ADR-040 — Ajout de chunks à une session existante
 
 - Contexte : P5.13. Une capture qui continue (anneau dumpcap, nouveaux fichiers d'un même enregistrement)

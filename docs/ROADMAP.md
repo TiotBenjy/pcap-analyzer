@@ -808,7 +808,14 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
       Suivis : un ajout rejoue toutes les étapes sur toute la session (coût de la phase `finalizing`) ; budget des objets
       repart à zéro à chaque ajout ; très courte fenêtre entre le dernier contrôle du drapeau dans `upgrade` et le
       lancement des étapes ; pas de test moteur d'un échec avant la première écriture.
-- [~] **P5.14** `feat/watch-folder` — Surveillance d'un dossier en direct, après P5.13.
+- [x] **P5.14** `feat/watch-folder` — Surveillance d'un dossier en direct, après P5.13.
+      Fusionné le 2026-12-06 (8cf3097, ADR-041) : sondage du dossier toutes les 5 s (sans notification système, borné à
+      100 000 entrées), les deux fichiers de capture les plus récents (par date et par nom) jamais lus, un fichier lu
+      seulement après deux listings identiques, ajouts regroupés au plus une fois par intervalle (60 s par défaut) par la
+      mécanique d'ADR-040 ; `POST`/`DELETE /sessions/{id}/watch`, option `watch` de l'import, `netsift watch`, carte
+      « Surveillance de dossiers » de la vue Captures, confirmation de fermeture du desktop ; arrêt sur erreur visible,
+      aucune persistance au redémarrage. Limites : dernier chunk d'une capture terminée à ajouter à la main, noms
+      réutilisés (`tcpdump -C -W`) et compression après rotation non gérés.
 
 ### Vague 5.E — Rapports (après 5.C)
 

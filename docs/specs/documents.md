@@ -78,10 +78,15 @@ Règles :
    exécutable nommé `facture.pdf` ou `photo.jpg`, d'un MSI nommé `.doc` : signalé dans la liste et filtrable.
 3. Le type MIME détecté par l'analyseur (`mime`) reste celui de la colonne existante (filtres de Pictures,
    vue HTTP) ; `sniff_mime` du socle des analyseurs gagne les signatures RTF, bzip2, xz, zstd, CAB, tar et
-   Mach-O.
+   Mach-O. Côté HTTP, un PE (`MZ`) n'est retenu que si `e_lfanew` désigne `PE\0\0` dans les octets lus.
+4. Les images sont classées par un seul `UPDATE` sur leur type détecté, sans lecture ni désaccord de nom
+   (elles relèvent de Pictures) ; les autres objets par lots de 1 000 en keyset, mémoire bornée.
+5. Quand la première occurrence d'un objet change de nom ou de type (ajout de chunks, P5.13), l'étape
+   remet son classement à NULL et le refait.
 
-Miniatures : jamais pour un objet non image (`thumb = 'none'` dès l'étape) ; le passage des miniatures du
-moteur ne les décode plus.
+Miniatures : jamais pour un objet non image (`thumb = 'none'` dès l'étape, y compris pour les lignes
+`pending` déjà présentes) ; le passage des miniatures du moteur ne les décode plus et l'API refuse de rendre
+un objet non image.
 
 ### Tables et index (migration `2000_documents.sql`, plage 2000-2099)
 
@@ -110,8 +115,9 @@ moteur ne les décode plus.
   l'URL ou le chemin, ou préfixe hexadécimal de l'empreinte), `sort` = `time` (ordre d'apparition, défaut) ou
   `size`, `order` = `asc` / `desc`. Valeur inconnue : 400 problem+json. Texte de plus de 256 octets : 400.
 - `ObjectItem` gagne `format`, `category`, `mismatch`, et `file_name` prend l'extension du format détecté
-  (jamais l'annoncée) ; un exécutable ou un script reçoit en plus `.bin` (`setup-0a1b2c3d4e5f.exe.bin`) pour
-  qu'un double-clic ne le lance pas.
+  (jamais l'annoncée) ; un exécutable ou un script, un fichier de balisage (`html`, `xhtml`, `svg`, `xml`)
+  ou un document Office à macros (`docm`, `xlsm`, `pptm`) reçoit en plus `.bin`
+  (`setup-0a1b2c3d4e5f.exe.bin`) pour qu'un double-clic ne l'exécute ni ne le rende.
 - Téléchargement : route existante, `application/octet-stream`, `Content-Disposition: attachment`,
   `Content-Security-Policy: sandbox`, `nosniff`, `no-store` (ADR-016). Aucune route de rendu pour un
   document : `thumb` et `preview` répondent 404 (`thumb = 'none'`).
@@ -159,7 +165,8 @@ fin de l'import (mesuré au même endroit).
 - Type réel lu dans le contenu, catégorie et format, au lieu d'une icône déduite de l'extension.
 - Taille, origine (protocole, hôtes, URL ou chemin), occurrences, horodatages et empreinte SHA-256.
 - Signalement des noms trompeurs (exécutable déguisé), filtres et tri, filtre temporel.
-- Téléchargement sûr (pièce jointe neutre, jamais rendu, `.bin` ajouté aux exécutables).
+- Téléchargement sûr (pièce jointe neutre, jamais rendu, `.bin` ajouté aux exécutables, au balisage et
+  aux documents à macros).
 
 ## Critères d'acceptation
 
@@ -177,6 +184,17 @@ fin de l'import (mesuré au même endroit).
 - Démo (`crates/netsift-cli/src/demo/documents.rs`, rang 130) : documents variés en HTTP et FTP, dont un nom
   trompeur.
 - `./x.sh shots documents all` vert (pas de débordement ni de chevauchement, 375 à 1920 px, en et fr).
+
+## Suivis
+
+- Pas de cible de fuzz pour `classify` : la crate `fuzz/` ne dépend pas du store. Les tests unitaires
+  couvrent toutes les troncatures, des octets inversés un à un et des octets pseudo-aléatoires derrière
+  chaque signature ; une cible demanderait la dépendance `fuzz/` -> `netsift-store-files` (ou de déplacer
+  le classeur dans une crate de parsing).
+- Un objet classé sans blob (fichier absent ou illisible lors de l'étape) garde ce classement, tiré du type
+  détecté et du nom seuls : il n'est jamais reclassé si le fichier réapparaît (seul un changement de
+  première occurrence remet le classement à NULL).
+- Extraction de fichiers SMB2 (question ouverte 1).
 
 ## Questions ouvertes
 

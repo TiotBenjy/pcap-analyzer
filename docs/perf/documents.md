@@ -35,3 +35,17 @@ Banc : `objects::tests::documents_timings` de `netsift-store-files` (ignoré, mo
 - Import : un document HTTP est retenu en mémoire comme une image (au plus 16 Mio, budget
   `max_retained_bytes` par shard) et débite le même budget de blobs ; les pages, scripts et médias
   retombent à leur aperçu après 512 octets, comme avant.
+
+### Après revue (2026-12-06) : classement par lots
+
+- Mémoire bornée : `classify_rows` ne charge plus toutes les lignes à classer. Les images sont classées par
+  un seul `UPDATE ... CASE mime` (sans lecture ni désaccord de nom), les autres objets par lots de 1 000
+  en keyset sur `id`. L'étape remet aussi à NULL le classement d'un objet dont la première occurrence
+  change de nom ou de type (ajout de chunks, P5.13), qui est alors reclassé.
+- Nouvelle mesure du même banc, sur une machine chargée (charge moyenne de 22, quatre agents dans le
+  conteneur) : les chiffres absolus ne sont pas comparables aux précédents (les requêtes inchangées
+  ont doublé aussi : page sans filtre 8 à 12 ms, statistiques 251 à 335 ms sur la session et 611 à
+  693 ms sur la moitié). Étape `objects` 8,8 à 10,8 s, dont 3,1 à 3,3 s de classement, et 404 à 606 ms
+  pour 5 000 documents lus sur disque. À remesurer sur machine calme ; aucune régression attendue
+  (une requête par lot de 1 000 lignes en plus, un seul `UPDATE` pour toutes les images).
+

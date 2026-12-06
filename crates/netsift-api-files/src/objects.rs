@@ -195,10 +195,14 @@ fn classification(row: &ObjectRow) -> (String, String, bool) {
     )
 }
 
+/// Formats that a viewer may run or render with active content when the file is opened: saved
+/// with `.bin` on top, like the executables (markup, macro-enabled Office documents).
+const ACTIVE_FORMATS: [&str; 7] = ["html", "xhtml", "svg", "xml", "docm", "xlsm", "pptm"];
+
 /// File name of a downloaded object: last segment of the URL path (letters, digits, `.-_`
 /// only, without its extension), the first 12 hex digits of the digest, and the extension of
-/// the detected type or format (never the announced one); an executable gets `.bin` on top, so
-/// that opening the file never runs it.
+/// the detected type or format (never the announced one); an executable, markup or a
+/// macro-enabled document gets `.bin` on top, so that opening the file never runs it.
 fn file_name(row: &ObjectRow) -> String {
     let segment = netsift_store_files::documents::file_name(row.uri.as_deref().unwrap_or_default());
     let segment = segment.rsplit_once('.').map_or(segment, |(stem, _)| stem);
@@ -217,7 +221,12 @@ fn file_name(row: &ObjectRow) -> String {
     let stem = if stem.is_empty() { "object" } else { stem };
     let short = row.sha256.get(..12).unwrap_or_default();
     if row.mime.starts_with("image/") {
-        return format!("{stem}-{short}.{}", extension(&row.mime));
+        let ext = extension(&row.mime);
+        return if ACTIVE_FORMATS.contains(&ext) {
+            format!("{stem}-{short}.{ext}.bin")
+        } else {
+            format!("{stem}-{short}.{ext}")
+        };
     }
     let (format, category, _) = classification(row);
     let ext = if !format.is_empty() && format.bytes().all(|b| b.is_ascii_alphanumeric()) {
@@ -225,7 +234,8 @@ fn file_name(row: &ObjectRow) -> String {
     } else {
         "bin"
     };
-    if category == Category::Executable.as_str() && ext != "bin" {
+    let active = category == Category::Executable.as_str() || ACTIVE_FORMATS.contains(&ext);
+    if active && ext != "bin" {
         format!("{stem}-{short}.{ext}.bin")
     } else {
         format!("{stem}-{short}.{ext}")
@@ -576,7 +586,7 @@ fn lookup(state: &AppState, id: &str, sha256: &str, stored: bool) -> Result<Look
     let id = parse_id(id)?;
     let (_, session) = open_ready(state, &id)?;
     let row = find(&session, sha256)?;
-    if row.thumb == thumb::NONE || row.thumb == thumb::FAILED {
+    if row.thumb == thumb::NONE || row.thumb == thumb::FAILED || !row.mime.starts_with("image/") {
         return Err(ApiError::NotFound);
     }
     if stored && let Some(png) = stored_thumb(&session, &row) {

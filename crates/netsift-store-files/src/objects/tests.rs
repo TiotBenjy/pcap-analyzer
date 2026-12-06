@@ -398,6 +398,84 @@ fn objects_are_classified_from_their_blob() {
 }
 
 #[test]
+fn a_new_first_occurrence_is_classified_again() {
+    // An import that adds chunks (P5.13) may bring an earlier occurrence under another name.
+    let (_d, s) = documents_session();
+    let before = object(s.conn(), &digest('4')).unwrap().unwrap();
+    assert_eq!(
+        (before.format.as_deref(), before.mismatch),
+        (Some("exe"), true)
+    );
+    http_doc(
+        &s,
+        9,
+        50,
+        "/tools/setup.exe",
+        "application/vnd.microsoft.portable-executable",
+        &digest('4'),
+        &netsift_fixtures::documents::pe(false),
+    );
+    finalize(s.conn()).unwrap();
+    let after = object(s.conn(), &digest('4')).unwrap().unwrap();
+    assert_eq!(after.uri.as_deref(), Some("/tools/setup.exe"));
+    assert_eq!(
+        (
+            after.format.as_deref(),
+            after.category.as_deref(),
+            after.mismatch
+        ),
+        (Some("exe"), Some("executable"), false)
+    );
+    // The other rows keep their classification.
+    let pdf = object(s.conn(), &digest('2')).unwrap().unwrap();
+    assert_eq!(pdf.format.as_deref(), Some("pdf"));
+}
+
+#[test]
+fn classification_goes_by_batches() {
+    // More rows than one batch, without blobs: every one classified, images without reads.
+    let (_d, s) = session();
+    let conn = s.conn();
+    conn.execute_batch("BEGIN").unwrap();
+    for i in 0..2_500_i64 {
+        let (mime, uri) = if i % 2 == 0 {
+            ("image/gif", format!("/i/{i}.gif"))
+        } else {
+            ("application/pdf", format!("/d/{i}.pdf"))
+        };
+        conn.execute(
+            "INSERT INTO http_transactions (flow_id, seq, client_ip, client_port, server_ip, \
+             server_port, ts, end_ts, method, method_group, uri, host, status, status_key, \
+             status_class, content_type, resp_ts, resp_body_len, resp_body_state, \
+             resp_mime_magic, resp_sha256) \
+             VALUES (?1, 0, '10.0.0.1', 40000, '10.0.0.2', 80, ?1, ?1, 'GET', 'GET', ?2, \
+             'h.test', 200, 200, '2xx', 'x', ?1, 100, 'complete', ?3, ?4)",
+            params![i, uri, mime, format!("{i:064x}")],
+        )
+        .unwrap();
+    }
+    finalize(conn).unwrap();
+    conn.execute_batch("COMMIT").unwrap();
+    let counts: Vec<(String, String, i64)> = conn
+        .prepare(
+            "SELECT coalesce(category, '-'), coalesce(format, '-'), count(*) FROM objects \
+             GROUP BY 1, 2 ORDER BY 1",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        counts,
+        vec![
+            ("document".to_owned(), "pdf".to_owned(), 1250),
+            ("image".to_owned(), "gif".to_owned(), 1250),
+        ]
+    );
+}
+
+#[test]
 #[allow(clippy::too_many_lines)]
 fn documents_filters_and_stats() {
     let (_d, s) = documents_session();

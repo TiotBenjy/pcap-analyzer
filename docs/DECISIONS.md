@@ -1543,7 +1543,8 @@ acceptée : la remplacer par une nouvelle qui la référence.
   - **sélection HTTP** : en plus des images, les corps de réponse complets dont la signature est celle
     d'un document, d'une archive ou d'un exécutable (`DOCUMENT_TYPES` : PDF, RTF, ZIP, OLE, gzip, bzip2,
     xz, zstd, 7z, RAR, tar, CAB, PE, ELF, Mach-O) deviennent des objets, mêmes bornes (32 o à 16 Mio), même
-    budget de session et même rétention par shard (`Retain::Object`, ex-`Retain::Image`). Pages, XML,
+    budget de session et même rétention par shard (`Retain::Object`, ex-`Retain::Image`). Un PE n'est
+    retenu que si `e_lfanew` désigne `PE\0\0` dans les octets lus (`MZ` seul est trop faible). Pages, XML,
     scripts, polices, WebAssembly, audio, vidéo et corps de requête restent hors disque. `sniff_mime`
     apprend RTF, bzip2, xz, zstd, CAB, tar et Mach-O ;
   - **classement** : trois colonnes ajoutées à `objects` (migration `2000_documents.sql`) : `format`,
@@ -1553,8 +1554,12 @@ acceptée : la remplacer par une nouvelle qui la référence.
     64 Kio, répertoire central ZIP de 256 Kio au plus trouvé par l'enregistrement de fin, premier secteur
     du répertoire OLE, en-tête COFF du PE ; aucune décompression, aucune allocation tirée d'un champ lu,
     décalages vérifiés). Le contenu décide ; l'extension n'affine qu'un conteneur générique (ZIP, OLE,
-    texte) et signale un désaccord de catégorie. Une image se classe sans lecture. L'étape donne
-    `thumb = 'none'` aux non-images (le moteur ne tente plus de les décoder) ;
+    texte) et signale un désaccord de catégorie. Les images sont classées par un seul `UPDATE` sur leur
+    type détecté (sans lecture ni désaccord de nom), les autres objets par lots de 1 000 en keyset
+    (mémoire bornée quel que soit le nombre d'objets). Quand la première occurrence d'un objet change
+    de nom ou de type (ajout de chunks, P5.13), l'upsert remet son classement à NULL pour qu'il soit
+    refait. L'étape donne `thumb = 'none'` aux non-images, y compris aux lignes `pending` déjà présentes
+    (le moteur ne tente plus de les décoder), et l'API ne rend jamais un objet non image ;
   - **un seul classement pour tous les protocoles**, à la fin de l'import plutôt que dans les analyseurs :
     HTTP, FTP et un futur SMB partagent le code, les sessions existantes sont classées par le rejeu de
     l'étape, et les tables des protocoles ne gagnent aucune colonne. Le store lit les blobs de sa session
@@ -1562,7 +1567,9 @@ acceptée : la remplacer par une nouvelle qui la référence.
   - **API** : routes d'objets existantes, `kind=document` (tout sauf les images) et filtres `category`,
     `format`, `source`, `mismatch`, recherche par préfixe d'empreinte ; téléchargement inchangé
     (`application/octet-stream`, `attachment`, `CSP: sandbox`), nom avec l'extension du format détecté et
-    `.bin` en plus pour un exécutable ; aucun rendu (`thumb` et `preview` répondent 404) ;
+    `.bin` en plus pour ce qu'un visualiseur exécuterait ou rendrait avec du contenu actif à l'ouverture :
+    exécutables et scripts, balisage (`html`, `xhtml`, `svg`, `xml`) et documents Office à macros
+    (`docm`, `xlsm`, `pptm`) ; aucun rendu (`thumb` et `preview` répondent 404) ;
   - **sessions antérieures** : la vue `documents` est créée par la mise à niveau, donc « non analysée »
     jusqu'à un réimport (les documents HTTP n'avaient pas été stockés), même si l'étape rejouée classe
     leurs objets.

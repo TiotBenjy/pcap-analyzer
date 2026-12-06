@@ -91,7 +91,14 @@ pub fn finalize(conn: &Connection) -> Result<()> {
              last_ts = excluded.last_ts, flow_id = excluded.flow_id, seq = excluded.seq, \
              client_ip = excluded.client_ip, server_ip = excluded.server_ip, \
              server_port = excluded.server_port, host = excluded.host, uri = excluded.uri, \
-             source = excluded.source;",
+             source = excluded.source, \
+             format = CASE WHEN objects.uri IS excluded.uri AND objects.mime IS excluded.mime \
+                      THEN objects.format END, \
+             category = CASE WHEN objects.uri IS excluded.uri AND objects.mime IS excluded.mime \
+                        THEN objects.category END, \
+             mismatch = CASE WHEN objects.uri IS excluded.uri AND objects.mime IS excluded.mime \
+                        THEN objects.mismatch ELSE 0 END; \
+         UPDATE objects SET thumb = 'none' WHERE thumb = 'pending' AND mime NOT LIKE 'image/%';",
     )?;
     classify_rows(conn)
 }
@@ -127,21 +134,46 @@ pub fn classify_object(
     }
 }
 
-/// Classifies the objects whose `category` is still NULL (new rows of this step, or rows of a
-/// session imported before P5.11), from their blob ([`crate::documents`]).
+/// Objects classified per batch by [`classify_rows`] (bounded memory, whatever the count).
+const CLASSIFY_BATCH: u32 = 1000;
+
+/// Classifies the objects whose `category` is still NULL (new rows of this step, rows whose first
+/// occurrence changed, or rows of a session imported before P5.11): the images at once from their
+/// sniffed type (no read, no name mismatch), the others by keyset batches from their blob
+/// ([`crate::documents`]).
 pub fn classify_rows(conn: &Connection) -> Result<()> {
+    // Same formats as `documents::classify` gives to an image.
+    conn.execute_batch(
+        "UPDATE objects SET category = 'image', mismatch = 0, format = CASE mime \
+             WHEN 'image/png' THEN 'png' WHEN 'image/jpeg' THEN 'jpeg' \
+             WHEN 'image/gif' THEN 'gif' WHEN 'image/webp' THEN 'webp' \
+             WHEN 'image/bmp' THEN 'bmp' WHEN 'image/x-icon' THEN 'ico' \
+             WHEN 'image/svg+xml' THEN 'svg' WHEN 'image/tiff' THEN 'tiff' ELSE 'image' END \
+         WHERE category IS NULL AND mime LIKE 'image/%';",
+    )?;
     let blobs = blobs_dir(conn);
-    let rows: Vec<(i64, String, String, Option<String>)> = conn
-        .prepare("SELECT id, sha256, mime, uri FROM objects WHERE category IS NULL ORDER BY id")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+    let mut select = conn.prepare(
+        "SELECT id, sha256, mime, uri FROM objects WHERE category IS NULL AND id > ?1 \
+         ORDER BY id LIMIT ?2",
+    )?;
     let mut update =
         conn.prepare("UPDATE objects SET format = ?2, category = ?3, mismatch = ?4 WHERE id = ?1")?;
-    for (id, sha256, mime, uri) in rows {
-        let c = classify_object(blobs.as_deref(), &sha256, &mime, uri.as_deref());
-        update.execute(params![id, c.format, c.category.as_str(), c.mismatch])?;
+    let mut after = 0_i64;
+    loop {
+        let rows: Vec<(i64, String, String, Option<String>)> = select
+            .query_map(params![after, CLASSIFY_BATCH], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let Some(last) = rows.last().map(|r| r.0) else {
+            return Ok(());
+        };
+        for (id, sha256, mime, uri) in rows {
+            let c = classify_object(blobs.as_deref(), &sha256, &mime, uri.as_deref());
+            update.execute(params![id, c.format, c.category.as_str(), c.mismatch])?;
+        }
+        after = last;
     }
-    Ok(())
 }
 
 /// One object.

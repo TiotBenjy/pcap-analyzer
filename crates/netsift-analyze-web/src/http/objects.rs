@@ -46,16 +46,34 @@ pub const DOCUMENT_TYPES: &[&str] = &[
     "application/zstd",
 ];
 
-/// True when `mime` (as sniffed) is stored as an object.
-fn is_object_type(mime: &str) -> bool {
+/// Type sniffed for a PE executable (`MZ` only: confirmed by [`is_pe`]).
+const PE_TYPE: &str = "application/vnd.microsoft.portable-executable";
+
+/// True when `mime` (as sniffed from `data`) is stored as an object. Two bytes of `MZ` are a weak
+/// signature: a PE executable is only kept when `e_lfanew` (offset 0x3c) points, within `data`,
+/// at the `PE\0\0` signature.
+fn is_object_type(mime: &str, data: &[u8]) -> bool {
+    if mime == PE_TYPE {
+        return is_pe(data);
+    }
     IMAGE_TYPES.contains(&mime) || DOCUMENT_TYPES.contains(&mime)
+}
+
+/// `MZ` header whose `e_lfanew` points at `PE\0\0` inside `data`.
+fn is_pe(data: &[u8]) -> bool {
+    let at = data
+        .get(0x3c..0x40)
+        .and_then(|b| <[u8; 4]>::try_from(b).ok())
+        .map(u32::from_le_bytes)
+        .and_then(|v| usize::try_from(v).ok());
+    at.and_then(|at| data.get(at..at.checked_add(4)?)) == Some(b"PE\0\0".as_slice())
 }
 
 /// True when `prefix` (the start of a decoded body) has the signature of one of
 /// [`IMAGE_TYPES`] or [`DOCUMENT_TYPES`]: such a body may become an object and is kept whole
 /// while it is read.
 pub fn is_object_content(prefix: &[u8]) -> bool {
-    super::inspect::sniff_mime(prefix).is_some_and(is_object_type)
+    super::inspect::sniff_mime(prefix).is_some_and(|m| is_object_type(m, prefix))
 }
 
 /// True when the body of `view`, sniffed as `mime_magic`, is to be stored as an object.
@@ -67,7 +85,7 @@ pub fn selected(view: &MessageView<'_>, mime_magic: Option<&str>, config: &HttpC
         && view.body_complete
         // A partial response (range request) holds a piece of the object, never all of it.
         && view.status != Some(206)
-        && mime_magic.is_some_and(is_object_type)
+        && mime_magic.is_some_and(|m| is_object_type(m, view.body))
         && size >= config.object_min_bytes
         && size <= config.object_max_bytes
 }
@@ -129,11 +147,24 @@ mod tests {
             "application/pdf",
             "application/zip",
             "application/x-ole-storage",
-            "application/vnd.microsoft.portable-executable",
             "application/x-tar",
         ] {
             assert!(selected(&ok, Some(doc), &config), "{doc}");
         }
+        // A PE only with `PE\0\0` where `e_lfanew` points.
+        let pe_type = "application/vnd.microsoft.portable-executable";
+        assert!(!selected(&ok, Some(pe_type), &config), "MZ alone");
+        let mut pe = vec![0u8; 0x100];
+        pe[..2].copy_from_slice(b"MZ");
+        pe[0x3c] = 0x80;
+        pe[0x80..0x84].copy_from_slice(b"PE\0\0");
+        let exe = view(&key, Role::Response, Some(200), &pe);
+        assert!(selected(&exe, Some(pe_type), &config));
+        assert!(is_object_content(&pe));
+        pe[0x3c] = 0xfe; // past the data
+        assert!(!is_object_content(&pe));
+        pe[0x3c..0x40].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(!is_object_content(&pe));
         // Not an object type by content (whatever the declared type), or not shown by a view.
         for other in [
             None,

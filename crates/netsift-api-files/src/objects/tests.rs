@@ -214,7 +214,7 @@ async fn the_original_is_a_sandboxed_attachment() {
         disposition.starts_with("attachment; filename=\"logo-"),
         "{disposition}"
     );
-    assert!(disposition.ends_with(".svg\""), "{disposition}");
+    assert!(disposition.ends_with(".svg.bin\""), "{disposition}");
     // An SVG has neither thumbnail nor preview: it is never rasterized.
     assert_eq!(
         env.raw(&format!("/objects/{sha}/thumb")).await.0,
@@ -332,6 +332,7 @@ async fn an_on_demand_thumbnail_is_remembered_unless_read_only() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn file_names_are_sanitized() {
     let row = |uri: Option<&str>, mime: &str| ObjectRow {
         id: 1,
@@ -416,6 +417,24 @@ fn file_names_are_sanitized() {
             "other"
         )),
         "blob-0123456789ab.bin"
+    );
+    // Markup and macro-enabled documents: `.bin` on top, like executables.
+    assert_eq!(
+        file_name(&classified("/i/logo.svg", "image/svg+xml", "svg", "image")),
+        "logo-0123456789ab.svg.bin"
+    );
+    assert_eq!(
+        file_name(&classified(
+            "/d/invoice.docm",
+            "application/zip",
+            "docm",
+            "document"
+        )),
+        "invoice-0123456789ab.docm.bin"
+    );
+    assert_eq!(
+        file_name(&classified("/p/index.html", "text/html", "html", "text")),
+        "index-0123456789ab.html.bin"
     );
     // Not classified yet (read-only session before its steps): from the type and the name.
     assert_eq!(

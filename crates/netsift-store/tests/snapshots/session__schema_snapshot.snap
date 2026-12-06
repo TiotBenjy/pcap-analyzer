@@ -806,6 +806,9 @@ CREATE TABLE mq_connections (
 -- index mq_connections_channel
 CREATE INDEX mq_connections_channel ON mq_connections (channel);
 
+-- index mq_connections_client
+CREATE INDEX mq_connections_client ON mq_connections (client_ip);
+
 -- index mq_connections_first_ts
 CREATE INDEX mq_connections_first_ts ON mq_connections (first_ts, flow_id);
 
@@ -813,7 +816,7 @@ CREATE INDEX mq_connections_first_ts ON mq_connections (first_ts, flow_id);
 CREATE INDEX mq_connections_login ON mq_connections (login, client_ip, server_ip);
 
 -- index mq_connections_qmgr
-CREATE INDEX mq_connections_qmgr ON mq_connections (server_ip, server_port, qmgr);
+CREATE INDEX mq_connections_qmgr ON mq_connections (server_ip, server_port, coalesce(qmgr, qmgr_requested, ''));
 
 -- index mq_connections_span
 CREATE INDEX mq_connections_span ON mq_connections (first_ts, last_ts);
@@ -894,10 +897,13 @@ CREATE TABLE mq_operations (
 );
 
 -- index mq_operations_messages
-CREATE INDEX mq_operations_messages ON mq_operations (ts, id) WHERE msg_dir IS NOT NULL;
+CREATE INDEX mq_operations_messages ON mq_operations (ts, id, msg_dir, msg_len) WHERE msg_dir IS NOT NULL;
 
 -- index mq_operations_queue
 CREATE INDEX mq_operations_queue ON mq_operations (object_name, ts, id) WHERE msg_dir IS NOT NULL;
+
+-- index mq_operations_reasons
+CREATE INDEX mq_operations_reasons ON mq_operations (rc, ts) WHERE rc != 0;
 
 -- index mq_operations_seq
 CREATE UNIQUE INDEX mq_operations_seq ON mq_operations (flow_id, seq);

@@ -551,6 +551,10 @@ ou « SNI absent », version TLS, JA4 (tronqué, copie), certificat (CN, badges)
     « Gestionnaire » des files ; `/ibm-mq/tls` rend les champs d'une ligne de `/tls/sessions` sous leurs noms,
     pour le composant de détail de l'onglet TLS ;
   - « sans réponse » : MQCONN vu (type d'application connu) sans réponse ;
+  - index : `mq_connections_qmgr` porte sur `(server_ip, server_port, coalesce(qmgr, qmgr_requested, ''))`
+    (regroupement des gestionnaires sans tri), `mq_connections_client (client_ip)` en plus (clients
+    distincts), `mq_operations_messages` couvre `msg_dir` et `msg_len` (compteurs des messages),
+    `mq_operations_reasons (rc, ts) WHERE rc != 0` (codes raison des statistiques) ;
   - plateforme stockée par son code (`unix`, `windows`, `zos`, `ibmi`, `ebcdic` pour « z/OS ou IBM i »,
     `java`, `nonstop`, `openvms`), traduite par l'UI ;
   - `mq_channel` est calculé par `TlsSession::mq_channel()` (analyseur TLS) et écrit par la traduction du

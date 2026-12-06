@@ -8,6 +8,8 @@ pub enum MessagingRecord {
     // --- registration point: one variant per record type, sorted alphabetically ---
     /// Logins seen by the analyzers of the messaging group, see [`Credential`].
     Credential(Credential),
+    /// `ibm_mq`: connection, stored operation or object aggregate.
+    IbmMq(crate::ibm_mq::IbmMqRecord),
     /// `mqtt`: connection, stored packet, topic aggregate or subscription.
     Mqtt(crate::mqtt::MqttRecord),
     /// One SIP message on UDP or TCP 5060 (`sip` analyzer), boxed: wide.

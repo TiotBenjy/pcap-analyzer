@@ -531,6 +531,41 @@ ou « SNI absent », version TLS, JA4 (tronqué, copie), certificat (CN, badges)
   `channel_from_sni` sur le reste de l'entrée), graines `fuzz/examples/gen_corpus/ibm_mq.rs` (vitrine,
   segments écrits à la main, SNI des exemples d'IBM).
 
+## Notes d'implémentation (phase 2)
+
+- Analyseur : `crates/netsift-analyze-messaging/src/ibm_mq/` (`mod.rs` : réglages, détection, enregistrements ;
+  `conn.rs` : découpage des segments, conversations, appariement, descripteurs, messages continués, agrégats,
+  identifiants) ; tests et instantané de la vitrine dans `ibm_mq/tests.rs`. Un message continué (hypothèse 6)
+  est suivi par les segments suivants du même sens, de même type, conversation et identifiant de requête ;
+  l'extrait vient du premier segment, `msg_seen` compte les octets vus de tout le message.
+- Écarts de détail avec les sections ci-dessus, tous mineurs :
+  - libellé de classification `ibm_mq` (et non `ibm-mq`) : les libellés de `AppProto` ne prennent que
+    `[a-z0-9_]` (test `labels_are_stable_and_unique`) ; le protocole des identifiants reste `ibm-mq`, et le
+    filtre `protocol=` de `/credentials` accepte désormais le tiret ;
+  - types d'identifiants `ibm-mq` (données d'utilisateur) et `ibm-mq-csp` (MQCSP), clés de détail `channel`,
+    `queue_manager`, `application`, `application_type`, `result`, `reason`, `auth_type`, `password_length` ;
+  - colonne `msg_seen` en plus dans `mq_operations` (« octets manquants » de la transcription) ;
+  - `/ibm-mq/messages` rend des `MqOperationInfo` (le même DTO que la transcription, avec `peer`) ; la partie
+    message est `MqMessageInfo` ; `/connections` filtre un gestionnaire par `qmgr`, `server` et `server_port` ;
+    `/operations?call=` prend le code de la requête (129 pour MQCONN) ; `IbmMqStats.object_qmgrs` sert la liste
+    « Gestionnaire » des files ; `/ibm-mq/tls` rend les champs d'une ligne de `/tls/sessions` sous leurs noms,
+    pour le composant de détail de l'onglet TLS ;
+  - « sans réponse » : MQCONN vu (type d'application connu) sans réponse ;
+  - index : `mq_connections_qmgr` porte sur `(server_ip, server_port, coalesce(qmgr, qmgr_requested, ''))`
+    (regroupement des gestionnaires sans tri), `mq_connections_client (client_ip)` en plus (clients
+    distincts), `mq_operations_messages` couvre `msg_dir` et `msg_len` (compteurs des messages),
+    `mq_operations_reasons (rc, ts) WHERE rc != 0` (codes raison des statistiques) ;
+  - plateforme stockée par son code (`unix`, `windows`, `zos`, `ibmi`, `ebcdic` pour « z/OS ou IBM i »,
+    `java`, `nonstop`, `openvms`), traduite par l'UI ;
+  - `mq_channel` est calculé par `TlsSession::mq_channel()` (analyseur TLS) et écrit par la traduction du
+    moteur ;
+  - bandeau de chiffres sur 6 colonnes à partir de `2xl` (1536 px) et non de `xl` : à 1280 px, six cartes
+    tronquent les libellés français ; tableaux à 1280 px sans les colonnes secondaires (clients et dernière
+    activité des gestionnaires, applications des files) ;
+  - renvoi croisé : le lien « Voir aussi MQTT » est dans l'en-tête de l'onglet IBM MQ ; le lien inverse dans
+    l'onglet MQTT n'est pas fait ici (fichier modifié par `feat/mqtt-sn`, suivi après fusion).
+- Mesures : `docs/perf/ibm-mq.md`. Décision de provenance des formats : ADR-037.
+
 ## Découpage
 
 - **Phase 1** (faite, sans toucher `netsift-analyze*`, `netsift-store*`, `netsift-api*`,

@@ -154,6 +154,14 @@ fn tls12_with_expired_self_signed_certificate() {
 }
 
 #[test]
+fn ibm_mq_channel_from_sni() {
+    let (s, _) = one(&TlsHandshake::tls13("app12e-svrconn.chl.mq.ibm.com"));
+    assert_eq!(s.mq_channel().as_deref(), Some("APP1.SVRCONN"));
+    let (s, _) = one(&TlsHandshake::tls13("www.example.test"));
+    assert_eq!(s.mq_channel(), None);
+}
+
+#[test]
 fn tls13_with_sni_alpn_and_grease() {
     let (s, sink) = one(&TlsHandshake::tls13("www.example.test"));
     let ch = s.client_hello.as_ref().unwrap();

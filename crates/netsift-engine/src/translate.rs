@@ -22,6 +22,7 @@ mod arp;
 mod credentials;
 mod ethernet;
 mod ftp;
+mod ibm_mq;
 mod mqtt;
 mod servers;
 mod sip;
@@ -72,6 +73,7 @@ fn local_row(record: LocalRecord) -> StoreRecord {
 fn messaging_row(record: MessagingRecord) -> StoreRecord {
     match record {
         MessagingRecord::Credential(c) => credential_row(c),
+        MessagingRecord::IbmMq(m) => StoreRecord::IbmMq(Box::new(ibm_mq::ibm_mq_row(m))),
         MessagingRecord::Mqtt(m) => StoreRecord::Mqtt(Box::new(mqtt::mqtt_row(m))),
         MessagingRecord::Sip(s) => StoreRecord::Sip(Box::new(sip::sip_row(*s))),
         MessagingRecord::Telnet(s) => StoreRecord::Telnet(Box::new(telnet::telnet_row(*s))),
@@ -223,6 +225,7 @@ pub fn approx_size(record: &StoreRecord) -> usize {
         StoreRecord::Ethernet(_) => 16,
         StoreRecord::Ftp(f) => f.approx_size(),
         StoreRecord::Http(h) => h.heap_size(),
+        StoreRecord::IbmMq(m) => m.approx_size(),
         StoreRecord::Mqtt(m) => m.approx_size(),
         StoreRecord::Server(s) => s.heap_size(),
         StoreRecord::Sip(s) => s.approx_size(),

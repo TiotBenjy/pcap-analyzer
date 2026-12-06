@@ -272,6 +272,8 @@ pub enum ModuleRows {
     FtpSessions,
     HttpHeaders,
     HttpTransactions,
+    /// IBM MQ connections in clear text (folded: overlap) plus TLS sessions of IBM MQ (point).
+    IbmMq,
     /// MQTT connections (folded: overlap).
     Mqtt,
     Pictures,
@@ -311,6 +313,13 @@ impl ModuleRows {
             Self::HttpTransactions => {
                 "SELECT count(*) FROM http_transactions WHERE ts >= ?1 AND ts < ?2"
             }
+            Self::IbmMq => {
+                "SELECT (SELECT count(*) FROM mq_connections WHERE first_ts < ?2 \
+                         AND last_ts >= ?1) \
+                      + (SELECT count(*) FROM tls_sessions \
+                         WHERE (server_port = 1414 OR mq_channel IS NOT NULL) \
+                         AND ts >= ?1 AND ts < ?2)"
+            }
             Self::Mqtt => {
                 "SELECT count(*) FROM mqtt_connections WHERE first_ts < ?2 AND last_ts >= ?1"
             }
@@ -332,6 +341,21 @@ impl ModuleRows {
                 "SELECT count(*) FROM telnet_sessions WHERE first_ts < ?2 AND last_ts >= ?1"
             }
             Self::TlsSessions => "SELECT count(*) FROM tls_sessions WHERE ts >= ?1 AND ts < ?2",
+        }
+    }
+
+    /// Rows of the module over the whole session, for the modules whose count is not the row
+    /// count of their table ([`Self::IbmMq`]); `None` for the others.
+    pub fn count_session(self, conn: &Connection) -> Result<Option<u64>> {
+        match self {
+            Self::IbmMq => Ok(Some(self.count(
+                conn,
+                TimeRange {
+                    from_ns: i64::MIN,
+                    to_ns: i64::MAX,
+                },
+            )?)),
+            _ => Ok(None),
         }
     }
 

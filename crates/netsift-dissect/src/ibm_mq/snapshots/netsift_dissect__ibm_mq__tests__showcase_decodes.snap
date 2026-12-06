@@ -1,6 +1,5 @@
 ---
 source: crates/netsift-dissect/src/ibm_mq/tests.rs
-assertion_line: 847
 expression: out
 ---
 49152 -> 1414: client Yes, server Yes
@@ -72,8 +71,111 @@ expression: out
   s Tshm Little 52 bytes conv 1 req 8 MQCLOSE reply: cc 0 rc 0 hobj 0
   s Tshm Little 52 bytes conv 1 req 9 MQCLOSE reply: cc 0 rc 0 hobj 0
   s Tshm Little 52 bytes conv 1 req 10 MQDISC reply: cc 0 rc 0 hobj 0
-49157 -> 1414: client No, server No
+49157 -> 1414: client Yes, server Yes
+  c Tsh Little 236 bytes InitialData: fap 13 channel "APP1.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  c Tshm Little 164 bytes conv 1 req 1 MQCONN: cc 0 rc 0 hobj 0 qmgr "QM1" appl "bulk-loader" type Some("JAVA") csp None
+  c Tshm Little 220 bytes conv 1 req 2 MQOPEN: cc 0 rc 0 hobj 0 object "ORDERS.BULK" type 1
+  c Tshm Little 1024 bytes conv 1 req 3 MQPUT: cc 0 rc 0 hobj 3 object None md v2 "MQSTR" user "appuser" appl "bulk-loader" pmo Some(2) message Some((2600, "{\"batch\":7,\"lines\":[{\"sku\":\"A-0000\",\"qty\":1},{\"sku\":\"A-0001\",\"qty\":2},{\"sku\":\"A-0002\",\"qty\":3},{\"sku\":\"A-0003\",\"qty\":4},{\"sku\":\"A-0004\",\"qty\":5},{\"sku\":\"A-0005\",\"qty\":6},{\"sku\":\"A-0006\",\"qty\":7},{\"sku\":\"A-0007\",\"qty\":8},{\"sku\":\"A-0008\",\"qty\":9},{\"sku\":\"A-0009\",\"qty\":1},{\"sku\":\"A-0010\",\"qty\":2},{\"sku\":\"A-0011\",\"qty\":3},{\"sku\":\"A-0012\",\"qty\":4},{\"sku\":\"A-0013\",\"qty\":5},{\"sku\":\"A-0014\",\"qty\":6},{\"sku\":\"A-0015\",\"qty\":7},{\"sku\":\"A-0016\",\"qty\":8}"))
+  c Tshm Little 1024 bytes conv 1 req 3 MQPUT:
+  c Tshm Little 1024 bytes conv 1 req 3 MQPUT:
+  c Tshm Little 216 bytes conv 1 req 3 MQPUT:
+  c Tshm Little 56 bytes conv 1 req 4 MQCLOSE: cc 0 rc 0 hobj 3
+  c Tshm Little 52 bytes conv 1 req 5 MQDISC: cc 0 rc 0 hobj 0
+  s Tsh Little 236 bytes InitialData: fap 13 channel "APP1.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  s Tshm Little 52 bytes conv 1 req 1 MQCONN reply: cc 0 rc 0 hobj 0
+  s Tshm Little 220 bytes conv 1 req 2 MQOPEN reply: cc 0 rc 0 hobj 3 object "ORDERS.BULK" type 1
+  s Tshm Little 576 bytes conv 1 req 3 MQPUT reply: cc 0 rc 0 hobj 3 object None md v2 "MQSTR" user "appuser" appl "bulk-loader" pmo Some(2) message None
+  s Tshm Little 52 bytes conv 1 req 4 MQCLOSE reply: cc 0 rc 0 hobj 0
+  s Tshm Little 52 bytes conv 1 req 5 MQDISC reply: cc 0 rc 0 hobj 0
+49158 -> 1414: client Yes, server Yes
+  c Tsh Little 236 bytes InitialData: fap 13 channel "APP1.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  c Tshm Little 164 bytes conv 1 req 1 MQCONN: cc 0 rc 0 hobj 0 qmgr "QM1" appl "inventory-sync" type Some("UNIX") csp None
+  c Tshm Little 164 bytes conv 2 req 1 MQCONN: cc 0 rc 0 hobj 0 qmgr "QM1" appl "inventory-sync" type Some("UNIX") csp None
+  c Tshm Little 220 bytes conv 1 req 2 MQOPEN: cc 0 rc 0 hobj 0 object "STOCK.EAST" type 1
+  c Tshm Little 220 bytes conv 2 req 2 MQOPEN: cc 0 rc 0 hobj 0 object "STOCK.WEST" type 1
+  c Tshm Little 588 bytes conv 1 req 3 MQPUT: cc 0 rc 0 hobj 1 object None md v2 "MQSTR" user "invsync" appl "inventory-sync" pmo Some(2) message Some((8, "east 120"))
+  c Tshm Little 587 bytes conv 2 req 3 MQPUT: cc 0 rc 0 hobj 1 object None md v2 "MQSTR" user "invsync" appl "inventory-sync" pmo Some(2) message Some((7, "west 75"))
+  c Tshm Little 52 bytes conv 2 req 4 MQDISC: cc 0 rc 0 hobj 0
+  c Tshm Little 52 bytes conv 1 req 4 MQDISC: cc 0 rc 0 hobj 0
+  s Tsh Little 236 bytes InitialData: fap 13 channel "APP1.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  s Tshm Little 52 bytes conv 1 req 1 MQCONN reply: cc 0 rc 0 hobj 0
+  s Tshm Little 52 bytes conv 2 req 1 MQCONN reply: cc 0 rc 0 hobj 0
+  s Tshm Little 220 bytes conv 1 req 2 MQOPEN reply: cc 0 rc 0 hobj 1 object "STOCK.EAST" type 1
+  s Tshm Little 220 bytes conv 2 req 2 MQOPEN reply: cc 0 rc 0 hobj 1 object "STOCK.WEST" type 1
+  s Tshm Little 576 bytes conv 2 req 3 MQPUT reply: cc 0 rc 0 hobj 1 object None md v2 "MQSTR" user "invsync" appl "inventory-sync" pmo Some(2) message None
+  s Tshm Little 576 bytes conv 1 req 3 MQPUT reply: cc 0 rc 0 hobj 1 object None md v2 "MQSTR" user "invsync" appl "inventory-sync" pmo Some(2) message None
+  s Tshm Little 52 bytes conv 2 req 4 MQDISC reply: cc 0 rc 0 hobj 0
+  s Tshm Little 52 bytes conv 1 req 4 MQDISC reply: cc 0 rc 0 hobj 0
+49159 -> 1414: client No, server No
+  c Tshm Little 600 bytes conv 1 req 3 MQPUT: cc 0 rc 0 hobj 1 object None md v2 "MQSTR" user "appuser" appl "orders-service" pmo Some(2) message Some((20, "{\"order\":51,\"qty\":2}"))
+  c Tshm Little 532 bytes conv 1 req 4 MQGET: cc 0 rc 0 hobj 2 md v2 user "" type 8 gmo Some(4) buffer Some(4096) message None
+  c Tshm Little 52 bytes conv 1 req 5 MQDISC: cc 0 rc 0 hobj 0
+  s Tshm Little 576 bytes conv 1 req 3 MQPUT reply: cc 0 rc 0 hobj 1 object None md v2 "MQSTR" user "appuser" appl "orders-service" pmo Some(2) message None
+  s Tshm Little 52 bytes conv 1 req 4 MQGET reply: cc 2 rc 2033 hobj 0
+  s Tshm Little 52 bytes conv 1 req 5 MQDISC reply: cc 0 rc 0 hobj 0
+49160 -> 1414: client Yes, server Yes
+  c Tsh Little 236 bytes InitialData: fap 13 channel "SYSTEM.DEF.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  c Tshm Little 168 bytes conv 1 req 0 UserId: user "guest" password Some(11)
+  c Tshm Little 164 bytes conv 1 req 1 MQCONN: cc 0 rc 0 hobj 0 qmgr "QM1" appl "amqsputc" type Some("UNIX") csp None
+  s Tsh Little 236 bytes InitialData: fap 13 channel "SYSTEM.DEF.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  s Tshm Little 52 bytes conv 1 req 1 MQCONN reply: cc 2 rc 2035 hobj 0
+49161 -> 1414: client Yes, server Yes
+  c Tsh Little 236 bytes InitialData: fap 13 channel "SYSTEM.DEF.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  c Tshm Little 168 bytes conv 1 req 0 UserId: user "guest" password Some(11)
+  c Tshm Little 164 bytes conv 1 req 1 MQCONN: cc 0 rc 0 hobj 0 qmgr "QM1" appl "amqsputc" type Some("UNIX") csp None
+  s Tsh Little 236 bytes InitialData: fap 13 channel "SYSTEM.DEF.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  s Tshm Little 52 bytes conv 1 req 1 MQCONN reply: cc 2 rc 2035 hobj 0
+49162 -> 1414: client Yes, server Yes
+  c Tsh Little 236 bytes InitialData: fap 13 channel "SYSTEM.DEF.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  c Tshm Little 168 bytes conv 1 req 0 UserId: user "guest" password Some(11)
+  c Tshm Little 164 bytes conv 1 req 1 MQCONN: cc 0 rc 0 hobj 0 qmgr "QM1" appl "amqsputc" type Some("UNIX") csp None
+  s Tsh Little 236 bytes InitialData: fap 13 channel "SYSTEM.DEF.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  s Tshm Little 52 bytes conv 1 req 1 MQCONN reply: cc 2 rc 2035 hobj 0
+49163 -> 1414: client Yes, server Yes
+  c Tsh Little 236 bytes InitialData: fap 13 channel "SYSTEM.DEF.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  c Tshm Little 168 bytes conv 1 req 0 UserId: user "guest" password Some(11)
+  c Tshm Little 164 bytes conv 1 req 1 MQCONN: cc 0 rc 0 hobj 0 qmgr "QM1" appl "amqsputc" type Some("UNIX") csp None
+  s Tsh Little 236 bytes InitialData: fap 13 channel "SYSTEM.DEF.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  s Tshm Little 52 bytes conv 1 req 1 MQCONN reply: cc 2 rc 2035 hobj 0
+49164 -> 1414: client Yes, server Yes
+  c Tsh Little 236 bytes InitialData: fap 13 channel "SYSTEM.DEF.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  c Tshm Little 168 bytes conv 1 req 0 UserId: user "guest" password Some(11)
+  c Tshm Little 164 bytes conv 1 req 1 MQCONN: cc 0 rc 0 hobj 0 qmgr "QM1" appl "amqsputc" type Some("UNIX") csp None
+  s Tsh Little 236 bytes InitialData: fap 13 channel "SYSTEM.DEF.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  s Tshm Little 52 bytes conv 1 req 1 MQCONN reply: cc 2 rc 2035 hobj 0
+49165 -> 1414: client Yes, server Yes
+  c Tsh Little 236 bytes InitialData: fap 13 channel "SYSTEM.DEF.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  c Tshm Little 168 bytes conv 1 req 0 UserId: user "mqm" password Some(11)
+  c Tshm Little 164 bytes conv 1 req 1 MQCONN: cc 0 rc 0 hobj 0 qmgr "QM1" appl "MQ Explorer" type Some("JAVA") csp None
+  c Tshm Little 52 bytes conv 1 req 2 MQDISC: cc 0 rc 0 hobj 0
+  s Tsh Little 236 bytes InitialData: fap 13 channel "SYSTEM.DEF.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  s Tshm Little 52 bytes conv 1 req 1 MQCONN reply: cc 0 rc 0 hobj 0
+  s Tshm Little 52 bytes conv 1 req 2 MQDISC reply: cc 0 rc 0 hobj 0
+49166 -> 1414: client Yes, server Yes
+  c Tsh Little 236 bytes InitialData: fap 13 channel "SYSTEM.ADMIN.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  c Tshm Little 168 bytes conv 1 req 0 UserId: user "opsuser" password None
+  c Tshm Little 164 bytes conv 1 req 1 MQCONN: cc 0 rc 0 hobj 0 qmgr "QM1" appl "MQ Explorer" type Some("JAVA") csp None
+  c Tshm Little 52 bytes conv 1 req 2 MQDISC: cc 0 rc 0 hobj 0
+  s Tsh Little 236 bytes InitialData: fap 13 channel "SYSTEM.ADMIN.SVRCONN" qmgr "QM1" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  s Tshm Little 52 bytes conv 1 req 1 MQCONN reply: cc 0 rc 0 hobj 0
+  s Tshm Little 52 bytes conv 1 req 2 MQDISC reply: cc 0 rc 0 hobj 0
+49167 -> 1414: client Yes, server Yes
+  c Tsh Little 236 bytes InitialData: fap 13 channel "CLOUD.SVRCONN" qmgr "QMCLOUD" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  c Tshm Little 164 bytes conv 1 req 1 MQCONN: cc 0 rc 0 hobj 0 qmgr "QMCLOUD" appl "orders-service" type Some("JAVA") csp None
+  c Tshm Little 745 bytes conv 1 req 2 MQPUT1: cc 0 rc 0 hobj 0 object Some("PARTNER.ORDERS") md v2 "MQSTR" user "appuser" appl "orders-service" pmo Some(1) message Some((29, "{\"partner\":\"acme\",\"order\":42}"))
+  c Tshm Little 52 bytes conv 1 req 3 MQDISC: cc 0 rc 0 hobj 0
+  s Tsh Little 236 bytes InitialData: fap 13 channel "CLOUD.SVRCONN" qmgr "QMCLOUD" product "MQMM09040000" version Some("9.4.0.0") hb Some(300) sharecnv Some(10)
+  s Tshm Little 52 bytes conv 1 req 1 MQCONN reply: cc 0 rc 0 hobj 0
+  s Tshm Little 52 bytes conv 1 req 2 MQPUT1 reply: cc 0 rc 0 hobj 0
+  s Tshm Little 52 bytes conv 1 req 3 MQDISC reply: cc 0 rc 0 hobj 0
+49168 -> 1414: client No, server No
+  c not a segment: 500 bytes
+  s not a segment: 1805 bytes
+49169 -> 1420: client No, server No
+  c not a segment: 494 bytes
+  s not a segment: 1787 bytes
+49170 -> 1414: client No, server No
   c not a segment: 10 bytes
   s not a segment: 4 bytes
-49158 -> 1416: client No, server Incomplete
+49171 -> 1416: client No, server Incomplete
   c not a segment: 48 bytes

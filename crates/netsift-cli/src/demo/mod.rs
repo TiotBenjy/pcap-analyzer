@@ -97,6 +97,7 @@ showcases! {
     ethernet,
     ftp,
     http_mix,
+    ibm_mq,
     mqtt,
     sip,
     ssdp,

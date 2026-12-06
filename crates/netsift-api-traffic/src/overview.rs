@@ -187,9 +187,8 @@ impl TrafficProtocol {
     /// labels common on both transports (Kerberos) go to `Other`.
     pub(crate) fn of_label(label: &str) -> Self {
         match label {
-            "ftp" | "imap" | "ldap" | "mqtt" | "pop3" | "rdp" | "smtp" | "telnet" | "tcp" => {
-                Self::OtherTcp
-            }
+            "ftp" | "ibm_mq" | "imap" | "ldap" | "mqtt" | "pop3" | "rdp" | "smtp" | "telnet"
+            | "tcp" => Self::OtherTcp,
             "ntp" | "sip" | "ssdp" | "syslog" | "udp" => Self::OtherUdp,
             other => Self::from_id(other)
                 .filter(|p| !matches!(p, Self::OtherTcp | Self::OtherUdp | Self::Other))
@@ -262,6 +261,7 @@ const MODULES: &[(&str, &str)] = &[
     ("hosts", "hosts"),
     ("http", "http_transactions"),
     ("httpHeaders", "http_headers"),
+    ("ibmMq", "mq_connections"),
     ("mqtt", "mqtt_connections"),
     ("network", "network_hosts"),
     ("openPorts", "open_ports"),
@@ -286,6 +286,7 @@ fn ranged_rows(module: &str) -> Option<ModuleRows> {
         "ftp" => Some(ModuleRows::FtpSessions),
         "http" => Some(ModuleRows::HttpTransactions),
         "httpHeaders" => Some(ModuleRows::HttpHeaders),
+        "ibmMq" => Some(ModuleRows::IbmMq),
         "mqtt" => Some(ModuleRows::Mqtt),
         "pictures" => Some(ModuleRows::Pictures),
         "sip" => Some(ModuleRows::Sip),
@@ -331,7 +332,13 @@ fn build_summary(
     for (module, table) in MODULES {
         if let Some(session_count) = count(table)? {
             let (count, scope) = match (range, ranged_rows(module)) {
-                (None, _) => (session_count, None),
+                (None, rows) => {
+                    let whole = match rows {
+                        Some(rows) => rows.count_session(conn)?,
+                        None => None,
+                    };
+                    (whole.unwrap_or(session_count), None)
+                }
                 (Some(r), Some(rows)) => (rows.count(conn, r)?, Some(CountScope::Range)),
                 // Never wait for the range database here (`/modules`).
                 (Some(_), None) if aggregated(module) => (session_count, Some(CountScope::Pending)),

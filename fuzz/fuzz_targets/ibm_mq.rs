@@ -3,14 +3,17 @@
 //! (`netsift_dissect::ibm_mq`): strict detection of the initial data, segment headers (`TSH `,
 //! `TSHM`, both byte orders), and the body of each segment from a bounded prefix (initial data,
 //! user ID data, MQI calls with MQOD / MQMD / MQPMO / MQGMO / MQCSP, transmission queue headers).
-//! A gap restarts the stream. Bit 6 of the selector reads the rest of the input as a TLS server
-//! name instead (`channel_from_sni`). The other selectors are reserved for the `ibm_mq` analyzer
-//! (bit 7 clear), which does not exist yet: they go to the parser.
+//! A gap restarts the stream. This is the reading of selectors with bit 7 set; bit 6 reads the
+//! rest of the input as a TLS server name instead (`channel_from_sni`). With bits 7 and 6 clear,
+//! the conversation goes to `on_stream` of the `ibm_mq` analyzer (bit 0: port 1414, or port 1415
+//! where only a strict initial data counts).
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 use netsift_analyze::dissect::ibm_mq::{self, Body, CallDetail, HeaderStatus};
-use netsift_fuzz::segments;
+use netsift_analyze::ibm_mq::IbmMqAnalyzer;
+use netsift_analyze::{Analyzer, Record, lift};
+use netsift_fuzz::{Sink, analyzer_config, drive_stream, segments};
 
 /// Decodes every segment of `stream`.
 fn parse_stream(stream: &[u8]) {
@@ -56,6 +59,14 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
     let segs = segments(rest);
+    if sel & 0x80 == 0 {
+        let port = if sel & 1 == 0 { 1414 } else { 1415 };
+        let mut analyzers: Vec<Box<dyn Analyzer<Record>>> =
+            vec![lift(IbmMqAnalyzer::new(&analyzer_config().messaging))];
+        let mut sink = Sink::default();
+        drive_stream(&mut analyzers, 49152, port, &segs, &mut sink);
+        return;
+    }
     for to_server in [true, false] {
         let mut stream = Vec::new();
         for seg in segs.iter().filter(|s| s.to_server == to_server) {

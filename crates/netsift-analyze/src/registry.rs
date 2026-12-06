@@ -11,7 +11,8 @@ use netsift_analyze_local::{
     LocalConfig, arp::ArpAnalyzer, ethernet::EthernetAnalyzer, ssdp::SsdpAnalyzer,
 };
 use netsift_analyze_messaging::{
-    MessagingConfig, mqtt::MqttAnalyzer, sip::SipAnalyzer, telnet::TelnetAnalyzer,
+    MessagingConfig, ibm_mq::IbmMqAnalyzer, mqtt::MqttAnalyzer, sip::SipAnalyzer,
+    telnet::TelnetAnalyzer,
 };
 use netsift_analyze_traffic::{
     TrafficConfig, connections::ConnectionsAnalyzer, core::CoreAnalyzer,
@@ -97,6 +98,10 @@ fn builtin() -> Vec<(AnalyzerId, Factory)> {
         (
             HttpAnalyzer::ID,
             factory(|c| lift(HttpAnalyzer::new(&c.web))),
+        ),
+        (
+            IbmMqAnalyzer::ID,
+            factory(|c| lift(IbmMqAnalyzer::new(&c.messaging))),
         ),
         (
             MqttAnalyzer::ID,

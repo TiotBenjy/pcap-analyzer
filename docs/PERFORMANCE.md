@@ -316,6 +316,7 @@ complète sa page.
 - [`build.md`](perf/build.md) : temps de compilation, découpage des crates (P5.21, P5.23, P5.22)
 - [`documents.md`](perf/documents.md) : Documents (P5.11)
 - [`ftp.md`](perf/ftp.md) : FTP (P5.8)
+- [`ibm-mq.md`](perf/ibm-mq.md) : IBM MQ (P5.17)
 - [`mqtt.md`](perf/mqtt.md) : MQTT (P5.15a)
 - [`sip.md`](perf/sip.md) : SIP (P5.6)
 - [`ssdp.md`](perf/ssdp.md) : SSDP (P5.5)

@@ -12,6 +12,7 @@ export * as ftp from './ftp/ftp.view';
 export * as hosts from './hosts/hosts.view';
 export * as http from './http/http.view';
 export * as httpHeaders from './http/httpHeaders.view';
+export * as ibmMq from './ibmMq/ibmMq.view';
 export * as mqtt from './mqtt/mqtt.view';
 export * as network from './network/network.view';
 export * as openPorts from './openPorts/openPorts.view';

@@ -1533,6 +1533,42 @@ acceptée : la remplacer par une nouvelle qui la référence.
   Liste centrale restante : `ModuleRows` (requêtes de comptage des cartes de l'Overview, dans le socle,
   une variante et une requête par module).
 
+## ADR-037 — Provenance des formats des protocoles sans RFC
+
+- Contexte : P5.17. Le protocole des canaux IBM MQ (« Formats and Protocols », FAP) n'est pas publié par IBM ;
+  d'autres protocoles industriels ou propriétaires suivront. Sans RFC, la tentation est de lire un
+  dissecteur existant : celui de Wireshark (`packet-mq.c`) est sous GPL, comme Scapy ou les scripts Nmap
+  (licence dérivée de la GPL), et NetSift est sous Apache-2.0, sans code GPL porté (ADR-002, ADR-024,
+  `deny.toml`). Il faut une règle qui dise d'où un format peut venir, et comment le code avoue ce qu'il
+  suppose.
+- Décision : pour un protocole sans RFC, les sources sont prises dans cet ordre, et la spec de l'onglet
+  (`docs/specs/<onglet>.md`) les cite, avec la date de consultation :
+  1. **documentation de l'éditeur** (manuels, références des structures et des constantes, pages des codes
+     d'erreur, exemples), même partielle : c'est elle qui nomme les champs et fixe les valeurs ;
+  2. **sources publiques sous licence permissive** (MIT, BSD, Apache-2.0, ISC...), licence vérifiée dans le
+     dépôt même (fichier `LICENSE`), lues **comme une description de format** : noms et positions des
+     champs, valeurs constantes, ordre des messages. Rien n'est copié ni traduit ligne à ligne ; le code est
+     écrit autrement, dans la structure du parseur de NetSift (pour IBM MQ : modules Metasploit Framework,
+     BSD-3-Clause) ;
+  3. **jamais** de code ni de documentation sous GPL, LGPL, AGPL, licence dérivée ou inconnue, ni d'outil
+     dont la licence interdit l'étude : ils ne sont ni lus ni cités comme source (la spec dit qu'ils ne l'ont
+     pas été) ;
+  4. ce qu'aucune source ne publie est une **hypothèse**, numérotée dans la spec (« Hypothèses non
+     publiées ») : ce sont les seules règles de déduction du parseur ; hors d'elles, il ne devine jamais une
+     valeur, et une structure absente ou incohérente est rapportée absente. Les fixtures (`netsift-fixtures`)
+     choisissent, là où la forme n'est pas publiée, une valeur dont le parseur ne dépend pas, et le disent ;
+  5. les hypothèses sont **validées sur une capture réelle** rejouée localement par l'utilisateur (jamais
+     commitée) avant d'être tenues pour acquises ; tant qu'elles ne le sont pas, l'onglet le dit
+     (sous-titre « décodage partiel d'un protocole non publié » pour IBM MQ) et la plateforme, la version ou
+     tout indice déclaratif sont présentés comme tels (« annoncée », « déduite »).
+- Conséquences : le périmètre décodé est plus étroit qu'avec un dissecteur GPL (IBM MQ : en-têtes de
+  segment, données initiales et d'utilisateur, appels MQI repérés par marqueur et version des structures
+  publiques ; contenu des autres appels, segments non documentés et mot de passe MQCSP non décodés), et
+  chaque écart est écrit dans la spec. Une capture réelle qui contredit une hypothèse se corrige dans le
+  parseur et dans la spec, avec un test sur une fixture synthétique qui reproduit la forme observée. La
+  revue d'une branche vérifie la liste des sources de la spec ; `deny.toml` reste la barrière pour les
+  dépendances.
+
 ## ADR-039 — Documents : objets non images retenus par HTTP, classés à la fin de l'import
 
 - Contexte : P5.11 (onglet Documents, `docs/specs/documents.md`). ADR-016 ne confiait au disque que les

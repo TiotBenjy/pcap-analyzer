@@ -16,6 +16,7 @@ use crate::query::{
 };
 use crate::range::TimeRange;
 use crate::records::conversion;
+use crate::tls_sessions::{self, TlsView};
 
 /// Refused connections (`MQRC_NOT_AUTHORIZED`, `MQRC_SECURITY_ERROR`) of one address to one queue
 /// manager from which the pair is signalled.
@@ -1201,58 +1202,15 @@ pub fn object_qmgrs(conn: &Connection) -> Result<Vec<String>> {
 
 // ---- TLS sessions ------------------------------------------------------------------------------
 
-/// A TLS session to port 1414 or announcing an IBM MQ channel by its server name.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TlsEntry {
-    pub id: i64,
-    pub ts: i64,
-    pub client_ip: IpAddr,
-    pub client_port: u16,
-    pub server_ip: IpAddr,
-    pub server_port: u16,
-    pub sni: Option<String>,
-    pub mq_channel: Option<String>,
-    pub version: Option<u16>,
-    pub offered_version: Option<u16>,
-    pub cipher_suite: Option<u16>,
-    pub cipher_name: Option<String>,
-    pub cipher_weak: Option<String>,
-    pub alpn_offered: Vec<String>,
-    pub alpn: Option<String>,
-    pub ja3: Option<String>,
-    pub ja3_hash: Option<String>,
-    pub ja4: Option<String>,
-    pub resumed: bool,
-    pub outcome: String,
-    /// First plaintext alert: level, description, sender (`client`, `server`).
-    pub alert: Option<(u8, u8, String)>,
-    pub cert_status: String,
-    pub cert_count: u32,
-    pub leaf_sha256: Option<String>,
-    /// Bits of `netsift_store_web::tls::cert_issue` (stored contract of `tls_sessions`).
-    pub cert_issues: u32,
-    pub leaf_cn: Option<String>,
-    pub client: EndpointInfo,
-    pub server: EndpointInfo,
-}
+/// A TLS session of the view (shared with the MQTT view: `crate::tls_sessions`).
+pub use crate::tls_sessions::TlsEntry;
 
-const TLS_WHERE: &str = "(t.server_port = 1414 OR t.mq_channel IS NOT NULL)";
-
-fn tls_conditions(q: Option<&str>, range: Option<TimeRange>) -> Conditions {
-    let mut c = Conditions::new();
-    c.push(TLS_WHERE, []);
-    if let Some(p) = like_pattern(q) {
-        c.push(
-            "t.client_ip LIKE ? ESCAPE '\\' OR t.server_ip LIKE ? ESCAPE '\\' \
-             OR t.sni LIKE ? ESCAPE '\\' OR t.mq_channel LIKE ? ESCAPE '\\'",
-            std::iter::repeat_n(Value::Text(p), 4),
-        );
-    }
-    if let Some(r) = range {
-        r.push_point(&mut c, "t.ts");
-    }
-    c
-}
+/// TLS sessions of the view: port 1414 or a channel announced by the server name (partial index
+/// `tls_sessions_ibm_mq`, same expression).
+const TLS_VIEW: TlsView = TlsView {
+    filter: "(t.server_port = 1414 OR t.mq_channel IS NOT NULL)",
+    search: &["t.client_ip", "t.server_ip", "t.sni", "t.mq_channel"],
+};
 
 /// One page of the TLS sessions of the view, by time then id (partial index
 /// `tls_sessions_ibm_mq`).
@@ -1262,77 +1220,12 @@ pub fn tls_page(
     range: Option<TimeRange>,
     request: &PageRequest,
 ) -> Result<Page<TlsEntry>> {
-    let c = tls_conditions(q, range);
-    let w = c.sql();
-    let query = Keyset {
-        from: "tls_sessions t \
-               LEFT JOIN tls_certificates lc ON lc.sha256 = t.leaf_sha256 \
-               LEFT JOIN hosts hc ON hc.ip = t.client_ip LEFT JOIN hosts hs ON hs.ip = t.server_ip",
-        select: "t.id, t.ts, t.client_ip, t.client_port, t.server_ip, t.server_port, t.sni, \
-                 t.mq_channel, t.version, t.offered_version, t.cipher_name, t.ja4, t.outcome, \
-                 t.cert_status, t.cert_issues, lc.subject_cn, t.cipher_suite, t.cipher_weak, \
-                 t.alpn_offered, t.alpn, t.ja3, t.ja3_hash, t.resumed, t.alert_level, \
-                 t.alert_desc, t.alert_from, t.cert_count, t.leaf_sha256, hc.names AS hc_names, \
-                 hc.category AS hc_category, hc.country AS hc_country, hs.names AS hs_names, \
-                 hs.category AS hs_category, hs.country AS hs_country",
-        sort: "t.ts",
-        tiebreak: "t.id",
-        descending: false,
-        filter: w.as_deref(),
-    };
-    keyset_page(conn, &query, &c.params(), request, |r| {
-        let client: String = r.get(2)?;
-        let server: String = r.get(4)?;
-        let alpn: String = r.get(18)?;
-        let alert = match (r.get::<_, Option<u8>>(23)?, r.get::<_, Option<u8>>(24)?) {
-            (Some(level), Some(desc)) => Some((
-                level,
-                desc,
-                r.get::<_, Option<String>>(25)?.unwrap_or_default(),
-            )),
-            _ => None,
-        };
-        Ok(TlsEntry {
-            id: r.get(0)?,
-            ts: r.get(1)?,
-            client_ip: ip(&client, 2)?,
-            client_port: r.get(3)?,
-            server_ip: ip(&server, 4)?,
-            server_port: r.get(5)?,
-            sni: r.get(6)?,
-            mq_channel: r.get(7)?,
-            version: r.get(8)?,
-            offered_version: r.get(9)?,
-            cipher_suite: r.get(16)?,
-            cipher_name: r.get(10)?,
-            cipher_weak: r.get(17)?,
-            alpn_offered: serde_json::from_str(&alpn).map_err(|e| conversion(18, e))?,
-            alpn: r.get(19)?,
-            ja3: r.get(20)?,
-            ja3_hash: r.get(21)?,
-            ja4: r.get(11)?,
-            resumed: r.get(22)?,
-            outcome: r.get(12)?,
-            alert,
-            cert_status: r.get(13)?,
-            cert_count: r.get(26)?,
-            leaf_sha256: r.get(27)?,
-            cert_issues: r.get(14)?,
-            leaf_cn: r.get(15)?,
-            client: endpoint_info(r, "hc")?,
-            server: endpoint_info(r, "hs")?,
-        })
-    })
+    tls_sessions::page(conn, &TLS_VIEW, q, range, request)
 }
 
 /// Number of TLS sessions of the view.
 pub fn count_tls(conn: &Connection, q: Option<&str>, range: Option<TimeRange>) -> Result<u64> {
-    let c = tls_conditions(q, range);
-    count(
-        conn,
-        &format!("SELECT count(*) FROM tls_sessions t{}", where_sql(&c)),
-        &c,
-    )
+    tls_sessions::count(conn, &TLS_VIEW, q, range)
 }
 
 // ---- statistics and signals --------------------------------------------------------------------

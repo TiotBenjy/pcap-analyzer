@@ -811,7 +811,7 @@ pub struct MqTlsSessionInfo {
 
 /// Names of the bits of `tls_sessions.cert_issues` (the stored contract written by the TLS
 /// analyzer: `netsift_store_web::tls::cert_issue`, not a dependency of this crate).
-fn issue_names(bits: u32) -> Vec<String> {
+pub(crate) fn issue_names(bits: u32) -> Vec<String> {
     [
         (1, "expired"),
         (2, "not_yet_valid"),

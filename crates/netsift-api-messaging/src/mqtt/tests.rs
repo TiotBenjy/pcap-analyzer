@@ -11,6 +11,7 @@ use axum::http::{HeaderValue, Request, StatusCode, header};
 use netsift_api_core::{ApiConfig, DEFAULT_MAX_IMPORTS};
 use netsift_engine::{CancelToken, IngestOptions, ingest};
 use netsift_fixtures::mqtt::{self, SHOWCASE};
+use netsift_fixtures::mqtt_ws::{self, WS_SHOWCASE};
 use netsift_fixtures::time::NS_PER_SEC;
 use netsift_fixtures::{Encoding, Scenario, encode};
 use netsift_store_core::Catalog;
@@ -50,6 +51,19 @@ impl Env {
             mqtt::mqtt_round(&mut sc, round);
             bursts.push((start, last_ts(&sc)));
         }
+        Self::import(&sc, bursts)
+    }
+
+    /// The WebSocket and TLS showcase (`netsift_fixtures::mqtt_ws`), one burst.
+    fn ws() -> Self {
+        let mut sc = Scenario::new();
+        let start = sc.now();
+        mqtt_ws::mqtt_ws_showcase(&mut sc);
+        let end = last_ts(&sc);
+        Self::import(&sc, vec![(start, end)])
+    }
+
+    fn import(sc: &Scenario, bursts: Vec<(i64, i64)>) -> Self {
         let bursts = bursts
             .into_iter()
             .map(|(a, b)| (a / 1000, b / 1000))
@@ -486,4 +500,86 @@ fn payload_text_rules() {
         payload_text("x\u{200b}y".as_bytes(), false, false).as_deref(),
         Some("x\\u{200b}y")
     );
+}
+
+/// MQTT over WebSocket and TLS sessions of MQTT (P5.15b): transport filter and statistics,
+/// WebSocket columns, `/mqtt/tls` with its reasons, and the module count that adds the TLS
+/// sessions to the connections.
+#[tokio::test]
+async fn websocket_and_tls() {
+    let env = Env::ws();
+    let stats = env.ok("/mqtt/stats").await;
+    assert_eq!(stats["connections"], WS_SHOWCASE.ws_connections);
+    assert_eq!(stats["ws"], WS_SHOWCASE.ws_connections);
+    assert_eq!(stats["tcp"], 0);
+    assert_eq!(stats["encrypted"], WS_SHOWCASE.tls_sessions);
+    let ws = env.ok("/mqtt/connections?transport=ws").await;
+    assert_eq!(total(&ws), WS_SHOWCASE.ws_connections);
+    assert_eq!(total(&env.ok("/mqtt/connections?transport=tcp").await), 0);
+    let paths: HashSet<&str> = ws["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["ws_path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, HashSet::from(["/mqtt", "/ws"]));
+    // Search by WebSocket path.
+    assert_eq!(total(&env.ok("/mqtt/connections?q=%2Fws").await), 1);
+    let flow = ws["items"][0]["flow_id"].as_i64().unwrap();
+    let detail = env.ok(&format!("/mqtt/connections/{flow}")).await;
+    assert_eq!(detail["connection"]["transport"], "ws");
+    // Brokers are grouped by transport too.
+    let brokers = env.ok("/mqtt/brokers").await;
+    assert!(
+        brokers["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|b| b["transport"] == "ws")
+    );
+    // TLS sessions of MQTT: port 8883, then ALPN (selected, offered).
+    let tls = env.ok("/mqtt/tls").await;
+    assert_eq!(total(&tls), WS_SHOWCASE.tls_sessions);
+    let rows: Vec<(String, String)> = tls["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["sni"].as_str().unwrap().to_owned(),
+                t["reason"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (mqtt_ws::TLS_SNI.to_owned(), "port".to_owned()),
+            (mqtt_ws::ALPN_SNI.to_owned(), "alpn".to_owned()),
+            (mqtt_ws::AMZN_SNI.to_owned(), "alpn".to_owned()),
+        ]
+    );
+    assert_eq!(tls["items"][1]["alpn"], "mqtt");
+    assert!(tls["items"][0]["ja4"].is_string());
+    assert_eq!(total(&env.ok("/mqtt/tls?q=cloud").await), 1);
+    // The session id leads to the TLS detail; pages have no duplicate nor gap.
+    let ids: Vec<Value> = env.all("/mqtt/tls", 1).await;
+    assert_eq!(ids.len() as u64, WS_SHOWCASE.tls_sessions);
+    // Range: a point record; the whole capture gives the same list.
+    let whole = env.ok(&format!("/mqtt/tls?{}", env.burst(0))).await;
+    assert_eq!(total(&whole), WS_SHOWCASE.tls_sessions);
+    // The module counts connections and TLS sessions.
+    let summary = env.ok("/summary").await;
+    assert_eq!(
+        module(&summary, "mqtt")["count"],
+        WS_SHOWCASE.ws_connections + WS_SHOWCASE.tls_sessions
+    );
+    let ranged = env.ok(&format!("/summary?{}", env.burst(0))).await;
+    assert_eq!(
+        module(&ranged, "mqtt")["count"],
+        WS_SHOWCASE.ws_connections + WS_SHOWCASE.tls_sessions
+    );
+    // Credentials of the WebSocket connections say their transport.
+    let creds = env.ok("/credentials?protocol=mqtt").await;
+    assert_eq!(total(&creds), 2);
 }

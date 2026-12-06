@@ -632,3 +632,85 @@ fn timings() {
         );
     }
 }
+
+/// TLS sessions of MQTT: port 8883, ALPN `mqtt` selected or offered, `x-amzn-mqtt-ca` offered;
+/// not an HTTPS session, nor an ALPN that only contains `mqtt`.
+#[test]
+fn tls_sessions_of_mqtt() {
+    let conn = db();
+    conn.execute_batch(
+        "INSERT INTO tls_sessions (id, ts, client_ip, client_port, server_ip, server_port, sni, \
+         alpn_offered, alpn, outcome, cert_status) VALUES \
+         (10, 10000000000, '10.0.0.5', 50001, '10.0.0.1', 8883, 'broker.test', '[]', NULL, \
+          'complete', 'none'), \
+         (11, 20000000000, '10.0.0.5', 50002, '52.1.2.3', 443, 'cloud.test', '[\"mqtt\"]', \
+          'mqtt', 'complete', 'none'), \
+         (12, 30000000000, '10.0.0.6', 50003, '52.1.2.3', 443, 'gw.iot.test', \
+          '[\"x-amzn-mqtt-ca\"]', NULL, 'complete', 'none'), \
+         (13, 40000000000, '10.0.0.6', 50004, '52.1.2.3', 443, 'www.test', \
+          '[\"h2\",\"http/1.1\"]', 'h2', 'complete', 'none'), \
+         (14, 50000000000, '10.0.0.6', 50005, '52.1.2.3', 443, 'other.test', '[\"mqttx\"]', \
+          NULL, 'complete', 'none')",
+    )
+    .unwrap();
+    let page = tls_page(&conn, None, None, &PageRequest::first(10)).unwrap();
+    let ids: Vec<i64> = page.items.iter().map(|t| t.id).collect();
+    assert_eq!(ids, [10, 11, 12]);
+    assert_eq!(page.items[1].alpn.as_deref(), Some("mqtt"));
+    assert_eq!(page.items[2].alpn_offered, ["x-amzn-mqtt-ca"]);
+    assert_eq!(count_tls(&conn, None, None).unwrap(), 3);
+    assert_eq!(count_tls(&conn, Some("iot"), None).unwrap(), 1);
+    assert_eq!(
+        count_tls(&conn, None, TimeRange::new(15 * S, 35 * S)).unwrap(),
+        2
+    );
+    // Pages of one row: no duplicate, no hole.
+    let mut seen = Vec::new();
+    let mut request = PageRequest::first(1);
+    loop {
+        let p = tls_page(&conn, None, None, &request).unwrap();
+        seen.extend(p.items.iter().map(|t| t.id));
+        let Some(next) = p.next_cursor else { break };
+        request = PageRequest {
+            limit: 1,
+            cursor: Some(next),
+        };
+    }
+    assert_eq!(seen, [10, 11, 12]);
+    // The statistics and the module count agree with the list.
+    assert_eq!(stats(&conn, None).unwrap().encrypted, 3);
+    assert_eq!(
+        stats(&conn, TimeRange::new(15 * S, 35 * S))
+            .unwrap()
+            .encrypted,
+        2
+    );
+    assert_eq!(ModuleRows::MqttTls.count_all(&conn).unwrap(), 3);
+    assert_eq!(
+        ModuleRows::MqttTls
+            .count(&conn, TimeRange::new(15 * S, 35 * S).unwrap())
+            .unwrap(),
+        2
+    );
+    // Both read through the partial index.
+    for sql in [
+        "SELECT t.id FROM tls_sessions t WHERE (t.server_port = 8883 OR t.alpn IN ('mqtt', \
+         'x-amzn-mqtt-ca') OR instr(t.alpn_offered, '\"mqtt\"') > 0 OR instr(t.alpn_offered, \
+         '\"x-amzn-mqtt-ca\"') > 0) ORDER BY t.ts, t.id",
+        "SELECT count(*) FROM tls_sessions WHERE (server_port = 8883 OR alpn IN ('mqtt', \
+         'x-amzn-mqtt-ca') OR instr(alpn_offered, '\"mqtt\"') > 0 OR instr(alpn_offered, \
+         '\"x-amzn-mqtt-ca\"') > 0) AND ts >= 1 AND ts < 2",
+    ] {
+        let plan: Vec<String> = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|p| p.contains("tls_sessions_mqtt")),
+            "{sql}: {plan:?}"
+        );
+    }
+}

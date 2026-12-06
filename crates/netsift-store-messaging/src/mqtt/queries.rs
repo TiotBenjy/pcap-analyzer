@@ -16,6 +16,7 @@ use crate::query::{
 };
 use crate::range::TimeRange;
 use crate::records::conversion;
+use crate::tls_sessions::{self, TlsView};
 
 /// Rejected connections of one client to one broker from which the pair is signalled.
 pub const AUTH_FAILURES: u64 = 5;
@@ -1756,6 +1757,8 @@ pub struct StatsRow {
     pub unfollowed: u64,
     /// CONNACK codes `(level, code, connections)`, most frequent first (at most 10).
     pub connack_codes: Vec<(Option<u8>, u8, u64)>,
+    /// TLS sessions of MQTT (port 8883 or ALPN), within the range when set.
+    pub encrypted: u64,
 }
 
 /// Counters for the view.
@@ -1800,8 +1803,10 @@ pub fn stats(conn: &Connection, range: Option<TimeRange>) -> Result<StatsRow> {
             topics: 0,
             unfollowed: 0,
             connack_codes: Vec::new(),
+            encrypted: 0,
         })
     })?;
+    s.encrypted = count_tls(conn, None, range)?;
     let codes = format!(
         "SELECT c.version, c.connack_code, count(*) AS n FROM mqtt_connections c \
          WHERE c.connack_code IS NOT NULL{} GROUP BY c.version, c.connack_code \
@@ -1952,4 +1957,37 @@ pub fn signals(conn: &Connection, range: Option<TimeRange>) -> Result<Vec<Signal
         });
     }
     Ok(out)
+}
+
+// ---- TLS sessions (P5.15b) ---------------------------------------------------------------------
+
+/// A TLS session of MQTT (shared shape with the IBM MQ view: `crate::tls_sessions`).
+pub use crate::tls_sessions::TlsEntry;
+
+/// TLS sessions of MQTT: server port 8883 (IANA `secure-mqtt`), or ALPN `mqtt` /
+/// `x-amzn-mqtt-ca` selected or offered. Written as the expression of the partial index
+/// `tls_sessions_mqtt` (`1601_mqtt_tls.sql`), so that SQLite uses it.
+const TLS_VIEW: TlsView = TlsView {
+    filter: "(t.server_port = 8883 OR t.alpn IN ('mqtt', 'x-amzn-mqtt-ca') \
+             OR instr(t.alpn_offered, '\"mqtt\"') > 0 \
+             OR instr(t.alpn_offered, '\"x-amzn-mqtt-ca\"') > 0)",
+    search: &["t.client_ip", "t.server_ip", "t.sni", "t.alpn"],
+};
+
+/// Server port of MQTT over TLS.
+pub const TLS_PORT: u16 = 8883;
+
+/// One page of the TLS sessions of MQTT, by time then id (point records).
+pub fn tls_page(
+    conn: &Connection,
+    q: Option<&str>,
+    range: Option<TimeRange>,
+    request: &PageRequest,
+) -> Result<Page<TlsEntry>> {
+    tls_sessions::page(conn, &TLS_VIEW, q, range, request)
+}
+
+/// Number of TLS sessions of MQTT.
+pub fn count_tls(conn: &Connection, q: Option<&str>, range: Option<TimeRange>) -> Result<u64> {
+    tls_sessions::count(conn, &TLS_VIEW, q, range)
 }

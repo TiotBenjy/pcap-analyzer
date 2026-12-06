@@ -7,6 +7,7 @@ pub mod mqtt;
 pub mod mqtt_sn;
 pub mod sip;
 pub mod telnet;
+pub mod tls_sessions;
 
 // The modules of the core, under the paths the modules of this crate use.
 use netsift_store_core::{finalize, query, range, records};

@@ -13,10 +13,11 @@
 //! | GET | `/sessions/{id}/mqtt/topics/node` | [`MqttTopicDetail`] |
 //! | GET | `/sessions/{id}/mqtt/messages` | [`Page`]`<`[`MqttPacketInfo`]`>` |
 //! | GET | `/sessions/{id}/mqtt/signals` | `Vec<`[`MqttSignal`]`>` |
+//! | GET | `/sessions/{id}/mqtt/tls` | [`Page`]`<MqttTlsSessionInfo>` (`tls`) |
 //!
 //! Time range (ADR-030): connections, clients, brokers, topics and signals are folded rows that
 //! overlap the range (counters of whole connections); stored packets and messages are point
-//! records. The detail of a connection is not filtered and is the only route that carries a
+//! records, like the TLS sessions of MQTT (`tls`). The detail of a connection is not filtered and is the only route that carries a
 //! password (like `/credentials/{entry}`), masked by the UI. Payloads are rendered here as
 //! hexadecimal and escaped text, never interpreted.
 
@@ -45,6 +46,8 @@ use ts_rs::TS;
 /// Longest accepted search text or exact filter value, in bytes.
 pub(crate) const MAX_FILTER_LEN: usize = 1024;
 
+mod tls;
+
 pub(crate) fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/sessions/{id}/mqtt/stats", get(stats))
@@ -60,6 +63,7 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
         .route("/sessions/{id}/mqtt/topics/node", get(topic_node))
         .route("/sessions/{id}/mqtt/messages", get(messages))
         .route("/sessions/{id}/mqtt/signals", get(signals))
+        .route("/sessions/{id}/mqtt/tls", get(tls::tls))
 }
 
 // ---- enums -------------------------------------------------------------------------------------
@@ -1041,6 +1045,8 @@ pub struct MqttStats {
     pub connack_codes: Vec<MqttConnackCount>,
     /// Signals with at least one connection.
     pub signals: Vec<MqttSignalCount>,
+    /// TLS sessions of MQTT (port 8883 or ALPN), within the range when set.
+    pub encrypted: u64,
 }
 
 /// One row of a signal.
@@ -1233,6 +1239,7 @@ async fn stats(
                 })
                 .collect(),
             signals,
+            encrypted: r.encrypted,
         })
     })
     .await

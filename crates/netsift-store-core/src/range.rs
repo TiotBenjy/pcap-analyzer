@@ -279,6 +279,9 @@ pub enum ModuleRows {
     IbmMqTls,
     /// MQTT connections (folded: overlap).
     Mqtt,
+    /// TLS sessions of MQTT (point: port 8883 or ALPN `mqtt` / `x-amzn-mqtt-ca`), counted with
+    /// the MQTT view (partial index `tls_sessions_mqtt`).
+    MqttTls,
     /// MQTT-SN discovery aggregates (folded: overlap), counted with the MQTT view.
     MqttSnDiscovery,
     /// MQTT-SN sessions (folded: overlap), counted with the MQTT view.
@@ -329,6 +332,11 @@ impl ModuleRows {
             }
             Self::Mqtt => {
                 "SELECT count(*) FROM mqtt_connections WHERE first_ts < ?2 AND last_ts >= ?1"
+            }
+            Self::MqttTls => {
+                "SELECT count(*) FROM tls_sessions WHERE (server_port = 8883 \
+                 OR alpn IN ('mqtt', 'x-amzn-mqtt-ca') OR instr(alpn_offered, '\"mqtt\"') > 0 \
+                 OR instr(alpn_offered, '\"x-amzn-mqtt-ca\"') > 0) AND ts >= ?1 AND ts < ?2"
             }
             Self::MqttSnDiscovery => {
                 "SELECT count(*) FROM mqttsn_discovery WHERE first_ts < ?2 AND last_ts >= ?1"

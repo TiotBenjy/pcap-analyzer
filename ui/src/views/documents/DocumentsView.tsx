@@ -100,12 +100,15 @@ export default function DocumentsView() {
       <SessionGate session={session}>
         <StatBand stats={st} />
         <Card
-          title={t('views.documents.list.title')}
+          title={
+            <span className="flex min-w-0 items-baseline gap-2">
+              {t('views.documents.list.title')}
+              {total !== null && <span className="num text-meta font-normal text-muted">{formatCount(total)}</span>}
+            </span>
+          }
           flush
           actions={
-            <span className="flex min-w-0 items-center gap-3">
-              {total !== null && <span className="num text-meta text-muted">{formatCount(total)}</span>}
-              <SegmentedControl
+            <SegmentedControl
                 hideLabel
                 label={t('views.documents.filters.sort')}
                 value={sort}
@@ -113,9 +116,8 @@ export default function DocumentsView() {
                   { value: 'time', label: t('views.documents.filters.sortTime') },
                   { value: 'size', label: t('views.documents.filters.sortSize') },
                 ]}
-                onChange={setSort}
-              />
-            </span>
+              onChange={setSort}
+            />
           }
           filters={
             <Filters

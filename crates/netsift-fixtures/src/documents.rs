@@ -462,7 +462,7 @@ fn transfer(
 
 /// Distinct non-image objects stored by [`documents_showcase`] (the duplicate counts once; the
 /// page and the script served over HTTP are not objects).
-pub const DOCUMENT_OBJECTS: usize = 22;
+pub const DOCUMENT_OBJECTS: usize = 24;
 /// Objects whose name and content disagree (an executable named `.pdf`, an MSI named `.doc`).
 pub const MISLEADING_OBJECTS: usize = 2;
 
@@ -557,8 +557,44 @@ fn portal(sc: &mut Scenario) {
         "application/pdf",
         &pdf("Annual report 2026"),
     );
+    // A long name behind a long URL (truncation and wrapping of the view).
+    get(
+        &mut s,
+        host,
+        LONG_URI,
+        "application/pdf",
+        &pdf("Quarterly business review"),
+    );
+    // A dataset export of a few MiB.
+    get(
+        &mut s,
+        host,
+        "/exports/dataset-2026-q4.zip",
+        "application/zip",
+        &large_zip(),
+    );
     s.close();
     sc.advance(300 * NS_PER_MS);
+}
+
+/// URL of the document with a long name of [`documents_showcase`].
+pub const LONG_URI: &str = "/sites/finance/shared-documents/board/2026/\
+quarterly-business-review-and-financial-projections-for-the-board-of-directors-final-approved-v12.pdf\
+?version=12&download=1&session=7f3a9c2e5b8d4f1a6e0c9b2d7a4f8e1c";
+
+/// Size of the entry of [`large_zip`].
+pub const LARGE_ENTRY_BYTES: usize = 3 * 1024 * 1024;
+
+/// A ZIP archive holding one CSV export of [`LARGE_ENTRY_BYTES`] (stored, deterministic).
+pub fn large_zip() -> Vec<u8> {
+    let line = b"2026-11-02,ACME,1200.00,EUR,settled\n";
+    let rows: Vec<u8> = line
+        .iter()
+        .copied()
+        .cycle()
+        .take(LARGE_ENTRY_BYTES)
+        .collect();
+    zip(&[("dataset-2026-q4.csv", &rows)])
 }
 
 /// Executables, Java and Android packages, an archive and a disguised executable.

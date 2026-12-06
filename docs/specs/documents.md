@@ -148,8 +148,10 @@ fin de l'import (mesuré au même endroit).
   noms trompeurs (`mismatch`, ton d'avertissement s'il y en a).
 - Carte « Fichiers » : filtres en tête (recherche ; catégorie, liste déroulante avec les comptes, les
   catégories absentes masquées ; protocole ; taille par tranches : < 100 Kio, 100 Kio-1 Mio, 1-10 Mio,
-  > 10 Mio ; interrupteur « Noms trompeurs » avec son compte ; bouton « Effacer ») ; total et tri (ordre
-  d'apparition / plus gros d'abord) dans les actions.
+  > 10 Mio ; interrupteur « Noms trompeurs » avec son compte ; bouton « Effacer ») ; total à côté du titre,
+  tri (ordre d'apparition / plus gros d'abord) seul dans les actions, sur sa propre ligne en étroit.
+- « Nom trompeur » en ambre (avertissement) partout : bandeau, badge de ligne, note du détail ; badges de
+  format en texte neutre.
 - Liste dépliable (`ExpandableList`, pagination keyset, « charger plus ») :
   - ligne large (`md`+) : format (badge), nom de fichier tronqué au milieu, taille, protocole, client
     vers serveur (`xl`+), heure de première apparition ; badge « Nom trompeur » ;

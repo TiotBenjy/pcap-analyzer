@@ -125,7 +125,7 @@ describe('Documents view', () => {
     expect(await screen.findByRole('note')).toHaveTextContent('read as EXE');
     expect(screen.getByText('http://downloads.example.test/mail/invoice.pdf')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /invoice/ })).toBeNull();
-    expect(screen.getByTitle(MISLEADING.sha256)).toBeInTheDocument();
+    expect(screen.getByText(MISLEADING.sha256)).toBeInTheDocument();
     expect(list.querySelector('img, iframe, object, embed')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Download' }));
     expect(objectsApi.downloadObject).toHaveBeenCalledWith(ID, expect.objectContaining({ sha256: MISLEADING.sha256, file_name: MISLEADING.file_name }));

@@ -484,14 +484,14 @@ async fn documents_list_stats_and_filters() {
     };
     assert_eq!(
         values("sources"),
-        vec![("http".to_owned(), 15), ("ftp".to_owned(), 7)]
+        vec![("http".to_owned(), 17), ("ftp".to_owned(), 7)]
     );
     assert_eq!(
         values("categories"),
         vec![
-            ("document".to_owned(), 11),
+            ("document".to_owned(), 12),
             ("executable".to_owned(), 8),
-            ("archive".to_owned(), 2),
+            ("archive".to_owned(), 3),
             ("text".to_owned(), 1),
         ]
     );
@@ -516,7 +516,15 @@ async fn documents_list_stats_and_filters() {
     assert_eq!(total(&env, "mismatch=true").await, 2);
     assert_eq!(total(&env, "q=ledger").await, 1);
     let large = total(&env, "min_size=1000").await;
-    assert!(large > 0 && large < 22, "{large}");
+    assert!(
+        large > 0 && large < u64::try_from(DOCUMENT_OBJECTS).unwrap(),
+        "{large}"
+    );
+    assert_eq!(
+        total(&env, "min_size=3000000").await,
+        1,
+        "the dataset export"
+    );
     assert_eq!(total(&env, "min_size=1000&max_size=99999999").await, large);
 
     // The misleading ones: an executable named `.pdf`, an installer named `.doc`.

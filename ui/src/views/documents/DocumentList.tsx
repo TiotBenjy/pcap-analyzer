@@ -1,5 +1,5 @@
 import { AlertTriangle, ArrowRight, Download } from 'lucide-react';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { downloadObject } from '../../api/objects';
 import type { ObjectItem } from '../../api/types/ObjectItem';
@@ -12,13 +12,22 @@ import { ExpandableList } from '../../components/ExpandableList';
 import { MiddleTruncate } from '../../components/MiddleTruncate';
 import { Timestamp } from '../../components/Timestamp';
 import { formatByteCount, formatBytes, formatCount, formatTimestamp } from '../../lib/format';
-import { Field } from '../ftp/parts';
 import { displayName, formatLabel } from './format';
+
+/** One labelled value of the detail: label on the baseline of its value, one line height for all. */
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-3">
+      <dt className="shrink-0 text-meta leading-5 text-muted sm:w-40">{label}</dt>
+      <dd className="min-w-0 flex-1 text-meta leading-5">{children}</dd>
+    </div>
+  );
+}
 
 /** Column layout of the rows on wide screens. */
 const GRID =
   'md:grid md:grid-cols-[72px_minmax(0,1fr)_80px_56px_minmax(8.5rem,auto)] md:items-center md:gap-3 ' +
-  'xl:grid-cols-[72px_minmax(0,1.3fr)_88px_56px_minmax(0,1fr)_minmax(9rem,auto)]';
+  'xl:grid-cols-[64px_minmax(0,1fr)_80px_48px_minmax(0,1.7fr)_minmax(8.5rem,auto)]';
 
 interface DocumentListProps {
   sessionId: string;
@@ -71,9 +80,8 @@ function Header() {
 
 function FormatBadge({ item }: { item: ObjectItem }) {
   const { t } = useTranslation();
-  const tone = item.category === 'executable' ? 'warning' : item.category === 'document' ? 'accent' : 'neutral';
   return (
-    <Badge tone={tone} title={t(`views.documents.category.${categoryKey(item.category)}`)} className="max-w-full min-w-0 overflow-hidden">
+    <Badge title={t(`views.documents.category.${categoryKey(item.category)}`)} className="max-w-full min-w-0 overflow-hidden">
       <span className="truncate font-mono">{formatLabel(item.format)}</span>
     </Badge>
   );
@@ -89,7 +97,7 @@ function categoryKey(category: string): CategoryKey {
 function MismatchBadge() {
   const { t } = useTranslation();
   return (
-    <Badge tone="danger" className="shrink-0">
+    <Badge tone="warning" className="shrink-0">
       <span className="inline-flex items-center gap-1">
         <AlertTriangle aria-hidden size={12} strokeWidth={1.75} />
         {t('views.documents.list.misleading')}
@@ -143,7 +151,7 @@ function Detail({ sessionId, item: x, oneDay }: { sessionId: string; item: Objec
   return (
     <div className="flex min-w-0 flex-col gap-3">
       {x.mismatch && (
-        <p role="note" className="flex min-w-0 items-start gap-2 text-meta text-danger">
+        <p role="note" className="flex min-w-0 items-start gap-2 text-meta text-warning">
           <AlertTriangle aria-hidden size={16} strokeWidth={1.75} className="mt-0.5 shrink-0" />
           <span className="min-w-0">{t('views.documents.detail.mismatchNote', { format: formatLabel(x.format) })}</span>
         </p>
@@ -167,7 +175,7 @@ function Detail({ sessionId, item: x, oneDay }: { sessionId: string; item: Objec
         {location !== null && (
           <Field label={t(x.source === 'http' ? 'views.documents.detail.url' : 'views.documents.detail.path')}>
             {/* Text only, never a link: nothing from the capture is fetched or opened. */}
-            <span className="block font-mono text-meta [overflow-wrap:anywhere]">{location}</span>
+            <span className="font-mono text-meta [overflow-wrap:anywhere]">{location}</span>
           </Field>
         )}
         <Field label={t('views.documents.detail.client')}>
@@ -192,9 +200,7 @@ function Detail({ sessionId, item: x, oneDay }: { sessionId: string; item: Objec
         )}
         <Field label={t('views.documents.detail.sha256')}>
           <span className="flex min-w-0 items-center gap-1">
-            <span data-testid="truncatable" title={x.sha256} className="min-w-0 truncate font-mono text-meta">
-              {x.sha256}
-            </span>
+            <span className="min-w-0 font-mono text-meta [overflow-wrap:anywhere]">{x.sha256}</span>
             <CopyButton value={x.sha256} name={t('views.documents.detail.sha256')} />
           </span>
         </Field>

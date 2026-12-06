@@ -328,7 +328,7 @@ describe('IBM MQ view', () => {
   it('shows the figures, the signals and the connections with their result', async () => {
     renderApp(`/sessions/${ID}/ibm-mq`);
     const summaryBand = await screen.findByTestId('ibm-mq-summary');
-    expect(within(summaryBand).getByText('2 clients, 1 message channels')).toBeInTheDocument();
+    expect(within(summaryBand).getByText('applications 2, message channels 1')).toBeInTheDocument();
     expect(screen.getByText(/partial decoding of an unpublished protocol/)).toBeInTheDocument();
     const signals = await screen.findByTestId('ibm-mq-signals');
     expect(within(signals).getByText('Channel password in clear text')).toBeInTheDocument();

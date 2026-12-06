@@ -15,7 +15,7 @@ export const ibmMqEn = {
   stat: {
     label: 'IBM MQ figures',
     connections: 'Connections',
-    connectionsHint: '{{clients}} clients, {{channels}} message channels',
+    connectionsHint: 'applications {{clients}}, message channels {{channels}}',
     qmgrs: 'Queue managers',
     channels: 'Channels',
     queues: 'Queues',
@@ -355,7 +355,7 @@ export const ibmMqFr: typeof ibmMqEn = {
   stat: {
     label: 'Chiffres IBM MQ',
     connections: 'Connexions',
-    connectionsHint: '{{clients}} clients, {{channels}} canaux de messages',
+    connectionsHint: 'applications {{clients}}, canaux de messages {{channels}}',
     qmgrs: 'Gestionnaires de files',
     channels: 'Canaux',
     queues: 'Files',

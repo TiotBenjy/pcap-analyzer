@@ -67,9 +67,11 @@ CREATE TABLE mq_connections (
 -- List order (keyset (first_ts, flow_id)), overlap with a range.
 CREATE INDEX mq_connections_first_ts ON mq_connections (first_ts, flow_id);
 CREATE INDEX mq_connections_span ON mq_connections (first_ts, last_ts);
--- Queue managers, channels, signals and repeated failures.
-CREATE INDEX mq_connections_qmgr ON mq_connections (server_ip, server_port, qmgr);
+-- Queue managers (grouped by endpoint and name, answered else requested), channels, signals and
+-- repeated failures.
+CREATE INDEX mq_connections_qmgr ON mq_connections (server_ip, server_port, coalesce(qmgr, qmgr_requested, ''));
 CREATE INDEX mq_connections_channel ON mq_connections (channel);
+CREATE INDEX mq_connections_client ON mq_connections (client_ip);
 CREATE INDEX mq_connections_login ON mq_connections (login, client_ip, server_ip);
 
 -- Password of the user ID data (text, else `hex:` and hexadecimal). Sensitive: never logged,
@@ -128,9 +130,11 @@ CREATE TABLE mq_operations (
     options            INTEGER                        -- MQPMO_* / MQGMO_*
 );
 CREATE UNIQUE INDEX mq_operations_seq ON mq_operations (flow_id, seq);
--- Messages by time and by queue (same keyset (ts, id)).
-CREATE INDEX mq_operations_messages ON mq_operations (ts, id) WHERE msg_dir IS NOT NULL;
+-- Messages by time (keyset (ts, id); direction and length for the counters) and by queue (same
+-- keyset), reason codes of the failed or warned operations.
+CREATE INDEX mq_operations_messages ON mq_operations (ts, id, msg_dir, msg_len) WHERE msg_dir IS NOT NULL;
 CREATE INDEX mq_operations_queue ON mq_operations (object_name, ts, id) WHERE msg_dir IS NOT NULL;
+CREATE INDEX mq_operations_reasons ON mq_operations (rc, ts) WHERE rc != 0;
 
 -- Activity of one object of one queue manager on one connection (written at its end). The
 -- empty name is the bucket of the objects beyond the bound.

@@ -1215,7 +1215,7 @@ pub fn ibm_mq_round(sc: &mut Scenario, round: usize) {
     let mut reply = md.encode(ch.order, ch.cs);
     reply.extend(wire::pmo(ch.order, 2, 8, 0x44, ch.cs));
     ch.call(seg::PUT, 1, &put, &Reply::ok(1, &reply));
-    if round % 2 == 0 {
+    if round.is_multiple_of(2) {
         let open = OdSpec::queue("ORDERS.REPLY").encode(ch.order, ch.cs);
         ch.call(seg::OPEN, 0, &open, &Reply::ok(2, &open));
         let mut md = MdSpec::datagram("", 0, "", 0);

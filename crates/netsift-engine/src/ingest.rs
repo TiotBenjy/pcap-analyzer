@@ -169,7 +169,7 @@ pub fn recover_interrupted(catalog: &Catalog) -> Result<Vec<SessionId>, EngineEr
     Ok(recovered)
 }
 
-pub(crate) fn default_name(root: &Path, group: &ChunkGroup) -> String {
+fn default_name(root: &Path, group: &ChunkGroup) -> String {
     let label = group.label.trim();
     if !label.is_empty() {
         return label.to_owned();

@@ -356,7 +356,11 @@ async fn unknown_sessions_and_paths_are_404() {
         if !uri.contains(UNKNOWN_ID) {
             continue;
         }
-        let body = json!({ "name": "n" });
+        let body = if uri.ends_with("/append") {
+            json!({ "path": "/x" })
+        } else {
+            json!({ "name": "n" })
+        };
         for uri in [uri.clone(), uri.replace(UNKNOWN_ID, "not-an-id")] {
             let (status, json) = env.call(method, &uri, &body).await;
             assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}");

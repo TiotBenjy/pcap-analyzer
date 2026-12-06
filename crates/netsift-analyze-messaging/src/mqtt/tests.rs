@@ -1058,3 +1058,54 @@ fn ws_hostile_frames_never_panic() {
     assert_eq!(c.publish_c2s, 0);
     assert_eq!(c.protocol_errors, 1);
 }
+
+/// Cost of the WebSocket path (`docs/perf/mqtt.md`): the same 50 000 PUBLISH over TCP and over
+/// WebSocket (one masked frame each), and 20 000 ordinary HTTP connections that the analyzer
+/// reads up to the end of their request head. Run with `./x.sh cargo test --release -p
+/// netsift-analyze-messaging mqtt::tests::ws_timings -- --ignored --nocapture`.
+#[test]
+#[ignore = "measurement, run on demand in release mode"]
+fn ws_timings() {
+    let m = Mqtt::V311;
+    let publishes: Vec<Vec<u8>> = (0..50_000)
+        .map(|i| m.publish(&format!("site/{}/sensor{}", i % 50, i % 997), &[b'x'; 80]))
+        .collect();
+    let mut tcp = Scenario::new();
+    let mut s = tcp.tcp_open(ws_hosts::browser(), mqtt_hosts::broker(), &TcpOptions::new(1883));
+    s.client_send(&ConnectSpec::v311("bench").encode());
+    s.server_send(&m.connack(false, 0, None));
+    for p in &publishes {
+        s.client_send(p);
+    }
+    s.close();
+    let mut wsc = Scenario::new();
+    let mut s = wsc.tcp_open(ws_hosts::browser(), mqtt_hosts::broker(), &TcpOptions::new(9001));
+    s.client_send(&ws::request("/mqtt", "b", &["mqtt"], None));
+    s.server_send(&ws::response(Some("mqtt"), None));
+    s.client_send(&ws::binary(Some([1, 2, 3, 4]), &ConnectSpec::v311("bench").encode()));
+    s.server_send(&ws::binary(None, &m.connack(false, 0, None)));
+    for (i, p) in publishes.iter().enumerate() {
+        let key = u32::try_from(i).unwrap().to_be_bytes();
+        s.client_send(&ws::binary(Some(key), p));
+    }
+    s.close();
+    let mut http = Scenario::new();
+    for _ in 0..20_000 {
+        let mut s = http.tcp_open(ws_hosts::browser(), mqtt_hosts::broker(), &TcpOptions::new(80));
+        s.client_send(b"GET /index.html HTTP/1.1\r\nHost: www.example\r\nUser-Agent: bench\r\nAccept: */*\r\n\r\n");
+        s.server_send(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+        s.close();
+    }
+    for (name, sc) in [("tcp", &tcp), ("ws", &wsc), ("http", &http)] {
+        let bytes: usize = sc.packets().iter().map(|p| p.data.len()).sum();
+        let mut analyzer = MqttAnalyzer::new(&MessagingConfig::default());
+        let t = std::time::Instant::now();
+        let records = run(&mut analyzer, sc.packets()).len();
+        let elapsed = t.elapsed();
+        println!(
+            "{name}: {} packets, {bytes} bytes, {records} records, {elapsed:?} ({:.0} MB/s)",
+            sc.packets().len(),
+            bytes as f64 / elapsed.as_secs_f64() / 1e6
+        );
+    }
+}

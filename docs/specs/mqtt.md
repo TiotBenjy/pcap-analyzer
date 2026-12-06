@@ -5,7 +5,7 @@ avec l'errata 01), OASIS MQTT Version 5.0 (2019), et MQTT V3.1 (publication IBM 
 nom de protocole `MQIsdp`. WebSocket : RFC 6455 et section 6 des deux specs OASIS. Aucun code GPL
 (Wireshark ou autre) n'est porté.
 
-**Statut : validée par l'utilisateur le 2026-11-23** (disposition et réponses de la section
+**Statut : validée par l'utilisateur le 2026-11-23 ; P5.15b réalisée le 2026-12-06 (ADR-044)** (disposition et réponses de la section
 « Décisions »). Aucune capture de référence : la disposition de la vue (section « Mise en page ») est une
 proposition de cette spec. La tâche est découpée en deux branches (« Découpage ») : P5.15a (`feat/mqtt`,
 MQTT sur TCP et vue) puis P5.15b (`feat/mqtt-ws-tls`, WebSocket et TLS).
@@ -97,17 +97,21 @@ clair (TCP 1883 ou WebSocket), tout est lisible : identifiants de CONNECT, topic
   mise en forme bidirectionnelle ou invisibles (U+200B à U+200F, U+202A à U+202E, U+2066 à U+2069,
   U+FEFF) remplacés par U+FFFD, comme SIP, topics compris : l'arbre des topics est construit sur ce texte
   (deux topics qui ne diffèrent que par de tels caractères n'y font qu'un).
-- WebSocket (`netsift_dissect::websocket`, P5.15b) : décodeur de trames RFC 6455 incrémental (FIN, RSV,
-  opcode, longueur 7/16/64 bits, masque) ; la charge est démasquée par morceaux sans jamais allouer selon
-  la longueur annoncée ; trames de contrôle (ping, pong, close) de 125 octets au plus, code et raison de
-  `close` lus ; RSV1 posé sans extension négociée, ou opcode réservé : flux abandonné.
+- WebSocket (`netsift_dissect::websocket`, P5.15b) : têtes de l'ouverture (requête `GET` HTTP/1.x et
+  réponse, 8 Kio et 64 lignes au plus : chemin 1 024 octets, `Host` 256, 16 sous-protocoles ou extensions de
+  64 octets) et décodeur de trames RFC 6455 incrémental (FIN, RSV, opcode, longueur 7/16/64 bits, masque) ;
+  la charge est démasquée par morceaux de 4 Kio dans un tampon alloué une fois, sans jamais allouer selon la
+  longueur annoncée ; trames de contrôle (ping, pong, close) de 125 octets au plus, code et raison de
+  `close` lus ; RSV1 posé sans extension négociée (ou sur une continuation, une trame de contrôle), RSV2 ou
+  RSV3, opcode réservé, contrôle fragmenté, continuation hors message, message dans un message : décodeur
+  arrêté.
 
 ### Analyseur `mqtt` (`crates/netsift-analyze-messaging/src/mqtt/`)
 
 Le moteur de connexion (`mqtt::Conn` : découpage des paquets d'un flux d'octets, état par sens, alias,
 accusés, compteurs, émission des enregistrements) est indépendant du transport : l'analyseur `mqtt`
-l'alimente avec les données TCP réassemblées, l'analyseur `http` avec les charges WebSocket démasquées
-(P5.15b). Une connexion TCP est toujours traitée par le même shard (`shard_hash` sur la paire d'adresses,
+l'alimente avec les données TCP réassemblées, ou avec les charges WebSocket démasquées d'une connexion dont
+il a lu lui-même l'ouverture (P5.15b, ADR-044). Une connexion TCP est toujours traitée par le même shard (`shard_hash` sur la paire d'adresses,
 ADR-032) : alias, accusés et compteurs n'ont besoin d'aucun état partagé.
 
 **Détection** (connexion TCP, données réassemblées) :
@@ -199,32 +203,48 @@ ADR-032) : alias, accusés et compteurs n'ont besoin d'aucun état partagé.
 plusieurs brokers libres) donne la version annoncée du logiciel, gardée sur la connexion (128 octets,
 texte nettoyé). Indice déclaratif, comme les user-agents SIP.
 
-### MQTT sur WebSocket (P5.15b)
+### MQTT sur WebSocket (P5.15b, ADR-044)
 
-- Aujourd'hui l'analyseur `http` arrête la connexion à la réponse `101` (`Phase::Tunnel`). Il garde
-  désormais l'en-tête de la requête d'Upgrade : si la réponse 101 porte `Upgrade: websocket` et un
-  `Sec-WebSocket-Protocol` choisi parmi `mqtt` (3.1.1, 5.0) ou `mqttv3.1` (3.1), ou si la requête
-  proposait l'un d'eux et que la réponse n'en choisit aucun, la connexion passe en phase `WebSocket` :
-  trames des deux sens décodées par `netsift_dissect::websocket`, charges des trames binaires (et de leurs
-  continuations) concaténées et données au moteur `mqtt::Conn` partagé, qui émet les mêmes enregistrements
-  avec `transport = 'ws'`, le chemin et l'hôte de la requête, le sous-protocole choisi.
-- Sans sous-protocole MQTT, la connexion WebSocket n'est retenue que si son premier message binaire du
-  client est un CONNECT valide (règle de détection 2) ; sinon elle reste ignorée comme aujourd'hui.
-- Un paquet MQTT peut être coupé entre trames et une trame peut en contenir plusieurs (section 6 des
-  specs) : le moteur ne voit qu'un flux d'octets. Trames texte : non conformes, comptées, ignorées.
-  Trame `close` : code et raison gardés (`ws_close_code`).
-- `permessage-deflate` négocié : les trames compressées (RSV1) ne sont pas décodées, la connexion est
-  marquée `ws_compressed` et ne porte que ses métadonnées (décision 7).
-- La transaction HTTP de l'Upgrade reste dans `http_transactions` comme aujourd'hui.
+- L'analyseur `http` est inchangé : il garde la transaction de l'Upgrade dans `http_transactions` et passe en
+  tunnel à la réponse `101`. C'est l'analyseur `mqtt` qui lit l'ouverture (groupes `web` et `messaging`
+  indépendants, ADR-034) : une connexion TCP dont le premier segment du client commence par `GET ` (tout
+  port) est lue comme une requête d'Upgrade (`netsift_dissect::websocket`). Sans `Upgrade: websocket`, ou si la
+  réponse n'est pas `101` avec `Upgrade: websocket`, elle est ignorée.
+- Elle est MQTT si la réponse choisit le sous-protocole `mqtt` (3.1.1, 5.0) ou `mqttv3.1` (3.1), ou n'en
+  choisit aucun alors que la requête proposait l'un d'eux (comparaison sans casse) ; sinon si la première
+  charge binaire du client est un CONNECT valide et exact (règle de détection 2), les charges des deux sens
+  étant gardées jusqu'à la décision (16 trames du client au plus, 64 Kio, budget de sonde) ; sinon elle reste
+  ignorée.
+- Trames des deux sens décodées, charges des messages binaires (et de leurs continuations) données au moteur
+  `mqtt::Conn` partagé, qui émet les mêmes enregistrements avec `transport = 'ws'`, le chemin et l'hôte de la
+  requête, le sous-protocole choisi et le code de la première trame `close` (`ws_close_code`). Un paquet MQTT
+  peut être coupé entre trames ou messages et une trame peut en contenir plusieurs (section 6 des specs) :
+  le moteur ne voit qu'un flux d'octets. Trames de contrôle intercalées dans un message fragmenté : lues.
+- Messages texte : non conformes, comptés dans `protocol_errors`, ignorés.
+- `permessage-deflate` négocié : la connexion est marquée `ws_compressed` (décision 7) ; les charges d'un sens
+  ne vont plus au moteur dès son premier message compressé (RSV1, non décompressé), ses trames de contrôle
+  (dont `close`) restent lues. Ce qui précède (souvent CONNECT et CONNACK, non compressés) est décodé.
+- Trame invalide : les deux sens s'arrêtent (`protocol_errors` + 1), la connexion garde ce qu'elle avait. Trou
+  de réassemblage dans les trames : le sens s'arrête (`gaps` + 1), le découpage WebSocket ne se resynchronise
+  pas.
+- Bornes : têtes et charges en attente de décision imputées au budget de sonde (32 Mio partagés) ; une
+  connexion suivie prend, en plus de sa part fixe, l'état WebSocket (environ 4,5 Kio : décodeurs et tampon de
+  démasquage) ; au-delà, ou à la borne de connexions, elle est comptée non suivie.
+- Limites : le premier segment du client doit contenir `GET ` en entier ; WebSocket sur HTTP/2 (RFC 8441) et
+  `wss` non reconnus.
 
 ### MQTT sur TLS (P5.15b)
 
 - Aucun déchiffrement. Les sessions de `tls_sessions` dont le port serveur est **8883** (IANA
   `secure-mqtt`) ou dont l'ALPN retenu ou proposé est `mqtt` ou `x-amzn-mqtt-ca` (ALPN de MQTT sur 443
   d'un grand fournisseur IoT) sont listées comme « MQTT chiffré », avec la raison (`port`, `alpn`).
-- Lecture à la demande dans `tls_sessions` (pas de copie) : index partiel ajouté par la migration MQTT
-  (`tls_sessions (ts, id) WHERE server_port = 8883 OR alpn IN ('mqtt', 'x-amzn-mqtt-ca') OR
-  instr(alpn_offered, '"mqtt"') > 0 OR instr(alpn_offered, '"x-amzn-mqtt-ca"') > 0`).
+- Lecture à la demande dans `tls_sessions` (pas de copie, aucun marquage à l'import) : index partiel
+  `tls_sessions_mqtt` de la migration `1601_mqtt_tls.sql` (`tls_sessions (ts, id) WHERE server_port = 8883 OR
+  alpn IN ('mqtt', 'x-amzn-mqtt-ca') OR instr(alpn_offered, '"mqtt"') > 0 OR instr(alpn_offered,
+  '"x-amzn-mqtt-ca"') > 0`), dont les requêtes reprennent l'expression mot pour mot pour que SQLite l'utilise.
+  Les sessions importées avant cette migration sont donc listées sans réimport. La raison est `port` pour le
+  port 8883, `alpn` sinon. Lecture partagée avec le sous-onglet Chiffré d'IBM MQ
+  (`netsift_store_messaging::tls_sessions`).
 - MQTT sur WebSocket chiffré (`wss`, souvent 443 ou 8084) n'est pas reconnaissable sans ALPN ni SNI
   propre : il reste dans l'onglet TLS seulement.
 
@@ -308,10 +328,10 @@ rien écrire.
 |---|---|---|
 | GET | `/sessions/{id}/mqtt/stats` | `MqttStats` : `connections` (par transport et par version), `clients`, `brokers`, `public_brokers`, `logins` acceptés / refusés / sans réponse, `anonymous_accepted`, `credentials`, `publish` par sens, `payload_bytes`, `subscriptions`, `topics`, `unfollowed` (connexions détectées non suivies, au moins ; session entière même sous plage), `encrypted` (sessions TLS MQTT, P5.15b), top 10 des codes CONNACK (avec libellé), compteurs des signalements |
 | GET | `/sessions/{id}/mqtt/connections?q=&login=&auth=&version=&transport=&broker=&broker_port=&client=&flow=&signal=&limit=&cursor=` | `Page<MqttConnectionInfo>` par début croissant (keyset `(first_ts, flow_id)`), sans secret ; `q` cherche dans les adresses, l'identifiant client, le nom d'utilisateur et le chemin WebSocket ; `login` = `accepted`, `rejected`, `none` ; `auth` = `none`, `username`, `password`, `enhanced` ; `version` = `3.1`, `3.1.1`, `5.0`, `unknown` ; `broker` et `broker_port` ensemble ; `client` = clé du client (`id:<identifiant>` ou `ip:<adresse>`, voir `/clients`) ; `flow` = une connexion ; `signal` = un des signalements |
-| GET | `/sessions/{id}/mqtt/connections/{flow}` | `MqttConnectionDetail` : la connexion, CONNECT / CONNACK / DISCONNECT décodés, testament (extrait rendu), propriétés, abonnements, 50 topics principaux de la connexion, **mot de passe** (secret, comme le détail d'une session FTP ou Telnet) ; 404 si inconnue |
+| GET | `/sessions/{id}/mqtt/connections/{flow}` | `MqttConnectionDetail` : la connexion, CONNECT / CONNACK / DISCONNECT décodés, testament (extrait rendu), propriétés, abonnements, 50 topics principaux de la connexion, WebSocket (hôte, sous-protocole, code de fermeture, `ws_compressed`), **mot de passe** (secret, comme le détail d'une session FTP ou Telnet) ; 404 si inconnue |
 | GET | `/sessions/{id}/mqtt/connections/{flow}/packets?type=&limit=&cursor=` | `Page<MqttPacketInfo>` : transcription par `seq` croissant (keyset `seq`), extrait rendu (voir « Rendu des charges ») |
 | GET | `/sessions/{id}/mqtt/clients?q=&limit=&cursor=` | `Page<MqttClientInfo>` : connexions regroupées par identifiant client (identifiant vide ou inconnu : regroupé par adresse client) : adresses (au plus 8), noms d'utilisateur (au plus 4), brokers (au plus 4), versions, connexions, acceptées / refusées, PUBLISH par sens, topics publiés, abonnements, première et dernière activité ; keyset `(client_key)` |
-| GET | `/sessions/{id}/mqtt/brokers?q=&limit=&cursor=` | `Page<MqttBrokerInfo>` : regroupés par (adresse, port, transport) : catégorie d'adresse, `public`, logiciel annoncé, versions, connexions, clients distincts, connexions anonymes acceptées, refus, PUBLISH, première et dernière activité (pas de nombre de topics : un parcours de tous les agrégats de topics par page) ; tri par connexions décroissantes (keyset `(connections, ip, port, transport)`) |
+| GET | `/sessions/{id}/mqtt/brokers?q=&limit=&cursor=` | `Page<MqttBrokerInfo>` : regroupés par (adresse, port, transport) : chemin WebSocket (le premier par ordre de texte), catégorie d'adresse, `public`, logiciel annoncé, versions, connexions, clients distincts, connexions anonymes acceptées, refus, PUBLISH, première et dernière activité (pas de nombre de topics : un parcours de tous les agrégats de topics par page) ; tri par connexions décroissantes (keyset `(connections, ip, port, transport)`) |
 | GET | `/sessions/{id}/mqtt/topics?parent=&q=&limit=&cursor=` | `Page<MqttTopicNode>` : enfants directs de `parent` (absent = racine) par nom (keyset `name`) ; avec `q`, topics complets qui contiennent le texte (au plus 200, sans arbre) |
 | GET | `/sessions/{id}/mqtt/topics/node?path=` | `MqttTopicDetail` : nœud, éditeurs (au plus 20 : identifiant client, `Endpoint`, messages), abonnements dont le filtre couvre le chemin (au plus 20, jokers `+` et `#` appliqués selon la spec, `$` exclus des jokers de premier niveau), répartition des QoS, messages retenus, 5 derniers messages (extrait rendu) |
 | GET | `/sessions/{id}/mqtt/messages?topic=&prefix=&dir=&qos=&retain=&client=&broker=&broker_port=&flow=&q=&limit=&cursor=` | `Page<MqttMessageInfo>` : PUBLISH stockés par horodatage croissant (keyset `(ts, id)`) ; `q` cherche dans le topic et l'identifiant client (pas dans la charge) |
@@ -376,8 +396,9 @@ Ordre des blocs (une colonne sous 768 px) :
 
 1. **En-tête** : titre « MQTT », sous-titre (nom de session), compteur de connexions.
 2. **Bandeau de chiffres** (`StatCard`, 2 colonnes sous `sm`, 3 jusqu'à `xl`, 6 au-delà) : Connexions
-   (indice « TCP / WebSocket »), Clients, Brokers (indice « n publics », ambre s'il y en a), Messages
-   publiés (indice : octets de charge), Topics, MQTT chiffré (sessions TLS ; P5.15b, absent avant). Dessous,
+   (indice « n acceptées, n refusées »), Clients, Brokers (indice « n publics », ambre s'il y en a), Messages
+   publiés (indice : octets de charge), Topics, MQTT chiffré (sessions TLS, toujours affiché ; P5.15b). Avec
+   la 7e carte de MQTT-SN : 2, 3, 4 puis 7 colonnes (`sm`, `lg`, `2xl`). Dessous,
    si des connexions détectées n'ont pas été suivies (borne de connexions ou de mémoire), une note ambre
    les compte (« au moins n », le compteur étant un minimum).
 3. **Carte « Signalements »** (absente sans signalement) : une ligne par type présent : libellé, phrase
@@ -385,14 +406,17 @@ Ordre des blocs (une colonne sous 768 px) :
    filtre en pastille (`signal=`), lien « Voir dans Credentials » pour les identifiants en clair. Pas de
    couleur seule : le libellé dit le constat.
 4. **Sous-onglets** (`SegmentedControl` avec compteurs ; liste déroulante sous 640 px) : Connexions,
-   Clients, Brokers, Topics, Messages, Chiffré (P5.15b). Chaque sous-onglet est une `Card` avec sa bande
-   `filters`.
+   Clients, Brokers, Topics, Messages, MQTT-SN (P5.16, présent s'il y en a), Chiffré (P5.15b, présent s'il y a
+   des sessions TLS de MQTT ; ouvert d'office quand la session n'a que du MQTT chiffré). Chaque sous-onglet est
+   une `Card` avec sa bande `filters`.
+5. **Lien « Voir aussi IBM MQ »** dans l'en-tête quand la session contient de l'IBM MQ (compteur du module
+   `ibmMq` de `/summary`), symétrique du lien « Voir aussi MQTT » de l'onglet IBM MQ.
 
 ### Connexions (sous-onglet par défaut)
 
 - Filtres : `SearchInput` ; liste « Résultat » (Toutes, Acceptées, Refusées, Sans réponse) ; liste
   « Authentification » (Toutes, Anonyme, Nom seul, Mot de passe, Étendue) ; liste « Version » ; liste
-  « Transport » (P5.15b) ; pastilles `FilterChip` des filtres venus d'ailleurs (broker, identifiant
+  « Transport » (P5.15b, présente quand une connexion passe par WebSocket) ; pastilles `FilterChip` des filtres venus d'ailleurs (broker, identifiant
   client, signalement).
 - `ExpandableList` paginée (200 lignes) : début (`Timestamp`), client -> broker (`Endpoint`, port
   grisé), identifiant client (mono, `MiddleTruncate` + infobulle), version (badge), authentification
@@ -410,8 +434,10 @@ Ordre des blocs (une colonne sous 768 px) :
     (Maximum QoS, Retain Available, abonnements jokers / partagés), Reason String ; « CONNACK non vu »
     sinon ;
   - **Fin** : DISCONNECT (qui, code, raison), ou fin TCP / réinitialisation / encore ouverte en fin de
-    capture ; WebSocket : chemin, hôte, sous-protocole, code de fermeture ; logiciel du broker annoncé ;
-    PINGREQ comptés et dernier ;
+    capture ; logiciel du broker annoncé ; PINGREQ comptés et dernier ;
+  - **WebSocket** (P5.15b, connexion WebSocket seulement) : chemin, hôte, sous-protocole (« aucun, reconnue à
+    son CONNECT »), code de fermeture, mention `permessage-deflate` (messages compressés non décodés), erreurs
+    de protocole (trames texte comprises) ;
   - **Abonnements** : filtre (mono), QoS demandée, options 5.0, résultat (QoS accordée ou refus),
     groupe partagé, désabonnement daté ;
   - **Transcription** : bloc à chasse fixe (fond `subtle`, `whitespace-pre-wrap`, coupure des mots
@@ -435,8 +461,8 @@ Ordre des blocs (une colonne sous 768 px) :
 
 ### Brokers
 
-- `DataTable` (mode `cards` sous `md`) : broker (`Endpoint` adresse et port, drapeau), transport
-  (TCP, ou WebSocket et chemin), badge « Public » / « Exposé », logiciel annoncé, versions vues,
+- `DataTable` (mode `cards` sous `md`) : broker (`Endpoint` adresse et port, drapeau ; dessous, en gris,
+  « WebSocket » et le chemin pour un broker WebSocket), badge « Public » / « Exposé », logiciel annoncé, versions vues,
   connexions, clients, anonymes acceptées, refus, messages, première et dernière activité. Clic :
   sous-onglet Connexions filtré sur ce broker.
 
@@ -475,8 +501,9 @@ Ordre des blocs (une colonne sous 768 px) :
 
 - Phrase d'en-tête : « Sessions TLS vers le port 8883 ou annonçant MQTT par ALPN ; le contenu n'est pas
   déchiffré. »
-- `ExpandableList` (cartes sous `md`) : début, client -> serveur (`Endpoint`), SNI (mono, tronqué),
-  version TLS (badge), ALPN, JA4 (mono, tronqué, copie), certificat (CN et badges expiré / auto-signé),
+- `ExpandableList` (cartes sous `md`) : début, client -> serveur (`Endpoint`), SNI (mono, tronqué) avec
+  l'ALPN MQTT dessous, version TLS (badge), JA4 (mono, tronqué ; valeur entière en infobulle, copie dans le
+  détail : pas de bouton dans le bouton de la ligne), certificat (CN et badges des problèmes),
   raison (« Port 8883 » / « ALPN »). Détail : composant de détail existant de l'onglet TLS
   (`views/tls/SessionDetail.tsx`, route `/tls/sessions/{flow}`), sans le dupliquer.
 
@@ -558,21 +585,21 @@ Ordre des blocs (une colonne sous 768 px) :
   chevauchement, plage couvrant la session identique à sans plage, pages keyset sans doublon ni trou,
   détail avec secret, 404, aucune liste avec secret, rendu des charges `<script>` et caractères bidi
   échappés).
-- Fuzz : nouvelle cible `mqtt` (parseur et moteur de connexion en flux) ; décodeur WebSocket ajouté à la
-  cible `http` (P5.15b).
+- Fuzz : nouvelle cible `mqtt` (parseur et moteur de connexion en flux) ; cible `websocket` (P5.15b : lecteur
+  pur des têtes et des trames, ou analyseur `mqtt` sur le port 80), graines WebSocket aussi dans `mqtt`.
 - UI (Vitest) : sous-onglets et URL, dépliage d'une connexion avec mot de passe masqué puis révélé,
   transcription, navigation dans l'arbre des topics, Texte / Hexa d'un extrait (balises affichées comme
   texte), pastilles de filtre, signalements, mention « Session entière » sous plage.
 - `./x.sh shots mqtt all`, `mqtt-range`, `mqtt-connection` (première connexion dépliée), `mqtt-topics`
-  (un niveau ouvert avec détail), `mqtt-messages` (un message déplié en hexa) et, en P5.15b, `mqtt-tls`,
-  verts à 375, 768, 1280 et 1920 px, en `en` et `fr`, aucun mot de passe en clair sur les captures.
+  (un niveau ouvert avec détail), `mqtt-messages` (un message déplié en hexa) et, en P5.15b, `mqtt-tls`
+  (première session TLS dépliée) et `mqtt-ws` (connexions WebSocket, la première dépliée), verts à 375, 768, 1280 et 1920 px, en `en` et `fr`, aucun mot de passe en clair sur les captures.
 - Moins de 300 ms par requête sur une session synthétique volumineuse (1 M de PUBLISH stockés, 100 000
   connexions, 100 000 topics), mesure notée ici ; durée de l'étape `mqtt` notée.
 
 ## Notes d'implémentation (P5.15a)
 
 - Parseur : `crates/netsift-dissect/src/mqtt.rs` ; analyseur : `crates/netsift-analyze-messaging/src/mqtt/` (`mod.rs` :
-  détection et analyseur TCP, `conn.rs` : moteur de connexion indépendant du transport, que P5.15b alimentera avec
+  détection et analyseur TCP, `conn.rs` : moteur de connexion indépendant du transport, que P5.15b alimente avec
   les charges WebSocket) ; store : `crates/netsift-store-messaging/src/mqtt.rs` (lignes, étape `mqtt`) et `mqtt/queries.rs` ;
   API : `crates/netsift-api-messaging/src/mqtt.rs` ; UI : `ui/src/views/mqtt/`. Fuzz : cible `mqtt`.
 - Bornes globales, réparties entre les shards par le moteur (au moins 16 connexions et 1 Mio par shard, ADR-023) :
@@ -606,6 +633,25 @@ Ordre des blocs (une colonne sous 768 px) :
   vitrine puis une ronde toutes les 20 s (`crates/netsift-cli/src/demo/mqtt.rs`).
 - Mesure : voir `docs/perf/mqtt.md` (`mqtt::tests::timings`, ignoré, mode release).
 
+## Notes d'implémentation (P5.15b)
+
+- Parseur : `crates/netsift-dissect/src/websocket.rs` ; analyseur : `crates/netsift-analyze-messaging/src/mqtt/ws.rs`
+  (ouverture, trames, détection, alimentation de `Conn`) ; store : `crates/netsift-store-messaging/src/tls_sessions.rs`
+  (lecture partagée avec IBM MQ), `mqtt/queries.rs` (`tls_page`, `count_tls`, `encrypted`), migration
+  `1601_mqtt_tls.sql`, `ModuleRows::MqttTls` ; API : `crates/netsift-api-messaging/src/mqtt/tls.rs` ; UI :
+  `ui/src/views/mqtt/TlsTab.tsx`, filtre « Transport » et section WebSocket de `ConnectionsTab.tsx`.
+- Fixtures : `netsift_fixtures::mqtt_ws` (encodeur `ws`, `mqtt_ws_showcase` : tableau de bord sur 9001 avec trames
+  masquées, paquet coupé entre deux trames d'un message fragmenté avec ping / pong intercalés, paquet coupé entre deux
+  messages, deux paquets dans une trame, trame texte, close 1000 ; application mobile en `permessage-deflate` ;
+  WebSocket sans sous-protocole sur 8080 reconnue à son CONNECT ; WebSocket de discussion, flux binaire non MQTT et
+  `GET` ordinaire non retenus ; sessions TLS vers 8883 avec SNI, vers 443 avec ALPN `mqtt` choisi et avec
+  `x-amzn-mqtt-ca` proposé, plus une session HTTPS). Démonstration : `crates/netsift-cli/src/demo/mqtt_ws.rs`.
+- Tests : décodeur (exemples de la RFC, chaque point de coupure, longueurs étendues, trames invalides, longueur
+  annoncée énorme sans allocation, propriété « jamais de panique »), analyseur (instantané, segments de 5 octets,
+  bornes rendues, trame invalide), store (index partiel utilisé, pages, plages, compteur de module), API, équivalence
+  d'import fichier unique / chunks avec 1, 4 et 7 shards (`netsift-engine/tests/ingest/mqtt_ws.rs`), UI.
+- Mesures : `docs/perf/mqtt.md`.
+
 ## Découpage
 
 La tâche dépasse une branche de taille habituelle (parseur, moteur, analyseur, deux transports de plus,
@@ -617,13 +663,16 @@ six sous-onglets). Découpage retenu (décision 9) :
   Messages ; fixtures 1 à 8 et 10, cible de fuzz `mqtt`, démonstration (`demo/mqtt.rs`),
   shots. Taille comparable à SIP.
 - **P5.15b `feat/mqtt-ws-tls`** (après P5.15a, en parallèle de P5.16 et P5.17) : décodeur WebSocket,
-  phase WebSocket de l'analyseur `http` qui alimente le moteur MQTT, colonnes `ws_*` déjà prévues par
-  P5.15a, filtre « Transport » ; MQTT chiffré (`1601_mqtt_tls.sql`, `/mqtt/tls`, sous-onglet Chiffré,
-  chiffre du bandeau, compteur de module) ; fixtures 9, cible `http` étendue, shots `mqtt-tls`.
+  ouverture WebSocket lue par l'analyseur `mqtt` qui alimente son moteur (ADR-044), colonnes `ws_*` déjà
+  prévues par P5.15a, filtre « Transport » ; MQTT chiffré (`1601_mqtt_tls.sql`, `/mqtt/tls`, sous-onglet
+  Chiffré, chiffre du bandeau, compteur de module) ; fixtures 9, cible `websocket`, shots `mqtt-tls` et
+  `mqtt-ws`.
 
-Un ADR est proposé avec P5.15b : un analyseur (`http`) qui délègue un tunnel à un moteur d'un autre
-protocole dans le même shard (alternative écartée : l'analyseur `mqtt` relit lui-même l'Upgrade HTTP,
-ce qui dupliquerait le parseur d'en-têtes HTTP).
+ADR-044 (P5.15b) tranche autrement que la proposition initiale (l'analyseur `http` qui délègue le tunnel
+au moteur MQTT) : depuis ADR-034, `http` (groupe `web`) et `mqtt` (groupe `messaging`) ne peuvent pas
+dépendre l'un de l'autre, et le trait `Analyzer` ne permet pas à un analyseur d'en appeler un autre.
+L'analyseur `mqtt` lit lui-même l'ouverture WebSocket avec `netsift_dissect::websocket`, qui ne lit que les
+champs d'une ouverture (pas un second parseur HTTP).
 
 ## Décisions
 

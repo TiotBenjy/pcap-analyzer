@@ -26,3 +26,21 @@ Mesures de performance de cette vue ou fonction ; outillage, machine et cibles :
 - Import : une ligne par paquet stocké (au plus 10 000 par connexion, accusés rattachés, PING comptés), une ligne
   par topic et sens de chaque connexion ; les paquets QoS 1 et 2 attendent leur accusé en mémoire (32 Mio par
   import, partagés entre les shards).
+
+## MQTT sur WebSocket et MQTT chiffré (P5.15b, 2026-12-06, `feat/mqtt-ws-tls`)
+
+Mesures en mode release sur la machine de développement, chargée par des captures Playwright en parallèle (ordre de
+grandeur, à remesurer au repos).
+
+- Analyseur (`mqtt::tests::ws_timings`, ignoré ; table de flux comprise) : 50 000 PUBLISH de 80 octets sur TCP
+  10,4 Mo en 81 ms (129 Mo/s) ; les mêmes sur WebSocket, une trame masquée chacun, 10,7 Mo en 89 ms (121 Mo/s), soit
+  environ 9 % de plus pour le démasquage et le décodage des trames ; 20 000 connexions HTTP ordinaires (`GET` sans
+  Upgrade, lues jusqu'à la fin de la tête de requête puis ignorées) en 120 ms, environ 6 µs par connexion avec la
+  table de flux.
+- Sessions TLS de MQTT (`mqtt::tests::tls_timings`, ignoré, store seul) parmi 1 000 000 de sessions TLS dont 50 000
+  de MQTT (port 8883, ALPN choisi ou proposé), sur 1 000 000 s ; session, 1 h, moitié de la session :
+  - `/mqtt/tls` (page de 200 et total) 7,7 ms, 2,9 ms, 4,2 ms ;
+  - compteur du module (`ModuleRows::MqttTls`, aussi `encrypted` de `/mqtt/stats`) 5,5 ms, 0,1 ms, 1,5 ms ;
+  - recherche (`q`) 84 ms, 0,3 ms, 40 ms.
+  Les deux requêtes passent par l'index partiel `tls_sessions_mqtt` (vérifié par `EXPLAIN QUERY PLAN` dans
+  `mqtt::tests::tls_sessions_of_mqtt`) : leur coût suit le nombre de sessions MQTT, pas celui de `tls_sessions`.

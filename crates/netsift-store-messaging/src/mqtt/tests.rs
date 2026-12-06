@@ -714,3 +714,48 @@ fn tls_sessions_of_mqtt() {
         );
     }
 }
+
+/// Timings of the TLS sessions of MQTT among 1 000 000 TLS sessions, 1 in 20 of MQTT (port
+/// 8883, ALPN selected or offered), over 1 000 000 s (`docs/perf/mqtt.md`). Run with
+/// `./x.sh cargo test --release -p netsift-store-messaging mqtt::tests::tls_timings -- --ignored
+/// --nocapture`.
+#[test]
+#[ignore = "measurement, run on demand in release mode"]
+fn tls_timings() {
+    let conn = db();
+    conn.execute_batch(
+        "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 999999) \
+         INSERT INTO tls_sessions (id, ts, client_ip, client_port, server_ip, server_port, sni, \
+         alpn_offered, alpn, outcome, cert_status) \
+         SELECT i, i * 1000000000, '10.0.' || (i % 250) || '.' || (i / 250 % 250), 40000 + i % 20000, \
+         '52.1.' || (i % 100) || '.1', CASE WHEN i % 60 = 0 THEN 8883 ELSE 443 END, \
+         'host' || (i % 5000) || '.example', \
+         CASE WHEN i % 60 = 20 THEN '[\"mqtt\"]' WHEN i % 60 = 40 THEN '[\"x-amzn-mqtt-ca\"]' \
+              ELSE '[\"h2\",\"http/1.1\"]' END, \
+         CASE WHEN i % 60 = 20 THEN 'mqtt' ELSE 'h2' END, 'complete', 'none' FROM n; ANALYZE",
+    )
+    .unwrap();
+    let total = 1_000_000 * S;
+    for (name, range) in [
+        ("whole", None),
+        ("1 h", TimeRange::new(total / 2, total / 2 + 3_600 * S)),
+        ("half", TimeRange::new(total / 4, total * 3 / 4)),
+    ] {
+        let t = std::time::Instant::now();
+        let page = tls_page(&conn, None, range, &PageRequest::first(200)).unwrap();
+        let n = count_tls(&conn, None, range).unwrap();
+        let list = t.elapsed();
+        let t = std::time::Instant::now();
+        let m = match range {
+            None => ModuleRows::MqttTls.count_all(&conn).unwrap(),
+            Some(r) => ModuleRows::MqttTls.count(&conn, r).unwrap(),
+        };
+        let module = t.elapsed();
+        let t = std::time::Instant::now();
+        count_tls(&conn, Some("host42."), range).unwrap();
+        let search = t.elapsed();
+        assert_eq!(n, m);
+        assert!(!page.items.is_empty());
+        println!("{name}: {n} sessions, list {list:?}, module {module:?}, search {search:?}");
+    }
+}

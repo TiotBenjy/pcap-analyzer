@@ -74,8 +74,8 @@ pub fn inspect_message(
             config.preview_bytes,
         );
     }
-    // Objects (P3.6): only the bodies selected by `objects::selected` reach the disk (images
-    // by content, in responses); request bodies may hold passwords.
+    // Objects (P3.6, ADR-039): only the bodies selected by `objects::selected` reach the disk
+    // (images and documents by content, in responses); request bodies may hold passwords.
     if super::objects::selected(view, body.mime_magic, config) {
         body.blob = out.put_object(view.body);
     }

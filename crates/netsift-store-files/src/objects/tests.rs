@@ -222,7 +222,7 @@ fn pages_filters_and_stats() {
     };
     assert_eq!(count(sizes), 1);
 
-    let st = stats(conn, true, 10, None).unwrap();
+    let st = stats(conn, ObjectKind::Images, 10, None).unwrap();
     assert_eq!((st.count, st.bytes, st.occurrences), (3, 6400, 5));
     assert_eq!(st.types.len(), 3);
     assert_eq!(st.hosts, vec![("www.test".to_owned(), 3)]);
@@ -231,4 +231,546 @@ fn pages_filters_and_stats() {
         .query_row("SELECT count(*) FROM pictures", [], |r| r.get(0))
         .unwrap();
     assert_eq!(pictures, 3);
+}
+
+// ------------------------------------------------------------------------------------------
+// Documents (P5.11)
+// ------------------------------------------------------------------------------------------
+
+/// A 64-hex digest made of `c` (the blobs of these tests are named, not hashed).
+fn digest(c: char) -> String {
+    std::iter::repeat_n(c, 64).collect()
+}
+
+/// Writes `data` as the blob `sha` of the session.
+fn blob(s: &Session, sha: &str, data: &[u8]) {
+    let path = s.blob_path(sha).unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, data).unwrap();
+}
+
+/// An HTTP response body `sha` (sniffed as `mime`) of `uri` at `ts`, stored as a blob.
+fn http_doc(s: &Session, flow: i64, ts: i64, uri: &str, mime: &str, sha: &str, data: &[u8]) {
+    s.conn()
+        .execute(
+            "INSERT INTO http_transactions (flow_id, seq, client_ip, client_port, server_ip, \
+             server_port, ts, end_ts, method, method_group, uri, host, status, status_key, \
+             status_class, content_type, resp_ts, resp_body_len, resp_body_state, \
+             resp_mime_magic, resp_sha256) \
+             VALUES (?1, 0, '10.0.0.1', 40000, '10.0.0.2', 80, ?2, ?2, 'GET', 'GET', ?3, \
+             'files.test', 200, 200, '2xx', 'application/octet-stream', ?2, ?4, 'complete', ?5, ?6)",
+            params![flow, ts, uri, data.len(), mime, sha],
+        )
+        .unwrap();
+    blob(s, sha, data);
+}
+
+/// An FTP download of `path` (sniffed as `mime`) at `ts`, stored as a blob.
+fn ftp_doc(s: &Session, flow: i64, ts: i64, path: &str, mime: &str, sha: &str, data: &[u8]) {
+    s.conn()
+        .execute_batch(&format!(
+            "INSERT INTO ftp_sessions (flow_id, client_ip, client_port, server_ip, server_port, \
+             first_ts, last_ts) VALUES ({flow}, '10.0.0.3', 40001, '10.0.0.4', 21, {ts}, {ts}); \
+             INSERT INTO ftp_transfers (flow_id, seq, ts, command, path, direction, bytes, \
+             sha256, mime) VALUES ({flow}, 0, {ts}, 'RETR', '{path}', 'download', {}, '{sha}', \
+             '{mime}');",
+            data.len()
+        ))
+        .unwrap();
+    blob(s, sha, data);
+}
+
+/// A session with an image and documents of every kind, two of them misleading.
+fn documents_session() -> (tempfile::TempDir, Session) {
+    use netsift_fixtures::documents as fx;
+    let (dir, s) = session();
+    let png = netsift_fixtures::images::png(8, 8, 0);
+    http_doc(&s, 1, 100, "/logo.png", "image/png", &digest('1'), &png);
+    http_doc(
+        &s,
+        2,
+        200,
+        "/docs/report.pdf?v=2",
+        "application/pdf",
+        &digest('2'),
+        &fx::pdf("r"),
+    );
+    http_doc(
+        &s,
+        3,
+        300,
+        "/docs/notes.docx",
+        "application/zip",
+        &digest('3'),
+        &fx::docx("n"),
+    );
+    http_doc(
+        &s,
+        4,
+        400,
+        "/mail/invoice.pdf",
+        "application/vnd.microsoft.portable-executable",
+        &digest('4'),
+        &fx::pe(false),
+    );
+    http_doc(
+        &s,
+        5,
+        500,
+        "/pub/a.zip",
+        "application/zip",
+        &digest('5'),
+        &fx::plain_zip(),
+    );
+    ftp_doc(
+        &s,
+        6,
+        600,
+        "shared/update.doc",
+        "application/x-ole-storage",
+        &digest('6'),
+        &fx::msi(),
+    );
+    ftp_doc(
+        &s,
+        7,
+        700,
+        "exports/ledger.csv",
+        "application/octet-stream",
+        &digest('7'),
+        fx::CSV,
+    );
+    // A blob missing on disk: classified from its type and name only.
+    http_doc(
+        &s,
+        8,
+        800,
+        "/tools/viewer.jar",
+        "application/zip",
+        &digest('8'),
+        b"",
+    );
+    std::fs::remove_file(s.blob_path(&digest('8')).unwrap()).unwrap();
+    finalize(s.conn()).unwrap();
+    (dir, s)
+}
+
+#[test]
+fn objects_are_classified_from_their_blob() {
+    let (_d, s) = documents_session();
+    let rows: Vec<String> = s
+        .conn()
+        .prepare(
+            "SELECT substr(sha256, 1, 1) || ' ' || format || ' ' || category || ' ' || mismatch \
+             || ' ' || thumb FROM objects ORDER BY id",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            "1 png image 0 pending",
+            "2 pdf document 0 none",
+            "3 docx document 0 none",
+            "4 exe executable 1 none",
+            "5 zip archive 0 none",
+            "6 msi executable 1 none",
+            "7 csv text 0 none",
+            "8 jar executable 0 none",
+        ]
+    );
+    // No thumbnail is ever generated for a document.
+    let pending = pending_thumbs(s.conn(), 0, 10).unwrap();
+    assert_eq!(pending.len(), 1);
+    // A replay classifies only what is not classified yet, and keeps the rest.
+    s.conn()
+        .execute_batch("UPDATE objects SET category = NULL, format = NULL WHERE id = 3")
+        .unwrap();
+    finalize(s.conn()).unwrap();
+    let o = object(s.conn(), &digest('3')).unwrap().unwrap();
+    assert_eq!(
+        (o.format.as_deref(), o.category.as_deref()),
+        (Some("docx"), Some("document"))
+    );
+}
+
+#[test]
+fn a_new_first_occurrence_is_classified_again() {
+    // An import that adds chunks (P5.13) may bring an earlier occurrence under another name.
+    let (_d, s) = documents_session();
+    let before = object(s.conn(), &digest('4')).unwrap().unwrap();
+    assert_eq!(
+        (before.format.as_deref(), before.mismatch),
+        (Some("exe"), true)
+    );
+    http_doc(
+        &s,
+        9,
+        50,
+        "/tools/setup.exe",
+        "application/vnd.microsoft.portable-executable",
+        &digest('4'),
+        &netsift_fixtures::documents::pe(false),
+    );
+    finalize(s.conn()).unwrap();
+    let after = object(s.conn(), &digest('4')).unwrap().unwrap();
+    assert_eq!(after.uri.as_deref(), Some("/tools/setup.exe"));
+    assert_eq!(
+        (
+            after.format.as_deref(),
+            after.category.as_deref(),
+            after.mismatch
+        ),
+        (Some("exe"), Some("executable"), false)
+    );
+    // The other rows keep their classification.
+    let pdf = object(s.conn(), &digest('2')).unwrap().unwrap();
+    assert_eq!(pdf.format.as_deref(), Some("pdf"));
+}
+
+#[test]
+fn classification_goes_by_batches() {
+    // More rows than one batch, without blobs: every one classified, images without reads.
+    let (_d, s) = session();
+    let conn = s.conn();
+    conn.execute_batch("BEGIN").unwrap();
+    for i in 0..2_500_i64 {
+        let (mime, uri) = if i % 2 == 0 {
+            ("image/gif", format!("/i/{i}.gif"))
+        } else {
+            ("application/pdf", format!("/d/{i}.pdf"))
+        };
+        conn.execute(
+            "INSERT INTO http_transactions (flow_id, seq, client_ip, client_port, server_ip, \
+             server_port, ts, end_ts, method, method_group, uri, host, status, status_key, \
+             status_class, content_type, resp_ts, resp_body_len, resp_body_state, \
+             resp_mime_magic, resp_sha256) \
+             VALUES (?1, 0, '10.0.0.1', 40000, '10.0.0.2', 80, ?1, ?1, 'GET', 'GET', ?2, \
+             'h.test', 200, 200, '2xx', 'x', ?1, 100, 'complete', ?3, ?4)",
+            params![i, uri, mime, format!("{i:064x}")],
+        )
+        .unwrap();
+    }
+    finalize(conn).unwrap();
+    conn.execute_batch("COMMIT").unwrap();
+    let counts: Vec<(String, String, i64)> = conn
+        .prepare(
+            "SELECT coalesce(category, '-'), coalesce(format, '-'), count(*) FROM objects \
+             GROUP BY 1, 2 ORDER BY 1",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        counts,
+        vec![
+            ("document".to_owned(), "pdf".to_owned(), 1250),
+            ("image".to_owned(), "gif".to_owned(), 1250),
+        ]
+    );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn documents_filters_and_stats() {
+    let (_d, s) = documents_session();
+    let conn = s.conn();
+    let docs = |f: ObjectFilter| ObjectFilter {
+        kind: ObjectKind::Documents,
+        ..f
+    };
+    let count = |f: ObjectFilter| count_objects(conn, &docs(f)).unwrap();
+    assert_eq!(count(ObjectFilter::default()), 7);
+    let text = |v: &str| Some(v.to_owned());
+    let by_category = ObjectFilter {
+        category: text("executable"),
+        ..ObjectFilter::default()
+    };
+    assert_eq!(count(by_category), 3);
+    let by_format = ObjectFilter {
+        format: text("docx"),
+        ..ObjectFilter::default()
+    };
+    assert_eq!(count(by_format), 1);
+    let ftp = ObjectFilter {
+        source: text("ftp"),
+        ..ObjectFilter::default()
+    };
+    assert_eq!(count(ftp), 2);
+    let misleading = ObjectFilter {
+        mismatch_only: true,
+        ..ObjectFilter::default()
+    };
+    assert_eq!(count(misleading), 2);
+    let digest_prefix = ObjectFilter {
+        q: text("666666"),
+        ..ObjectFilter::default()
+    };
+    assert_eq!(count(digest_prefix), 1, "digest prefix");
+    let short = ObjectFilter {
+        q: text("66"),
+        ..ObjectFilter::default()
+    };
+    assert_eq!(count(short), 0, "too short for a digest");
+    let path = ObjectFilter {
+        q: text("ledger"),
+        ..ObjectFilter::default()
+    };
+    assert_eq!(count(path), 1);
+    // Images and documents are complements.
+    let images = ObjectFilter {
+        kind: ObjectKind::Images,
+        ..ObjectFilter::default()
+    };
+    assert_eq!(count_objects(conn, &images).unwrap(), 1);
+    assert_eq!(count_objects(conn, &ObjectFilter::default()).unwrap(), 8);
+
+    // Largest first, by pages of 3.
+    let mut sizes = Vec::new();
+    let mut request = PageRequest::first(3);
+    loop {
+        let page = objects_page(
+            conn,
+            &docs(ObjectFilter::default()),
+            ObjectSort::Size,
+            true,
+            &request,
+        )
+        .unwrap();
+        sizes.extend(page.items.iter().map(|o| o.size));
+        match page.next_cursor {
+            Some(c) => {
+                request = PageRequest {
+                    limit: 3,
+                    cursor: Some(c),
+                }
+            }
+            None => break,
+        }
+    }
+    assert_eq!(sizes.len(), 7);
+    assert!(sizes.windows(2).all(|w| w[0] >= w[1]), "{sizes:?}");
+
+    let st = stats(conn, ObjectKind::Documents, 10, None).unwrap();
+    assert_eq!((st.count, st.occurrences, st.mismatches), (7, 7, 2));
+    assert_eq!(
+        st.categories,
+        vec![
+            ("executable".to_owned(), 3),
+            ("document".to_owned(), 2),
+            ("archive".to_owned(), 1),
+            ("text".to_owned(), 1),
+        ]
+    );
+    assert_eq!(
+        st.sources,
+        vec![("http".to_owned(), 5), ("ftp".to_owned(), 2)]
+    );
+    assert_eq!(st.formats.len(), 7);
+    // Under a range: the transactions and transfers of the range only.
+    let range = TimeRange::new(250, 650);
+    let st = stats(conn, ObjectKind::Documents, 10, range).unwrap();
+    assert_eq!((st.count, st.mismatches), (4, 2));
+    assert_eq!(
+        count_objects(
+            conn,
+            &docs(ObjectFilter {
+                range,
+                ..ObjectFilter::default()
+            })
+        )
+        .unwrap(),
+        4
+    );
+    // The view counted by the overview.
+    let n: i64 = conn
+        .query_row("SELECT count(*) FROM documents", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 7);
+}
+
+#[test]
+fn documents_page_snapshot() {
+    let (_d, s) = documents_session();
+    let page = objects_page(
+        s.conn(),
+        &ObjectFilter {
+            kind: ObjectKind::Documents,
+            ..ObjectFilter::default()
+        },
+        ObjectSort::Time,
+        false,
+        &PageRequest::first(10),
+    )
+    .unwrap();
+    let lines: Vec<String> = page
+        .items
+        .iter()
+        .map(|o| {
+            format!(
+                "{} {} {} {} {} {}B {} {} mismatch={}",
+                o.id,
+                o.source,
+                o.uri.as_deref().unwrap_or("-"),
+                o.mime,
+                o.format.as_deref().unwrap_or("-"),
+                o.size,
+                o.category.as_deref().unwrap_or("-"),
+                o.thumb,
+                o.mismatch
+            )
+        })
+        .collect();
+    insta::assert_snapshot!(lines.join("\n"));
+}
+
+/// Cost of the Documents queries on 200 000 HTTP images and 50 000 FTP documents, and of the
+/// classification of 5 000 blobs. Run on demand in release mode:
+/// `./x.sh cargo test --release -p netsift-store-files --lib objects::tests::documents_timings -- --ignored --nocapture`.
+#[test]
+#[ignore = "measurement, run on demand in release mode"]
+#[allow(clippy::too_many_lines)]
+fn documents_timings() {
+    use netsift_fixtures::documents as fx;
+    const S: i64 = 1_000_000_000;
+    let (_d, s) = session();
+    let conn = s.conn();
+    conn.execute_batch("BEGIN").unwrap();
+    for i in 0..200_000_i64 {
+        conn.execute(
+            "INSERT INTO http_transactions (flow_id, seq, client_ip, client_port, server_ip, \
+             server_port, ts, end_ts, method, method_group, uri, host, status, status_key, \
+             status_class, content_type, resp_ts, resp_body_len, resp_body_state, \
+             resp_mime_magic, resp_sha256) \
+             VALUES (?1, 0, '10.0.0.1', 40000, '10.0.0.2', 80, ?2, ?2, 'GET', 'GET', ?3, \
+             'cdn.test', 200, 200, '2xx', 'image/png', ?2, 1000, 'complete', 'image/png', ?4)",
+            params![i, i * S, format!("/img/{i}.png"), format!("{i:064x}")],
+        )
+        .unwrap();
+    }
+    let kinds = [
+        ("application/pdf", "pdf"),
+        ("application/zip", "docx"),
+        ("application/x-ole-storage", "doc"),
+        ("application/vnd.microsoft.portable-executable", "exe"),
+        ("application/octet-stream", "csv"),
+    ];
+    for i in 0..50_000_i64 {
+        let (mime, ext) = kinds[usize::try_from(i).unwrap() % kinds.len()];
+        let ts = i * 4 * S;
+        conn.execute_batch(&format!(
+            "INSERT INTO ftp_sessions (flow_id, client_ip, client_port, server_ip, server_port, \
+             first_ts, last_ts) VALUES ({f}, '10.0.0.3', 40001, '10.0.0.4', 21, {ts}, {ts}); \
+             INSERT INTO ftp_transfers (flow_id, seq, ts, command, path, direction, bytes, \
+             sha256, mime) VALUES ({f}, 0, {ts}, 'RETR', 'files/{i}.{ext}', 'download', {b}, \
+             'f{i:063x}', '{mime}');",
+            f = 1_000_000 + i,
+            b = 1000 + i % 5000,
+        ))
+        .unwrap();
+    }
+    let t = std::time::Instant::now();
+    finalize(conn).unwrap();
+    println!(
+        "objects step, 250 000 objects without blobs: {:?}",
+        t.elapsed()
+    );
+    conn.execute_batch("UPDATE objects SET category = NULL")
+        .unwrap();
+    let t = std::time::Instant::now();
+    classify_rows(conn).unwrap();
+    println!(
+        "of which classification (no blob on disk): {:?}",
+        t.elapsed()
+    );
+    conn.execute_batch("COMMIT; ANALYZE").unwrap();
+    let total = 200_000 * S;
+    let text = |v: &str| Some(v.to_owned());
+    for (name, range) in [
+        ("whole", None),
+        ("1 h", TimeRange::new(total / 2, total / 2 + 3_600 * S)),
+        ("half", TimeRange::new(total / 4, total * 3 / 4)),
+    ] {
+        for (label, filter) in [
+            ("all", ObjectFilter::default()),
+            (
+                "executable",
+                ObjectFilter {
+                    category: text("executable"),
+                    ..ObjectFilter::default()
+                },
+            ),
+            (
+                "search",
+                ObjectFilter {
+                    q: text("files/4"),
+                    ..ObjectFilter::default()
+                },
+            ),
+        ] {
+            let filter = ObjectFilter {
+                kind: ObjectKind::Documents,
+                range,
+                ..filter
+            };
+            for sort in [ObjectSort::Time, ObjectSort::Size] {
+                let t = std::time::Instant::now();
+                objects_page(
+                    conn,
+                    &filter,
+                    sort,
+                    sort == ObjectSort::Size,
+                    &PageRequest::first(200),
+                )
+                .unwrap();
+                count_objects(conn, &filter).unwrap();
+                println!("{name} {label} {sort:?}: page + count {:?}", t.elapsed());
+            }
+        }
+        let t = std::time::Instant::now();
+        stats(conn, ObjectKind::Documents, 50, range).unwrap();
+        println!("{name}: stats {:?}", t.elapsed());
+    }
+
+    // Classification from blobs on disk.
+    let blobs: [(&str, Vec<u8>); 5] = [
+        ("application/pdf", fx::pdf("x")),
+        ("application/zip", fx::docx("x")),
+        ("application/x-ole-storage", fx::doc()),
+        (
+            "application/vnd.microsoft.portable-executable",
+            fx::pe(false),
+        ),
+        ("application/octet-stream", fx::CSV.to_vec()),
+    ];
+    conn.execute_batch("UPDATE objects SET category = NULL")
+        .unwrap();
+    for (i, (_, data)) in (0..5_000_usize).zip(blobs.iter().cycle()) {
+        blob(&s, &format!("f{i:063x}"), data);
+    }
+    // Only the objects of these blobs are left to classify.
+    conn.execute_batch(
+        "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 4999) \
+         UPDATE objects SET format = 'bin', category = 'other' \
+         WHERE sha256 NOT IN (SELECT printf('f%063x', i) FROM n)",
+    )
+    .unwrap();
+    let pending: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM objects WHERE category IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let t = std::time::Instant::now();
+    classify_rows(conn).unwrap();
+    println!(
+        "classification of {pending} objects with blobs: {:?}",
+        t.elapsed()
+    );
 }

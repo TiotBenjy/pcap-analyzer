@@ -28,6 +28,7 @@ pub use netsift_store_core::query;
 pub use netsift_store_core::range;
 pub use netsift_store_core::schema;
 pub use netsift_store_core::session;
+pub use netsift_store_files::documents;
 pub use netsift_store_files::ftp;
 pub use netsift_store_files::objects;
 pub use netsift_store_files::smb;

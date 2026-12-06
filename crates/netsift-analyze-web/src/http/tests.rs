@@ -472,7 +472,8 @@ fn bodies_are_not_offered_as_objects_when_switched_off() {
 }
 
 #[test]
-fn only_image_responses_are_offered_as_objects() {
+#[allow(clippy::too_many_lines)]
+fn only_image_and_document_responses_are_offered_as_objects() {
     let png = netsift_fixtures::proto::png::png_image(16, 16);
     // Responses with a `Content-Length`.
     let sized = |status: &str, headers: &str, body: &[u8]| {
@@ -524,6 +525,30 @@ fn only_image_responses_are_offered_as_objects() {
         "Content-Type: image/png\r\n",
         &png,
     ));
+    // Documents (ADR-039): a PDF and a ZIP served are stored, a script and a PDF uploaded not.
+    let pdf = b"%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\ntrailer << >>\n%%EOF\n";
+    let zip = b"PK\x03\x04\x14\x00\x00\x00\x00\x00 payload of a stored archive entry";
+    s.client_send(&request("GET", "/report.pdf", "", b""));
+    s.server_send(&sized(
+        "200 OK",
+        "Content-Type: application/octet-stream\r\n",
+        pdf,
+    ));
+    s.client_send(&request("GET", "/files.zip", "", b""));
+    s.server_send(&sized("200 OK", "Content-Type: application/zip\r\n", zip));
+    s.client_send(&request("GET", "/app.js", "", b""));
+    s.server_send(&sized(
+        "200 OK",
+        "Content-Type: text/javascript\r\n",
+        b"function main() { return document.title.length * 2; } main();",
+    ));
+    s.client_send(&request(
+        "POST",
+        "/upload.pdf",
+        "Content-Type: application/pdf\r\n",
+        pdf,
+    ));
+    s.server_send(&sized("201 Created", "", b""));
     s.close();
     let txs = run_with(sc.packets(), HttpConfig::default(), true);
     let stored: Vec<(String, bool, bool)> = txs
@@ -549,6 +574,10 @@ fn only_image_responses_are_offered_as_objects() {
             ("/login".to_owned(), false, false),
             ("/upload".to_owned(), false, false),
             ("/part.png".to_owned(), false, false),
+            ("/report.pdf".to_owned(), false, true),
+            ("/files.zip".to_owned(), false, true),
+            ("/app.js".to_owned(), false, false),
+            ("/upload.pdf".to_owned(), false, false),
         ]
     );
 }

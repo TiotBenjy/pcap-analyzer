@@ -1,5 +1,6 @@
 //! Extracted objects (`objects` table, migration `0700_objects.sql`, task P3.6): end-of-import
-//! step, thumbnail bookkeeping and the queries of the Pictures view.
+//! step, thumbnail bookkeeping and the queries of the Pictures and Documents views (format and
+//! category of each object: [`crate::documents`], migration `2000_documents.sql`, P5.11).
 //!
 //! # Merge rules
 //!
@@ -11,13 +12,16 @@
 //! every transaction and transfer. The result depends neither
 //! on the arrival order of the transactions nor on the number of shards. The step is an upsert
 //! that keeps the thumbnail columns (`width`, `height`, `thumb`) of rows already present, so a
-//! replay never loses the generated thumbnails.
+//! replay never loses the generated thumbnails. Objects that are not images never get a thumbnail
+//! (`thumb` = `none`). The step then classifies the rows not classified yet ([`classify_rows`]:
+//! format, category, name mismatch, from bounded reads of their blob, ADR-039).
 
 use std::net::IpAddr;
 
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, ToSql, params};
 
+use crate::documents;
 use crate::error::Result;
 use crate::query::EndpointInfo;
 use crate::query::{Keyset, Page, PageRequest, keyset_page};
@@ -40,10 +44,12 @@ pub mod thumb {
 /// `netsift_store::finalize::SESSION_FINALIZERS` (ADR-014, ADR-036).
 pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
     id: "objects",
-    version: 1,
+    // 2: format, category and mismatch of every object; no thumbnail for non-images (P5.11).
+    version: 2,
     after: &["indexes"],
     // Nothing to unlist: a session imported before P3.6 never stored bodies, so its
-    // `objects` stays "not analyzed" (ADR-013) rather than empty.
+    // `objects` stays "not analyzed" (ADR-013) rather than empty; one imported before P5.11
+    // never stored HTTP documents, so its `documents` view stays "not analyzed" too.
     fills: &[],
     reads: &["http_transactions", "ftp_transfers"],
     run: finalize,
@@ -56,7 +62,8 @@ pub fn finalize(conn: &Connection) -> Result<()> {
         "INSERT INTO objects (sha256, size, mime, declared_type, thumb, occurrences, first_ts, \
              last_ts, flow_id, seq, client_ip, server_ip, server_port, host, uri, source) \
          SELECT sha, size, mime, declared, \
-                CASE WHEN mime = 'image/svg+xml' THEN 'none' ELSE 'pending' END, \
+                CASE WHEN mime = 'image/svg+xml' OR mime NOT LIKE 'image/%' THEN 'none' \
+                     ELSE 'pending' END, \
                 n, first_ts, last_ts, flow_id, seq, client_ip, server_ip, server_port, host, uri, \
                 source \
          FROM ( \
@@ -84,9 +91,89 @@ pub fn finalize(conn: &Connection) -> Result<()> {
              last_ts = excluded.last_ts, flow_id = excluded.flow_id, seq = excluded.seq, \
              client_ip = excluded.client_ip, server_ip = excluded.server_ip, \
              server_port = excluded.server_port, host = excluded.host, uri = excluded.uri, \
-             source = excluded.source;",
+             source = excluded.source, \
+             format = CASE WHEN objects.uri IS excluded.uri AND objects.mime IS excluded.mime \
+                      THEN objects.format END, \
+             category = CASE WHEN objects.uri IS excluded.uri AND objects.mime IS excluded.mime \
+                        THEN objects.category END, \
+             mismatch = CASE WHEN objects.uri IS excluded.uri AND objects.mime IS excluded.mime \
+                        THEN objects.mismatch ELSE 0 END; \
+         UPDATE objects SET thumb = 'none' WHERE thumb = 'pending' AND mime NOT LIKE 'image/%';",
     )?;
-    Ok(())
+    classify_rows(conn)
+}
+
+/// Directory of the blobs of the session of `conn` (`blobs/` next to its database file), if the
+/// connection is on a file.
+fn blobs_dir(conn: &Connection) -> Option<std::path::PathBuf> {
+    let db = conn.path().filter(|p| !p.is_empty())?;
+    Some(
+        std::path::Path::new(db)
+            .parent()?
+            .join(netsift_store_core::session::BLOBS_DIR),
+    )
+}
+
+/// Format, category and mismatch of `mime` / `uri`, read from the blob `sha256` under `blobs`
+/// when it can be opened (else from the type and the name alone).
+pub fn classify_object(
+    blobs: Option<&std::path::Path>,
+    sha256: &str,
+    mime: &str,
+    uri: Option<&str>,
+) -> documents::Classification {
+    let name = uri.map(documents::file_name);
+    // An image is told by its sniffed type alone: no read.
+    let blobs = blobs.filter(|_| !mime.starts_with("image/"));
+    let file = blobs
+        .zip(netsift_store_core::session::blob_relpath(sha256))
+        .and_then(|(dir, rel)| documents::FileSource::open(&dir.join(rel)).ok());
+    match file {
+        Some(mut f) => documents::classify(mime, name, Some(&mut f)),
+        None => documents::classify(mime, name, None),
+    }
+}
+
+/// Objects classified per batch by [`classify_rows`] (bounded memory, whatever the count).
+const CLASSIFY_BATCH: u32 = 1000;
+
+/// Classifies the objects whose `category` is still NULL (new rows of this step, rows whose first
+/// occurrence changed, or rows of a session imported before P5.11): the images at once from their
+/// sniffed type (no read, no name mismatch), the others by keyset batches from their blob
+/// ([`crate::documents`]).
+pub fn classify_rows(conn: &Connection) -> Result<()> {
+    // Same formats as `documents::classify` gives to an image.
+    conn.execute_batch(
+        "UPDATE objects SET category = 'image', mismatch = 0, format = CASE mime \
+             WHEN 'image/png' THEN 'png' WHEN 'image/jpeg' THEN 'jpeg' \
+             WHEN 'image/gif' THEN 'gif' WHEN 'image/webp' THEN 'webp' \
+             WHEN 'image/bmp' THEN 'bmp' WHEN 'image/x-icon' THEN 'ico' \
+             WHEN 'image/svg+xml' THEN 'svg' WHEN 'image/tiff' THEN 'tiff' ELSE 'image' END \
+         WHERE category IS NULL AND mime LIKE 'image/%';",
+    )?;
+    let blobs = blobs_dir(conn);
+    let mut select = conn.prepare(
+        "SELECT id, sha256, mime, uri FROM objects WHERE category IS NULL AND id > ?1 \
+         ORDER BY id LIMIT ?2",
+    )?;
+    let mut update =
+        conn.prepare("UPDATE objects SET format = ?2, category = ?3, mismatch = ?4 WHERE id = ?1")?;
+    let mut after = 0_i64;
+    loop {
+        let rows: Vec<(i64, String, String, Option<String>)> = select
+            .query_map(params![after, CLASSIFY_BATCH], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let Some(last) = rows.last().map(|r| r.0) else {
+            return Ok(());
+        };
+        for (id, sha256, mime, uri) in rows {
+            let c = classify_object(blobs.as_deref(), &sha256, &mime, uri.as_deref());
+            update.execute(params![id, c.format, c.category.as_str(), c.mismatch])?;
+        }
+        after = last;
+    }
 }
 
 /// One object.
@@ -114,6 +201,12 @@ pub struct ObjectRow {
     pub uri: Option<String>,
     /// `http` or `ftp`.
     pub source: String,
+    /// Format and category ([`crate::documents`]); `None` until the end-of-import step classified
+    /// the row (session served read-only before its steps ran).
+    pub format: Option<String>,
+    pub category: Option<String>,
+    /// The extension of the name and the content disagree.
+    pub mismatch: bool,
     /// What the session knows about both ends (`hosts`).
     pub client: EndpointInfo,
     pub server: EndpointInfo,
@@ -123,7 +216,7 @@ const COLUMNS: &str = "o.id, o.sha256, o.size, o.mime, o.declared_type, o.width,
                        o.thumb, o.occurrences, o.first_ts, o.last_ts, o.flow_id, o.seq, \
                        o.client_ip, o.server_ip, o.server_port, o.host, o.uri, \
                        hc.names, hc.category, hc.country, hv.names, hv.category, hv.country, \
-                       o.source";
+                       o.source, o.format, o.category, o.mismatch";
 /// `objects` with the hosts of both ends.
 const FROM: &str = "objects AS o LEFT JOIN hosts AS hc ON hc.ip = o.client_ip \
                     LEFT JOIN hosts AS hv ON hv.ip = o.server_ip";
@@ -176,24 +269,57 @@ impl ObjectRow {
                 country: r.get(23)?,
             },
             source: r.get(24)?,
+            format: r.get(25)?,
+            category: r.get(26)?,
+            mismatch: r.get::<_, i64>(27)? != 0,
         })
+    }
+}
+
+/// Which objects a list or statistics concern.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ObjectKind {
+    /// Every object.
+    #[default]
+    All,
+    /// Images (the Pictures view).
+    Images,
+    /// Everything but images (the Documents view).
+    Documents,
+}
+
+impl ObjectKind {
+    /// Condition on `o.mime`, written out (never a parameter) so that the planner sees it.
+    const fn sql(self) -> &'static str {
+        match self {
+            Self::All => "1",
+            Self::Images => "o.mime LIKE 'image/%'",
+            Self::Documents => "o.mime NOT LIKE 'image/%'",
+        }
     }
 }
 
 /// Filters of the object list (all optional, combined with AND).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ObjectFilter {
-    /// Only images (the Pictures view).
-    pub images_only: bool,
+    pub kind: ObjectKind,
     /// Exact detected type (`image/png`).
     pub mime: Option<String>,
     /// Exact host.
     pub host: Option<String>,
-    /// Text in the host or the request target.
+    /// Text in the host or the request target (or path), or hexadecimal prefix of the digest.
     pub q: Option<String>,
     /// Size bounds, in bytes (inclusive).
     pub min_size: Option<u64>,
     pub max_size: Option<u64>,
+    /// Exact category (`archive`, [`documents::Category`]).
+    pub category: Option<String>,
+    /// Exact format (`docx`).
+    pub format: Option<String>,
+    /// Exact origin (`http`, `ftp`).
+    pub source: Option<String>,
+    /// Only objects whose name and content disagree.
+    pub mismatch_only: bool,
     /// Only objects carried by at least one transaction whose time (`ts`) is within this range;
     /// their occurrences and times are then those of the range.
     pub range: Option<TimeRange>,
@@ -208,41 +334,65 @@ pub enum ObjectSort {
     Size,
 }
 
-const FILTER: &str = "(?1 = 0 OR o.mime LIKE 'image/%') \
-     AND (?2 IS NULL OR o.mime = ?2) \
-     AND (?3 IS NULL OR o.host = ?3) \
-     AND (?4 IS NULL OR o.host LIKE ?4 ESCAPE '\\' OR o.uri LIKE ?4 ESCAPE '\\') \
+/// Conditions of [`ObjectFilter`] (after its [`ObjectKind`]), parameters `?1` to `?10`.
+const FILTER: &str = "(?1 IS NULL OR o.mime = ?1) \
+     AND (?2 IS NULL OR o.host = ?2) \
+     AND (?3 IS NULL OR o.host LIKE ?3 ESCAPE '\\' OR o.uri LIKE ?3 ESCAPE '\\' \
+          OR (?4 IS NOT NULL AND o.sha256 LIKE ?4)) \
      AND (?5 IS NULL OR o.size >= ?5) \
-     AND (?6 IS NULL OR o.size <= ?6)";
+     AND (?6 IS NULL OR o.size <= ?6) \
+     AND (?7 IS NULL OR o.category = ?7) \
+     AND (?8 IS NULL OR o.format = ?8) \
+     AND (?9 IS NULL OR o.source = ?9) \
+     AND (?10 = 0 OR o.mismatch = 1)";
 
-/// Objects carried by a transaction or an FTP transfer of the range (`?7`, `?8`), for a page:
+/// Objects carried by a transaction or an FTP transfer of the range (`?11`, `?12`), for a page:
 /// correlated look-ups (indexes `(resp_sha256, ts)` and `(sha256, ts)`) that stop with the page.
 const RANGE_PAGE_FILTER: &str = "(EXISTS (SELECT 1 FROM http_transactions t \
-    WHERE t.resp_sha256 = o.sha256 AND t.ts >= ?7 AND t.ts < ?8) \
+    WHERE t.resp_sha256 = o.sha256 AND t.ts >= ?11 AND t.ts < ?12) \
     OR EXISTS (SELECT 1 FROM ftp_transfers f WHERE f.sha256 = o.sha256 \
-    AND f.ts >= ?7 AND f.ts < ?8))";
+    AND f.ts >= ?11 AND f.ts < ?12))";
 
-/// Same objects for a count, which reads them all: the digests of the range are gathered once
-/// (indexes on `ts`), then each object is a lookup in that set rather than two correlated
-/// sub-queries (P5.8, `docs/perf/ftp.md`).
-const RANGE_FILTER: &str = "o.sha256 IN (SELECT t.resp_sha256 FROM http_transactions t \
-    WHERE t.ts >= ?7 AND t.ts < ?8 AND t.resp_sha256 IS NOT NULL \
-    UNION ALL SELECT f.sha256 FROM ftp_transfers f \
-    WHERE f.ts >= ?7 AND f.ts < ?8 AND f.sha256 IS NOT NULL)";
+/// Same objects for a count or statistics, which read them all: the digests of the range
+/// (`from`, `to`: the placeholders of its bounds) are gathered once (indexes on `ts`), then each
+/// object is a lookup in that set rather than two correlated sub-queries (P5.8,
+/// `docs/perf/ftp.md`). The set only keeps the digests of the `kind` (the type sniffed by the
+/// transaction is the type of its object, which is the content of the first one), so that the
+/// documents do not look through every image of the range (P5.11, `docs/perf/documents.md`).
+fn range_digests(kind: ObjectKind, from: &str, to: &str) -> String {
+    let (http, ftp) = match kind {
+        ObjectKind::All => ("", ""),
+        ObjectKind::Images => (
+            " AND t.resp_mime_magic LIKE 'image/%'",
+            " AND f.mime LIKE 'image/%'",
+        ),
+        ObjectKind::Documents => (
+            " AND t.resp_mime_magic NOT LIKE 'image/%'",
+            " AND f.mime NOT LIKE 'image/%'",
+        ),
+    };
+    format!(
+        "o.sha256 IN (SELECT t.resp_sha256 FROM http_transactions t \
+         WHERE t.ts >= {from} AND t.ts < {to} AND t.resp_sha256 IS NOT NULL{http} \
+         UNION ALL SELECT f.sha256 FROM ftp_transfers f \
+         WHERE f.ts >= {from} AND f.ts < {to} AND f.sha256 IS NOT NULL{ftp})"
+    )
+}
 
 /// [`FILTER`] and its values, plus the range when set (`page`: the form for a keyset page).
 fn filter_sql(f: &ObjectFilter, page: bool) -> (String, Vec<Value>) {
     let mut values = filter_params(f).to_vec();
+    let base = format!("{} AND {FILTER}", f.kind.sql());
     match f.range {
-        None => (FILTER.to_owned(), values),
+        None => (base, values),
         Some(r) => {
             values.extend(r.values());
             let range = if page {
-                RANGE_PAGE_FILTER
+                RANGE_PAGE_FILTER.to_owned()
             } else {
-                RANGE_FILTER
+                range_digests(f.kind, "?11", "?12")
             };
-            (format!("{FILTER} AND {range}"), values)
+            (format!("{base} AND {range}"), values)
         }
     }
 }
@@ -287,15 +437,26 @@ fn size_value(v: Option<u64>) -> Value {
     })
 }
 
-fn filter_params(f: &ObjectFilter) -> [Value; 6] {
+/// `prefix%` when `q` looks like the start of a hexadecimal digest (at least 6 digits).
+fn digest_prefix(q: Option<&str>) -> Option<String> {
+    let q = q.map(str::trim)?;
+    (q.len() >= 6 && q.len() <= 64 && q.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| format!("{}%", q.to_ascii_lowercase()))
+}
+
+fn filter_params(f: &ObjectFilter) -> [Value; 10] {
     let text = |v: &Option<String>| v.clone().map_or(Value::Null, Value::Text);
     [
-        Value::Integer(i64::from(f.images_only)),
         text(&f.mime),
         text(&f.host),
         like_pattern(f.q.as_deref()).map_or(Value::Null, Value::Text),
+        digest_prefix(f.q.as_deref()).map_or(Value::Null, Value::Text),
         size_value(f.min_size),
         size_value(f.max_size),
+        text(&f.category),
+        text(&f.format),
+        text(&f.source),
+        Value::Integer(i64::from(f.mismatch_only)),
     ]
 }
 
@@ -347,7 +508,7 @@ pub fn object(conn: &Connection, sha256: &str) -> Result<Option<ObjectRow>> {
         .optional()?)
 }
 
-/// Figures of the Pictures view and the options of its filters.
+/// Figures of the Pictures and Documents views and the options of their filters.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ObjectStats {
     /// Distinct objects and their total size.
@@ -359,72 +520,119 @@ pub struct ObjectStats {
     pub types: Vec<(String, u64)>,
     /// Hosts with the most objects (at most `top_hosts`), most frequent first.
     pub hosts: Vec<(String, u64)>,
+    /// Objects per category, per format and per origin, most frequent first (unclassified rows
+    /// are not counted by category nor format).
+    pub categories: Vec<(String, u64)>,
+    pub formats: Vec<(String, u64)>,
+    pub sources: Vec<(String, u64)>,
+    /// Objects whose name and content disagree.
+    pub mismatches: u64,
 }
 
-/// Statistics over the objects (`images_only`: the Pictures view), of those carried by a
-/// transaction of `range` when set (occurrences: the transactions of the range).
+/// Statistics over the objects of `kind`, of those carried by a transaction of `range` when set
+/// (occurrences: the transactions of the range).
 pub fn stats(
     conn: &Connection,
-    images_only: bool,
+    kind: ObjectKind,
     top_hosts: u32,
     range: Option<TimeRange>,
 ) -> Result<ObjectStats> {
-    let images = i64::from(images_only);
-    let in_range = range.map_or("", |_| {
-        " AND o.sha256 IN (SELECT t.resp_sha256 FROM http_transactions t \
-          WHERE t.ts >= ?98 AND t.ts < ?99 AND t.resp_sha256 IS NOT NULL \
-          UNION ALL SELECT f.sha256 FROM ftp_transfers f \
-          WHERE f.ts >= ?98 AND f.ts < ?99 AND f.sha256 IS NOT NULL)"
+    let kind_sql = kind.sql();
+    let in_range = range.map_or_else(String::new, |_| {
+        format!(" AND {}", range_digests(kind, "?98", "?99"))
     });
-    let (count, bytes, mut occurrences): (i64, i64, i64) = query_row_ranged(
+    // One pass over the objects for every figure but the hosts: per (type, category, format,
+    // origin), aggregated here (a few dozen groups).
+    let groups: Vec<GroupRow> = query_ranged(
         conn,
         &format!(
-            "SELECT count(*), coalesce(sum(size), 0), coalesce(sum(occurrences), 0) \
-             FROM objects o WHERE (?1 = 0 OR mime LIKE 'image/%'){in_range}"
+            "SELECT o.mime, o.category, o.format, o.source, count(*), coalesce(sum(o.size), 0), \
+                    coalesce(sum(o.occurrences), 0), coalesce(sum(o.mismatch), 0) \
+             FROM objects o WHERE {kind_sql}{in_range} GROUP BY 1, 2, 3, 4"
         ),
-        &[&images],
+        &[],
         range,
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        |r| {
+            Ok(GroupRow {
+                mime: r.get(0)?,
+                category: r.get(1)?,
+                format: r.get(2)?,
+                source: r.get(3)?,
+                count: unsigned(r.get(4)?),
+                bytes: unsigned(r.get(5)?),
+                occurrences: unsigned(r.get(6)?),
+                mismatches: unsigned(r.get(7)?),
+            })
+        },
     )?;
+    let mut st = ObjectStats::default();
+    let mut tally = [
+        std::collections::BTreeMap::<String, u64>::new(),
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
+    ];
+    for g in groups {
+        st.count += g.count;
+        st.bytes += g.bytes;
+        st.occurrences += g.occurrences;
+        st.mismatches += g.mismatches;
+        let keys = [Some(g.mime), g.category, g.format, Some(g.source)];
+        for (map, key) in tally.iter_mut().zip(keys) {
+            if let Some(key) = key {
+                *map.entry(key).or_default() += g.count;
+            }
+        }
+    }
+    let [types, categories, formats, sources] = tally.map(|m| {
+        let mut v: Vec<(String, u64)> = m.into_iter().collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        v
+    });
+    st.types = types.into_iter().take(64).collect();
+    st.categories = categories;
+    st.formats = formats.into_iter().take(64).collect();
+    st.sources = sources;
     if range.is_some() {
-        occurrences = query_row_ranged(
+        st.occurrences = unsigned(query_row_ranged(
             conn,
-            "SELECT (SELECT count(*) FROM http_transactions t \
-                     JOIN objects o ON o.sha256 = t.resp_sha256 \
-                     WHERE t.ts >= ?98 AND t.ts < ?99 AND (?1 = 0 OR o.mime LIKE 'image/%')) \
-                  + (SELECT count(*) FROM ftp_transfers f JOIN objects o ON o.sha256 = f.sha256 \
-                     WHERE f.ts >= ?98 AND f.ts < ?99 AND (?1 = 0 OR o.mime LIKE 'image/%'))",
-            &[&images],
+            &format!(
+                "SELECT (SELECT count(*) FROM http_transactions t \
+                         JOIN objects o ON o.sha256 = t.resp_sha256 \
+                         WHERE t.ts >= ?98 AND t.ts < ?99 AND {kind_sql}) \
+                      + (SELECT count(*) FROM ftp_transfers f JOIN objects o ON o.sha256 = f.sha256 \
+                         WHERE f.ts >= ?98 AND f.ts < ?99 AND {kind_sql})"
+            ),
+            &[],
             range,
             |r| r.get(0),
-        )?;
+        )?);
     }
-    let pairs = |sql: &str, limit: i64| -> Result<Vec<(String, u64)>> {
-        query_ranged(conn, sql, &[&images, &limit], range, |r| {
-            Ok((r.get::<_, String>(0)?, unsigned(r.get(1)?)))
-        })
-    };
-    Ok(ObjectStats {
-        count: unsigned(count),
-        bytes: unsigned(bytes),
-        occurrences: unsigned(occurrences),
-        types: pairs(
-            &format!(
-                "SELECT mime, count(*) AS n FROM objects o \
-                 WHERE (?1 = 0 OR mime LIKE 'image/%'){in_range} \
-                 GROUP BY mime ORDER BY n DESC, mime LIMIT ?2"
-            ),
-            64,
-        )?,
-        hosts: pairs(
-            &format!(
-                "SELECT host, count(*) AS n FROM objects o \
-                 WHERE host IS NOT NULL AND (?1 = 0 OR mime LIKE 'image/%'){in_range} \
-                 GROUP BY host ORDER BY n DESC, host LIMIT ?2"
-            ),
-            i64::from(top_hosts),
-        )?,
-    })
+    let limit = i64::from(top_hosts);
+    st.hosts = query_ranged(
+        conn,
+        &format!(
+            "SELECT o.host, count(*) AS n FROM objects o \
+             WHERE o.host IS NOT NULL AND {kind_sql}{in_range} \
+             GROUP BY o.host ORDER BY n DESC, o.host LIMIT ?1"
+        ),
+        &[&limit],
+        range,
+        |r| Ok((r.get::<_, String>(0)?, unsigned(r.get(1)?))),
+    )?;
+    Ok(st)
+}
+
+/// One group of [`stats`].
+struct GroupRow {
+    mime: String,
+    category: Option<String>,
+    format: Option<String>,
+    source: String,
+    count: u64,
+    bytes: u64,
+    occurrences: u64,
+    mismatches: u64,
 }
 
 /// An object waiting for its thumbnail.

@@ -1,0 +1,12 @@
+---
+source: crates/netsift-store-files/src/objects/tests.rs
+assertion_line: 494
+expression: "lines.join(\"\\n\")"
+---
+2 http /docs/report.pdf?v=2 application/pdf pdf 281B document none mismatch=false
+3 http /docs/notes.docx application/zip docx 632B document none mismatch=false
+4 http /mail/invoice.pdf application/vnd.microsoft.portable-executable exe 1024B executable none mismatch=true
+5 http /pub/a.zip application/zip zip 284B archive none mismatch=false
+6 ftp shared/update.doc application/x-ole-storage msi 1536B executable none mismatch=true
+7 ftp exports/ledger.csv application/octet-stream csv 100B text none mismatch=false
+8 http /tools/viewer.jar application/zip jar 0B executable none mismatch=false

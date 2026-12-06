@@ -2,6 +2,7 @@
 //! views and end-of-import steps. Depends on `netsift-store-core` only; `netsift-store` assembles
 //! the records and the steps of every group.
 
+pub mod documents;
 pub mod ftp;
 pub mod objects;
 pub mod smb;

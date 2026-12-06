@@ -330,6 +330,9 @@ CREATE INDEX dns_pairs_proto_messages ON dns_pairs (proto, messages, id);
 -- index dns_pairs_server
 CREATE INDEX dns_pairs_server ON dns_pairs (server_ip);
 
+-- view documents
+CREATE VIEW documents AS SELECT * FROM objects WHERE mime NOT LIKE 'image/%';
+
 -- table eth_macs
 CREATE TABLE eth_macs (
     mac             TEXT PRIMARY KEY NOT NULL,
@@ -1072,7 +1075,19 @@ CREATE TABLE objects (
     server_port   INTEGER NOT NULL,
     host          TEXT,
     uri           TEXT                               -- request target as sent
-, source TEXT NOT NULL DEFAULT 'http');
+, source TEXT NOT NULL DEFAULT 'http', format TEXT, category TEXT, mismatch INTEGER NOT NULL DEFAULT 0);
+
+-- index objects_category
+CREATE INDEX objects_category ON objects (category, id);
+
+-- index objects_documents
+CREATE INDEX objects_documents ON objects (id) WHERE mime NOT LIKE 'image/%';
+
+-- index objects_documents_size
+CREATE INDEX objects_documents_size ON objects (size, id) WHERE mime NOT LIKE 'image/%';
+
+-- index objects_format
+CREATE INDEX objects_format ON objects (format, id);
 
 -- index objects_host
 CREATE INDEX objects_host ON objects (host, id);
@@ -1082,6 +1097,9 @@ CREATE INDEX objects_mime ON objects (mime, id);
 
 -- index objects_size
 CREATE INDEX objects_size ON objects (size, id);
+
+-- index objects_source
+CREATE INDEX objects_source ON objects (source, id);
 
 -- index objects_thumb
 CREATE INDEX objects_thumb ON objects (thumb, id);

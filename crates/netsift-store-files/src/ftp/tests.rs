@@ -4,7 +4,7 @@ use rusqlite::Connection;
 
 use super::*;
 use crate::migrate::migrate;
-use crate::objects::{ObjectFilter, ObjectSort, objects_page};
+use crate::objects::{ObjectFilter, ObjectKind, ObjectSort, objects_page};
 use crate::schema::SESSION_SCHEMA;
 
 fn db() -> Connection {
@@ -308,7 +308,7 @@ fn stored_files_become_objects() {
     let page = objects_page(
         &conn,
         &ObjectFilter {
-            images_only: true,
+            kind: ObjectKind::Images,
             ..ObjectFilter::default()
         },
         ObjectSort::Time,
@@ -326,7 +326,7 @@ fn stored_files_become_objects() {
     assert_eq!(o.host, None);
     // Under a range: the transfers of the range only.
     let ranged = ObjectFilter {
-        images_only: true,
+        kind: ObjectKind::Images,
         range: TimeRange::new(50 * S, 60 * S),
         ..ObjectFilter::default()
     };
@@ -341,7 +341,13 @@ fn stored_files_become_objects() {
     assert_eq!(page.items[0].occurrences, 1);
     assert_eq!(page.items[0].first_ts, 58 * S);
     assert_eq!(crate::objects::count_objects(&conn, &ranged).unwrap(), 1);
-    let s = crate::objects::stats(&conn, true, 10, TimeRange::new(50 * S, 60 * S)).unwrap();
+    let s = crate::objects::stats(
+        &conn,
+        ObjectKind::Images,
+        10,
+        TimeRange::new(50 * S, 60 * S),
+    )
+    .unwrap();
     assert_eq!((s.count, s.occurrences), (1, 1));
     let none = ObjectFilter {
         range: TimeRange::new(0, S),
@@ -515,7 +521,7 @@ fn objects_timings() {
         ("half", TimeRange::new(total / 4, total * 3 / 4)),
     ] {
         let filter = ObjectFilter {
-            images_only: true,
+            kind: ObjectKind::Images,
             range,
             ..ObjectFilter::default()
         };
@@ -531,7 +537,7 @@ fn objects_timings() {
         crate::objects::count_objects(&conn, &filter).unwrap();
         let page = t.elapsed();
         let t = std::time::Instant::now();
-        crate::objects::stats(&conn, true, 50, range).unwrap();
+        crate::objects::stats(&conn, ObjectKind::Images, 50, range).unwrap();
         let stats_time = t.elapsed();
         println!("{name}: objects page + count {page:?}, stats {stats_time:?}");
     }

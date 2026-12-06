@@ -3174,6 +3174,7 @@ name = "netsift-store-files"
 version = "0.2.0"
 dependencies = [
  "insta",
+ "netsift-fixtures",
  "netsift-store-core",
  "rusqlite",
  "serde_json",

@@ -18,4 +18,5 @@ workspace = true
 
 [dev-dependencies]
 insta = "1.49.0"
+netsift-fixtures.workspace = true
 tempfile = "3.27.0"

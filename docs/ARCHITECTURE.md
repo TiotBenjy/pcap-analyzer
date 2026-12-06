@@ -73,7 +73,8 @@ via les réexports d'`analyze`, et ne dépend d'aucune autre crate d'analyse) ; 
 `engine` + `store` <- `api` <- `cli`, `desktop`; `engine` + `store` <- `cli` (`netsift ingest`); `fixtures` <- `cli`
 uniquement derrière la feature `demo` (`netsift demo-session`, jamais dans les builds de release).
 `fixtures` <- `analyze-core` uniquement derrière la feature `test-util` (`testutil`, activée par les
-groupes en dev-dependency, jamais dans les builds de l'application).
+groupes en dev-dependency, jamais dans les builds de l'application) ; `fixtures` <- `store-files` en
+dev-dependency seulement (documents synthétiques des tests du classement, ADR-039).
 Le store est découpé de même (ADR-036) : `store-core` <- `store-<groupe>` <- `store` (assemblage, seul dépendu
 par `engine`, `api`, `cli` et `api-testkit`) ; un groupe du store ne dépend que de `store-core`.
 L'API est découpée en crates (ADR-033) : `store-core` + `geo` <- `api-core` <- `api-online`, crates de vues

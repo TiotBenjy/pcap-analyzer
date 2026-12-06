@@ -591,9 +591,50 @@ fn a_very_long_hostile_name_wraps_inside_the_page() {
     );
     let (_, text) = pdf_text(&report);
     // Cut to 160 characters by the model, made visible by the composition, wrapped by the PDF.
-    let shown = crate::text::visible(&model::bounded(&long));
+    let shown = crate::text::visible_within(&model::bounded(&long), model::MAX_TEXT + 1);
     assert!(
         text.contains(&crate::pdf::tests::squeezed(&shown)),
         "{shown}"
     );
+}
+
+#[test]
+fn invisible_characters_do_not_grow_a_report() {
+    let (_t, s) = handmade();
+    let secret = "\u{200b}".repeat(4000);
+    let name = "\u{202e}".repeat(160);
+    s.conn()
+        .execute(
+            "UPDATE credentials SET secret = ?1, username = ?2",
+            rusqlite::params![secret, name],
+        )
+        .unwrap();
+    let options = ReportOptions {
+        show_credentials: true,
+        ..ReportOptions::new(ReportKind::Technical, Lang::En)
+    };
+    let (report, html) = generate(s.conn(), &options);
+    // Each text keeps its bound once its invisible characters are shown.
+    let longest_run = |token: &str| {
+        html.split(|c: char| c != '[' && !token.contains(c))
+            .map(|run| run.matches(token).count())
+            .max()
+            .unwrap_or(0)
+    };
+    assert!(longest_run("[U+200B]") <= model::MAX_SECRET / 8);
+    assert!(longest_run("[U+202E]") <= (model::MAX_TEXT + 1) / 8);
+    assert!(longest_run("[U+202E]") > 0);
+    let doc = compose::compose(&report);
+    let longest = doc
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            doc::Block::Table(t) => t.rows.iter().flatten().map(|c| c.chars().count()).max(),
+            _ => None,
+        })
+        .max()
+        .unwrap();
+    assert!(longest <= model::MAX_SECRET, "{longest}");
+    let (pdf, _) = pdf_text(&report);
+    assert!(pdf.pages < 40, "{} pages", pdf.pages);
 }

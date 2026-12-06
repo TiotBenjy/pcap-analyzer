@@ -194,6 +194,35 @@ pub fn visible(s: &str) -> String {
     out
 }
 
+/// [`visible`], bounded: the result has at most `max` characters, an ellipsis marking a cut, and a
+/// `[U+XXXX]` is never cut. Text of the capture is bounded before the expansion (by the model), and
+/// again after it: a name or a secret made of invisible characters (eight characters each once
+/// shown) cannot grow a report by eight.
+pub fn visible_within(s: &str, max: usize) -> String {
+    let shown = visible(s);
+    if shown.chars().count() <= max {
+        return shown;
+    }
+    let mut out = String::with_capacity(max.saturating_mul(4).min(shown.len()));
+    let mut count = 0usize;
+    for c in s.chars() {
+        let piece = if invisible(c) {
+            format!("[U+{:04X}]", u32::from(c))
+        } else {
+            c.to_string()
+        };
+        let n = piece.chars().count();
+        // Room left for the piece and the ellipsis.
+        if count + n + 1 > max {
+            break;
+        }
+        out.push_str(&piece);
+        count += n;
+    }
+    out.push('\u{2026}');
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -252,6 +281,18 @@ mod tests {
         assert_eq!(address_port("10.0.0.1"), None);
         assert_eq!(address_port("10.0.0.1:"), None);
         assert_eq!(address_port("host:http"), None);
+    }
+
+    #[test]
+    fn expansion_is_bounded() {
+        assert_eq!(visible_within("plain", 5), "plain");
+        assert_eq!(visible_within("a\u{200b}b", 20), "a[U+200B]b");
+        // Never cut inside a code point notation.
+        assert_eq!(visible_within("ab\u{200b}cd", 8), "ab\u{2026}");
+        let hostile = "\u{200b}".repeat(4096);
+        let shown = visible_within(&hostile, 4096);
+        assert!(shown.chars().count() <= 4096);
+        assert!(shown.ends_with("[U+200B]\u{2026}"));
     }
 
     #[test]

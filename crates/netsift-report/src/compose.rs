@@ -998,7 +998,12 @@ fn appendix(l: Lang, s: &Strings, out: &mut Vec<Block>) {
 // Invisible characters
 
 fn sanitize(doc: &mut Document) {
-    let v = |x: &mut String| *x = text::visible(x);
+    // As long as the text was (at least the bound of the model): the expansion of invisible
+    // characters never makes a text longer than its bound.
+    let v = |x: &mut String| {
+        let max = x.chars().count().max(crate::model::MAX_TEXT + 1);
+        *x = text::visible_within(x, max);
+    };
     v(&mut doc.title);
     v(&mut doc.subtitle);
     for (a, b) in &mut doc.header {
@@ -1035,12 +1040,14 @@ fn sanitize(doc: &mut Document) {
 }
 
 fn sanitize_table(t: &mut Table) {
+    let v = |x: &mut String| {
+        let max = x.chars().count().max(crate::model::MAX_TEXT + 1);
+        *x = text::visible_within(x, max);
+    };
     for row in &mut t.rows {
-        for cell in row {
-            *cell = text::visible(cell);
-        }
+        row.iter_mut().for_each(v);
     }
     if let Some(c) = &mut t.caption {
-        *c = text::visible(c);
+        v(c);
     }
 }

@@ -6,7 +6,7 @@
 //! | GET | `/sessions/{id}/reports` | [`ReportJob`] list, newest first |
 //! | GET | `/reports/{job}` | [`ReportJob`] |
 //! | POST | `/reports/{job}/cancel` | [`ReportJob`] |
-//! | GET | `/reports/{job}/file` | the HTML file, attachment (never rendered by the webview) |
+//! | GET | `/reports/{job}/file` | the HTML or PDF file, attachment (never rendered by the webview) |
 //!
 //! The request is checked synchronously (session state, range), then a dedicated thread builds
 //! the report with [`netsift_report::build`] and writes it into `<data_dir>/exports/` under a name
@@ -26,7 +26,7 @@ use netsift_api_core::range::RangeParams;
 use netsift_api_core::session::{open_ready, parse_id};
 use netsift_api_core::{ApiError, blocking};
 use netsift_report::{
-    CancelFlag, Lang, ReportError, ReportKind, ReportOptions, Section, SessionInput,
+    CancelFlag, Format, Lang, ReportError, ReportKind, ReportOptions, Section, SessionInput,
 };
 use netsift_store::{Session, SessionId, SessionInfo};
 use serde::{Deserialize, Serialize};
@@ -66,6 +66,27 @@ pub enum ReportKindDto {
 pub enum ReportLang {
     En,
     Fr,
+}
+
+/// File format of the report (P5.19, ADR-046).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportFormat {
+    /// Self-contained HTML file.
+    #[default]
+    Html,
+    /// Native PDF file (A4).
+    Pdf,
+}
+
+impl ReportFormat {
+    fn engine(self) -> Format {
+        match self {
+            Self::Html => Format::Html,
+            Self::Pdf => Format::Pdf,
+        }
+    }
 }
 
 /// Sections of the technical report, in document order.
@@ -108,6 +129,10 @@ impl ReportSection {
 pub struct ReportRequest {
     pub kind: ReportKindDto,
     pub lang: ReportLang,
+    /// File format; absent: HTML.
+    #[serde(default)]
+    #[ts(optional)]
+    pub format: Option<ReportFormat>,
     /// Sections of the technical report; absent or empty: all of them. Ignored by the summary.
     #[serde(default)]
     #[ts(optional)]
@@ -133,6 +158,7 @@ pub struct ReportJob {
     pub session_id: String,
     pub kind: ReportKindDto,
     pub lang: ReportLang,
+    pub format: ReportFormat,
     /// Sections asked for (empty: all).
     pub sections: Vec<ReportSection>,
     pub from_us: Option<i64>,
@@ -163,6 +189,7 @@ pub struct ReportJob {
 struct Job {
     session: String,
     cancel: CancelFlag,
+    format: Format,
     dest: PathBuf,
     status: Mutex<ReportJob>,
 }
@@ -282,9 +309,15 @@ fn generator() -> String {
     format!("NetSift {}", env!("CARGO_PKG_VERSION"))
 }
 
-/// File name chosen by the server: `netsift-<session>-<kind>-<lang>-<job>.html`, only
+/// File name chosen by the server: `netsift-<session>-<kind>-<lang>-<job>.<html|pdf>`, only
 /// `[a-z0-9-]` before the extension (no client text, no traversal).
-fn file_name(session: &SessionId, kind: ReportKind, lang: Lang, job: &str) -> String {
+fn file_name(
+    session: &SessionId,
+    kind: ReportKind,
+    lang: Lang,
+    format: Format,
+    job: &str,
+) -> String {
     let session = session.as_str().get(..8).unwrap_or_default().to_lowercase();
     let job = job
         .get(job.len().saturating_sub(8)..)
@@ -294,7 +327,7 @@ fn file_name(session: &SessionId, kind: ReportKind, lang: Lang, job: &str) -> St
         "netsift-{session}-{}-{}-{job}.{}",
         kind.as_str(),
         lang.as_str(),
-        netsift_report::HTML_EXTENSION
+        format.extension()
     )
 }
 
@@ -337,6 +370,7 @@ async fn start(
         ReportLang::En => Lang::En,
         ReportLang::Fr => Lang::Fr,
     };
+    let format = request.format.unwrap_or_default();
     let sections = request.sections.clone().unwrap_or_default();
     let show_credentials = request.show_credentials == Some(true);
     let cancel = CancelFlag::new();
@@ -361,18 +395,20 @@ async fn start(
         ..ReportOptions::new(kind, lang).with_sections(sections.iter().map(|s| s.engine()))
     };
     let job_id = SessionId::generate().to_string();
-    let name = file_name(&id, kind, lang, &job_id);
+    let name = file_name(&id, kind, lang, format.engine(), &job_id);
     let folder = exports_dir(&state);
     let dest = folder.join(&name);
     let job = Arc::new(Job {
         session: id.to_string(),
         cancel: cancel.clone(),
+        format: format.engine(),
         dest: dest.clone(),
         status: Mutex::new(ReportJob {
             id: job_id.clone(),
             session_id: id.to_string(),
             kind: request.kind,
             lang: request.lang,
+            format,
             sections,
             from_us: request.from_us,
             to_us: request.to_us,
@@ -432,8 +468,12 @@ fn run(
             return Err(ReportError::Cancelled);
         }
         let findings = u32::try_from(report.findings.len()).unwrap_or(u32::MAX);
-        let html = netsift_report::render_html(&report);
-        netsift_report::write_file(&html, &job.dest).map(|n| (n, findings))
+        let file = netsift_report::render(&report, job.format)?;
+        // Rendering a long PDF takes a moment: a cancellation meanwhile writes nothing.
+        if job.cancel.is_cancelled() {
+            return Err(ReportError::Cancelled);
+        }
+        netsift_report::write_file(&file, &job.dest).map(|n| (n, findings))
     });
     job.update(|s| match result {
         Ok((bytes, findings)) => {

@@ -44,3 +44,37 @@ pour la durée de chaque étape.
   par `first_ts`, flux longs par l'index partiel `flows_long`) pour éviter le parcours de `flows_last_ts`
   sur une plage au milieu d'une longue session. Non fait : le rapport est un job en arrière-plan avec
   progression, sous 5 s sur le banc.
+
+## Rapports PDF (P5.19, 2026-12-06, `feat/reports-pdf`)
+
+Même banc (`mix-5G` régénéré à l'identique, importé sur 4 cœurs : 8 894 735 paquets, 843 955 flux), même
+méthode (`netsift report` en release, deux passages, durée murale et `VmHWM` échantillonné toutes les 20 ms) ;
+`--timings` donne en plus la durée du rendu seul (`render pdf` / `render html`).
+
+| Rapport | Période | Format | Durée | Rendu | VmHWM | Fichier | Pages |
+|---|---|---|---|---|---|---|---|
+| synthèse (en) | session | PDF | 0,71 s | 5 à 6 ms | 17 Mio | 26 Kio | 2 |
+| synthèse (en) | session | HTML | 0,71 s | < 1 ms | 17 Mio | 14 Kio | |
+| technique (en) | session | PDF | 3,5 s | 30 à 32 ms | 17 Mio | 80 Kio | 14 |
+| technique (en) | session | HTML | 3,5 s | 1 ms | 17 Mio | 81 Kio | |
+| technique (fr) | session | PDF | 3,5 s | 31 ms | 17 Mio | 85 Kio | 15 |
+| technique (fr) | un jour | PDF | 3,4 s | 32 ms | 17 Mio | 85 Kio | |
+| synthèse (fr) | un jour | PDF | 0,45 s | 6 ms | 15 Mio | 27 Kio | |
+
+Session de démonstration (`netsift demo-session`, build de debug) : synthèse en 2 pages (29 Kio en, 31 Kio fr,
+rendu 11 à 13 ms), rapport technique en 20 pages en anglais (99 Kio) et 23 en français (108 Kio), rendu 92 à
+99 ms.
+
+- **Le rendu PDF ne compte pas** : 30 ms sur 3,5 s pour le rapport technique, la lecture de la base reste
+  l'essentiel ; la mémoire ne bouge pas (le document est borné, les polices sont lues dans le binaire, krilla
+  n'en garde que les glyphes utilisés).
+- **Taille des fichiers** : un PDF technique pèse autant que le HTML (les trois sous-ensembles de polices,
+  environ 20 Kio, compensent les flux compressés) ; une synthèse PDF pèse le double de la HTML pour la même
+  raison. Elle ne dépend pas de la session.
+- **Taille du binaire** : `netsift` en release (profil du dépôt : LTO fin, une unité de compilation, sans
+  informations de débogage), même commit de base pour le code (`main` à `90aac8a`, aucun changement Rust depuis
+  `2ae9e34`) : 26 555 928 octets avant, 29 510 608 après, soit **+2,8 Mio (+11 %)**, dont environ 0,58 Mio de
+  polices (trois fichiers TTF) et 2,2 Mio de code (krilla, `pdf-writer`, `skrifa`/`read-fonts`/`write-fonts`,
+  `subsetter`, `kurbo`, notre mise en page). Le binaire desktop gagne autant (même crate).
+- Écarts entre la démonstration et le banc : la démonstration a plus de constats et d'identifiants (preuves et
+  tableaux plus longs), d'où plus de pages.

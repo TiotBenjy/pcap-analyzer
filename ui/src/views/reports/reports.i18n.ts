@@ -4,7 +4,7 @@
 import { defineTexts } from '../../i18n/types';
 
 export const reportsEn = {
-  subtitle: 'Summary and technical report of the session, as a standalone HTML file',
+  subtitle: 'Summary and technical report of the session, as an HTML or PDF file',
   form: {
     title: 'New report',
     kind: 'Report',
@@ -15,6 +15,11 @@ export const reportsEn = {
     lang: 'Language',
     en: 'English',
     fr: 'French',
+    format: 'Format',
+    html: 'HTML',
+    pdf: 'PDF',
+    htmlHint: 'A single self-contained file, read in a web browser.',
+    pdfHint: 'A4 pages with page numbers, to print or send.',
     rangeValue: 'Time range: {{period}} ({{zone}})',
     sessionValue: 'Whole session: {{period}} ({{zone}})',
     sections: 'Sections',
@@ -54,6 +59,10 @@ export const reportsEn = {
     },
     created: 'Started on {{time}} ({{zone}})',
     loadError: 'The reports could not be loaded',
+    format: {
+      html: 'HTML',
+      pdf: 'PDF',
+    },
     rangeTag: 'Time range',
     credentialsTag: 'Credentials shown',
   },
@@ -82,7 +91,7 @@ export const texts = defineTexts(
   {
     nav: 'Rapports',
     view: {
-      subtitle: 'Synthèse et rapport technique de la session, en fichier HTML autonome',
+      subtitle: 'Synthèse et rapport technique de la session, en fichier HTML ou PDF',
       form: {
         title: 'Nouveau rapport',
         kind: 'Rapport',
@@ -93,6 +102,11 @@ export const texts = defineTexts(
         lang: 'Langue',
         en: 'Anglais',
         fr: 'Français',
+        format: 'Format',
+        html: 'HTML',
+        pdf: 'PDF',
+        htmlHint: 'Un seul fichier autonome, à lire dans un navigateur web.',
+        pdfHint: 'Pages A4 numérotées, à imprimer ou à transmettre.',
         rangeValue: 'Plage horaire : {{period}} ({{zone}})',
         sessionValue: 'Toute la session : {{period}} ({{zone}})',
         sections: 'Sections',
@@ -132,6 +146,10 @@ export const texts = defineTexts(
         },
         created: 'Lancé le {{time}} ({{zone}})',
         loadError: "Les rapports n'ont pas pu être chargés",
+        format: {
+          html: 'HTML',
+          pdf: 'PDF',
+        },
         rangeTag: 'Plage horaire',
         credentialsTag: 'Identifiants affichés',
       },

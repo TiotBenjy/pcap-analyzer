@@ -48,7 +48,8 @@ crates/
   netsift-store/           assemblage du store : `StoreRecord`, `SESSION_FINALIZERS`, `StoreWriter`, `ASSEMBLY`,
                            réexports du socle et des groupes sous les chemins `netsift_store::<module>`
   netsift-geo/             GeoIP (mmdb DB-IP Lite), classification d'adresses
-  netsift-report/          rapports (ADR-045) : modèle indépendant du format, règles de risque, rendu HTML, textes en/fr
+  netsift-report/          rapports (ADR-045, ADR-046) : modèle indépendant du format, règles de risque, rendus HTML
+                           et PDF (krilla, polices IBM Plex embarquées), textes en/fr
   netsift-engine/          orchestration du pipeline (threads, progression, annulation)
   netsift-api-core/        socle de l'API : erreurs, extracteurs, jeton, garde, plages (ADR-030), sessions, DTO communs
   netsift-api-online/      fonctions en ligne de l'API : client sortant, GeoIP, réglages, mises à jour
@@ -224,9 +225,10 @@ jusqu'à un réimport (ADR-013).
 - Save PCAP : `POST /sessions/{id}/exports/pcap` -> job (202), polling `GET /exports/{job}`,
   annulation `POST /exports/{job}/cancel`, fichier `GET /exports/{job}/file` (web) ; le fichier est
   écrit par un thread dédié dans `<données>/exports/` sous un nom choisi par le serveur (ADR-021).
-- Rapports : `POST /sessions/{id}/reports { kind, lang, sections?, from_us?, to_us?, show_credentials? }`
-  -> job (202), même cycle que Save PCAP (`/reports/{job}`, `/cancel`, `/file`), fichier HTML autonome écrit
-  dans `<données>/exports/` (ADR-045, `docs/specs/reports.md`) ; jamais rendu dans la webview.
+- Rapports : `POST /sessions/{id}/reports { kind, lang, format?, sections?, from_us?, to_us?, show_credentials? }`
+  -> job (202), même cycle que Save PCAP (`/reports/{job}`, `/cancel`, `/file`), fichier HTML autonome ou PDF
+  (`format`) écrit dans `<données>/exports/` (ADR-045, ADR-046, `docs/specs/reports.md`) ; jamais rendu dans la
+  webview.
 - Blobs : `GET /sessions/{id}/objects/{sha256}` en pièce jointe `application/octet-stream` avec
   `Content-Security-Policy: sandbox` ; la webview n'affiche que les PNG ré-encodés par le backend
   (`.../thumb`, `.../preview`), jamais l'original (ADR-016).

@@ -1,6 +1,7 @@
 # Rapports (synthèse et rapport technique)
 
-Tâche ROADMAP P5.18. Décision d'architecture : ADR-045. Le PDF natif (P5.19) partira du même modèle.
+Tâches ROADMAP P5.18 (rapports, HTML) et P5.19 (PDF natif). Décisions d'architecture : ADR-045 (modèle de
+rapport) et ADR-046 (rendu PDF).
 
 ## But
 
@@ -21,8 +22,8 @@ Crate `netsift-report` (lecture seule du store, aucune autre dépendance interne
    caractères. La taille du modèle ne dépend pas de celle de la session.
 2. `compose` en fait un **document neutre** (`doc::Document` : titres, paragraphes, tableaux, paires,
    chiffres, graphiques en données, constats) dans la langue demandée (`i18n`), chiffres et dates formatés.
-3. `html::render` écrit le **fichier HTML autonome**. Un futur rendu PDF (P5.19) n'a qu'à dessiner le même
-   document.
+3. un **rendu** dessine ce document : `html::render` écrit le fichier HTML autonome, `pdf::render` le fichier
+   PDF (P5.19). Les deux dessinent les graphiques depuis la même géométrie (`chart.rs`).
 
 ### Période (ADR-030)
 
@@ -101,11 +102,38 @@ commence à 1) ; un flux porte le numéro de la trame de son premier paquet (ADR
 - Impression : `@page` A4, tailles en points, en-têtes de tableaux répétés, pas de coupure dans une ligne
   ni dans un constat de la synthèse, heure sur deux lignes ; la synthèse tient en deux pages sur la démo.
 
+### Format PDF (P5.19, ADR-046)
+
+- Généré en Rust par krilla depuis le même `doc::Document` que le HTML : mêmes blocs, même ordre, mêmes textes.
+- A4 portrait, marges de 15 mm ; à partir de la page 2, en-tête courant (titre du rapport, nom de la session) ;
+  sur chaque page, pied (générateur et mention de confidentialité, deux lignes au plus) et « Page *n* sur *N* ».
+- Polices embarquées en sous-ensemble : IBM Plex Sans (texte, demi-gras pour les titres) et IBM Plex Mono
+  (adresses, empreintes, identifiants, heures), licence OFL 1.1 (`crates/netsift-report/fonts/`). Texte dessiné
+  glyphe par glyphe, sans ligature ni crénage, avec une table `ToUnicode` : le texte se sélectionne, se cherche et
+  se copie tel qu'il est écrit. Un caractère absent des polices (CJK, arabe, emoji...) est écrit `[U+XXXX]`,
+  comme les caractères invisibles (déjà neutralisés à la composition).
+- Tableaux : largeurs calculées sur le contenu (numéros, chiffres, adresses et heures entiers, colonnes de texte
+  avec le reste, petites colonnes de texte servies d'abord) ; un tableau trop large réduit son texte (jusqu'à
+  76 %) avant de couper un identifiant ; même règle de coupure que le HTML (adresse seulement avant `:port`,
+  heure entre la date et l'heure, texte entre les mots puis n'importe où) ; en-tête répété en haut de chaque
+  page ; une ligne passe entière à la page suivante, ou se coupe entre deux pages si elle est plus haute
+  qu'une page (secret de 4 096 caractères).
+- Constats : badge de gravité, barre de couleur sur toute la hauteur (un segment par page) ; dans la synthèse,
+  un constat n'est jamais coupé. Un titre n'est jamais seul en bas de page.
+- Graphiques en tracés vectoriels, à la largeur du texte, libellés coupés à la place disponible.
+- Sommaire du rapport technique : liens internes et numéros de page ; signets (une entrée par section).
+- Métadonnées : dictionnaire d'information réduit à `/Title` (titre du rapport) et `/Creator` (`NetSift`), sans
+  `/Producer`, auteur, sujet, mots-clés ni dates ; `/Lang` dans le catalogue ; flux XMP avec les mêmes titre,
+  langue et outil créateur, plus le nombre de pages, le format, la version PDF et l'identifiant du document
+  (empreinte du contenu, donc stable pour un même rapport). Aucune donnée de capture, pas même le nom de la session.
+- Rien d'actif : ni JavaScript, ni action (sauf les liens internes du sommaire), ni pièce jointe, ni formulaire,
+  ni lien externe ; contenu de capture toujours écrit comme du texte.
+
 ### API
 
 | Méthode | Chemin | Réponse |
 |---|---|---|
-| POST | `/sessions/{id}/reports` `{ kind, lang, sections?, from_us?, to_us?, show_credentials? }` | 202 `ReportJob` |
+| POST | `/sessions/{id}/reports` `{ kind, lang, format?, sections?, from_us?, to_us?, show_credentials? }` | 202 `ReportJob` |
 | GET | `/sessions/{id}/reports` | `ReportJob[]`, plus récent d'abord |
 | GET | `/reports/{job}` | `ReportJob` (`running`, `done`, `failed`, `cancelled` ; étapes faites sur total, constats, taille) |
 | POST | `/reports/{job}/cancel` | `ReportJob` |
@@ -113,16 +141,18 @@ commence à 1) ; un flux porte le numéro de la trame de son premier paquet (ADR
 
 - Erreurs synchrones : 404 session inconnue, 400 plage inversée ou hors bornes, 409
   `too-many-reports` (2 rapports simultanés), 403 `read-only` (serveur `--read-only`, comme Save PCAP).
-- Fichier : `<données>/exports/netsift-<session>-<summary|technical>-<en|fr>-<job>.html`, nom choisi par
-  le serveur, écrit en `.part` puis renommé, jamais écrasé ; `.html.part` orphelins supprimés au démarrage.
+- `format` : `html` (défaut) ou `pdf` ; repris dans `ReportJob.format`.
+- Fichier : `<données>/exports/netsift-<session>-<summary|technical>-<en|fr>-<job>.<html|pdf>`, nom choisi par
+  le serveur, écrit en `.part` puis renommé, jamais écrasé ; `.html.part` et `.pdf.part` orphelins supprimés au
+  démarrage.
 - `show_credentials` n'est vrai que s'il est envoyé `true` ; faux, la colonne des secrets n'est même pas
   lue en base.
-- Annulation : drapeau vérifié entre les étapes et interruption SQLite (`sqlite3_interrupt`) d'une requête
-  longue ; rien n'est écrit.
+- Annulation : drapeau vérifié entre les étapes, après le rendu, et interruption SQLite (`sqlite3_interrupt`)
+  d'une requête longue ; rien n'est écrit.
 
 ### CLI
 
-`netsift report --data-dir D --session ID [--kind summary|technical] [--lang en|fr]
+`netsift report --data-dir D --session ID [--kind summary|technical] [--lang en|fr] [--format html|pdf]
 [--sections a,b] [--from-ns A --to-ns B] [--show-credentials] [--timings] -o FICHIER` (même code ;
 fichier jamais écrasé ; session `importing` ou `failed` refusée ; Ctrl-C annule, code 130 ; `--timings`
 donne la durée de chaque étape, pour les mesures).
@@ -133,14 +163,14 @@ Vue « Rapports » (`/sessions/<id>/reports`), groupe `session` de la barre lat�
 carte parmi les modules de l'Overview :
 
 - carte « Nouveau rapport » : rapport (Synthèse / Technique, avec une phrase qui décrit chacun), langue
-  (celle de l'interface par défaut), étendue (« Toute la session | Plage horaire », mêmes libellés et même
+  (celle de l'interface par défaut), format (HTML / PDF, HTML par défaut, avec une phrase qui décrit chacun), étendue (« Toute la session | Plage horaire », mêmes libellés et même
   ordre que Save PCAP, plage active par défaut ; la période affichée avec le fuseau), sections (technique seulement, cases, Toutes / Aucune, au moins une),
   interrupteur « Afficher les identifiants » (désactivé par défaut, avertissement quand il est activé),
   bouton « Générer » (désactivé en lecture seule, avec la raison) ;
 - libellés à gauche à partir de 640 px, au-dessus en dessous ;
 - carte « Rapports de cette session » : un élément par rapport (titre, date de lancement avec le fuseau,
   étiquettes
-  « Plage horaire » et « Identifiants affichés »), état : étape *n* sur *N* et Annuler, réussite
+  du format (« HTML » ou « PDF »), « Plage horaire » et « Identifiants affichés »), état : étape *n* sur *N* et Annuler, réussite
   (constats, taille, nom du fichier tronqué au milieu avec infobulle et bouton de copie, « Ouvrir le rapport » et « Ouvrir le dossier » en desktop par le
   plugin opener limité à `exports/`, « Télécharger » en web), échec en une phrase traduite (le détail de
   l'API, non traduit, reste dans le journal du serveur), annulé ; erreur de chargement de la liste dédiée ;
@@ -183,10 +213,23 @@ système (un navigateur), le web le télécharge en pièce jointe.
   la synthèse.
 - Instantané `insta` du modèle technique sur la session de démonstration
   (`crates/netsift-cli/src/snapshots/`).
+- PDF (`crates/netsift-report/src/pdf/`, `src/tests.rs`) : fichier relu par `lopdf` (dev-dependency) et
+  vérifié à la main (en-tête, table des références croisées dont chaque entrée pointe sur son objet, `trailer`,
+  `startxref`), texte extrait par les tables `ToUnicode` avec les sections attendues, aucun nom actif
+  (`/JavaScript`, `/JS`, `/Launch`, `/OpenAction`, `/AA`, `/EmbeddedFile`, `/URI`, `/SubmitForm`, `/AcroForm`...),
+  liens du sommaire vers des destinations internes sans action, métadonnées relues (`/Info` limité à `/Title` et
+  `/Creator`, sans `/Producer` ; flux XMP décodé avec titre, langue, outil créateur, nombre de pages, sans le nom
+  de la session), rendu déterministe ; textes bornés après l'affichage des caractères invisibles (un secret de
+  4 000 caractères invisibles garde sa borne de 4 096 caractères) ; aucune panique sur un document arbitraire
+  (proptest) ; textes hostiles (balises, remplacement bidirectionnel, nom très long)
+  écrits comme du texte et coupés dans la page ; identifiants masqués par défaut, imprimés avec l'option, jamais
+  dans la synthèse ; mise en page (en-tête de tableau répété, ligne plus haute qu'une page coupée, constat de la
+  synthèse jamais coupé, graphiques et cellules dans la page) ; couverture des polices (français, grec,
+  cyrillique, IPv6).
 - Job : fichier écrit, nom non contrôlable par le client, pièce jointe, options transmises, plage vide
   valide, annulation sans fichier restant, refus en lecture seule, erreurs
   (`crates/netsift-api/src/reports/tests.rs`).
-- Vue : tests Vitest (requêtes envoyées, plage, sections, identifiants, états, ouverture desktop,
+- Vue : tests Vitest (requêtes envoyées, format, plage, sections, identifiants, états, ouverture desktop,
   téléchargement web, lecture seule) ; `./x.sh shots` verts en `en` et `fr` pour `reports`,
-  `reports-technical`, `reports-range` et `reports-jobs`.
+  `reports-technical`, `reports-pdf`, `reports-range` et `reports-jobs`.
 - Mesures sur une grosse session : `docs/perf/reports.md`.

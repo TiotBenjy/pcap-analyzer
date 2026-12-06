@@ -463,19 +463,26 @@ fn progress_reaches_the_total_and_cancellation_stops() {
 fn files_are_written_once_and_partial_files_removed() {
     let tmp = tempfile::TempDir::new().unwrap();
     let dest = tmp.path().join("r.html");
-    assert_eq!(write_file("abc", &dest).unwrap(), 3);
+    assert_eq!(write_file(b"abc", &dest).unwrap(), 3);
     assert_eq!(std::fs::read_to_string(&dest).unwrap(), "abc");
     assert!(matches!(
-        write_file("x", &dest),
+        write_file(b"x", &dest),
         Err(ReportError::DestinationExists(_))
     ));
     assert_eq!(std::fs::read_to_string(&dest).unwrap(), "abc");
     assert!(!part_path(&dest).exists());
 
-    for name in ["a.html.part", "b.html", "c.pcapng.part"] {
+    for name in [
+        "a.html.part",
+        "b.html",
+        "c.pcapng.part",
+        "d.pdf.part",
+        "e.pdf",
+    ] {
         std::fs::write(tmp.path().join(name), "").unwrap();
     }
-    assert_eq!(remove_orphan_parts(tmp.path()), 1);
+    assert_eq!(remove_orphan_parts(tmp.path()), 2);
+    assert!(tmp.path().join("e.pdf").exists());
     assert!(tmp.path().join("c.pcapng.part").exists());
     assert_eq!(remove_orphan_parts(&tmp.path().join("missing")), 0);
 }
@@ -491,4 +498,144 @@ fn reports_are_reproducible() {
     let (_, b) = generate(s.conn(), &options);
     assert_eq!(a, b);
     assert!(a.contains("2026-11-08 14:03:12 UTC"));
+}
+
+/// Text of the PDF of a report, checked (structure, nothing active) and read back.
+fn pdf_text(report: &Report) -> (crate::pdf::tests::Inspected, String) {
+    let bytes = render(report, Format::Pdf).unwrap();
+    let pdf = crate::pdf::tests::inspect(&bytes);
+    let text = crate::pdf::tests::squeezed(&pdf.text);
+    (pdf, text)
+}
+
+#[test]
+fn hostile_capture_stays_text_in_the_pdf() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (catalog, id) = imported(tmp.path());
+    let session = catalog.open_session(&id, OpenMode::ReadOnly).unwrap();
+    let sq = crate::pdf::tests::squeezed;
+    for kind in [ReportKind::Summary, ReportKind::Technical] {
+        for lang in [Lang::En, Lang::Fr] {
+            let (report, _) = generate(session.conn(), &ReportOptions::new(kind, lang));
+            let (pdf, text) = pdf_text(&report);
+            let s = i18n::strings(lang);
+            let title = match kind {
+                ReportKind::Summary => s.title_summary,
+                ReportKind::Technical => s.title_technical,
+            };
+            assert_eq!(pdf.title.as_deref(), Some(title));
+            assert_eq!(pdf.lang.as_deref(), Some(lang.as_str()));
+            assert!(!pdf.xmp.contains("alert(1)"), "no session name in XMP");
+            assert!(text.contains(&sq(title)));
+            assert!(text.contains(&sq(&i18n::page_of(lang, 1, pdf.pages))));
+            assert!(!text.contains(PASSWORD), "secret printed by default");
+            assert!(
+                text.contains(&sq(&format!("capture {HOSTILE}"))),
+                "session name"
+            );
+            if kind == ReportKind::Technical {
+                for expected in [
+                    "x<script>alert(1)</script>.evil.test",
+                    "</style><script>alert(2)</script>.test",
+                    "Mozilla<script>alert(4)</script>[U+202E]fdp.exe",
+                    "<b>bob</b>",
+                ] {
+                    assert!(text.contains(expected), "{expected} missing");
+                }
+                for section in [Section::Findings, Section::Sources, Section::Appendix] {
+                    assert!(text.contains(&sq(i18n::section(lang, section))));
+                }
+            } else {
+                assert!(text.contains(&sq(s.recommendations)));
+            }
+        }
+    }
+}
+
+#[test]
+fn pdf_credentials_are_masked_unless_asked() {
+    let (_t, s) = handmade();
+    let base = ReportOptions::new(ReportKind::Technical, Lang::En);
+    let (report, _) = generate(s.conn(), &base);
+    let (_, text) = pdf_text(&report);
+    assert!(!text.contains("TopSecret-"));
+    assert!(text.contains("invoice[U+202E]fdp.exe"));
+    let shown = ReportOptions {
+        show_credentials: true,
+        ..base
+    };
+    let (report, _) = generate(s.conn(), &shown);
+    let (_, text) = pdf_text(&report);
+    assert!(text.contains(&format!("TopSecret-{HOSTILE}")));
+    let summary = ReportOptions {
+        show_credentials: true,
+        ..ReportOptions::new(ReportKind::Summary, Lang::Fr)
+    };
+    let (report, _) = generate(s.conn(), &summary);
+    let (_, text) = pdf_text(&report);
+    assert!(!text.contains("TopSecret-"));
+}
+
+#[test]
+fn a_very_long_hostile_name_wraps_inside_the_page() {
+    let (_t, s) = handmade();
+    let long = format!("{}\u{202e}{HOSTILE}", "n".repeat(150));
+    s.conn()
+        .execute(
+            "UPDATE dns_messages SET qname = ?1",
+            rusqlite::params![long],
+        )
+        .unwrap();
+    let (report, _) = generate(
+        s.conn(),
+        &ReportOptions::new(ReportKind::Technical, Lang::En),
+    );
+    let (_, text) = pdf_text(&report);
+    // Cut to 160 characters by the model, made visible by the composition, wrapped by the PDF.
+    let shown = crate::text::visible_within(&model::bounded(&long), model::MAX_TEXT + 1);
+    assert!(
+        text.contains(&crate::pdf::tests::squeezed(&shown)),
+        "{shown}"
+    );
+}
+
+#[test]
+fn invisible_characters_do_not_grow_a_report() {
+    let (_t, s) = handmade();
+    let secret = "\u{200b}".repeat(4000);
+    let name = "\u{202e}".repeat(160);
+    s.conn()
+        .execute(
+            "UPDATE credentials SET secret = ?1, username = ?2",
+            rusqlite::params![secret, name],
+        )
+        .unwrap();
+    let options = ReportOptions {
+        show_credentials: true,
+        ..ReportOptions::new(ReportKind::Technical, Lang::En)
+    };
+    let (report, html) = generate(s.conn(), &options);
+    // Each text keeps its bound once its invisible characters are shown.
+    let longest_run = |token: &str| {
+        html.split(|c: char| c != '[' && !token.contains(c))
+            .map(|run| run.matches(token).count())
+            .max()
+            .unwrap_or(0)
+    };
+    assert!(longest_run("[U+200B]") <= model::MAX_SECRET / 8);
+    assert!(longest_run("[U+202E]") <= (model::MAX_TEXT + 1) / 8);
+    assert!(longest_run("[U+202E]") > 0);
+    let doc = compose::compose(&report);
+    let longest = doc
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            doc::Block::Table(t) => t.rows.iter().flatten().map(|c| c.chars().count()).max(),
+            _ => None,
+        })
+        .max()
+        .unwrap();
+    assert!(longest <= model::MAX_SECRET, "{longest}");
+    let (pdf, _) = pdf_text(&report);
+    assert!(pdf.pages < 40, "{} pages", pdf.pages);
 }

@@ -57,6 +57,36 @@ impl Lang {
     }
 }
 
+/// File format of a report (P5.19): both are drawn from the same document ([`crate::doc`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Format {
+    /// Self-contained HTML file ([`crate::html`]).
+    Html,
+    /// Native PDF file, A4 ([`crate::pdf`]).
+    Pdf,
+}
+
+impl Format {
+    pub const ALL: [Self; 2] = [Self::Html, Self::Pdf];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Html => "html",
+            Self::Pdf => "pdf",
+        }
+    }
+
+    /// Extension of the file, without the dot.
+    pub fn extension(self) -> &'static str {
+        self.as_str()
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|f| f.as_str() == s)
+    }
+}
+
 /// Sections of the technical report, in the order of the document. The summary has a fixed
 /// layout and ignores them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -205,5 +235,9 @@ mod tests {
         assert_eq!(ReportKind::parse("summary"), Some(ReportKind::Summary));
         assert_eq!(Lang::parse("fr"), Some(Lang::Fr));
         assert_eq!(Lang::parse("de"), None);
+        for f in Format::ALL {
+            assert_eq!(Format::parse(f.extension()), Some(f));
+        }
+        assert_eq!(Format::parse("docx"), None);
     }
 }

@@ -39,7 +39,7 @@ enum Command {
     /// Export data of a session (`pcap`: packets to a pcapng file).
     #[command(subcommand)]
     Export(export::ExportCommand),
-    /// Write the summary or the technical report of a session to an HTML file (ADR-045).
+    /// Write the summary or the technical report of a session to an HTML or PDF file (ADR-045).
     Report(report::ReportArgs),
     /// Watch a folder of chunks and append its new closed chunks to a session (ADR-041).
     Watch(watch::WatchArgs),

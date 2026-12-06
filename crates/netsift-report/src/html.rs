@@ -316,14 +316,10 @@ fn cell_class(kind: CellKind) -> &'static str {
 /// An address escaped, a line break allowed only before its port (`10.0.0.1<wbr>:443`,
 /// `[2001:db8::1]<wbr>:443`); a bare IPv6 address stays in one piece.
 fn address(s: &str) -> String {
-    if let Some((host, port)) = s.rsplit_once(':')
-        && !port.is_empty()
-        && port.bytes().all(|b| b.is_ascii_digit())
-        && (!host.contains(':') || host.ends_with(']'))
-    {
-        return format!("{}<wbr>:{}", escape(host), escape(port));
+    match crate::text::address_port(s) {
+        Some((host, port)) => format!("{}<wbr>{}", escape(host), escape(port)),
+        None => escape(s),
     }
-    escape(s)
 }
 
 fn table_html(out: &mut String, t: &Table) {

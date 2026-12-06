@@ -15,7 +15,7 @@ listings (MA-L, MA-M, MA-S and IAB, https://standards.ieee.org/products-programs
 Debian's ieee-data package records that the IEEE asserts no copyright in them.
 
 ==============================================================================
-Packages (482)
+Packages (501)
 ==============================================================================
 
 @fontsource-variable/inter 5.3.0 (npm package) - OFL-1.1 - [1]
@@ -38,11 +38,12 @@ aho-corasick 1.1.5 (Rust crate) - Unlicense OR MIT - [10]
 alloc-no-stdlib 3.0.0 (Rust crate) - BSD-3-Clause - [11]
 alloc-stdlib 0.3.0 (Rust crate) - BSD-3-Clause - [12]
 anyhow 1.0.104 (Rust crate) - MIT OR Apache-2.0 - [9]
-arrayvec 0.7.8 (Rust crate) - MIT OR Apache-2.0 - [13]
-asn1-rs 0.7.2 (Rust crate) - MIT OR Apache-2.0 - [14]
-asn1-rs-derive 0.6.0 (Rust crate) - MIT OR Apache-2.0 - [14]
+arrayref 0.3.9 (Rust crate) - BSD-2-Clause - [13]
+arrayvec 0.7.8 (Rust crate) - MIT OR Apache-2.0 - [14]
+asn1-rs 0.7.2 (Rust crate) - MIT OR Apache-2.0 - [15]
+asn1-rs-derive 0.6.0 (Rust crate) - MIT OR Apache-2.0 - [15]
 asn1-rs-impl 0.2.0 (Rust crate) - MIT OR Apache-2.0 - [8]
-async-broadcast 0.7.2 (Rust crate) - MIT OR Apache-2.0 - [15]
+async-broadcast 0.7.2 (Rust crate) - MIT OR Apache-2.0 - [16]
 async-channel 2.5.0 (Rust crate) - Apache-2.0 OR MIT - [9]
 async-executor 1.14.1 (Rust crate) - Apache-2.0 OR MIT - [9]
 async-io 2.6.0 (Rust crate) - Apache-2.0 OR MIT - [9]
@@ -52,219 +53,228 @@ async-recursion 1.2.0 (Rust crate) - MIT OR Apache-2.0 - [9]
 async-signal 0.2.14 (Rust crate) - Apache-2.0 OR MIT - [9]
 async-task 4.7.1 (Rust crate) - Apache-2.0 OR MIT - [9]
 async-trait 0.1.92 (Rust crate) - MIT OR Apache-2.0 - [9]
-atk 0.18.2 (Rust crate) - MIT - [16]
-atk-sys 0.18.2 (Rust crate) - MIT - [16]
-atomic-waker 1.1.2 (Rust crate) - Apache-2.0 OR MIT - [17] [9]
-axum 0.8.9 (Rust crate) - MIT - [18]
-axum-core 0.5.6 (Rust crate) - MIT - [19]
-base64 0.21.7 (Rust crate) - MIT OR Apache-2.0 - [20]
-base64 0.23.1 (Rust crate) - MIT OR Apache-2.0 - [21]
-bit-set 0.8.0 (Rust crate) - Apache-2.0 OR MIT - [22]
-bit-vec 0.8.0 (Rust crate) - Apache-2.0 OR MIT - [22]
-bitflags 1.3.2 (Rust crate) - MIT OR Apache-2.0 - [23]
-bitflags 2.13.2 (Rust crate) - MIT OR Apache-2.0 - [23]
-block-buffer 0.10.4 (Rust crate) - MIT OR Apache-2.0 - [24]
-block-buffer 0.12.1 (Rust crate) - MIT OR Apache-2.0 - [25]
+atk 0.18.2 (Rust crate) - MIT - [17]
+atk-sys 0.18.2 (Rust crate) - MIT - [17]
+atomic-waker 1.1.2 (Rust crate) - Apache-2.0 OR MIT - [18] [9]
+axum 0.8.9 (Rust crate) - MIT - [19]
+axum-core 0.5.6 (Rust crate) - MIT - [20]
+base64 0.21.7 (Rust crate) - MIT OR Apache-2.0 - [21]
+base64 0.22.1 (Rust crate) - MIT OR Apache-2.0 - [21]
+base64 0.23.1 (Rust crate) - MIT OR Apache-2.0 - [22]
+bit-set 0.8.0 (Rust crate) - Apache-2.0 OR MIT - [23]
+bit-vec 0.8.0 (Rust crate) - Apache-2.0 OR MIT - [23]
+bitflags 1.3.2 (Rust crate) - MIT OR Apache-2.0 - [24]
+bitflags 2.13.2 (Rust crate) - MIT OR Apache-2.0 - [24]
+block-buffer 0.10.4 (Rust crate) - MIT OR Apache-2.0 - [25]
+block-buffer 0.12.1 (Rust crate) - MIT OR Apache-2.0 - [26]
 block2 0.6.2 (Rust crate) - MIT - [8]
 blocking 1.7.0 (Rust crate) - Apache-2.0 OR MIT - [9]
-brotli 9.1.1 (Rust crate) - BSD-3-Clause AND MIT - [11] [26]
+brotli 9.1.1 (Rust crate) - BSD-3-Clause AND MIT - [11] [27]
 brotli-decompressor 6.3.0 (Rust crate) - BSD-3-Clause OR MIT - [8]
-bytemuck 1.25.2 (Rust crate) - Zlib OR Apache-2.0 OR MIT - [27]
+bumpalo 3.20.3 (Rust crate) - MIT OR Apache-2.0 - [28]
+bytemuck 1.25.2 (Rust crate) - Zlib OR Apache-2.0 OR MIT - [29]
+bytemuck_derive 1.12.1 (Rust crate) - Zlib OR Apache-2.0 OR MIT - [29]
 byteorder 1.5.0 (Rust crate) - Unlicense OR MIT - [10]
 byteorder-lite 0.1.0 (Rust crate) - Unlicense OR MIT - [10]
-bytes 1.12.1 (Rust crate) - MIT - [28]
-cairo-rs 0.18.5 (Rust crate) - MIT - [16]
-cairo-sys-rs 0.18.2 (Rust crate) - MIT - [16]
+bytes 1.12.1 (Rust crate) - MIT - [30]
+cairo-rs 0.18.5 (Rust crate) - MIT - [17]
+cairo-sys-rs 0.18.2 (Rust crate) - MIT - [17]
 camino 1.2.6 (Rust crate) - MIT OR Apache-2.0 - [9]
 cargo_metadata 0.19.2 (Rust crate) - MIT - [9]
 cargo-platform 0.1.9 (Rust crate) - MIT OR Apache-2.0 - [9]
-cfb 0.14.0 (Rust crate) - MIT - [29]
-cfg-if 1.0.5 (Rust crate) - MIT OR Apache-2.0 - [30]
-color_quant 1.1.0 (Rust crate) - MIT - [31]
-commander 2.20.3 (npm package) - MIT - [32]
+cfb 0.14.0 (Rust crate) - MIT - [31]
+cfg-if 1.0.5 (Rust crate) - MIT OR Apache-2.0 - [32]
+color_quant 1.1.0 (Rust crate) - MIT - [33]
+commander 2.20.3 (npm package) - MIT - [34]
 concurrent-queue 2.5.0 (Rust crate) - Apache-2.0 OR MIT - [9]
-const-oid 0.10.2 (Rust crate) - Apache-2.0 OR MIT - [33]
-cookie 0.18.3 (Rust crate) - MIT OR Apache-2.0 - [34]
-cookie-es 3.1.1 (npm package) - MIT - [35]
-core-foundation 0.10.1 (Rust crate) - MIT OR Apache-2.0 - [36]
-core-foundation-sys 0.8.7 (Rust crate) - MIT OR Apache-2.0 - [36]
-core-graphics 0.25.0 (Rust crate) - MIT OR Apache-2.0 - [36]
-core-graphics-types 0.2.0 (Rust crate) - MIT OR Apache-2.0 - [36]
-cpufeatures 0.2.17 (Rust crate) - MIT OR Apache-2.0 - [37]
-cpufeatures 0.3.1 (Rust crate) - MIT OR Apache-2.0 - [33]
-crc32fast 1.5.4 (Rust crate) - MIT OR Apache-2.0 - [38]
-crossbeam-channel 0.5.17 (Rust crate) - MIT OR Apache-2.0 - [39]
-crossbeam-utils 0.8.23 (Rust crate) - MIT OR Apache-2.0 - [39]
-crypto-common 0.1.7 (Rust crate) - MIT OR Apache-2.0 - [40]
-crypto-common 0.2.2 (Rust crate) - MIT OR Apache-2.0 - [41]
-cssparser 0.37.0 (Rust crate) - MPL-2.0 - [42]
-cssparser-macros 0.7.1 (Rust crate) - MPL-2.0 - [42]
-ctor 1.0.13 (Rust crate) - Apache-2.0 OR MIT - [43]
-d3-chord 3.0.2 (npm package) - ISC - [44]
-d3-path 3.1.1 (npm package) - ISC - [45]
-d3-shape 3.2.1 (npm package) - ISC - [44]
-darling 0.24.1 (Rust crate) - MIT - [46]
-darling_core 0.24.1 (Rust crate) - MIT - [46]
-darling_macro 0.24.1 (Rust crate) - MIT - [46]
-data-encoding 2.11.1 (Rust crate) - MIT - [47]
-dbus 0.9.12 (Rust crate) - Apache-2.0 OR MIT - [48]
-der-parser 10.0.0 (Rust crate) - MIT OR Apache-2.0 - [14]
-deranged 0.5.9 (Rust crate) - MIT OR Apache-2.0 - [49]
-derive_more 2.1.1 (Rust crate) - MIT - [50]
-derive_more-impl 2.1.1 (Rust crate) - MIT - [50]
-digest 0.10.7 (Rust crate) - MIT OR Apache-2.0 - [51]
-digest 0.11.3 (Rust crate) - MIT OR Apache-2.0 - [52]
-dirs 7.0.0 (Rust crate) - MIT OR Apache-2.0 - [53]
-dirs-sys 0.5.0 (Rust crate) - MIT OR Apache-2.0 - [53]
+const-oid 0.10.2 (Rust crate) - Apache-2.0 OR MIT - [35]
+cookie 0.18.3 (Rust crate) - MIT OR Apache-2.0 - [36]
+cookie-es 3.1.1 (npm package) - MIT - [37]
+core-foundation 0.10.1 (Rust crate) - MIT OR Apache-2.0 - [38]
+core-foundation-sys 0.8.7 (Rust crate) - MIT OR Apache-2.0 - [38]
+core-graphics 0.25.0 (Rust crate) - MIT OR Apache-2.0 - [38]
+core-graphics-types 0.2.0 (Rust crate) - MIT OR Apache-2.0 - [38]
+cpufeatures 0.2.17 (Rust crate) - MIT OR Apache-2.0 - [39]
+cpufeatures 0.3.1 (Rust crate) - MIT OR Apache-2.0 - [35]
+crc32fast 1.5.4 (Rust crate) - MIT OR Apache-2.0 - [40]
+crossbeam-channel 0.5.17 (Rust crate) - MIT OR Apache-2.0 - [41]
+crossbeam-utils 0.8.23 (Rust crate) - MIT OR Apache-2.0 - [41]
+crypto-common 0.1.7 (Rust crate) - MIT OR Apache-2.0 - [42]
+crypto-common 0.2.2 (Rust crate) - MIT OR Apache-2.0 - [43]
+cssparser 0.37.0 (Rust crate) - MPL-2.0 - [44]
+cssparser-macros 0.7.1 (Rust crate) - MPL-2.0 - [44]
+ctor 1.0.13 (Rust crate) - Apache-2.0 OR MIT - [45]
+d3-chord 3.0.2 (npm package) - ISC - [46]
+d3-path 3.1.1 (npm package) - ISC - [47]
+d3-shape 3.2.1 (npm package) - ISC - [46]
+darling 0.24.1 (Rust crate) - MIT - [48]
+darling_core 0.24.1 (Rust crate) - MIT - [48]
+darling_macro 0.24.1 (Rust crate) - MIT - [48]
+data-encoding 2.11.1 (Rust crate) - MIT - [49]
+dbus 0.9.12 (Rust crate) - Apache-2.0 OR MIT - [50]
+der-parser 10.0.0 (Rust crate) - MIT OR Apache-2.0 - [15]
+deranged 0.5.9 (Rust crate) - MIT OR Apache-2.0 - [51]
+derive_more 2.1.1 (Rust crate) - MIT - [52]
+derive_more-impl 2.1.1 (Rust crate) - MIT - [52]
+digest 0.10.7 (Rust crate) - MIT OR Apache-2.0 - [53]
+digest 0.11.3 (Rust crate) - MIT OR Apache-2.0 - [54]
+dirs 7.0.0 (Rust crate) - MIT OR Apache-2.0 - [55]
+dirs-sys 0.5.0 (Rust crate) - MIT OR Apache-2.0 - [55]
 dispatch2 0.3.1 (Rust crate) - Zlib OR Apache-2.0 OR MIT - [8]
 displaydoc 0.2.7 (Rust crate) - MIT OR Apache-2.0 - [9]
 dlopen2 0.8.2 (Rust crate) - MIT - [8]
 dlopen2_derive 0.4.3 (Rust crate) - MIT - [8]
-dom_query 0.28.0 (Rust crate) - MIT - [54]
-dpi 0.1.2 (Rust crate) - Apache-2.0 AND MIT - [55] [8]
+dom_query 0.28.0 (Rust crate) - MIT - [56]
+dpi 0.1.2 (Rust crate) - Apache-2.0 AND MIT - [57] [8]
 dtoa 1.0.11 (Rust crate) - MIT OR Apache-2.0 - [9]
-dtoa-short 0.3.5 (Rust crate) - MPL-2.0 - [42]
-dunce 1.0.5 (Rust crate) - CC0-1.0 OR MIT-0 OR Apache-2.0 - [56]
+dtoa-short 0.3.5 (Rust crate) - MPL-2.0 - [44]
+dunce 1.0.5 (Rust crate) - CC0-1.0 OR MIT-0 OR Apache-2.0 - [58]
 dyn-clone 1.0.20 (Rust crate) - MIT OR Apache-2.0 - [9]
-echarts 6.1.0 (npm package) - Apache-2.0 - [57] [58] [59]
-embed_plist 1.2.2 (Rust crate) - MIT OR Apache-2.0 - [60]
+echarts 6.1.0 (npm package) - Apache-2.0 - [59] [60] [61]
+embed_plist 1.2.2 (Rust crate) - MIT OR Apache-2.0 - [62]
 endi 1.1.1 (Rust crate) - MIT - [9]
-enumflags2 0.7.12 (Rust crate) - MIT OR Apache-2.0 - [61]
-enumflags2_derive 0.7.12 (Rust crate) - MIT OR Apache-2.0 - [62]
-equivalent 1.0.3 (Rust crate) - Apache-2.0 OR MIT - [63]
+enumflags2 0.7.12 (Rust crate) - MIT OR Apache-2.0 - [63]
+enumflags2_derive 0.7.12 (Rust crate) - MIT OR Apache-2.0 - [64]
+equivalent 1.0.3 (Rust crate) - Apache-2.0 OR MIT - [65]
 erased-serde 0.4.11 (Rust crate) - MIT OR Apache-2.0 - [9]
-errno 0.3.14 (Rust crate) - MIT OR Apache-2.0 - [64]
+errno 0.3.14 (Rust crate) - MIT OR Apache-2.0 - [66]
 etherparse 0.21.1 (Rust crate) - MIT OR Apache-2.0 - [8]
 event-listener 5.4.2 (Rust crate) - Apache-2.0 OR MIT - [9]
 event-listener-strategy 0.5.4 (Rust crate) - Apache-2.0 OR MIT - [9]
-events 3.3.0 (npm package) - MIT - [65]
-fallible-iterator 0.3.0 (Rust crate) - MIT OR Apache-2.0 - [66]
-fallible-streaming-iterator 0.1.9 (Rust crate) - MIT OR Apache-2.0 - [67]
+events 3.3.0 (npm package) - MIT - [67]
+fallible-iterator 0.3.0 (Rust crate) - MIT OR Apache-2.0 - [68]
+fallible-streaming-iterator 0.1.9 (Rust crate) - MIT OR Apache-2.0 - [69]
 fastrand 2.5.0 (Rust crate) - Apache-2.0 OR MIT - [9]
-fdeflate 0.3.7 (Rust crate) - MIT OR Apache-2.0 - [68]
-field-offset 0.3.6 (Rust crate) - MIT OR Apache-2.0 - [69]
-flag-icons 7.6.0 (npm package) - MIT - [70]
-flate2 1.1.11 (Rust crate) - MIT OR Apache-2.0 - [71]
-fnv 1.0.7 (Rust crate) - Apache-2.0 OR MIT - [72]
-foldhash 0.2.0 (Rust crate) - Zlib - [73]
-foreign-types 0.5.0 (Rust crate) - MIT OR Apache-2.0 - [74]
-foreign-types-macros 0.2.4 (Rust crate) - MIT OR Apache-2.0 - [74]
-foreign-types-shared 0.3.1 (Rust crate) - MIT OR Apache-2.0 - [74]
-form_urlencoded 1.2.3 (Rust crate) - MIT OR Apache-2.0 - [75]
-futures-channel 0.3.34 (Rust crate) - MIT OR Apache-2.0 - [76]
-futures-core 0.3.34 (Rust crate) - MIT OR Apache-2.0 - [76]
-futures-executor 0.3.34 (Rust crate) - MIT OR Apache-2.0 - [76]
-futures-io 0.3.34 (Rust crate) - MIT OR Apache-2.0 - [76]
-futures-lite 2.6.1 (Rust crate) - Apache-2.0 OR MIT - [17] [9]
-futures-macro 0.3.34 (Rust crate) - MIT OR Apache-2.0 - [76]
-futures-task 0.3.34 (Rust crate) - MIT OR Apache-2.0 - [76]
-futures-util 0.3.34 (Rust crate) - MIT OR Apache-2.0 - [76]
-gdk 0.18.2 (Rust crate) - MIT - [16]
-gdk-pixbuf 0.18.5 (Rust crate) - MIT - [16]
-gdk-pixbuf-sys 0.18.0 (Rust crate) - MIT - [16]
-gdk-sys 0.18.2 (Rust crate) - MIT - [16]
-gdkwayland-sys 0.18.2 (Rust crate) - MIT - [16]
-gdkx11 0.18.2 (Rust crate) - MIT - [16]
-gdkx11-sys 0.18.2 (Rust crate) - MIT - [16]
-generic-array 0.14.7 (Rust crate) - MIT - [77]
-getrandom 0.2.17 (Rust crate) - MIT OR Apache-2.0 - [78]
-getrandom 0.3.4 (Rust crate) - MIT OR Apache-2.0 - [79]
-getrandom 0.4.3 (Rust crate) - MIT OR Apache-2.0 - [80]
-gif 0.14.2 (Rust crate) - MIT OR Apache-2.0 - [81]
-gio 0.18.4 (Rust crate) - MIT - [16]
-gio-sys 0.18.1 (Rust crate) - MIT - [16]
-glib 0.18.5 (Rust crate) - MIT - [16]
-glib-macros 0.18.5 (Rust crate) - MIT - [16]
-glib-sys 0.18.1 (Rust crate) - MIT - [16]
-glob 0.3.4 (Rust crate) - MIT OR Apache-2.0 - [23]
-gobject-sys 0.18.0 (Rust crate) - MIT - [16]
-graphology 0.26.0 (npm package) - MIT - [82]
-graphology-layout-forceatlas2 0.10.1 (npm package) - MIT - [82]
-graphology-types 0.24.8 (npm package) - MIT - [83]
-graphology-utils 2.5.2 (npm package) - MIT - [84]
-gtk 0.18.2 (Rust crate) - MIT - [16]
-gtk-sys 0.18.2 (Rust crate) - MIT - [16]
-gtk3-macros 0.18.2 (Rust crate) - MIT - [16]
-hashbrown 0.17.1 (Rust crate) - MIT OR Apache-2.0 - [85]
-hashlink 0.12.2 (Rust crate) - MIT OR Apache-2.0 - [86]
-heck 0.4.1 (Rust crate) - MIT OR Apache-2.0 - [87]
-heck 0.5.0 (Rust crate) - MIT OR Apache-2.0 - [87]
-hex 0.4.3 (Rust crate) - MIT OR Apache-2.0 - [88]
-html-parse-stringify 4.0.1 (npm package) - MIT - [89]
-html5ever 0.39.0 (Rust crate) - MIT OR Apache-2.0 - [90]
-http 1.5.0 (Rust crate) - MIT OR Apache-2.0 - [91]
-http-body 1.1.0 (Rust crate) - MIT - [92]
-http-body-util 0.1.5 (Rust crate) - MIT - [92]
-httparse 1.10.1 (Rust crate) - MIT OR Apache-2.0 - [93]
-httpdate 1.0.3 (Rust crate) - MIT OR Apache-2.0 - [94]
-hybrid-array 0.4.15 (Rust crate) - MIT OR Apache-2.0 - [95]
-hyper 1.12.0 (Rust crate) - MIT - [96]
-hyper-rustls 0.27.10 (Rust crate) - Apache-2.0 OR ISC OR MIT - [97]
-hyper-util 0.1.21 (Rust crate) - MIT - [98]
-i18next 27.0.1 (npm package) - MIT - [99]
-ico 0.6.0 (Rust crate) - MIT - [100]
-icu_collections 2.4.0 (Rust crate) - Unicode-3.0 - [101]
-icu_locale_core 2.4.0 (Rust crate) - Unicode-3.0 - [101]
-icu_normalizer 2.4.0 (Rust crate) - Unicode-3.0 - [101]
-icu_normalizer_data 2.4.0 (Rust crate) - Unicode-3.0 - [101]
-icu_properties 2.4.0 (Rust crate) - Unicode-3.0 - [101]
-icu_properties_data 2.4.0 (Rust crate) - Unicode-3.0 - [101]
-icu_provider 2.4.0 (Rust crate) - Unicode-3.0 - [101]
-ident_case 1.0.1 (Rust crate) - MIT OR Apache-2.0 - [102]
-idna 1.1.0 (Rust crate) - MIT OR Apache-2.0 - [103]
-idna_adapter 1.2.2 (Rust crate) - Apache-2.0 OR MIT - [104]
-image 0.25.10 (Rust crate) - MIT OR Apache-2.0 - [68]
-image-webp 0.2.4 (Rust crate) - MIT OR Apache-2.0 - [68]
-indexmap 2.14.2 (Rust crate) - Apache-2.0 OR MIT - [105]
-infer 0.22.0 (Rust crate) - MIT - [106]
-ipnet 2.12.2 (Rust crate) - MIT OR Apache-2.0 - [107]
-ipnetwork 0.21.1 (Rust crate) - MIT OR Apache-2.0 - [108]
-is-docker 0.2.0 (Rust crate) - MIT - [109]
-is-wsl 0.4.0 (Rust crate) - MIT - [109]
-isbot 5.2.2 (npm package) - Unlicense - [110]
+fdeflate 0.3.7 (Rust crate) - MIT OR Apache-2.0 - [70]
+field-offset 0.3.6 (Rust crate) - MIT OR Apache-2.0 - [71]
+flag-icons 7.6.0 (npm package) - MIT - [72]
+flate2 1.1.11 (Rust crate) - MIT OR Apache-2.0 - [73]
+float-cmp 0.9.0 (Rust crate) - MIT - [74]
+fnv 1.0.7 (Rust crate) - Apache-2.0 OR MIT - [75]
+foldhash 0.2.0 (Rust crate) - Zlib - [76]
+font-types 0.11.3 (Rust crate) - MIT OR Apache-2.0 - [77]
+foreign-types 0.5.0 (Rust crate) - MIT OR Apache-2.0 - [78]
+foreign-types-macros 0.2.4 (Rust crate) - MIT OR Apache-2.0 - [78]
+foreign-types-shared 0.3.1 (Rust crate) - MIT OR Apache-2.0 - [78]
+form_urlencoded 1.2.3 (Rust crate) - MIT OR Apache-2.0 - [79]
+futures-channel 0.3.34 (Rust crate) - MIT OR Apache-2.0 - [80]
+futures-core 0.3.34 (Rust crate) - MIT OR Apache-2.0 - [80]
+futures-executor 0.3.34 (Rust crate) - MIT OR Apache-2.0 - [80]
+futures-io 0.3.34 (Rust crate) - MIT OR Apache-2.0 - [80]
+futures-lite 2.6.1 (Rust crate) - Apache-2.0 OR MIT - [18] [9]
+futures-macro 0.3.34 (Rust crate) - MIT OR Apache-2.0 - [80]
+futures-task 0.3.34 (Rust crate) - MIT OR Apache-2.0 - [80]
+futures-util 0.3.34 (Rust crate) - MIT OR Apache-2.0 - [80]
+gdk 0.18.2 (Rust crate) - MIT - [17]
+gdk-pixbuf 0.18.5 (Rust crate) - MIT - [17]
+gdk-pixbuf-sys 0.18.0 (Rust crate) - MIT - [17]
+gdk-sys 0.18.2 (Rust crate) - MIT - [17]
+gdkwayland-sys 0.18.2 (Rust crate) - MIT - [17]
+gdkx11 0.18.2 (Rust crate) - MIT - [17]
+gdkx11-sys 0.18.2 (Rust crate) - MIT - [17]
+generic-array 0.14.7 (Rust crate) - MIT - [81]
+getrandom 0.2.17 (Rust crate) - MIT OR Apache-2.0 - [82]
+getrandom 0.3.4 (Rust crate) - MIT OR Apache-2.0 - [83]
+getrandom 0.4.3 (Rust crate) - MIT OR Apache-2.0 - [84]
+gif 0.14.2 (Rust crate) - MIT OR Apache-2.0 - [85]
+gio 0.18.4 (Rust crate) - MIT - [17]
+gio-sys 0.18.1 (Rust crate) - MIT - [17]
+glib 0.18.5 (Rust crate) - MIT - [17]
+glib-macros 0.18.5 (Rust crate) - MIT - [17]
+glib-sys 0.18.1 (Rust crate) - MIT - [17]
+glob 0.3.4 (Rust crate) - MIT OR Apache-2.0 - [24]
+gobject-sys 0.18.0 (Rust crate) - MIT - [17]
+graphology 0.26.0 (npm package) - MIT - [86]
+graphology-layout-forceatlas2 0.10.1 (npm package) - MIT - [86]
+graphology-types 0.24.8 (npm package) - MIT - [87]
+graphology-utils 2.5.2 (npm package) - MIT - [88]
+gtk 0.18.2 (Rust crate) - MIT - [17]
+gtk-sys 0.18.2 (Rust crate) - MIT - [17]
+gtk3-macros 0.18.2 (Rust crate) - MIT - [17]
+hashbrown 0.17.1 (Rust crate) - MIT OR Apache-2.0 - [89]
+hashlink 0.12.2 (Rust crate) - MIT OR Apache-2.0 - [90]
+heck 0.4.1 (Rust crate) - MIT OR Apache-2.0 - [91]
+heck 0.5.0 (Rust crate) - MIT OR Apache-2.0 - [91]
+hex 0.4.3 (Rust crate) - MIT OR Apache-2.0 - [92]
+html-parse-stringify 4.0.1 (npm package) - MIT - [93]
+html5ever 0.39.0 (Rust crate) - MIT OR Apache-2.0 - [94]
+http 1.5.0 (Rust crate) - MIT OR Apache-2.0 - [95]
+http-body 1.1.0 (Rust crate) - MIT - [96]
+http-body-util 0.1.5 (Rust crate) - MIT - [96]
+httparse 1.10.1 (Rust crate) - MIT OR Apache-2.0 - [97]
+httpdate 1.0.3 (Rust crate) - MIT OR Apache-2.0 - [98]
+hybrid-array 0.4.15 (Rust crate) - MIT OR Apache-2.0 - [99]
+hyper 1.12.0 (Rust crate) - MIT - [100]
+hyper-rustls 0.27.10 (Rust crate) - Apache-2.0 OR ISC OR MIT - [101]
+hyper-util 0.1.21 (Rust crate) - MIT - [102]
+i18next 27.0.1 (npm package) - MIT - [103]
+IBM Plex Mono 2.5.0 (embedded font) - OFL-1.1 - [104]
+IBM Plex Sans 1.3.6 (embedded font) - OFL-1.1 - [104]
+ico 0.6.0 (Rust crate) - MIT - [105]
+icu_collections 2.4.0 (Rust crate) - Unicode-3.0 - [106]
+icu_locale_core 2.4.0 (Rust crate) - Unicode-3.0 - [106]
+icu_normalizer 2.4.0 (Rust crate) - Unicode-3.0 - [106]
+icu_normalizer_data 2.4.0 (Rust crate) - Unicode-3.0 - [106]
+icu_properties 2.4.0 (Rust crate) - Unicode-3.0 - [106]
+icu_properties_data 2.4.0 (Rust crate) - Unicode-3.0 - [106]
+icu_provider 2.4.0 (Rust crate) - Unicode-3.0 - [106]
+ident_case 1.0.1 (Rust crate) - MIT OR Apache-2.0 - [107]
+idna 1.1.0 (Rust crate) - MIT OR Apache-2.0 - [108]
+idna_adapter 1.2.2 (Rust crate) - Apache-2.0 OR MIT - [109]
+image 0.25.10 (Rust crate) - MIT OR Apache-2.0 - [70]
+image-webp 0.2.4 (Rust crate) - MIT OR Apache-2.0 - [70]
+indexmap 2.14.2 (Rust crate) - Apache-2.0 OR MIT - [110]
+infer 0.22.0 (Rust crate) - MIT - [111]
+ipnet 2.12.2 (Rust crate) - MIT OR Apache-2.0 - [112]
+ipnetwork 0.21.1 (Rust crate) - MIT OR Apache-2.0 - [113]
+is-docker 0.2.0 (Rust crate) - MIT - [114]
+is-wsl 0.4.0 (Rust crate) - MIT - [114]
+isbot 5.2.2 (npm package) - Unlicense - [115]
 itoa 1.0.18 (Rust crate) - MIT OR Apache-2.0 - [9]
-javascriptcore-rs 1.1.2 (Rust crate) - MIT - [111]
-javascriptcore-rs-sys 1.1.1 (Rust crate) - MIT - [112]
-json-patch 4.2.0 (Rust crate) - MIT OR Apache-2.0 - [113]
-jsonptr 0.7.1 (Rust crate) - MIT OR Apache-2.0 - [114]
-keyboard-types 0.8.3 (Rust crate) - MIT OR Apache-2.0 - [115]
+javascriptcore-rs 1.1.2 (Rust crate) - MIT - [116]
+javascriptcore-rs-sys 1.1.1 (Rust crate) - MIT - [117]
+json-patch 4.2.0 (Rust crate) - MIT OR Apache-2.0 - [118]
+jsonptr 0.7.1 (Rust crate) - MIT OR Apache-2.0 - [119]
+keyboard-types 0.8.3 (Rust crate) - MIT OR Apache-2.0 - [120]
+krilla 0.8.2 (Rust crate) - MIT OR Apache-2.0 - [8]
+kurbo 0.13.1 (Rust crate) - Apache-2.0 OR MIT - [121]
 lazy_static 1.5.1 (Rust crate) - MIT OR Apache-2.0 - [9]
-ldap-parser 0.5.1 (Rust crate) - MIT OR Apache-2.0 - [14]
-libc 0.2.191 (Rust crate) - MIT OR Apache-2.0 - [116]
-libdbus-sys 0.2.7 (Rust crate) - Apache-2.0 OR MIT - [117] [48]
-libsqlite3-sys 0.39.1 (Rust crate) - MIT - [118]
+ldap-parser 0.5.1 (Rust crate) - MIT OR Apache-2.0 - [15]
+libc 0.2.191 (Rust crate) - MIT OR Apache-2.0 - [122]
+libdbus-sys 0.2.7 (Rust crate) - Apache-2.0 OR MIT - [123] [50]
+libsqlite3-sys 0.39.1 (Rust crate) - MIT - [124]
 linux-raw-sys 0.12.1 (Rust crate) - Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT - [9]
-litemap 0.8.3 (Rust crate) - Unicode-3.0 - [101]
-lock_api 0.4.14 (Rust crate) - MIT OR Apache-2.0 - [119]
-log 0.4.35 (Rust crate) - MIT OR Apache-2.0 - [23]
-lru 0.19.0 (Rust crate) - MIT - [120]
-lucide-react 0.544.0 (npm package) - ISC - [121]
-lz4_flex 0.14.2 (Rust crate) - MIT - [122]
-markup5ever 0.39.0 (Rust crate) - MIT OR Apache-2.0 - [90]
-matchers 0.2.0 (Rust crate) - MIT - [123]
-matchit 0.8.4 (Rust crate) - MIT AND BSD-3-Clause - [124] [125]
-maxminddb 0.32.0 (Rust crate) - ISC - [126]
-md-5 0.11.0 (Rust crate) - MIT OR Apache-2.0 - [127]
+litemap 0.8.3 (Rust crate) - Unicode-3.0 - [106]
+lock_api 0.4.14 (Rust crate) - MIT OR Apache-2.0 - [125]
+log 0.4.35 (Rust crate) - MIT OR Apache-2.0 - [24]
+lru 0.19.0 (Rust crate) - MIT - [126]
+lucide-react 0.544.0 (npm package) - ISC - [127]
+lz4_flex 0.14.2 (Rust crate) - MIT - [128]
+markup5ever 0.39.0 (Rust crate) - MIT OR Apache-2.0 - [94]
+matchers 0.2.0 (Rust crate) - MIT - [129]
+matchit 0.8.4 (Rust crate) - MIT AND BSD-3-Clause - [130] [131]
+maxminddb 0.32.0 (Rust crate) - ISC - [132]
+md-5 0.11.0 (Rust crate) - MIT OR Apache-2.0 - [133]
 memchr 2.8.3 (Rust crate) - Unlicense OR MIT - [10]
-memoffset 0.9.1 (Rust crate) - MIT - [128]
-mime 0.3.18 (Rust crate) - MIT OR Apache-2.0 - [129]
+memoffset 0.9.1 (Rust crate) - MIT - [134]
+mime 0.3.18 (Rust crate) - MIT OR Apache-2.0 - [135]
 minimal-lexical 0.2.1 (Rust crate) - MIT OR Apache-2.0 - [9]
-miniz_oxide 0.8.9 (Rust crate) - MIT OR Zlib OR Apache-2.0 - [130] [131]
-miniz_oxide 0.9.1 (Rust crate) - MIT OR Zlib OR Apache-2.0 - [130] [131]
-mio 1.2.4 (Rust crate) - MIT - [132]
-moxcms 0.8.1 (Rust crate) - BSD-3-Clause OR Apache-2.0 - [133]
-muda 0.20.0 (Rust crate) - Apache-2.0 OR MIT - [134]
-new_debug_unreachable 1.0.6 (Rust crate) - MIT - [135]
-nom 7.1.3 (Rust crate) - MIT - [136]
-nom-derive 0.10.1 (Rust crate) - MIT OR Apache-2.0 - [14]
+miniz_oxide 0.8.9 (Rust crate) - MIT OR Zlib OR Apache-2.0 - [136] [137]
+miniz_oxide 0.9.1 (Rust crate) - MIT OR Zlib OR Apache-2.0 - [136] [137]
+mio 1.2.4 (Rust crate) - MIT - [138]
+moxcms 0.8.1 (Rust crate) - BSD-3-Clause OR Apache-2.0 - [139]
+muda 0.20.0 (Rust crate) - Apache-2.0 OR MIT - [140]
+new_debug_unreachable 1.0.6 (Rust crate) - MIT - [141]
+nom 7.1.3 (Rust crate) - MIT - [142]
+nom-derive 0.10.1 (Rust crate) - MIT OR Apache-2.0 - [15]
 nom-derive-impl 0.10.1 (Rust crate) - MIT OR Apache-2.0 - [8]
-nu-ansi-term 0.50.3 (Rust crate) - MIT - [137]
+nu-ansi-term 0.50.3 (Rust crate) - MIT - [143]
 num_enum 0.7.6 (Rust crate) - BSD-3-Clause OR MIT OR Apache-2.0 - [9]
 num_enum_derive 0.7.6 (Rust crate) - BSD-3-Clause OR MIT OR Apache-2.0 - [9]
-num-bigint 0.4.8 (Rust crate) - MIT OR Apache-2.0 - [23]
-num-conv 0.2.2 (Rust crate) - MIT OR Apache-2.0 - [138]
-num-integer 0.1.47 (Rust crate) - MIT OR Apache-2.0 - [23]
-num-traits 0.2.19 (Rust crate) - MIT OR Apache-2.0 - [23]
+num-bigint 0.4.8 (Rust crate) - MIT OR Apache-2.0 - [24]
+num-conv 0.2.2 (Rust crate) - MIT OR Apache-2.0 - [144]
+num-integer 0.1.47 (Rust crate) - MIT OR Apache-2.0 - [24]
+num-traits 0.2.19 (Rust crate) - MIT OR Apache-2.0 - [24]
 objc2 0.6.5 (Rust crate) - MIT - [8]
 objc2-app-kit 0.3.2 (Rust crate) - Zlib OR Apache-2.0 OR MIT - [8]
 objc2-core-foundation 0.3.2 (Rust crate) - Zlib OR Apache-2.0 OR MIT - [8]
@@ -274,73 +284,76 @@ objc2-exception-helper 0.1.1 (Rust crate) - Zlib OR Apache-2.0 OR MIT - [8]
 objc2-foundation 0.3.2 (Rust crate) - MIT - [8]
 objc2-quartz-core 0.3.2 (Rust crate) - Zlib OR Apache-2.0 OR MIT - [8]
 objc2-web-kit 0.3.2 (Rust crate) - Zlib OR Apache-2.0 OR MIT - [8]
-oid-registry 0.8.1 (Rust crate) - MIT OR Apache-2.0 - [14]
+oid-registry 0.8.1 (Rust crate) - MIT OR Apache-2.0 - [15]
 once_cell 1.21.4 (Rust crate) - MIT OR Apache-2.0 - [9]
-open 5.4.5 (Rust crate) - MIT - [139]
-openssl-probe 0.2.2 (Rust crate) - MIT OR Apache-2.0 - [30]
-option-ext 0.2.0 (Rust crate) - MPL-2.0 - [140]
+open 5.4.5 (Rust crate) - MIT - [145]
+openssl-probe 0.2.2 (Rust crate) - MIT OR Apache-2.0 - [32]
+option-ext 0.2.0 (Rust crate) - MPL-2.0 - [146]
 ordered-stream 0.2.0 (Rust crate) - MIT OR Apache-2.0 - [9]
-pango 0.18.3 (Rust crate) - MIT - [16]
-pango-sys 0.18.0 (Rust crate) - MIT - [16]
+pango 0.18.3 (Rust crate) - MIT - [17]
+pango-sys 0.18.0 (Rust crate) - MIT - [17]
 parking 2.2.1 (Rust crate) - Apache-2.0 OR MIT - [9]
-parking_lot 0.12.5 (Rust crate) - MIT OR Apache-2.0 - [119]
-parking_lot_core 0.9.12 (Rust crate) - MIT OR Apache-2.0 - [119]
-percent-encoding 2.3.2 (Rust crate) - MIT OR Apache-2.0 - [103]
-phf 0.11.3 (Rust crate) - MIT - [141]
-phf 0.13.1 (Rust crate) - MIT - [141]
-phf_generator 0.13.1 (Rust crate) - MIT - [141]
-phf_macros 0.13.1 (Rust crate) - MIT - [141]
-phf_shared 0.11.3 (Rust crate) - MIT - [141]
-phf_shared 0.13.1 (Rust crate) - MIT - [141]
+parking_lot 0.12.5 (Rust crate) - MIT OR Apache-2.0 - [125]
+parking_lot_core 0.9.12 (Rust crate) - MIT OR Apache-2.0 - [125]
+pdf-writer 0.15.0 (Rust crate) - MIT OR Apache-2.0 - [107]
+percent-encoding 2.3.2 (Rust crate) - MIT OR Apache-2.0 - [108]
+phf 0.11.3 (Rust crate) - MIT - [147]
+phf 0.13.1 (Rust crate) - MIT - [147]
+phf_generator 0.13.1 (Rust crate) - MIT - [147]
+phf_macros 0.13.1 (Rust crate) - MIT - [147]
+phf_shared 0.11.3 (Rust crate) - MIT - [147]
+phf_shared 0.13.1 (Rust crate) - MIT - [147]
 pin-project-lite 0.2.19 (Rust crate) - Apache-2.0 OR MIT - [9]
 piper 0.2.5 (Rust crate) - MIT OR Apache-2.0 - [9]
-plist 1.10.3 (Rust crate) - MIT - [142]
-png 0.18.1 (Rust crate) - MIT OR Apache-2.0 - [143]
+plist 1.10.3 (Rust crate) - MIT - [148]
+png 0.18.1 (Rust crate) - MIT OR Apache-2.0 - [149]
 polling 3.11.0 (Rust crate) - Apache-2.0 OR MIT - [9]
-potential_utf 0.1.6 (Rust crate) - Unicode-3.0 - [101]
-powerfmt 0.2.1 (Rust crate) - MIT OR Apache-2.0 - [144]
-precomputed-hash 0.1.1 (Rust crate) - MIT - [145]
+polycool 0.4.0 (Rust crate) - MIT OR Apache-2.0 - [121]
+potential_utf 0.1.6 (Rust crate) - Unicode-3.0 - [106]
+powerfmt 0.2.1 (Rust crate) - MIT OR Apache-2.0 - [150]
+precomputed-hash 0.1.1 (Rust crate) - MIT - [151]
 proc-macro-crate 1.3.1 (Rust crate) - MIT OR Apache-2.0 - [9]
 proc-macro-crate 2.0.2 (Rust crate) - MIT OR Apache-2.0 - [9]
 proc-macro-crate 3.5.0 (Rust crate) - MIT OR Apache-2.0 - [9]
-proc-macro-error 1.0.4 (Rust crate) - MIT OR Apache-2.0 - [146]
-proc-macro-error-attr 1.0.4 (Rust crate) - MIT OR Apache-2.0 - [146]
+proc-macro-error 1.0.4 (Rust crate) - MIT OR Apache-2.0 - [152]
+proc-macro-error-attr 1.0.4 (Rust crate) - MIT OR Apache-2.0 - [152]
 proc-macro2 1.0.107 (Rust crate) - MIT OR Apache-2.0 - [9]
-pxfm 0.1.30 (Rust crate) - BSD-3-Clause OR Apache-2.0 - [133]
-quick-error 2.0.1 (Rust crate) - MIT OR Apache-2.0 - [147]
-quick-xml 0.42.0 (Rust crate) - MIT - [148]
+pxfm 0.1.30 (Rust crate) - BSD-3-Clause OR Apache-2.0 - [139]
+quick-error 2.0.1 (Rust crate) - MIT OR Apache-2.0 - [153]
+quick-xml 0.42.0 (Rust crate) - MIT - [154]
 quote 1.0.47 (Rust crate) - MIT OR Apache-2.0 - [9]
-raw-window-handle 0.6.2 (Rust crate) - MIT OR Apache-2.0 OR Zlib - [149]
-react 19.2.0 (npm package) - MIT - [150]
-react-dom 19.2.0 (npm package) - MIT - [150]
-react-i18next 18.0.0 (npm package) - MIT - [151]
-regex 1.13.1 (Rust crate) - MIT OR Apache-2.0 - [23]
-regex-automata 0.4.18 (Rust crate) - MIT OR Apache-2.0 - [23]
-regex-syntax 0.8.11 (Rust crate) - MIT OR Apache-2.0 - [23]
-reqwest 0.13.5 (Rust crate) - MIT OR Apache-2.0 - [152]
-rfd 0.17.2 (Rust crate) - MIT - [153] [154]
-ring 0.17.14 (Rust crate) - Apache-2.0 AND ISC - [155] [156] [157]
-rusqlite 0.41.1 (Rust crate) - MIT - [118]
+raw-window-handle 0.6.2 (Rust crate) - MIT OR Apache-2.0 OR Zlib - [155]
+react 19.2.0 (npm package) - MIT - [156]
+react-dom 19.2.0 (npm package) - MIT - [156]
+react-i18next 18.0.0 (npm package) - MIT - [157]
+read-fonts 0.39.2 (Rust crate) - MIT OR Apache-2.0 - [77]
+regex 1.13.1 (Rust crate) - MIT OR Apache-2.0 - [24]
+regex-automata 0.4.18 (Rust crate) - MIT OR Apache-2.0 - [24]
+regex-syntax 0.8.11 (Rust crate) - MIT OR Apache-2.0 - [24]
+reqwest 0.13.5 (Rust crate) - MIT OR Apache-2.0 - [158]
+rfd 0.17.2 (Rust crate) - MIT - [159] [160]
+ring 0.17.14 (Rust crate) - Apache-2.0 AND ISC - [161] [162] [163]
+rusqlite 0.41.1 (Rust crate) - MIT - [124]
 rustc-hash 2.1.3 (Rust crate) - Apache-2.0 OR MIT - [9]
-rusticata-macros 4.1.0 (Rust crate) - MIT OR Apache-2.0 - [14]
+rusticata-macros 4.1.0 (Rust crate) - MIT OR Apache-2.0 - [15]
 rustix 1.1.6 (Rust crate) - Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT - [9]
-rustls 0.23.46 (Rust crate) - Apache-2.0 OR ISC OR MIT - [97]
-rustls-native-certs 0.8.5 (Rust crate) - Apache-2.0 OR ISC OR MIT - [97]
-rustls-pki-types 1.15.1 (Rust crate) - MIT OR Apache-2.0 - [158]
-rustls-platform-verifier 0.7.1 (Rust crate) - MIT OR Apache-2.0 - [159]
-rustls-webpki 0.103.16 (Rust crate) - ISC - [160]
+rustls 0.23.46 (Rust crate) - Apache-2.0 OR ISC OR MIT - [101]
+rustls-native-certs 0.8.5 (Rust crate) - Apache-2.0 OR ISC OR MIT - [101]
+rustls-pki-types 1.15.1 (Rust crate) - MIT OR Apache-2.0 - [164]
+rustls-platform-verifier 0.7.1 (Rust crate) - MIT OR Apache-2.0 - [165]
+rustls-webpki 0.103.16 (Rust crate) - ISC - [166]
 rustversion 1.0.23 (Rust crate) - MIT OR Apache-2.0 - [9]
-ruzstd 0.9.1 (Rust crate) - MIT - [161]
-ryu 1.0.23 (Rust crate) - Apache-2.0 OR BSL-1.0 - [56]
-same-file 1.0.6 (Rust crate) - Unlicense OR MIT - [162]
-schannel 0.1.30 (Rust crate) - MIT - [163]
-scheduler 0.27.0 (npm package) - MIT - [150]
-schemars 0.8.22 (Rust crate) - MIT - [164]
-schemars_derive 0.8.22 (Rust crate) - MIT - [165] [164]
-scopeguard 1.2.0 (Rust crate) - MIT OR Apache-2.0 - [166]
-security-framework 3.7.0 (Rust crate) - MIT OR Apache-2.0 - [167]
-security-framework-sys 2.17.0 (Rust crate) - MIT OR Apache-2.0 - [167]
-selectors 0.38.0 (Rust crate) - MPL-2.0 - [140]
+ruzstd 0.9.1 (Rust crate) - MIT - [167]
+ryu 1.0.23 (Rust crate) - Apache-2.0 OR BSL-1.0 - [58]
+same-file 1.0.6 (Rust crate) - Unlicense OR MIT - [168]
+schannel 0.1.30 (Rust crate) - MIT - [169]
+scheduler 0.27.0 (npm package) - MIT - [156]
+schemars 0.8.22 (Rust crate) - MIT - [170]
+schemars_derive 0.8.22 (Rust crate) - MIT - [171] [170]
+scopeguard 1.2.0 (Rust crate) - MIT OR Apache-2.0 - [172]
+security-framework 3.7.0 (Rust crate) - MIT OR Apache-2.0 - [173]
+security-framework-sys 2.17.0 (Rust crate) - MIT OR Apache-2.0 - [173]
+selectors 0.38.0 (Rust crate) - MPL-2.0 - [146]
 semver 1.0.28 (Rust crate) - MIT OR Apache-2.0 - [9]
 serde 1.0.229 (Rust crate) - MIT OR Apache-2.0 - [9]
 serde_core 1.0.229 (Rust crate) - MIT OR Apache-2.0 - [9]
@@ -349,117 +362,121 @@ serde_derive_internals 0.29.1 (Rust crate) - MIT OR Apache-2.0 - [9]
 serde_json 1.0.154 (Rust crate) - MIT OR Apache-2.0 - [9]
 serde_path_to_error 0.1.20 (Rust crate) - MIT OR Apache-2.0 - [9]
 serde_repr 0.1.21 (Rust crate) - MIT OR Apache-2.0 - [9]
-serde_spanned 1.1.3 (Rust crate) - MIT OR Apache-2.0 - [168]
-serde_urlencoded 0.7.1 (Rust crate) - MIT OR Apache-2.0 - [169]
-serde_with 3.24.0 (Rust crate) - MIT OR Apache-2.0 - [170]
-serde_with_macros 3.24.0 (Rust crate) - MIT OR Apache-2.0 - [170]
+serde_spanned 1.1.3 (Rust crate) - MIT OR Apache-2.0 - [174]
+serde_urlencoded 0.7.1 (Rust crate) - MIT OR Apache-2.0 - [175]
+serde_with 3.24.0 (Rust crate) - MIT OR Apache-2.0 - [176]
+serde_with_macros 3.24.0 (Rust crate) - MIT OR Apache-2.0 - [176]
 serde-untagged 0.1.9 (Rust crate) - MIT OR Apache-2.0 - [9]
-serialize-to-javascript 0.1.2 (Rust crate) - MIT OR Apache-2.0 - [171]
-serialize-to-javascript-impl 0.1.2 (Rust crate) - MIT OR Apache-2.0 - [171]
-seroval 1.7.10 (npm package) - MIT - [172]
-seroval-plugins 1.7.8 (npm package) - MIT - [172]
+serialize-to-javascript 0.1.2 (Rust crate) - MIT OR Apache-2.0 - [177]
+serialize-to-javascript-impl 0.1.2 (Rust crate) - MIT OR Apache-2.0 - [177]
+seroval 1.7.10 (npm package) - MIT - [178]
+seroval-plugins 1.7.8 (npm package) - MIT - [178]
 servo_arc 0.4.3 (Rust crate) - MIT OR Apache-2.0 - [9]
-sha1 0.11.0 (Rust crate) - MIT OR Apache-2.0 - [127]
-sha2 0.10.9 (Rust crate) - MIT OR Apache-2.0 - [173]
-sha2 0.11.1 (Rust crate) - MIT OR Apache-2.0 - [127]
-sharded-slab 0.1.7 (Rust crate) - MIT - [174]
-sigma 3.0.2 (npm package) - MIT - [175]
-signal-hook-registry 1.4.8 (Rust crate) - MIT OR Apache-2.0 - [176]
-simd-adler32 0.3.10 (Rust crate) - MIT - [177]
-siphasher 1.0.4 (Rust crate) - MIT OR Apache-2.0 - [16]
-slab 0.4.12 (Rust crate) - MIT - [178]
-smallvec 1.16.5 (Rust crate) - MIT OR Apache-2.0 - [179]
-snmp-parser 0.11.0 (Rust crate) - MIT OR Apache-2.0 - [14]
-socket2 0.6.5 (Rust crate) - MIT OR Apache-2.0 - [30]
-softbuffer 0.4.8 (Rust crate) - MIT OR Apache-2.0 - [180]
-soup3 0.5.0 (Rust crate) - MIT - [112]
-soup3-sys 0.5.0 (Rust crate) - MIT - [112]
-stable_deref_trait 1.2.1 (Rust crate) - MIT OR Apache-2.0 - [181]
-string_cache 0.9.0 (Rust crate) - MIT OR Apache-2.0 - [36]
-strsim 0.11.1 (Rust crate) - MIT - [182]
-subtle 2.6.1 (Rust crate) - BSD-3-Clause - [183]
-swift-rs 1.0.9 (Rust crate) - MIT OR Apache-2.0 - [184]
+sha1 0.11.0 (Rust crate) - MIT OR Apache-2.0 - [133]
+sha2 0.10.9 (Rust crate) - MIT OR Apache-2.0 - [179]
+sha2 0.11.1 (Rust crate) - MIT OR Apache-2.0 - [133]
+sharded-slab 0.1.7 (Rust crate) - MIT - [180]
+sigma 3.0.2 (npm package) - MIT - [181]
+signal-hook-registry 1.4.8 (Rust crate) - MIT OR Apache-2.0 - [182]
+simd-adler32 0.3.10 (Rust crate) - MIT - [183]
+siphasher 1.0.4 (Rust crate) - MIT OR Apache-2.0 - [17]
+skrifa 0.42.1 (Rust crate) - MIT OR Apache-2.0 - [77]
+slab 0.4.12 (Rust crate) - MIT - [184]
+smallvec 1.16.5 (Rust crate) - MIT OR Apache-2.0 - [185]
+snmp-parser 0.11.0 (Rust crate) - MIT OR Apache-2.0 - [15]
+socket2 0.6.5 (Rust crate) - MIT OR Apache-2.0 - [32]
+softbuffer 0.4.8 (Rust crate) - MIT OR Apache-2.0 - [186]
+soup3 0.5.0 (Rust crate) - MIT - [117]
+soup3-sys 0.5.0 (Rust crate) - MIT - [117]
+stable_deref_trait 1.2.1 (Rust crate) - MIT OR Apache-2.0 - [187]
+strict-num 0.1.1 (Rust crate) - MIT - [188]
+string_cache 0.9.0 (Rust crate) - MIT OR Apache-2.0 - [38]
+strsim 0.11.1 (Rust crate) - MIT - [189]
+subsetter 0.2.6 (Rust crate) - MIT OR Apache-2.0 - [107] [190]
+subtle 2.6.1 (Rust crate) - BSD-3-Clause - [191]
+swift-rs 1.0.9 (Rust crate) - MIT OR Apache-2.0 - [192]
 syn 1.0.109 (Rust crate) - MIT OR Apache-2.0 - [9]
 syn 2.0.119 (Rust crate) - MIT OR Apache-2.0 - [9]
 syn 3.0.9 (Rust crate) - MIT OR Apache-2.0 - [9]
-sync_wrapper 1.0.2 (Rust crate) - Apache-2.0 - [56]
-synstructure 0.13.2 (Rust crate) - MIT - [185]
-synstructure 0.14.0 (Rust crate) - MIT - [185]
-tao 0.37.2 (Rust crate) - Apache-2.0 - [55]
-tauri 2.12.5 (Rust crate) - Apache-2.0 OR MIT - [186]
-tauri-codegen 2.7.4 (Rust crate) - Apache-2.0 OR MIT - [186]
-tauri-macros 2.7.4 (Rust crate) - Apache-2.0 OR MIT - [186]
+sync_wrapper 1.0.2 (Rust crate) - Apache-2.0 - [58]
+synstructure 0.13.2 (Rust crate) - MIT - [193]
+synstructure 0.14.0 (Rust crate) - MIT - [193]
+tao 0.37.2 (Rust crate) - Apache-2.0 - [57]
+tauri 2.12.5 (Rust crate) - Apache-2.0 OR MIT - [194]
+tauri-codegen 2.7.4 (Rust crate) - Apache-2.0 OR MIT - [194]
+tauri-macros 2.7.4 (Rust crate) - Apache-2.0 OR MIT - [194]
 tauri-plugin-dialog 2.8.4 (Rust crate) - Apache-2.0 OR MIT - [8]
 tauri-plugin-fs 2.7.1 (Rust crate) - Apache-2.0 OR MIT - [8]
 tauri-plugin-opener 2.7.2 (Rust crate) - Apache-2.0 OR MIT - [8]
 tauri-plugin-single-instance 2.5.5 (Rust crate) - Apache-2.0 OR MIT - [8]
-tauri-runtime 2.12.2 (Rust crate) - Apache-2.0 OR MIT - [186]
-tauri-runtime-wry 2.12.3 (Rust crate) - Apache-2.0 OR MIT - [186]
-tauri-utils 2.10.2 (Rust crate) - Apache-2.0 OR MIT - [186]
-tempfile 3.27.0 (Rust crate) - MIT OR Apache-2.0 - [187]
-tendril 0.5.1 (Rust crate) - MIT OR Apache-2.0 - [188]
+tauri-runtime 2.12.2 (Rust crate) - Apache-2.0 OR MIT - [194]
+tauri-runtime-wry 2.12.3 (Rust crate) - Apache-2.0 OR MIT - [194]
+tauri-utils 2.10.2 (Rust crate) - Apache-2.0 OR MIT - [194]
+tempfile 3.27.0 (Rust crate) - MIT OR Apache-2.0 - [195]
+tendril 0.5.1 (Rust crate) - MIT OR Apache-2.0 - [196]
 termcolor 1.4.1 (Rust crate) - Unlicense OR MIT - [10]
 thiserror 1.0.69 (Rust crate) - MIT OR Apache-2.0 - [9]
 thiserror 2.0.21 (Rust crate) - MIT OR Apache-2.0 - [9]
 thiserror-impl 1.0.69 (Rust crate) - MIT OR Apache-2.0 - [9]
 thiserror-impl 2.0.21 (Rust crate) - MIT OR Apache-2.0 - [9]
-thread_local 1.1.10 (Rust crate) - MIT OR Apache-2.0 - [119]
-time 0.3.55 (Rust crate) - MIT OR Apache-2.0 - [189]
-time-core 0.1.9 (Rust crate) - MIT OR Apache-2.0 - [189]
-time-macros 0.2.32 (Rust crate) - MIT OR Apache-2.0 - [189]
-tinystr 0.8.5 (Rust crate) - Unicode-3.0 - [101]
-tls-parser 0.12.2 (Rust crate) - MIT OR Apache-2.0 - [14]
-tokio 1.54.1 (Rust crate) - MIT - [190]
-tokio-macros 2.7.2 (Rust crate) - MIT - [191]
-tokio-rustls 0.26.6 (Rust crate) - MIT OR Apache-2.0 - [192]
-toml 1.2.1+spec-1.1.0 (Rust crate) - MIT OR Apache-2.0 - [168]
-toml_datetime 0.6.3 (Rust crate) - MIT OR Apache-2.0 - [30]
-toml_datetime 1.1.3+spec-1.1.0 (Rust crate) - MIT OR Apache-2.0 - [168]
-toml_edit 0.19.15 (Rust crate) - MIT OR Apache-2.0 - [168]
-toml_edit 0.20.2 (Rust crate) - MIT OR Apache-2.0 - [168]
-toml_edit 0.25.19+spec-1.1.0 (Rust crate) - MIT OR Apache-2.0 - [168]
-toml_parser 1.1.5+spec-1.1.0 (Rust crate) - MIT OR Apache-2.0 - [168]
-toml_writer 1.2.0+spec-1.1.0 (Rust crate) - MIT OR Apache-2.0 - [168]
-topojson-client 3.1.0 (npm package) - ISC - [193]
-tower 0.5.3 (Rust crate) - MIT - [194]
-tower-http 0.6.11 (Rust crate) - MIT - [195]
-tower-layer 0.3.3 (Rust crate) - MIT - [194]
-tower-service 0.3.3 (Rust crate) - MIT - [194]
-tracing 0.1.44 (Rust crate) - MIT - [196]
-tracing-attributes 0.1.31 (Rust crate) - MIT - [196]
-tracing-core 0.1.36 (Rust crate) - MIT - [196] [197]
-tracing-log 0.2.0 (Rust crate) - MIT - [196]
-tracing-subscriber 0.3.23 (Rust crate) - MIT - [196]
-try-lock 0.2.5 (Rust crate) - MIT - [198]
+thread_local 1.1.10 (Rust crate) - MIT OR Apache-2.0 - [125]
+time 0.3.55 (Rust crate) - MIT OR Apache-2.0 - [197]
+time-core 0.1.9 (Rust crate) - MIT OR Apache-2.0 - [197]
+time-macros 0.2.32 (Rust crate) - MIT OR Apache-2.0 - [197]
+tiny-skia-path 0.12.0 (Rust crate) - BSD-3-Clause - [198]
+tinystr 0.8.5 (Rust crate) - Unicode-3.0 - [106]
+tls-parser 0.12.2 (Rust crate) - MIT OR Apache-2.0 - [15]
+tokio 1.54.1 (Rust crate) - MIT - [199]
+tokio-macros 2.7.2 (Rust crate) - MIT - [200]
+tokio-rustls 0.26.6 (Rust crate) - MIT OR Apache-2.0 - [201]
+toml 1.2.1+spec-1.1.0 (Rust crate) - MIT OR Apache-2.0 - [174]
+toml_datetime 0.6.3 (Rust crate) - MIT OR Apache-2.0 - [32]
+toml_datetime 1.1.3+spec-1.1.0 (Rust crate) - MIT OR Apache-2.0 - [174]
+toml_edit 0.19.15 (Rust crate) - MIT OR Apache-2.0 - [174]
+toml_edit 0.20.2 (Rust crate) - MIT OR Apache-2.0 - [174]
+toml_edit 0.25.19+spec-1.1.0 (Rust crate) - MIT OR Apache-2.0 - [174]
+toml_parser 1.1.5+spec-1.1.0 (Rust crate) - MIT OR Apache-2.0 - [174]
+toml_writer 1.2.0+spec-1.1.0 (Rust crate) - MIT OR Apache-2.0 - [174]
+topojson-client 3.1.0 (npm package) - ISC - [202]
+tower 0.5.3 (Rust crate) - MIT - [203]
+tower-http 0.6.11 (Rust crate) - MIT - [204]
+tower-layer 0.3.3 (Rust crate) - MIT - [203]
+tower-service 0.3.3 (Rust crate) - MIT - [203]
+tracing 0.1.44 (Rust crate) - MIT - [205]
+tracing-attributes 0.1.31 (Rust crate) - MIT - [205]
+tracing-core 0.1.36 (Rust crate) - MIT - [205] [206]
+tracing-log 0.2.0 (Rust crate) - MIT - [205]
+tracing-subscriber 0.3.23 (Rust crate) - MIT - [205]
+try-lock 0.2.5 (Rust crate) - MIT - [207]
 ts-rs 12.0.1 (Rust crate) - MIT - [8]
 ts-rs-macros 12.0.1 (Rust crate) - MIT - [8]
-tslib 2.3.0 (npm package) - 0BSD - [199] [200]
-twox-hash 2.1.5 (Rust crate) - MIT - [201]
+tslib 2.3.0 (npm package) - 0BSD - [208] [209]
+twox-hash 2.1.5 (Rust crate) - MIT - [210]
 typeid 1.0.3 (Rust crate) - MIT OR Apache-2.0 - [9]
-typenum 1.20.1 (Rust crate) - MIT OR Apache-2.0 - [202]
-uds_windows 1.2.1 (Rust crate) - MIT - [203] [204]
-unicode-ident 1.0.27 (Rust crate) - (MIT OR Apache-2.0) AND Unicode-3.0 - [9] [205]
-unicode-segmentation 1.13.3 (Rust crate) - MIT OR Apache-2.0 - [87]
-untrusted 0.9.0 (Rust crate) - ISC - [206]
-url 2.5.9 (Rust crate) - MIT OR Apache-2.0 - [103]
-urlpattern 0.6.0 (Rust crate) - MIT - [207]
-use-sync-external-store 1.7.0 (npm package) - MIT - [150]
-utf_types 1.0.0 (Rust crate) - Apache-2.0 OR MIT - [208]
-utf8_iter 1.1.0 (Rust crate) - Apache-2.0 OR MIT - [208]
-uuid 1.29.1 (Rust crate) - Apache-2.0 OR MIT - [209]
+typenum 1.20.1 (Rust crate) - MIT OR Apache-2.0 - [211]
+uds_windows 1.2.1 (Rust crate) - MIT - [212] [213]
+unicode-ident 1.0.27 (Rust crate) - (MIT OR Apache-2.0) AND Unicode-3.0 - [9] [214]
+unicode-segmentation 1.13.3 (Rust crate) - MIT OR Apache-2.0 - [91]
+untrusted 0.9.0 (Rust crate) - ISC - [215]
+url 2.5.9 (Rust crate) - MIT OR Apache-2.0 - [108]
+urlpattern 0.6.0 (Rust crate) - MIT - [216]
+use-sync-external-store 1.7.0 (npm package) - MIT - [156]
+utf_types 1.0.0 (Rust crate) - Apache-2.0 OR MIT - [217]
+utf8_iter 1.1.0 (Rust crate) - Apache-2.0 OR MIT - [217]
+uuid 1.29.1 (Rust crate) - Apache-2.0 OR MIT - [218]
 walkdir 2.5.0 (Rust crate) - Unlicense OR MIT - [10]
-want 0.3.2 (Rust crate) - MIT - [210]
-web_atoms 0.2.6 (Rust crate) - MIT OR Apache-2.0 - [90]
-web-time 1.1.0 (Rust crate) - MIT OR Apache-2.0 - [211]
-webkit2gtk 2.0.2 (Rust crate) - MIT - [212]
-webkit2gtk-sys 2.0.2 (Rust crate) - MIT - [213]
+want 0.3.2 (Rust crate) - MIT - [219]
+web_atoms 0.2.6 (Rust crate) - MIT OR Apache-2.0 - [94]
+web-time 1.1.0 (Rust crate) - MIT OR Apache-2.0 - [220]
+webkit2gtk 2.0.2 (Rust crate) - MIT - [221]
+webkit2gtk-sys 2.0.2 (Rust crate) - MIT - [222]
 webview2-com 0.39.1 (Rust crate) - MIT - [8]
 webview2-com-macros 0.8.1 (Rust crate) - MIT - [8]
 webview2-com-sys 0.39.1 (Rust crate) - MIT - [8]
-weezl 0.1.12 (Rust crate) - MIT OR Apache-2.0 - [214]
-winapi 0.3.9 (Rust crate) - MIT OR Apache-2.0 - [215]
-winapi-util 0.1.11 (Rust crate) - Unlicense OR MIT - [162]
-window-vibrancy 0.8.1 (Rust crate) - Apache-2.0 OR MIT - [216]
+weezl 0.1.12 (Rust crate) - MIT OR Apache-2.0 - [223]
+winapi 0.3.9 (Rust crate) - MIT OR Apache-2.0 - [224]
+winapi-util 0.1.11 (Rust crate) - Unlicense OR MIT - [168]
+window-vibrancy 0.8.1 (Rust crate) - Apache-2.0 OR MIT - [225]
 windows 0.62.2 (Rust crate) - MIT OR Apache-2.0 - [8]
 windows-collections 0.3.2 (Rust crate) - MIT OR Apache-2.0 - [8]
 windows-core 0.62.2 (Rust crate) - MIT OR Apache-2.0 - [8]
@@ -473,32 +490,34 @@ windows-strings 0.5.1 (Rust crate) - MIT OR Apache-2.0 - [8]
 windows-sys 0.61.2 (Rust crate) - MIT OR Apache-2.0 - [8]
 windows-threading 0.2.1 (Rust crate) - MIT OR Apache-2.0 - [8]
 windows-version 0.1.7 (Rust crate) - MIT OR Apache-2.0 - [8]
-winnow 0.5.40 (Rust crate) - MIT - [217]
-winnow 1.0.5 (Rust crate) - MIT - [217]
-world-atlas 2.0.2 (npm package) - ISC - [218]
-writeable 0.6.4 (Rust crate) - Unicode-3.0 - [101]
-wry 0.57.1 (Rust crate) - Apache-2.0 OR MIT - [219]
+winnow 0.5.40 (Rust crate) - MIT - [226]
+winnow 1.0.5 (Rust crate) - MIT - [226]
+world-atlas 2.0.2 (npm package) - ISC - [227]
+write-fonts 0.48.1 (Rust crate) - MIT OR Apache-2.0 - [77]
+writeable 0.6.4 (Rust crate) - Unicode-3.0 - [106]
+wry 0.57.1 (Rust crate) - Apache-2.0 OR MIT - [228]
 x11 2.21.0 (Rust crate) - MIT - [9]
 x11-dl 2.21.0 (Rust crate) - MIT - [9]
-x509-parser 0.18.1 (Rust crate) - MIT OR Apache-2.0 - [14]
-yoke 0.8.4 (Rust crate) - Unicode-3.0 - [101]
-yoke-derive 0.8.4 (Rust crate) - Unicode-3.0 - [101]
-zbus 5.19.0 (Rust crate) - MIT - [220]
-zbus_macros 5.19.0 (Rust crate) - MIT - [220]
-zbus_names 4.3.5 (Rust crate) - MIT - [220]
-zcheapstr 1.2.0 (Rust crate) - MIT - [221]
-zerofrom 0.1.8 (Rust crate) - Unicode-3.0 - [101]
-zerofrom-derive 0.1.8 (Rust crate) - Unicode-3.0 - [101]
-zeroize 1.9.1 (Rust crate) - Apache-2.0 OR MIT - [222]
-zerotrie 0.2.5 (Rust crate) - Unicode-3.0 - [101]
-zerovec 0.11.9 (Rust crate) - Unicode-3.0 - [101]
-zerovec-derive 0.11.7 (Rust crate) - Unicode-3.0 - [101]
+x509-parser 0.18.1 (Rust crate) - MIT OR Apache-2.0 - [15]
+xmp-writer 0.3.3 (Rust crate) - MIT OR Apache-2.0 - [107]
+yoke 0.8.4 (Rust crate) - Unicode-3.0 - [106]
+yoke-derive 0.8.4 (Rust crate) - Unicode-3.0 - [106]
+zbus 5.19.0 (Rust crate) - MIT - [229]
+zbus_macros 5.19.0 (Rust crate) - MIT - [229]
+zbus_names 4.3.5 (Rust crate) - MIT - [229]
+zcheapstr 1.2.0 (Rust crate) - MIT - [230]
+zerofrom 0.1.8 (Rust crate) - Unicode-3.0 - [106]
+zerofrom-derive 0.1.8 (Rust crate) - Unicode-3.0 - [106]
+zeroize 1.9.1 (Rust crate) - Apache-2.0 OR MIT - [231]
+zerotrie 0.2.5 (Rust crate) - Unicode-3.0 - [106]
+zerovec 0.11.9 (Rust crate) - Unicode-3.0 - [106]
+zerovec-derive 0.11.7 (Rust crate) - Unicode-3.0 - [106]
 zmij 1.0.23 (Rust crate) - MIT - [9]
-zrender 6.1.0 (npm package) - BSD-3-Clause - [223]
-zune-core 0.5.3 (Rust crate) - MIT OR Apache-2.0 OR Zlib - [224]
-zune-jpeg 0.5.15 (Rust crate) - MIT OR Apache-2.0 OR Zlib - [224]
-zvariant 5.15.1 (Rust crate) - MIT - [220]
-zvariant_derive 5.15.1 (Rust crate) - MIT - [220]
+zrender 6.1.0 (npm package) - BSD-3-Clause - [232]
+zune-core 0.5.3 (Rust crate) - MIT OR Apache-2.0 OR Zlib - [233]
+zune-jpeg 0.5.15 (Rust crate) - MIT OR Apache-2.0 OR Zlib - [233]
+zvariant 5.15.1 (Rust crate) - MIT - [229]
+zvariant_derive 5.15.1 (Rust crate) - MIT - [229]
 zvariant_utils 4.2.0 (Rust crate) - MIT - [9]
 
 ==============================================================================
@@ -1004,7 +1023,7 @@ SOFTWARE.
 
 ==============================================================================
 [8] MIT License
-Used by: @tauri-apps/plugin-dialog 2.8.4, asn1-rs-impl 0.2.0, block2 0.6.2, brotli-decompressor 6.3.0, dispatch2 0.3.1, dlopen2 0.8.2, dlopen2_derive 0.4.3, dpi 0.1.2, etherparse 0.21.1, nom-derive-impl 0.10.1, objc2 0.6.5, objc2-app-kit 0.3.2, objc2-core-foundation 0.3.2, objc2-core-graphics 0.3.2, objc2-encode 4.1.0, objc2-exception-helper 0.1.1, objc2-foundation 0.3.2, objc2-quartz-core 0.3.2, objc2-web-kit 0.3.2, tauri-plugin-dialog 2.8.4, tauri-plugin-fs 2.7.1, tauri-plugin-opener 2.7.2, tauri-plugin-single-instance 2.5.5, ts-rs 12.0.1, ts-rs-macros 12.0.1, webview2-com 0.39.1, webview2-com-macros 0.8.1, webview2-com-sys 0.39.1, windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-numerics 0.3.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.61.2, windows-threading 0.2.1, windows-version 0.1.7
+Used by: @tauri-apps/plugin-dialog 2.8.4, asn1-rs-impl 0.2.0, block2 0.6.2, brotli-decompressor 6.3.0, dispatch2 0.3.1, dlopen2 0.8.2, dlopen2_derive 0.4.3, dpi 0.1.2, etherparse 0.21.1, krilla 0.8.2, nom-derive-impl 0.10.1, objc2 0.6.5, objc2-app-kit 0.3.2, objc2-core-foundation 0.3.2, objc2-core-graphics 0.3.2, objc2-encode 4.1.0, objc2-exception-helper 0.1.1, objc2-foundation 0.3.2, objc2-quartz-core 0.3.2, objc2-web-kit 0.3.2, tauri-plugin-dialog 2.8.4, tauri-plugin-fs 2.7.1, tauri-plugin-opener 2.7.2, tauri-plugin-single-instance 2.5.5, ts-rs 12.0.1, ts-rs-macros 12.0.1, webview2-com 0.39.1, webview2-com-macros 0.8.1, webview2-com-sys 0.39.1, windows 0.62.2, windows-collections 0.3.2, windows-core 0.62.2, windows-future 0.3.2, windows-implement 0.60.2, windows-interface 0.59.3, windows-link 0.2.1, windows-numerics 0.3.1, windows-result 0.4.1, windows-strings 0.5.1, windows-sys 0.61.2, windows-threading 0.2.1, windows-version 0.1.7
 ==============================================================================
 
 MIT License
@@ -1118,7 +1137,39 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-[13] MIT License
+[13] BSD 2-Clause "Simplified" License
+Used by: arrayref 0.3.9
+==============================================================================
+
+Copyright (c) 2015 David Roundy <roundyd@physics.oregonstate.edu>
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the
+   distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+==============================================================================
+[14] MIT License
 Used by: arrayvec 0.7.8
 ==============================================================================
 
@@ -1149,7 +1200,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[14] MIT License
+[15] MIT License
 Used by: asn1-rs 0.7.2, asn1-rs-derive 0.6.0, der-parser 10.0.0, ldap-parser 0.5.1, nom-derive 0.10.1, oid-registry 0.8.1, rusticata-macros 4.1.0, snmp-parser 0.11.0, tls-parser 0.12.2, x509-parser 0.18.1
 ==============================================================================
 
@@ -1180,7 +1231,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[15] MIT License
+[16] MIT License
 Used by: async-broadcast 0.7.2
 ==============================================================================
 
@@ -1207,7 +1258,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[16] MIT License
+[17] MIT License
 Used by: atk 0.18.2, atk-sys 0.18.2, cairo-rs 0.18.5, cairo-sys-rs 0.18.2, gdk 0.18.2, gdk-pixbuf 0.18.5, gdk-pixbuf-sys 0.18.0, gdk-sys 0.18.2, gdkwayland-sys 0.18.2, gdkx11 0.18.2, gdkx11-sys 0.18.2, gio 0.18.4, gio-sys 0.18.1, glib 0.18.5, glib-macros 0.18.5, glib-sys 0.18.1, gobject-sys 0.18.0, gtk 0.18.2, gtk-sys 0.18.2, gtk3-macros 0.18.2, pango 0.18.3, pango-sys 0.18.0, siphasher 1.0.4
 ==============================================================================
 
@@ -1230,7 +1281,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[17] MIT License
+[18] MIT License
 Used by: atomic-waker 1.1.2, futures-lite 2.6.1
 ==============================================================================
 
@@ -1281,7 +1332,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[18] MIT License
+[19] MIT License
 Used by: axum 0.8.9
 ==============================================================================
 
@@ -1312,7 +1363,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[19] MIT License
+[20] MIT License
 Used by: axum-core 0.5.6
 ==============================================================================
 
@@ -1345,8 +1396,8 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[20] MIT License
-Used by: base64 0.21.7
+[21] MIT License
+Used by: base64 0.21.7, base64 0.22.1
 ==============================================================================
 
 The MIT License (MIT)
@@ -1372,7 +1423,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[21] MIT License
+[22] MIT License
 Used by: base64 0.23.1
 ==============================================================================
 
@@ -1399,7 +1450,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[22] MIT License
+[23] MIT License
 Used by: bit-set 0.8.0, bit-vec 0.8.0
 ==============================================================================
 
@@ -1430,7 +1481,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[23] MIT License
+[24] MIT License
 Used by: bitflags 1.3.2, bitflags 2.13.2, glob 0.3.4, log 0.4.35, num-bigint 0.4.8, num-integer 0.1.47, num-traits 0.2.19, regex 1.13.1, regex-automata 0.4.18, regex-syntax 0.8.11
 ==============================================================================
 
@@ -1461,7 +1512,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[24] MIT License
+[25] MIT License
 Used by: block-buffer 0.10.4
 ==============================================================================
 
@@ -1492,7 +1543,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[25] MIT License
+[26] MIT License
 Used by: block-buffer 0.12.1
 ==============================================================================
 
@@ -1523,7 +1574,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[26] MIT License
+[27] MIT License
 Used by: brotli 9.1.1
 ==============================================================================
 
@@ -1548,8 +1599,39 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[27] MIT License
-Used by: bytemuck 1.25.2
+[28] MIT License
+Used by: bumpalo 3.20.3
+==============================================================================
+
+Copyright (c) 2019 Nick Fitzgerald
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+[29] MIT License
+Used by: bytemuck 1.25.2, bytemuck_derive 1.12.1
 ==============================================================================
 
 MIT License
@@ -1563,7 +1645,7 @@ The above copyright notice and this permission notice (including the next paragr
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[28] MIT License
+[30] MIT License
 Used by: bytes 1.12.1
 ==============================================================================
 
@@ -1594,7 +1676,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[29] MIT License
+[31] MIT License
 Used by: cfb 0.14.0
 ==============================================================================
 
@@ -1621,7 +1703,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[30] MIT License
+[32] MIT License
 Used by: cfg-if 1.0.5, openssl-probe 0.2.2, socket2 0.6.5, toml_datetime 0.6.3
 ==============================================================================
 
@@ -1652,7 +1734,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[31] MIT License
+[33] MIT License
 Used by: color_quant 1.1.0
 ==============================================================================
 
@@ -1679,7 +1761,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[32] LICENSE
+[34] LICENSE
 Used by: commander 2.20.3
 ==============================================================================
 
@@ -1707,7 +1789,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[33] MIT License
+[35] MIT License
 Used by: const-oid 0.10.2, cpufeatures 0.3.1
 ==============================================================================
 
@@ -1738,7 +1820,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[34] MIT License
+[36] MIT License
 Used by: cookie 0.18.3
 ==============================================================================
 
@@ -1770,7 +1852,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[35] LICENSE
+[37] LICENSE
 Used by: cookie-es 3.1.1
 ==============================================================================
 
@@ -1804,7 +1886,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[36] MIT License
+[38] MIT License
 Used by: core-foundation 0.10.1, core-foundation-sys 0.8.7, core-graphics 0.25.0, core-graphics-types 0.2.0, string_cache 0.9.0
 ==============================================================================
 
@@ -1835,7 +1917,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[37] MIT License
+[39] MIT License
 Used by: cpufeatures 0.2.17
 ==============================================================================
 
@@ -1866,7 +1948,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[38] MIT License
+[40] MIT License
 Used by: crc32fast 1.5.4
 ==============================================================================
 
@@ -1893,7 +1975,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[39] MIT License
+[41] MIT License
 Used by: crossbeam-channel 0.5.17, crossbeam-utils 0.8.23
 ==============================================================================
 
@@ -1926,7 +2008,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[40] MIT License
+[42] MIT License
 Used by: crypto-common 0.1.7
 ==============================================================================
 
@@ -1957,7 +2039,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[41] MIT License
+[43] MIT License
 Used by: crypto-common 0.2.2
 ==============================================================================
 
@@ -1988,7 +2070,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[42] Mozilla Public License 2.0
+[44] Mozilla Public License 2.0
 Used by: cssparser 0.37.0, cssparser-macros 0.7.1, dtoa-short 0.3.5
 ==============================================================================
 
@@ -2367,7 +2449,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 
 ==============================================================================
-[43] MIT License
+[45] MIT License
 Used by: ctor 1.0.13
 ==============================================================================
 
@@ -2378,7 +2460,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[44] LICENSE
+[46] LICENSE
 Used by: d3-chord 3.0.2, d3-shape 3.2.1
 ==============================================================================
 
@@ -2397,7 +2479,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
 ==============================================================================
-[45] LICENSE
+[47] LICENSE
 Used by: d3-path 3.1.1
 ==============================================================================
 
@@ -2416,7 +2498,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
 ==============================================================================
-[46] MIT License
+[48] MIT License
 Used by: darling 0.24.1, darling_core 0.24.1, darling_macro 0.24.1
 ==============================================================================
 
@@ -2443,7 +2525,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[47] MIT License
+[49] MIT License
 Used by: data-encoding 2.11.1
 ==============================================================================
 
@@ -2471,7 +2553,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[48] MIT License
+[50] MIT License
 Used by: dbus 0.9.12, libdbus-sys 0.2.7
 ==============================================================================
 
@@ -2496,7 +2578,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[49] MIT License
+[51] MIT License
 Used by: deranged 0.5.9
 ==============================================================================
 
@@ -2521,7 +2603,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[50] MIT License
+[52] MIT License
 Used by: derive_more 2.1.1, derive_more-impl 2.1.1
 ==============================================================================
 
@@ -2548,7 +2630,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[51] MIT License
+[53] MIT License
 Used by: digest 0.10.7
 ==============================================================================
 
@@ -2579,7 +2661,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[52] MIT License
+[54] MIT License
 Used by: digest 0.11.3
 ==============================================================================
 
@@ -2611,7 +2693,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[53] MIT License
+[55] MIT License
 Used by: dirs 7.0.0, dirs-sys 0.5.0
 ==============================================================================
 
@@ -2636,7 +2718,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[54] MIT License
+[56] MIT License
 Used by: dom_query 0.28.0
 ==============================================================================
 
@@ -2669,7 +2751,7 @@ derived from the "nipper" project (https://github.com/importcjj/nipper),
 developed by Chen Jiaju, licensed under the MIT License and the Apache License 2.0 (dual licensed).
 
 ==============================================================================
-[55] Apache License 2.0
+[57] Apache License 2.0
 Used by: dpi 0.1.2, tao 0.37.2
 ==============================================================================
 
@@ -2876,7 +2958,7 @@ Apache License
    limitations under the License.
 
 ==============================================================================
-[56] Apache License 2.0
+[58] Apache License 2.0
 Used by: dunce 1.0.5, ryu 1.0.23, sync_wrapper 1.0.2
 ==============================================================================
 
@@ -2955,7 +3037,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ==============================================================================
-[57] LICENSE
+[59] LICENSE
 Used by: echarts 6.1.0
 ==============================================================================
 
@@ -3182,7 +3264,7 @@ The following files embed [d3.js](https://github.com/d3/d3) BSD 3-Clause:
 See `/licenses/LICENSE-d3` for details of the license.
 
 ==============================================================================
-[58] licenses/LICENSE-d3
+[60] licenses/LICENSE-d3
 Used by: echarts 6.1.0
 ==============================================================================
 
@@ -3215,7 +3297,7 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-[59] NOTICE
+[61] NOTICE
 Used by: echarts 6.1.0
 ==============================================================================
 
@@ -3226,7 +3308,7 @@ This product includes software developed at
 The Apache Software Foundation (https://www.apache.org/).
 
 ==============================================================================
-[60] MIT License
+[62] MIT License
 Used by: embed_plist 1.2.2
 ==============================================================================
 
@@ -3253,7 +3335,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[61] MIT License
+[63] MIT License
 Used by: enumflags2 0.7.12
 ==============================================================================
 
@@ -3284,7 +3366,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[62] MIT License
+[64] MIT License
 Used by: enumflags2_derive 0.7.12
 ==============================================================================
 
@@ -3315,7 +3397,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[63] MIT License
+[65] MIT License
 Used by: equivalent 1.0.3
 ==============================================================================
 
@@ -3346,7 +3428,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[64] MIT License
+[66] MIT License
 Used by: errno 0.3.14
 ==============================================================================
 
@@ -3377,7 +3459,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[65] LICENSE
+[67] LICENSE
 Used by: events 3.3.0
 ==============================================================================
 
@@ -3405,7 +3487,7 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
 USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[66] MIT License
+[68] MIT License
 Used by: fallible-iterator 0.3.0
 ==============================================================================
 
@@ -3430,7 +3512,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[67] MIT License
+[69] MIT License
 Used by: fallible-streaming-iterator 0.1.9
 ==============================================================================
 
@@ -3455,7 +3537,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[68] MIT License
+[70] MIT License
 Used by: fdeflate 0.3.7, image 0.25.10, image-webp 0.2.4
 ==============================================================================
 
@@ -3486,7 +3568,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[69] MIT License
+[71] MIT License
 Used by: field-offset 0.3.6
 ==============================================================================
 
@@ -3513,7 +3595,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[70] LICENSE
+[72] LICENSE
 Used by: flag-icons 7.6.0
 ==============================================================================
 
@@ -3540,7 +3622,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[71] MIT License
+[73] MIT License
 Used by: flate2 1.1.11
 ==============================================================================
 
@@ -3571,7 +3653,32 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[72] MIT License
+[74] MIT License
+Used by: float-cmp 0.9.0
+==============================================================================
+
+Copyright (c) 2014-2020 Optimal Computing (NZ) Ltd
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
+IN THE SOFTWARE.
+
+==============================================================================
+[75] MIT License
 Used by: fnv 1.0.7
 ==============================================================================
 
@@ -3602,7 +3709,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[73] zlib License
+[76] zlib License
 Used by: foldhash 0.2.0
 ==============================================================================
 
@@ -3627,7 +3734,38 @@ the following restrictions:
 3. This notice may not be removed or altered from any source distribution.
 
 ==============================================================================
-[74] MIT License
+[77] MIT License
+Used by: font-types 0.11.3, read-fonts 0.39.2, skrifa 0.42.1, write-fonts 0.48.1
+==============================================================================
+
+Copyright (c) 2019 Colin Rothfels
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+[78] MIT License
 Used by: foreign-types 0.5.0, foreign-types-macros 0.2.4, foreign-types-shared 0.3.1
 ==============================================================================
 
@@ -3652,7 +3790,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[75] MIT License
+[79] MIT License
 Used by: form_urlencoded 1.2.3
 ==============================================================================
 
@@ -3683,7 +3821,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[76] MIT License
+[80] MIT License
 Used by: futures-channel 0.3.34, futures-core 0.3.34, futures-executor 0.3.34, futures-io 0.3.34, futures-macro 0.3.34, futures-task 0.3.34, futures-util 0.3.34
 ==============================================================================
 
@@ -3715,7 +3853,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[77] MIT License
+[81] MIT License
 Used by: generic-array 0.14.7
 ==============================================================================
 
@@ -3742,7 +3880,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[78] MIT License
+[82] MIT License
 Used by: getrandom 0.2.17
 ==============================================================================
 
@@ -3774,7 +3912,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[79] MIT License
+[83] MIT License
 Used by: getrandom 0.3.4
 ==============================================================================
 
@@ -3806,7 +3944,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[80] MIT License
+[84] MIT License
 Used by: getrandom 0.4.3
 ==============================================================================
 
@@ -3838,7 +3976,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[81] MIT License
+[85] MIT License
 Used by: gif 0.14.2
 ==============================================================================
 
@@ -3865,7 +4003,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[82] LICENSE.txt
+[86] LICENSE.txt
 Used by: graphology 0.26.0, graphology-layout-forceatlas2 0.10.1
 ==============================================================================
 
@@ -3892,7 +4030,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[83] LICENSE.txt
+[87] LICENSE.txt
 Used by: graphology-types 0.24.8
 ==============================================================================
 
@@ -3919,7 +4057,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[84] LICENSE.txt
+[88] LICENSE.txt
 Used by: graphology-utils 2.5.2
 ==============================================================================
 
@@ -3946,7 +4084,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[85] MIT License
+[89] MIT License
 Used by: hashbrown 0.17.1
 ==============================================================================
 
@@ -3977,7 +4115,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[86] MIT License
+[90] MIT License
 Used by: hashlink 0.12.2
 ==============================================================================
 
@@ -4009,7 +4147,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[87] MIT License
+[91] MIT License
 Used by: heck 0.4.1, heck 0.5.0, unicode-segmentation 1.13.3
 ==============================================================================
 
@@ -4040,7 +4178,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[88] MIT License
+[92] MIT License
 Used by: hex 0.4.3
 ==============================================================================
 
@@ -4066,7 +4204,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[89] LICENSE
+[93] LICENSE
 Used by: html-parse-stringify 4.0.1
 ==============================================================================
 
@@ -4094,7 +4232,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[90] MIT License
+[94] MIT License
 Used by: html5ever 0.39.0, markup5ever 0.39.0, web_atoms 0.2.6
 ==============================================================================
 
@@ -4125,7 +4263,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[91] MIT License
+[95] MIT License
 Used by: http 1.5.0
 ==============================================================================
 
@@ -4156,7 +4294,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[92] MIT License
+[96] MIT License
 Used by: http-body 1.1.0, http-body-util 0.1.5
 ==============================================================================
 
@@ -4187,7 +4325,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[93] MIT License
+[97] MIT License
 Used by: httparse 1.10.1
 ==============================================================================
 
@@ -4212,7 +4350,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[94] MIT License
+[98] MIT License
 Used by: httpdate 1.0.3
 ==============================================================================
 
@@ -4237,7 +4375,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[95] MIT License
+[99] MIT License
 Used by: hybrid-array 0.4.15
 ==============================================================================
 
@@ -4268,7 +4406,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[96] MIT License
+[100] MIT License
 Used by: hyper 1.12.0
 ==============================================================================
 
@@ -4293,7 +4431,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[97] MIT License
+[101] MIT License
 Used by: hyper-rustls 0.27.10, rustls 0.23.46, rustls-native-certs 0.8.5
 ==============================================================================
 
@@ -4324,7 +4462,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[98] MIT License
+[102] MIT License
 Used by: hyper-util 0.1.21
 ==============================================================================
 
@@ -4349,7 +4487,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[99] LICENSE
+[103] LICENSE
 Used by: i18next 27.0.1
 ==============================================================================
 
@@ -4376,7 +4514,106 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[100] MIT License
+[104] SIL Open Font License 1.1
+Used by: IBM Plex Mono 2.5.0, IBM Plex Sans 1.3.6
+==============================================================================
+
+Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+
+This license is copied below, and is also available with a FAQ at: http://scripts.sil.org/OFL
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+
+==============================================================================
+[105] MIT License
 Used by: ico 0.6.0
 ==============================================================================
 
@@ -4403,7 +4640,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[101] Unicode License v3
+[106] Unicode License v3
 Used by: icu_collections 2.4.0, icu_locale_core 2.4.0, icu_normalizer 2.4.0, icu_normalizer_data 2.4.0, icu_properties 2.4.0, icu_properties_data 2.4.0, icu_provider 2.4.0, litemap 0.8.3, potential_utf 0.1.6, tinystr 0.8.5, writeable 0.6.4, yoke 0.8.4, yoke-derive 0.8.4, zerofrom 0.1.8, zerofrom-derive 0.1.8, zerotrie 0.2.5, zerovec 0.11.9, zerovec-derive 0.11.7
 ==============================================================================
 
@@ -4455,8 +4692,8 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 
 ==============================================================================
-[102] MIT License
-Used by: ident_case 1.0.1
+[107] MIT License
+Used by: ident_case 1.0.1, pdf-writer 0.15.0, subsetter 0.2.6, xmp-writer 0.3.3
 ==============================================================================
 
 MIT License
@@ -4480,7 +4717,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[103] MIT License
+[108] MIT License
 Used by: idna 1.1.0, percent-encoding 2.3.2, url 2.5.9
 ==============================================================================
 
@@ -4511,7 +4748,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[104] MIT License
+[109] MIT License
 Used by: idna_adapter 1.2.2
 ==============================================================================
 
@@ -4542,7 +4779,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[105] MIT License
+[110] MIT License
 Used by: indexmap 2.14.2
 ==============================================================================
 
@@ -4573,7 +4810,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[106] MIT License
+[111] MIT License
 Used by: infer 0.22.0
 ==============================================================================
 
@@ -4600,7 +4837,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[107] MIT License
+[112] MIT License
 Used by: ipnet 2.12.2
 ==============================================================================
 
@@ -4613,7 +4850,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[108] MIT License
+[113] MIT License
 Used by: ipnetwork 0.21.1
 ==============================================================================
 
@@ -4644,7 +4881,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[109] MIT License
+[114] MIT License
 Used by: is-docker 0.2.0, is-wsl 0.4.0
 ==============================================================================
 
@@ -4671,7 +4908,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[110] LICENSE
+[115] LICENSE
 Used by: isbot 5.2.2
 ==============================================================================
 
@@ -4703,7 +4940,7 @@ OTHER DEALINGS IN THE SOFTWARE.
 For more information, please refer to <http://unlicense.org/>
 
 ==============================================================================
-[111] MIT License
+[116] MIT License
 Used by: javascriptcore-rs 1.1.2
 ==============================================================================
 
@@ -4731,7 +4968,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[112] MIT License
+[117] MIT License
 Used by: javascriptcore-rs-sys 1.1.1, soup3 0.5.0, soup3-sys 0.5.0
 ==============================================================================
 
@@ -4758,7 +4995,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[113] MIT License
+[118] MIT License
 Used by: json-patch 4.2.0
 ==============================================================================
 
@@ -4785,7 +5022,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[114] MIT License
+[119] MIT License
 Used by: jsonptr 0.7.1
 ==============================================================================
 
@@ -4812,7 +5049,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[115] MIT License
+[120] MIT License
 Used by: keyboard-types 0.8.3
 ==============================================================================
 
@@ -4837,7 +5074,38 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[116] MIT License
+[121] MIT License
+Used by: kurbo 0.13.1, polycool 0.4.0
+==============================================================================
+
+Copyright (c) 2018 Raph Levien
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+[122] MIT License
 Used by: libc 0.2.191
 ==============================================================================
 
@@ -4868,7 +5136,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[117] MIT License
+[123] MIT License
 Used by: libdbus-sys 0.2.7
 ==============================================================================
 
@@ -4910,7 +5178,7 @@ DBUS_END_DECLS
 #endif /* DBUS_SERVER_LAUNCHD_H */
 
 ==============================================================================
-[118] MIT License
+[124] MIT License
 Used by: libsqlite3-sys 0.39.1, rusqlite 0.41.1
 ==============================================================================
 
@@ -4935,7 +5203,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[119] MIT License
+[125] MIT License
 Used by: lock_api 0.4.14, parking_lot 0.12.5, parking_lot_core 0.9.12, thread_local 1.1.10
 ==============================================================================
 
@@ -4966,7 +5234,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[120] MIT License
+[126] MIT License
 Used by: lru 0.19.0
 ==============================================================================
 
@@ -4993,7 +5261,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[121] LICENSE
+[127] LICENSE
 Used by: lucide-react 0.544.0
 ==============================================================================
 
@@ -5038,7 +5306,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[122] MIT License
+[128] MIT License
 Used by: lz4_flex 0.14.2
 ==============================================================================
 
@@ -5064,7 +5332,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[123] MIT License
+[129] MIT License
 Used by: matchers 0.2.0
 ==============================================================================
 
@@ -5089,7 +5357,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[124] BSD 3-Clause "New" or "Revised" License
+[130] BSD 3-Clause "New" or "Revised" License
 Used by: matchit 0.8.4
 ==============================================================================
 
@@ -5124,7 +5392,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-[125] MIT License
+[131] MIT License
 Used by: matchit 0.8.4
 ==============================================================================
 
@@ -5151,7 +5419,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[126] ISC License
+[132] ISC License
 Used by: maxminddb 0.32.0
 ==============================================================================
 
@@ -5172,7 +5440,7 @@ ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ==============================================================================
-[127] MIT License
+[133] MIT License
 Used by: md-5 0.11.0, sha1 0.11.0, sha2 0.11.1
 ==============================================================================
 
@@ -5206,7 +5474,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[128] MIT License
+[134] MIT License
 Used by: memoffset 0.9.1
 ==============================================================================
 
@@ -5231,7 +5499,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[129] MIT License
+[135] MIT License
 Used by: mime 0.3.18
 ==============================================================================
 
@@ -5256,7 +5524,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[130] MIT License
+[136] MIT License
 Used by: miniz_oxide 0.8.9, miniz_oxide 0.9.1
 ==============================================================================
 
@@ -5287,7 +5555,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[131] MIT License
+[137] MIT License
 Used by: miniz_oxide 0.8.9, miniz_oxide 0.9.1
 ==============================================================================
 
@@ -5317,7 +5585,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[132] MIT License
+[138] MIT License
 Used by: mio 1.2.4
 ==============================================================================
 
@@ -5342,7 +5610,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[133] Apache License 2.0
+[139] Apache License 2.0
 Used by: moxcms 0.8.1, pxfm 0.1.30
 ==============================================================================
 
@@ -5549,7 +5817,7 @@ Used by: moxcms 0.8.1, pxfm 0.1.30
    limitations under the License.
 
 ==============================================================================
-[134] MIT License
+[140] MIT License
 Used by: muda 0.20.0
 ==============================================================================
 
@@ -5576,7 +5844,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[135] MIT License
+[141] MIT License
 Used by: new_debug_unreachable 1.0.6
 ==============================================================================
 
@@ -5607,7 +5875,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[136] MIT License
+[142] MIT License
 Used by: nom 7.1.3
 ==============================================================================
 
@@ -5633,7 +5901,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[137] MIT License
+[143] MIT License
 Used by: nu-ansi-term 0.50.3
 ==============================================================================
 
@@ -5661,7 +5929,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[138] MIT License
+[144] MIT License
 Used by: num-conv 0.2.2
 ==============================================================================
 
@@ -5686,7 +5954,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[139] MIT License
+[145] MIT License
 Used by: open 5.4.5
 ==============================================================================
 
@@ -5717,7 +5985,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[140] Mozilla Public License 2.0
+[146] Mozilla Public License 2.0
 Used by: option-ext 0.2.0, selectors 0.38.0
 ==============================================================================
 
@@ -6096,7 +6364,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 
 ==============================================================================
-[141] MIT License
+[147] MIT License
 Used by: phf 0.11.3, phf 0.13.1, phf_generator 0.13.1, phf_macros 0.13.1, phf_shared 0.11.3, phf_shared 0.13.1
 ==============================================================================
 
@@ -6122,7 +6390,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[142] MIT License
+[148] MIT License
 Used by: plist 1.10.3
 ==============================================================================
 
@@ -6147,7 +6415,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[143] MIT License
+[149] MIT License
 Used by: png 0.18.1
 ==============================================================================
 
@@ -6178,7 +6446,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[144] MIT License
+[150] MIT License
 Used by: powerfmt 0.2.1
 ==============================================================================
 
@@ -6203,7 +6471,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[145] MIT License
+[151] MIT License
 Used by: precomputed-hash 0.1.1
 ==============================================================================
 
@@ -6230,7 +6498,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[146] MIT License
+[152] MIT License
 Used by: proc-macro-error 1.0.4, proc-macro-error-attr 1.0.4
 ==============================================================================
 
@@ -6257,7 +6525,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[147] MIT License
+[153] MIT License
 Used by: quick-error 2.0.1
 ==============================================================================
 
@@ -6282,7 +6550,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[148] MIT License
+[154] MIT License
 Used by: quick-xml 0.42.0
 ==============================================================================
 
@@ -6311,7 +6579,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[149] MIT License
+[155] MIT License
 Used by: raw-window-handle 0.6.2
 ==============================================================================
 
@@ -6338,7 +6606,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[150] LICENSE
+[156] LICENSE
 Used by: react 19.2.0, react-dom 19.2.0, scheduler 0.27.0, use-sync-external-store 1.7.0
 ==============================================================================
 
@@ -6365,7 +6633,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[151] LICENSE
+[157] LICENSE
 Used by: react-i18next 18.0.0
 ==============================================================================
 
@@ -6392,7 +6660,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[152] MIT License
+[158] MIT License
 Used by: reqwest 0.13.5
 ==============================================================================
 
@@ -6417,7 +6685,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[153] MIT License
+[159] MIT License
 Used by: rfd 0.17.2
 ==============================================================================
 
@@ -6444,7 +6712,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[154] MIT License
+[160] MIT License
 Used by: rfd 0.17.2
 ==============================================================================
 
@@ -6471,7 +6739,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[155] Apache License 2.0
+[161] Apache License 2.0
 Used by: ring 0.17.14
 ==============================================================================
 
@@ -6748,7 +7016,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-[156] ISC License
+[162] ISC License
 Used by: ring 0.17.14
 ==============================================================================
 
@@ -6763,7 +7031,7 @@ See src/polyfill/once_cell/LICENSE-APACHE and src/polyfill/once_cell/LICENSE-MIT
 for the license to code that was sourced from the once_cell project.
 
 ==============================================================================
-[157] ISC License
+[163] ISC License
 Used by: ring 0.17.14
 ==============================================================================
 
@@ -6782,7 +7050,7 @@ OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ==============================================================================
-[158] MIT License
+[164] MIT License
 Used by: rustls-pki-types 1.15.1
 ==============================================================================
 
@@ -6813,7 +7081,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[159] MIT License
+[165] MIT License
 Used by: rustls-platform-verifier 0.7.1
 ==============================================================================
 
@@ -6840,7 +7108,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[160] ISC License
+[166] ISC License
 Used by: rustls-webpki 0.103.16
 ==============================================================================
 
@@ -6865,7 +7133,7 @@ The files under third-party/chromium are licensed as described in
 third-party/chromium/LICENSE.
 
 ==============================================================================
-[161] MIT License
+[167] MIT License
 Used by: ruzstd 0.9.1
 ==============================================================================
 
@@ -6892,7 +7160,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[162] MIT License
+[168] MIT License
 Used by: same-file 1.0.6, winapi-util 0.1.11
 ==============================================================================
 
@@ -6919,7 +7187,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[163] MIT License
+[169] MIT License
 Used by: schannel 0.1.30
 ==============================================================================
 
@@ -6932,7 +7200,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[164] MIT License
+[170] MIT License
 Used by: schemars 0.8.22, schemars_derive 0.8.22
 ==============================================================================
 
@@ -6959,7 +7227,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[165] MIT License
+[171] MIT License
 Used by: schemars_derive 0.8.22
 ==============================================================================
 
@@ -7018,7 +7286,7 @@ fn is_meta_character(c: char) -> bool {
 }
 
 ==============================================================================
-[166] MIT License
+[172] MIT License
 Used by: scopeguard 1.2.0
 ==============================================================================
 
@@ -7049,7 +7317,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[167] MIT License
+[173] MIT License
 Used by: security-framework 3.7.0, security-framework-sys 2.17.0
 ==============================================================================
 
@@ -7075,7 +7343,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[168] MIT License
+[174] MIT License
 Used by: serde_spanned 1.1.3, toml 1.2.1+spec-1.1.0, toml_datetime 1.1.3+spec-1.1.0, toml_edit 0.19.15, toml_edit 0.20.2, toml_edit 0.25.19+spec-1.1.0, toml_parser 1.1.5+spec-1.1.0, toml_writer 1.2.0+spec-1.1.0
 ==============================================================================
 
@@ -7100,7 +7368,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[169] MIT License
+[175] MIT License
 Used by: serde_urlencoded 0.7.1
 ==============================================================================
 
@@ -7131,7 +7399,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[170] MIT License
+[176] MIT License
 Used by: serde_with 3.24.0, serde_with_macros 3.24.0
 ==============================================================================
 
@@ -7162,7 +7430,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[171] MIT License
+[177] MIT License
 Used by: serialize-to-javascript 0.1.2, serialize-to-javascript-impl 0.1.2
 ==============================================================================
 
@@ -7189,7 +7457,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[172] LICENSE
+[178] LICENSE
 Used by: seroval 1.7.10, seroval-plugins 1.7.8
 ==============================================================================
 
@@ -7202,7 +7470,7 @@ The above copyright notice and this permission notice (including the next paragr
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[173] MIT License
+[179] MIT License
 Used by: sha2 0.10.9
 ==============================================================================
 
@@ -7235,7 +7503,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[174] MIT License
+[180] MIT License
 Used by: sharded-slab 0.1.7
 ==============================================================================
 
@@ -7260,7 +7528,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[175] LICENSE.txt
+[181] LICENSE.txt
 Used by: sigma 3.0.2
 ==============================================================================
 
@@ -7278,7 +7546,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OU
 IN THE SOFTWARE.
 
 ==============================================================================
-[176] MIT License
+[182] MIT License
 Used by: signal-hook-registry 1.4.8
 ==============================================================================
 
@@ -7309,7 +7577,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[177] MIT License
+[183] MIT License
 Used by: simd-adler32 0.3.10
 ==============================================================================
 
@@ -7336,7 +7604,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[178] MIT License
+[184] MIT License
 Used by: slab 0.4.12
 ==============================================================================
 
@@ -7367,7 +7635,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[179] MIT License
+[185] MIT License
 Used by: smallvec 1.16.5
 ==============================================================================
 
@@ -7398,7 +7666,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[180] MIT License
+[186] MIT License
 Used by: softbuffer 0.4.8
 ==============================================================================
 
@@ -7423,7 +7691,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[181] MIT License
+[187] MIT License
 Used by: stable_deref_trait 1.2.1
 ==============================================================================
 
@@ -7454,7 +7722,32 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[182] MIT License
+[188] MIT License
+Used by: strict-num 0.1.1
+==============================================================================
+
+Copyright (c) 2022 Yevhenii Reizner
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+==============================================================================
+[189] MIT License
 Used by: strsim 0.11.1
 ==============================================================================
 
@@ -7483,7 +7776,545 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[183] BSD 3-Clause "New" or "Revised" License
+[190] NOTICE
+Used by: subsetter 0.2.6
+==============================================================================
+
+# Code
+
+ttf-parser
+Code from ttf-parser was used/adapted for the following parts:
+- Reader, Writer, LazyArray16 and LazyArray16Iter
+- `name` table parsing.
+- `hmtx` table parsing.
+- Most of the `cff` parsing logic as well auxiliary structs and functions
+such as `calc_subroutine_bias`, `SIDMetadata`, `CIDMetadata` `RealNumber`,
+`Index`, `IndexSize`, `OffsetSize`, `FDSelect`, `ArgumentStack`, `Top Dict` and `FONT Dict`,
+`DictionaryParser`.
+
+The MIT license applies:
+
+Copyright (c) 2018 Yevhenii Reizner
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+==============================================================================
+
+fonttools
+Code from fonttools was used/adapted for the following parts:
+- The `Decompiler` for charstrings.
+
+The MIT license applies:
+MIT License
+
+Copyright (c) 2017 Just van Rossum
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+# Fonts
+
+The SIL OPEN FONT LICENSE Version 1.1 applies to the following fonts:
+- fonts/ClickerScript-Regular.ttf
+- fonts/MPLUS1p-Regular.ttf
+- fonts/Cantarell-VF.otf
+- fonts/NotoSans-Regular.ttf
+- fonts/NotoSans-Regular_var.ttf
+- fonts/NotoSansCJKsc-Bold-subset1.otf
+- fonts/NotoSansCJKsc-Regular.otf
+- fonts/Syne-Regular_subset.oft (Copyright 2017 The Syne Project Authors (https://gitlab.com/bonjour-monde/fonderie/syne-typeface))
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded,
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+
+==============================================================================
+
+The Bitstream Vera Fonts license applies to the following fonts:
+- fonts/DejaVuSansMono.ttf
+
+Bitstream Vera Fonts Copyright
+———————————————
+
+Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera is
+a trademark of Bitstream, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of the fonts accompanying this license (“Fonts”) and associated
+documentation files (the “Font Software”), to reproduce and distribute the
+Font Software, including without limitation the rights to use, copy, merge,
+publish, distribute, and/or sell copies of the Font Software, and to permit
+persons to whom the Font Software is furnished to do so, subject to the
+following conditions:
+
+The above copyright and trademark notices and this permission notice shall
+be included in all copies of one or more of the Font Software typefaces.
+
+The Font Software may be modified, altered, or added to, and in particular
+the designs of glyphs or characters in the Fonts may be modified and
+additional glyphs or characters may be added to the Fonts, only if the fonts
+are renamed to names not containing either the words “Bitstream” or the word
+“Vera”.
+
+This License becomes null and void to the extent applicable to Fonts or Font
+Software that has been modified and is distributed under the “Bitstream
+Vera” names.
+
+The Font Software may be sold as part of a larger software package but no
+copy of one or more of the Font Software typefaces may be sold by itself.
+
+THE FONT SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF COPYRIGHT, PATENT,
+TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL BITSTREAM OR THE GNOME
+FOUNDATION BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, INCLUDING
+ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL DAMAGES,
+WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF
+THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM OTHER DEALINGS IN THE
+FONT SOFTWARE.
+
+Except as contained in this notice, the names of Gnome, the Gnome
+Foundation, and Bitstream Inc., shall not be used in advertising or
+otherwise to promote the sale, use or other dealings in this Font Software
+without prior written authorization from the Gnome Foundation or Bitstream
+Inc., respectively. For further information, contact: fonts at gnome dot
+org.
+
+Arev Fonts Copyright
+———————————————
+
+Copyright (c) 2006 by Tavmjong Bah. All Rights Reserved.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the fonts accompanying this license (“Fonts”) and
+associated documentation files (the “Font Software”), to reproduce
+and distribute the modifications to the Bitstream Vera Font Software,
+including without limitation the rights to use, copy, merge, publish,
+distribute, and/or sell copies of the Font Software, and to permit
+persons to whom the Font Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright and trademark notices and this permission notice
+shall be included in all copies of one or more of the Font Software
+typefaces.
+
+The Font Software may be modified, altered, or added to, and in
+particular the designs of glyphs or characters in the Fonts may be
+modified and additional glyphs or characters may be added to the
+Fonts, only if the fonts are renamed to names not containing either
+the words “Tavmjong Bah” or the word “Arev”.
+
+This License becomes null and void to the extent applicable to Fonts
+or Font Software that has been modified and is distributed under the
+“Tavmjong Bah Arev” names.
+
+The Font Software may be sold as part of a larger software package but
+no copy of one or more of the Font Software typefaces may be sold by
+itself.
+
+THE FONT SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL
+TAVMJONG BAH BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+
+Except as contained in this notice, the name of Tavmjong Bah shall not
+be used in advertising or otherwise to promote the sale, use or other
+dealings in this Font Software without prior written authorization
+from Tavmjong Bah. For further information, contact: tavmjong @ free
+. fr.
+
+==============================================================================
+
+The GUST font license applies to the following fonts:
+- fonts/LatinModernRoman-Regular.otf
+- fonts/EndcharInSubroutine_1.otf (derived from LatinModernRoman-Regular.otf)
+- fonts/NewCMMath-Regular.otf
+
+% This is version 1.0, dated 22 June 2009, of the GUST Font License.
+% (GUST is the Polish TeX Users Group, http://www.gust.org.pl)
+%
+% For the most recent version of this license see
+% http://www.gust.org.pl/fonts/licenses/GUST-FONT-LICENSE.txt
+% or
+% http://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt
+%
+% This work may be distributed and/or modified under the conditions
+% of the LaTeX Project Public License, either version 1.3c of this
+% license or (at your option) any later version.
+%
+% Please also observe the following clause:
+% 1) it is requested, but not legally required, that derived works be
+%    distributed only after changing the names of the fonts comprising this
+%    work and given in an accompanying "manifest", and that the
+%    files comprising the Work, as listed in the manifest, also be given
+%    new names. Any exceptions to this request are also given in the
+%    manifest.
+%
+%    We recommend the manifest be given in a separate file named
+%    MANIFEST-<fontid>.txt, where <fontid> is some unique identification
+%    of the font family. If a separate "readme" file accompanies the Work,
+%    we recommend a name of the form README-<fontid>.txt.
+%
+% The latest version of the LaTeX Project Public License is in
+% http://www.latex-project.org/lppl.txt and version 1.3c or later
+% is part of all distributions of LaTeX version 2006/05/20 or later.
+
+==============================================================================
+
+The Apache 2.0 license applies to the following fonts:
+- fonts/Roboto-Regular.ttf
+
+
+                                 Apache License
+                           Version 2.0, January 2004
+                        http://www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      "License" shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      "Licensor" shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      "Legal Entity" shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      "control" means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      "You" (or "Your") shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      "Source" form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      "Object" form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      "Work" shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      "Derivative Works" shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      "Contribution" shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, "submitted"
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as "Not a Contribution."
+
+      "Contributor" shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions:
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a "NOTICE" text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places: within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an "AS IS" BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX: How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright [yyyy] [name of copyright owner]
+
+   Licensed under the Apache License, Version 2.0 (the "License");
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an "AS IS" BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.
+
+==============================================================================
+
+The MIT license applies to the following fonts:
+- fonts/TestTTC.ttc
+
+MIT License
+
+Copyright (c) 2017 Just van Rossum
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+==============================================================================
+[191] BSD 3-Clause "New" or "Revised" License
 Used by: subtle 2.6.1
 ==============================================================================
 
@@ -7518,7 +8349,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-[184] MIT License
+[192] MIT License
 Used by: swift-rs 1.0.9
 ==============================================================================
 
@@ -7543,7 +8374,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[185] MIT License
+[193] MIT License
 Used by: synstructure 0.13.2, synstructure 0.14.0
 ==============================================================================
 
@@ -7556,7 +8387,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[186] MIT License
+[194] MIT License
 Used by: tauri 2.12.5, tauri-codegen 2.7.4, tauri-macros 2.7.4, tauri-runtime 2.12.2, tauri-runtime-wry 2.12.3, tauri-utils 2.10.2
 ==============================================================================
 
@@ -7583,7 +8414,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[187] MIT License
+[195] MIT License
 Used by: tempfile 3.27.0
 ==============================================================================
 
@@ -7614,7 +8445,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[188] MIT License
+[196] MIT License
 Used by: tendril 0.5.1
 ==============================================================================
 
@@ -7645,7 +8476,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[189] MIT License
+[197] MIT License
 Used by: time 0.3.55, time-core 0.1.9, time-macros 0.2.32
 ==============================================================================
 
@@ -7670,7 +8501,43 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[190] MIT License
+[198] BSD 3-Clause "New" or "Revised" License
+Used by: tiny-skia-path 0.12.0
+==============================================================================
+
+Copyright (c) 2011 Google Inc. All rights reserved.
+Copyright (c) 2020 Yevhenii Reizner All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+  * Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in
+    the documentation and/or other materials provided with the
+    distribution.
+
+  * Neither the name of the copyright holder nor the names of its
+    contributors may be used to endorse or promote products derived
+    from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+==============================================================================
+[199] MIT License
 Used by: tokio 1.54.1
 ==============================================================================
 
@@ -7697,7 +8564,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[191] MIT License
+[200] MIT License
 Used by: tokio-macros 2.7.2
 ==============================================================================
 
@@ -7725,7 +8592,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[192] MIT License
+[201] MIT License
 Used by: tokio-rustls 0.26.6
 ==============================================================================
 
@@ -7756,7 +8623,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[193] LICENSE
+[202] LICENSE
 Used by: topojson-client 3.1.0
 ==============================================================================
 
@@ -7775,7 +8642,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
 ==============================================================================
-[194] MIT License
+[203] MIT License
 Used by: tower 0.5.3, tower-layer 0.3.3, tower-service 0.3.3
 ==============================================================================
 
@@ -7806,7 +8673,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[195] MIT License
+[204] MIT License
 Used by: tower-http 0.6.11
 ==============================================================================
 
@@ -7837,7 +8704,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[196] MIT License
+[205] MIT License
 Used by: tracing 0.1.44, tracing-attributes 0.1.31, tracing-core 0.1.36, tracing-log 0.2.0, tracing-subscriber 0.3.23
 ==============================================================================
 
@@ -7868,7 +8735,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[197] MIT License
+[206] MIT License
 Used by: tracing-core 0.1.36
 ==============================================================================
 
@@ -7895,7 +8762,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[198] MIT License
+[207] MIT License
 Used by: try-lock 0.2.5
 ==============================================================================
 
@@ -7921,7 +8788,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[199] LICENSE.txt
+[208] LICENSE.txt
 Used by: tslib 2.3.0
 ==============================================================================
 
@@ -7939,7 +8806,7 @@ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 
 ==============================================================================
-[200] CopyrightNotice.txt
+[209] CopyrightNotice.txt
 Used by: tslib 2.3.0
 ==============================================================================
 
@@ -7959,7 +8826,7 @@ PERFORMANCE OF THIS SOFTWARE.
 ***************************************************************************** */
 
 ==============================================================================
-[201] MIT License
+[210] MIT License
 Used by: twox-hash 2.1.5
 ==============================================================================
 
@@ -7986,7 +8853,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[202] MIT License
+[211] MIT License
 Used by: typenum 1.20.1
 ==============================================================================
 
@@ -8013,7 +8880,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[203] MIT License
+[212] MIT License
 Used by: uds_windows 1.2.1
 ==============================================================================
 
@@ -8040,7 +8907,7 @@ Used by: uds_windows 1.2.1
     SOFTWARE
 
 ==============================================================================
-[204] THIRDPARTYNOTICES
+[213] THIRDPARTYNOTICES
 Used by: uds_windows 1.2.1
 ==============================================================================
 
@@ -8119,7 +8986,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[205] Unicode License v3
+[214] Unicode License v3
 Used by: unicode-ident 1.0.27
 ==============================================================================
 
@@ -8164,7 +9031,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
 ==============================================================================
-[206] ISC License
+[215] ISC License
 Used by: untrusted 0.9.0
 ==============================================================================
 
@@ -8183,7 +9050,7 @@ Used by: untrusted 0.9.0
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ==============================================================================
-[207] MIT License
+[216] MIT License
 Used by: urlpattern 0.6.0
 ==============================================================================
 
@@ -8210,7 +9077,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[208] MIT License
+[217] MIT License
 Used by: utf_types 1.0.0, utf8_iter 1.1.0
 ==============================================================================
 
@@ -8241,7 +9108,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[209] MIT License
+[218] MIT License
 Used by: uuid 1.29.1
 ==============================================================================
 
@@ -8273,7 +9140,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[210] MIT License
+[219] MIT License
 Used by: want 0.3.2
 ==============================================================================
 
@@ -8298,7 +9165,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[211] MIT License
+[220] MIT License
 Used by: web-time 1.1.0
 ==============================================================================
 
@@ -8325,7 +9192,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[212] MIT License
+[221] MIT License
 Used by: webkit2gtk 2.0.2
 ==============================================================================
 
@@ -8351,7 +9218,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[213] MIT License
+[222] MIT License
 Used by: webkit2gtk-sys 2.0.2
 ==============================================================================
 
@@ -8375,7 +9242,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[214] MIT License
+[223] MIT License
 Used by: weezl 0.1.12
 ==============================================================================
 
@@ -8402,7 +9269,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[215] MIT License
+[224] MIT License
 Used by: winapi 0.3.9
 ==============================================================================
 
@@ -8427,7 +9294,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[216] MIT License
+[225] MIT License
 Used by: window-vibrancy 0.8.1
 ==============================================================================
 
@@ -8454,7 +9321,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[217] MIT License
+[226] MIT License
 Used by: winnow 0.5.40, winnow 1.0.5
 ==============================================================================
 
@@ -8478,7 +9345,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[218] LICENSE
+[227] LICENSE
 Used by: world-atlas 2.0.2
 ==============================================================================
 
@@ -8497,7 +9364,7 @@ TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
 ==============================================================================
-[219] MIT License
+[228] MIT License
 Used by: wry 0.57.1
 ==============================================================================
 
@@ -8524,7 +9391,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[220] MIT License
+[229] MIT License
 Used by: zbus 5.19.0, zbus_macros 5.19.0, zbus_names 4.3.5, zvariant 5.15.1, zvariant_derive 5.15.1
 ==============================================================================
 
@@ -8555,7 +9422,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[221] MIT License
+[230] MIT License
 Used by: zcheapstr 1.2.0
 ==============================================================================
 
@@ -8586,7 +9453,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[222] MIT License
+[231] MIT License
 Used by: zeroize 1.9.1
 ==============================================================================
 
@@ -8617,7 +9484,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[223] LICENSE
+[232] LICENSE
 Used by: zrender 6.1.0
 ==============================================================================
 
@@ -8652,7 +9519,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-[224] MIT License
+[233] MIT License
 Used by: zune-core 0.5.3, zune-jpeg 0.5.15
 ==============================================================================
 

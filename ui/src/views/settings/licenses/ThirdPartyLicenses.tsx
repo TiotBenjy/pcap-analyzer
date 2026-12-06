@@ -101,6 +101,9 @@ function LicenseGroup({ group, data, defaultOpen }: { group: Group; data: ThirdP
   );
 }
 
+/** Label of the kind of a package. */
+const SOURCE_KEY = { cargo: 'rust', npm: 'npm', font: 'font' } as const;
+
 function PackageRow({ pkg, data }: { pkg: ThirdPartyPackage; data: ThirdPartyLicenses }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
@@ -117,7 +120,7 @@ function PackageRow({ pkg, data }: { pkg: ThirdPartyPackage; data: ThirdPartyLic
             </span>
             <span className="flex shrink-0 items-center gap-2">
               <span className="font-mono text-meta text-muted">{pkg.version}</span>
-              <Badge>{pkg.source === 'cargo' ? t('views.settings.thirdParty.rust') : t('views.settings.thirdParty.npm')}</Badge>
+              <Badge>{t(`views.settings.thirdParty.${SOURCE_KEY[pkg.source]}`)}</Badge>
             </span>
           </div>
           {pkg.declared !== pkg.license && (

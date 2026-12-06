@@ -463,6 +463,14 @@ pub fn shown_of(lang: Lang, shown: u64, total: u64) -> String {
     }
 }
 
+/// Page number in the footer of a PDF report: `Page 2 of 9` / `Page 2 sur 9`.
+pub fn page_of(lang: Lang, page: usize, total: usize) -> String {
+    match lang {
+        Lang::En => format!("Page {page} of {total}"),
+        Lang::Fr => format!("Page {page} sur {total}"),
+    }
+}
+
 pub fn section(lang: Lang, s: Section) -> &'static str {
     match s {
         Section::Findings => tr(lang, "Findings", "Constats"),

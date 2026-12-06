@@ -762,9 +762,16 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
 
 ### Vague 5.C — Vues d'agrégation (après 5.A et 5.B)
 
-- [~] **P5.11** `feat/documents` — Référence `private/documents.png`. Objets hors images (PDF, Office, archives,
+- [x] **P5.11** `feat/documents` — Référence `private/documents.png`. Objets hors images (PDF, Office, archives,
       exécutables) venus d'HTTP, SMB et FTP : liste avec type, taille, origine, empreinte ; téléchargement
       seulement, jamais rendus dans la webview (ADR-016).
+      Fusionné le 2026-12-06 (225f3a6, ADR-039) : HTTP retient aussi les PDF, RTF, ZIP, OLE, archives et exécutables
+      (PE vérifié jusqu'à `PE\0\0`) avec le budget des images ; classement à la fin de l'import (étape `objects` v2, par
+      lots, lectures bornées sans décompression : format, catégorie, nom trompeur), migration 2000 ; vue Documents
+      (filtres, statistiques, détail, téléchargement en pièce jointe seulement, `.bin` ajouté aux exécutables, HTML, SVG,
+      XML et Office à macros) ; démo et fixtures. SMB non couvert : tâche P5.25.
+      Suivis : statistiques sous une plage de la moitié de la session au-delà de 300 ms (à remesurer sur machine calme) ;
+      pas de cible de fuzz pour le classeur (crate `fuzz/` sans dépendance au store) ; objet classé sans blob jamais reclassé.
 - [ ] **P5.25** `feat/smb-files` — Noté par P5.11 le 2026-12-06 : extraction des fichiers transférés par SMB2/3
       (CREATE, READ, WRITE, CLOSE, recollage par identifiant de fichier, bornes de réassemblage et budget des objets
       ADR-016/ADR-023) vers la table `objects` (`source = 'smb'`), visibles dans Pictures et Documents. SMB1 hors périmètre

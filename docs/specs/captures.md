@@ -48,7 +48,7 @@ suivre l'import et vérifier la continuité des chunks.
      pendant les étapes).
    - ajout de chunks (« Ajouter des chunks à <session> ») : même assistant ; l'étape 1 propose dossier ou fichier,
      l'étape 2 n'a pas de nom de session mais rappelle la règle (chunks déjà présents ignorés, nouveaux chunks
-     après la fin de la session, flux en cours à la jonction comptés deux fois) ; un refus est expliqué dans
+     après la fin de la session, flux en cours à la jonction scindés en deux flux) ; un refus est expliqué dans
      l'étape 2 (« <fichier> commence avant la fin de la session. ») ; l'étape 3 est la progression de l'import.
 4. Détail de session (onglet « Sources » accessible depuis l'Overview) : frise de couverture des chunks
    (un segment par chunk, trous en hachures, chevauchements en surbrillance), tableau des chunks, anomalies.

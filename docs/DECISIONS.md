@@ -1552,13 +1552,25 @@ acceptée : la remplacer par une nouvelle qui la référence.
     relu. On peut donc redonner un dossier qui a grandi (cas de P5.14). Un membre listé mais jamais lu
     (doublon, ignoré) qui a changé depuis est traité comme nouveau ; les chunks non lus d'un import annulé
     comptent comme présents (pour les lire, réimporter) ;
-  - **refus, avant toute écriture** (`AppendRefusal`, 409 `urn:netsift:problem:append-<code>` avec le nom du
+  - **refus, avant toute écriture des données** (`AppendRefusal`, 409 `urn:netsift:problem:append-<code>` avec le nom du
     fichier, jamais son chemin) : session ni prête ni incomplète (`not-appendable`) ; rien de nouveau
     (`nothing-new`) ; chunk déjà lu qui a changé depuis (`modified`, le relire compterait ses paquets deux
     fois) ; chunk dont le premier paquet précède le début de la session (`earlier`) ou la fin de ce qu'elle
     contient (`overlap` : derniers horodatages des chunks, débuts des chunks non lus compris ; égalité
     acceptée) ; types de lien sans aucun commun avec la session (`linktype` : une autre capture, à importer à
-    part). Un changement partiel de types de lien ou de snaplen est accepté, avec l'anomalie de l'import ;
+    part). Un changement partiel de types de lien ou de snaplen est accepté, avec l'anomalie de l'import.
+    Pour lire l'état de la session dans la version courante, l'ouverture qui précède ces contrôles applique
+    les migrations et les étapes de fin d'import en attente (ADR-013, ADR-014), comme toute ouverture par
+    l'API : un ajout refusé peut donc avoir mis la session à niveau, jamais modifié ses données ;
+  - **concurrence** : l'entrée du catalogue lue avant le calcul de l'état de la session sert de
+    comparaison : `Catalog::begin_append(entrée, source)` ne passe la session `importing` que si son état
+    et son `updated_ns` n'ont pas changé, sinon refus `not-appendable` (un autre ajout commencé ou fini
+    entre-temps, venu de l'application ou de la CLI). Pendant l'ajout, `meta.import.append_running`
+    (écrit par `append::begin`) empêche une ouverture de la session (`Session::open_finished`, liste des
+    sessions rechargée toutes les 3 s, requête commencée avant le passage à `importing`) de lancer les
+    étapes de fin d'import sur la session en cours d'écriture : elle la lit telle quelle, les étapes restent
+    au writer. La fin de l'ajout (après le writer) et `recover_interrupted` l'effacent ; après un plantage,
+    les étapes en attente sont alors rejouées à l'ouverture suivante ;
   - **chunks antérieurs ou qui chevauchent refusés** : les paquets déjà analysés ne peuvent plus être
     fusionnés par horodatage avec les nouveaux (fusion k-voies) ; les accepter donnerait des index de trame,
     donc des identifiants de flux, qui ne suivent plus l'ordre de capture, des flux et appariements différents
@@ -1601,9 +1613,10 @@ acceptée : la remplacer par une nouvelle qui la référence.
     présent n'est jamais relu (même après un ajout annulé, échoué ou interrompu, ses lignes de chunks sont
     écrites en premier) ; la somme est celle de l'import unique ;
   - **annulation et reprise** : un ajout annulé garde ce qu'il a lu, comme un import (`incomplete`,
-    statistiques et `import.next_frame` à jour, étapes rejouées) ; un ajout en échec après son début laisse la
-    session `incomplete` avec le détail public « append interrupted by an error » et non `failed`, ses lignes
-    antérieures étant intactes ; un plantage la laisse `importing`, passée `incomplete` au démarrage suivant
+    statistiques et `import.next_frame` à jour, étapes rejouées) ; un ajout en échec avant sa première
+    écriture dans la session rend son entrée du catalogue telle qu'elle était (état, détail, sources) ; en
+    échec après, il laisse la session `incomplete` avec le détail public « append interrupted by an error »
+    et non `failed`, ses lignes antérieures étant intactes ; un plantage la laisse `importing`, passée `incomplete` au démarrage suivant
     (`recover_interrupted`), sans `import.next_frame` (plancher reconstruit) et avec ses étapes en attente,
     rejouées à l'ouverture (ADR-014). Pas de transaction englobante (un ajout peut durer des minutes et
     écrire des Gio) : la cohérence repose sur ces marqueurs ;
@@ -1616,6 +1629,14 @@ acceptée : la remplacer par une nouvelle qui la référence.
   - les étapes de fin d'import et les index secondaires repassent sur toute la session : un ajout coûte au
     moins le temps de la phase `finalizing` de l'import complet (environ 44 s sur le banc de 5 Go,
     ADR-023), même pour un petit chunk. P5.14 devra regrouper les nouveaux fichiers ;
+  - les options sont celles de l'ajout (analyseurs, bornes, base GeoIP du moment) et non celles du premier
+    import, qui restent seules dans `meta` (`import.analyzers`, `import.shards`...). La fenêtre d'appariement
+    DNS lue par l'étape `dns` reste celle du premier import. Les hôtes déjà vus gardent leur pays (upsert
+    « non NULL, puis le plus petit ») ; seuls les nouveaux prennent celui de la base de l'ajout (ADR-009) ;
+  - `hosts.names` peut différer de l'import unique quand un hôte atteint le plafond de 64 noms : les étapes
+    `servers` (noms DHCP) et `dns` de la première passe ont ajouté leurs noms avant ceux des
+    enregistrements de la seconde, alors qu'un import unique ajoute d'abord tous les noms DNS et NBNS des
+    enregistrements, puis ceux des étapes. Sous le plafond, l'ensemble trié est le même ;
   - les bornes partagées d'un import (budget des objets extraits, ADR-016) repartent à zéro à chaque ajout :
     une session étendue peut stocker plus d'objets qu'un import unique ; les anomalies de groupe
     (`out_of_order`, `merge_fanout_limit`, `limit_reached`) ont une ligne par passe ;
@@ -1624,6 +1645,7 @@ acceptée : la remplacer par une nouvelle qui la référence.
   - tests : `netsift-engine/tests/append.rs` compare, table par table (identifiants de substitution et
     identifiants publics aléatoires des identifiants exceptés), l'import de A suivi de l'ajout de B à l'import
     de A+B, avec le trafic de tous les analyseurs, 1, 3 et 7 shards, dossier qui grandit ou dossier séparé,
-    plus la jonction (fichier manquant, trou), les flux coupés, le compteur MQTT, les refus, l'annulation,
-    l'échec et le plantage ; tests du store (`append`, index différés, catalogue), de l'API, de la CLI et de
-    l'assistant.
+    et avec un B qui apporte hôtes, noms DNS et DHCP, identifiants et objets absents de A ; plus la jonction
+    (fichier manquant, trou), les flux coupés, le compteur MQTT, une ouverture de la session pendant l'ajout,
+    les refus, l'annulation, l'échec et le plantage ; tests du store (`append`, index différés, catalogue), de l'API, de la CLI et de
+    l'assistant ; comparaison du catalogue périmée (`begin_append_refuses_an_entry_changed_since_it_was_read`).

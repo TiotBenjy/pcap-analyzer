@@ -106,7 +106,7 @@ export const en = {
       kindFile: 'File',
       startAppend: 'Add chunks',
       appendNote:
-        'Chunks already in the session are skipped. New chunks must start after the end of the session; flows in progress at the junction are counted twice.',
+        'Chunks already in the session are skipped. New chunks must start after the end of the session; flows in progress at the junction are split into two flows.',
       appendError: 'Chunks could not be added: {{message}}',
       appendRefused: {
         'not-appendable': 'Only a ready or incomplete session takes new chunks.',

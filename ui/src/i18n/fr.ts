@@ -108,7 +108,7 @@ export const fr: Dictionary = {
       kindFile: 'Fichier',
       startAppend: 'Ajouter les chunks',
       appendNote:
-        'Les chunks déjà présents dans la session sont ignorés. Les nouveaux chunks doivent commencer après la fin de la session\u00a0; les flux en cours à la jonction sont comptés deux fois.',
+        'Les chunks déjà présents dans la session sont ignorés. Les nouveaux chunks doivent commencer après la fin de la session\u00a0; les flux en cours à la jonction sont scindés en deux flux.',
       appendError: "Les chunks n'ont pas pu être ajoutés\u00a0: {{message}}",
       appendRefused: {
         'not-appendable': 'Seule une session prête ou incomplète accepte de nouveaux chunks.',

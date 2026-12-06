@@ -13,6 +13,7 @@
 mod exports;
 mod imports;
 mod sessions;
+mod watches;
 
 use std::future::{Future, IntoFuture};
 use std::ops::Deref;
@@ -53,6 +54,8 @@ pub(crate) struct ServerState {
     pub(crate) imports: imports::Registry,
     /// Save PCAP jobs.
     pub(crate) exports: exports::Registry,
+    /// Folder watches (ADR-041).
+    pub(crate) watches: watches::Registry,
     /// Options of every import (name, selection and recursion are set per request).
     pub(crate) ingest_template: IngestOptions,
 }
@@ -72,21 +75,24 @@ impl ServerState {
             online,
             imports: imports::Registry::new(),
             exports: exports::Registry::new(),
+            watches: watches::Registry::new(),
             ingest_template,
         }
     }
 
-    /// Ends the SSE streams and cancels the running imports and exports.
+    /// Ends the SSE streams, stops the folder watches and cancels the running imports and exports.
     pub(crate) fn begin_shutdown(&self) {
         self.core.signal_shutdown();
+        self.watches.stop_all();
         self.imports.cancel_all();
         self.exports.cancel_all();
     }
 
-    /// Waits (at most `limit`) for every import and export thread, and the update download, to
-    /// end (a cancelled export or download removes its partial file). True if they all ended.
+    /// Waits (at most `limit`) for every import, watch and export thread, and the update download,
+    /// to end (a cancelled export or download removes its partial file). True if they all ended.
     pub(crate) async fn wait_imports(&self, limit: Duration) -> bool {
         let idle = async {
+            self.watches.wait_idle().await;
             self.imports.wait_idle().await;
             self.exports.wait_idle().await;
             netsift_api_online::wait_download(&self.online).await;
@@ -134,6 +140,7 @@ pub(crate) fn build(config: ApiConfig, ingest: IngestOptions) -> (Router, Arc<Se
                 .merge(exports::routes())
                 .merge(imports::routes())
                 .merge(sessions::routes())
+                .merge(watches::routes())
                 .with_state(Arc::clone(&state)),
         );
 

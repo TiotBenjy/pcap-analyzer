@@ -81,6 +81,7 @@ pub(crate) fn summary(state: &ServerState, info: &SessionInfo) -> SessionSummary
         packets: live.map_or(stats.packets, |p| p.packets),
         chunk_count: stats.chunks,
         anomaly_count: stats.anomalies,
+        watch: state.watches.info(&info.id),
     }
 }
 
@@ -187,6 +188,7 @@ async fn delete(
                 "the import is running; cancel it first".to_owned(),
             ));
         }
+        s.watches.forget(&id);
         s.with_catalog(|c| Ok(c.delete(&id)?))?;
         s.imports.forget(&id);
         Ok(StatusCode::NO_CONTENT)

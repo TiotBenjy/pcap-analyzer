@@ -19,6 +19,8 @@
 //! | POST | `/sessions/import/scan` | `ScanRequest` | `ScanResponse` |
 //! | POST | `/sessions/import` | `ImportRequest` | `ImportResponse` (202) |
 //! | POST | `/sessions/{id}/cancel` | | 202 |
+//! | POST | `/sessions/{id}/watch` | `WatchRequest` | `WatchInfo` (202, ADR-041) |
+//! | DELETE | `/sessions/{id}/watch` | | 204 |
 //! | GET | `/sessions/{id}/events` | | SSE stream of `ImportEvent` (event name = variant tag) |
 //! | GET | `/sessions/{id}/chunks` | | `Page<ChunkInfo>` |
 //! | GET | `/sessions/{id}/anomalies` | | `Page<AnomalyInfo>` |
@@ -74,6 +76,11 @@ pub struct SessionSummary {
     pub packets: u64,
     pub chunk_count: u32,
     pub anomaly_count: u32,
+    /// Folder watch of the session (ADR-041), absent when none was started since the server
+    /// started (or after it was stopped).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub watch: Option<WatchInfo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -168,6 +175,12 @@ pub struct ImportRequest {
     pub name: Option<String>,
     #[serde(default)]
     pub recursive: bool,
+    /// Watch the folder once imported (ADR-041): the import reads its closed chunks only (the
+    /// newest file is left to the watch), then the new chunks are appended as they are closed.
+    /// Needs a folder holding one chunk set, without `recursive` nor `group_ids`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub watch: Option<WatchOptions>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -187,6 +200,72 @@ pub struct AppendRequest {
     pub group_ids: Vec<u32>,
     #[serde(default)]
     pub recursive: bool,
+}
+
+/// Settings of a folder watch (ADR-041).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct WatchOptions {
+    /// Minimal delay between two appends, in seconds (5 to 86 400, default 60): each append runs
+    /// the end-of-import steps again over the whole session.
+    #[serde(default)]
+    pub interval_s: Option<u32>,
+    /// Seconds a closed file must keep the same size and modification time before it is read
+    /// (0 to 3 600, default 0).
+    #[serde(default)]
+    pub settle_s: Option<u32>,
+}
+
+/// Starts watching a folder for a `ready` or `incomplete` session (`POST /sessions/{id}/watch`,
+/// ADR-041): its new closed chunks are appended as they appear (ADR-040).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct WatchRequest {
+    /// Folder, as seen by the backend (absolute path).
+    pub path: String,
+    #[serde(default)]
+    pub interval_s: Option<u32>,
+    #[serde(default)]
+    pub settle_s: Option<u32>,
+}
+
+/// Why a watch stopped on its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct WatchProblem {
+    /// `folder-unavailable`, `too-many-files`, `multiple-groups`, `cancelled`, `append-failed`,
+    /// `session-gone`, or `append-<code>` for a refused chunk (`overlap`, `earlier`, `modified`,
+    /// `linktype`, `not-appendable`).
+    pub code: String,
+    /// File concerned (a name, never a path), when one is.
+    pub file: Option<String>,
+}
+
+/// State of the folder watch of a session (ADR-041).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct WatchInfo {
+    /// Folder watched.
+    pub path: String,
+    /// False once the watch stopped on an error (`error`) or with the server.
+    pub active: bool,
+    pub interval_s: u32,
+    pub settle_s: u32,
+    pub started_us: i64,
+    /// Last listing of the folder.
+    pub last_pass_us: Option<i64>,
+    /// End of the last append.
+    pub last_append_us: Option<i64>,
+    pub appends: u32,
+    /// Chunk files read by the appends of the watch.
+    pub chunks_added: u32,
+    /// New files waiting for the next append.
+    pub pending: u32,
+    /// Newest file of the folder, not read while the capture tool may write it.
+    pub open_file: Option<String>,
+    /// An append of the watch is running (the session is `importing`).
+    pub appending: bool,
+    pub error: Option<WatchProblem>,
 }
 
 /// Import progress snapshot (event `progress`, at most a few per second).

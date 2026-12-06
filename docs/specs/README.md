@@ -15,7 +15,7 @@ Règles transverses (sauf mention contraire) :
   lignes filtrées).
 - Les filtres d'une vue sont reflétés dans l'URL (partage d'état, retour arrière).
 - Toute IP affichée utilise le composant `Endpoint` (IP mono, port grisé, drapeau, nom résolu en infobulle,
-  clic -> fiche hôte quand l'onglet Hosts existera ; d'ici là, copie).
+  clic -> fiche hôte, `hosts.md` ; texte seul dans un élément déjà interactif).
 - Toute liste longue est paginée côté serveur (keyset) et virtualisée côté UI.
 - Le bouton flottant « To Details » de la référence est remplacé par une navigation interne
   (ancres de section dans l'en-tête de page).

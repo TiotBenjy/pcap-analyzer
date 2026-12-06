@@ -381,3 +381,189 @@ fn peers_and_services_of_a_host() {
     assert_eq!(s.client_protocols, ["ntp", "udp"]);
     assert_eq!(s.server_protocols, ["dns", "http", "tcp"]);
 }
+
+/// Query timings of the traffic sections of the host page on a large synthetic session
+/// (`docs/perf/hosts.md`). Run with
+/// `./x.sh cargo test --release -p netsift-store-traffic hosts::tests::timings -- --ignored --nocapture`.
+#[test]
+#[ignore = "measurement, run on demand in release mode"]
+#[allow(clippy::too_many_lines, clippy::cast_possible_wrap)] // Data generation, then one timing per query.
+fn timings() {
+    use std::time::Instant;
+
+    const S: i64 = 1_000_000_000;
+    const HOSTS: u32 = 50_000;
+    const FLOWS: i64 = 800_000;
+    let conn = db();
+    let ip = |n: u32| -> String {
+        if n % 5 == 0 {
+            std::net::Ipv4Addr::from(0x5100_0000 + n).to_string()
+        } else {
+            std::net::Ipv4Addr::from(0x0a00_0000 + n).to_string()
+        }
+    };
+    conn.execute_batch("BEGIN").unwrap();
+    {
+        let mut host = conn
+            .prepare(
+                "INSERT INTO hosts (ip, macs, names, country, category, first_ts, last_ts) \
+                 VALUES (?1, '[\"08:00:27:00:00:01\"]', ?2, ?3, ?4, ?5, ?6)",
+            )
+            .unwrap();
+        let mut traffic = conn
+            .prepare(
+                "INSERT INTO host_traffic (ip, bytes_sent, bytes_received, packets_sent, \
+                 packets_received) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )
+            .unwrap();
+        for n in 1..=HOSTS {
+            let public = n % 5 == 0;
+            let names = if n % 3 == 0 {
+                format!("[\"host-{n}.example.test\"]")
+            } else {
+                "[]".to_owned()
+            };
+            host.execute(rusqlite::params![
+                ip(n),
+                names,
+                public.then_some(["US", "FR", "DE"][(n % 3) as usize]),
+                if public { "public" } else { "private" },
+                i64::from(n % 1000) * S,
+                (604_800 - i64::from(n % 1000)) * S
+            ])
+            .unwrap();
+            traffic
+                .execute(rusqlite::params![
+                    ip(n),
+                    n * 13 % 1_000_000,
+                    n * 7 % 2_000_000,
+                    n % 1000,
+                    n % 2000
+                ])
+                .unwrap();
+        }
+        // Flows over 7 days; host 1 (a resolver) answers one flow in two.
+        let mut flow = conn
+            .prepare(
+                "INSERT INTO flows (id, transport, src_ip, src_port, dst_ip, dst_port, first_ts, \
+                 last_ts, bytes_fwd, bytes_rev, packets_fwd, packets_rev) \
+                 VALUES (?1, 17, ?2, 40000, ?3, 53, ?4, ?5, 80, 120, 1, 1)",
+            )
+            .unwrap();
+        let mut conv = conn
+            .prepare(
+                "INSERT INTO conversations (src_ip, dst_ip, first_ts, last_ts, bytes_fwd, bytes_rev, \
+                 packets_fwd, packets_rev, flows, protocols) VALUES (?1, ?2, 0, ?3, 80, 120, 1, 1, \
+                 1, '[\"dns\",\"udp\"]') ON CONFLICT (src_ip, dst_ip) DO UPDATE SET \
+                 bytes_fwd = bytes_fwd + 80, bytes_rev = bytes_rev + 120, flows = flows + 1",
+            )
+            .unwrap();
+        for i in 0..FLOWS {
+            let src = 2 + u32::try_from(i % i64::from(HOSTS - 1)).unwrap();
+            let dst = if i % 2 == 0 {
+                1
+            } else {
+                2 + u32::try_from((i * 7919) % i64::from(HOSTS - 1)).unwrap()
+            };
+            let first = i * 604_800 / FLOWS * S;
+            let last = first + (i % 60) * S + if i % 1000 == 0 { 7_200 * S } else { 0 };
+            flow.execute(rusqlite::params![i, ip(src), ip(dst), first, last])
+                .unwrap();
+            conv.execute(rusqlite::params![ip(src), ip(dst), last])
+                .unwrap();
+        }
+        let mut port = conn
+            .prepare(
+                "INSERT INTO open_ports (ip, transport, port, evidence, service, first_ts, last_ts) \
+                 VALUES (?1, ?2, ?3, 'syn_ack', 'svc', 0, ?4)",
+            )
+            .unwrap();
+        for p in 1..=150 {
+            port.execute(rusqlite::params![
+                ip(1),
+                if p == 53 { 17 } else { 6 },
+                p,
+                604_800 * S
+            ])
+            .unwrap();
+        }
+    }
+    conn.execute_batch("COMMIT").unwrap();
+    crate::testing::run_steps(&conn);
+    conn.execute_batch("ANALYZE").unwrap();
+
+    let time = |label: &str, f: &mut dyn FnMut()| {
+        f();
+        let mut samples: Vec<u128> = (0..5)
+            .map(|_| {
+                let t = Instant::now();
+                f();
+                t.elapsed().as_micros()
+            })
+            .collect();
+        samples.sort_unstable();
+        println!("{label}: median {:.1} ms", samples[2] as f64 / 1000.0);
+    };
+    let heavy: IpAddr = ip(1).parse().unwrap();
+    let light: IpAddr = ip(3).parse().unwrap();
+    let all = HostFilter::default();
+    let public = HostFilter {
+        categories: Some(vec!["public".to_owned()]),
+        country: Some(CountryFilter::Code("FR".to_owned())),
+        ..HostFilter::default()
+    };
+    let text = HostFilter {
+        q: Some("host-4".to_owned()),
+        ..HostFilter::default()
+    };
+    let week = TimeRange::new(0, 604_801 * S).unwrap();
+    let hour = TimeRange::new(300_000 * S, 303_600 * S).unwrap();
+    time("list bytes (page + count)", &mut || {
+        page(&conn, &all, HostSort::Bytes, &PageRequest::first(100)).unwrap();
+        count(&conn, &all).unwrap();
+    });
+    time("list last seen", &mut || {
+        page(&conn, &all, HostSort::LastSeen, &PageRequest::first(100)).unwrap();
+    });
+    time("list public FR (page + count)", &mut || {
+        page(&conn, &public, HostSort::Bytes, &PageRequest::first(100)).unwrap();
+        count(&conn, &public).unwrap();
+    });
+    time("list search (page + count)", &mut || {
+        page(&conn, &text, HostSort::Bytes, &PageRequest::first(100)).unwrap();
+        count(&conn, &text).unwrap();
+    });
+    time("stats", &mut || {
+        stats(&conn).unwrap();
+    });
+    time("summary heavy host", &mut || {
+        summary(&conn, heavy, None).unwrap();
+    });
+    time("summary heavy host, 1 h", &mut || {
+        summary(&conn, heavy, Some(hour)).unwrap();
+    });
+    time("summary light host", &mut || {
+        summary(&conn, light, None).unwrap();
+    });
+    time("timeline heavy host, session", &mut || {
+        timeline(&conn, heavy, week, 120).unwrap();
+    });
+    time("timeline heavy host, 1 h", &mut || {
+        timeline(&conn, heavy, hour, 120).unwrap();
+    });
+    time("timeline light host, session", &mut || {
+        timeline(&conn, light, week, 120).unwrap();
+    });
+    time("peers heavy host", &mut || {
+        peers(&conn, heavy, 20).unwrap();
+    });
+    time("peers light host", &mut || {
+        peers(&conn, light, 20).unwrap();
+    });
+    time("services heavy host", &mut || {
+        services(&conn, heavy).unwrap();
+    });
+    time("roles heavy host", &mut || {
+        crate::network::host_roles(&conn, &[heavy]).unwrap();
+    });
+}

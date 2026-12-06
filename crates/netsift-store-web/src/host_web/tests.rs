@@ -215,3 +215,106 @@ fn a_range_keeps_the_records_inside() {
     assert_eq!(resolved.resolved.len(), 1);
     assert_eq!(resolved.resolved[0].count, 1);
 }
+
+/// Query timings of the « DNS et web » section on a large synthetic session
+/// (`docs/perf/hosts.md`). Run with
+/// `./x.sh cargo test --release -p netsift-store-web host_web::tests::timings -- --ignored --nocapture`.
+#[test]
+#[ignore = "measurement, run on demand in release mode"]
+fn timings() {
+    use std::time::Instant;
+
+    const MESSAGES: i64 = 500_000;
+    let conn = db();
+    conn.execute_batch("BEGIN").unwrap();
+    {
+        let mut dns = conn
+            .prepare(
+                "INSERT INTO dns_messages (ts, flow_id, transport, proto, client_ip, client_port, \
+                 server_ip, server_port, txid, opcode, qname, qtype, rcode, answers, answers_text, \
+                 has_query, has_response) VALUES (?1, ?1, 17, 'dns', ?2, 50000, '10.0.0.1', 53, \
+                 ?1 % 65536, 'QUERY', ?3, 'A', ?4, ?5, ?6, 1, 1)",
+            )
+            .unwrap();
+        for i in 0..MESSAGES {
+            // One client in five is 10.0.0.2 (100 000 queries); one answer in ten is 93.184.216.34.
+            let client = if i % 5 == 0 {
+                "10.0.0.2".to_owned()
+            } else {
+                format!("10.1.{}.{}", i % 200, i % 250)
+            };
+            let name = format!("name-{}.example.test", i % 5_000);
+            let value = if i % 10 == 0 {
+                "93.184.216.34".to_owned()
+            } else {
+                format!("198.51.{}.{}", i % 100, i % 250)
+            };
+            let answers =
+                format!("[{{\"n\":\"{name}\",\"t\":\"A\",\"v\":\"{value}\",\"ttl\":60}}]");
+            let rcode = if i % 50 == 0 { "NXDOMAIN" } else { "NOERROR" };
+            dns.execute(rusqlite::params![
+                i * 1_000_000_000,
+                client,
+                name,
+                rcode,
+                answers,
+                format!("{name} {value}")
+            ])
+            .unwrap();
+        }
+        let mut http = conn
+            .prepare(
+                "INSERT INTO http_transactions (flow_id, seq, client_ip, client_port, server_ip, \
+                 server_port, ts, end_ts, method_group, status_key, status_class, host) \
+                 VALUES (?1, 0, ?2, 40000, '93.184.216.34', 80, ?3, ?3, 'GET', 200, '2xx', ?4)",
+            )
+            .unwrap();
+        for i in 0..200_000_i64 {
+            let client = if i % 4 == 0 {
+                "10.0.0.2".to_owned()
+            } else {
+                format!("10.1.{}.{}", i % 200, i % 250)
+            };
+            http.execute(rusqlite::params![
+                i,
+                client,
+                i * 1_000_000_000,
+                format!("site-{}.test", i % 300)
+            ])
+            .unwrap();
+        }
+    }
+    conn.execute_batch("COMMIT").unwrap();
+    crate::dns::finalize(&conn).unwrap();
+    conn.execute_batch("ANALYZE").unwrap();
+
+    let time = |label: &str, f: &mut dyn FnMut()| {
+        f();
+        let mut samples: Vec<u128> = (0..5)
+            .map(|_| {
+                let t = Instant::now();
+                f();
+                t.elapsed().as_micros()
+            })
+            .collect();
+        samples.sort_unstable();
+        #[allow(clippy::cast_precision_loss)]
+        let ms = samples[2] as f64 / 1000.0;
+        println!("{label}: median {ms:.1} ms");
+    };
+    let hour = TimeRange::new(200_000 * 1_000_000_000, 203_600 * 1_000_000_000);
+    for (label, ip) in [
+        ("heavy client", "10.0.0.2"),
+        ("resolved server", "93.184.216.34"),
+        ("resolver", "10.0.0.1"),
+        ("light client", "10.1.3.3"),
+    ] {
+        let ip: IpAddr = ip.parse().unwrap();
+        time(&format!("web {label}, session"), &mut || {
+            host_web(&conn, ip, None).unwrap();
+        });
+        time(&format!("web {label}, 1 h"), &mut || {
+            host_web(&conn, ip, hour).unwrap();
+        });
+    }
+}

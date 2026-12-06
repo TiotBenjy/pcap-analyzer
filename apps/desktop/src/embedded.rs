@@ -120,6 +120,13 @@ impl EmbeddedApi {
         self.monitor.running_imports()
     }
 
+    /// Imports and folder watches running (a watch at rest counts: quitting stops it and it is
+    /// not restarted, ADR-041).
+    pub fn busy(&self) -> usize {
+        self.running_imports()
+            .saturating_add(self.monitor.running_watches())
+    }
+
     /// Stops the server (imports cancelled, sessions marked `incomplete`) and waits at most
     /// `limit`. True if the server ended in time.
     pub fn stop(&self, limit: Duration) -> bool {
@@ -183,6 +190,7 @@ mod tests {
         let info = get(&ep.base_url, "/server-info").unwrap();
         assert!(info.starts_with("HTTP/1.1 401"), "{info}");
         assert_eq!(api.running_imports(), 0);
+        assert_eq!(api.busy(), 0);
 
         let started = Instant::now();
         assert!(api.stop(STOP_LIMIT));

@@ -93,6 +93,7 @@ macro_rules! showcases {
 // REGISTRATION POINT: one line per view module, sorted.
 showcases! {
     arp,
+    documents,
     ethernet,
     ftp,
     http_mix,

@@ -159,7 +159,11 @@ defineShots(
         // Connections over WebSocket only, the first one (the browser dashboard) unfolded on its
         // WebSocket section.
         await page.getByLabel(D.views.mqtt.connections.transportLabel).selectOption('ws');
-        await expect(list.getByText(D.views.mqtt.connections.badge.webSocket).first()).toBeVisible();
+        // The filtered page replaces the full one: wait until every row is a WebSocket one, or
+        // the click below unfolds a row that is about to disappear.
+        const rows = list.getByRole('listitem');
+        await expect(rows.first()).toContainText(D.views.mqtt.connections.badge.webSocket);
+        await expect(rows.filter({ hasNotText: D.views.mqtt.connections.badge.webSocket })).toHaveCount(0);
         await list.getByRole('button', { expanded: false }).first().click();
         await expect(page.getByText(D.views.mqtt.detail.wsSubprotocol).first()).toBeVisible();
         await page.waitForLoadState('networkidle');

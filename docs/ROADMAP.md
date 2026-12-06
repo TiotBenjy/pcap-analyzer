@@ -736,11 +736,17 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       déclaré par deux protocoles est écrasé sans erreur (test à ajouter dans `ui/src/views/registry.test.ts`) ;
       `scripts/ct/shots.sh` affiche « Vue inconnue » sur une erreur de compilation d'un fichier de captures ; noms
       des fichiers de graines renumérotés (contenus identiques).
-- [~] **P5.15b** `feat/mqtt-ws-tls` — Après P5.15a, en parallèle de P5.16 et P5.17. MQTT sur WebSocket (Upgrade HTTP,
+- [x] **P5.15b** `feat/mqtt-ws-tls` — Après P5.15a, en parallèle de P5.16 et P5.17. MQTT sur WebSocket (Upgrade HTTP,
       sous-protocole `mqtt`, trames WebSocket RFC 6455 démasquées dans l'analyseur HTTP existant et confiées au moteur
       MQTT, ADR à écrire ; `permessage-deflate` en métadonnées seulement). MQTT sur TLS (8883) : pas de déchiffrement,
       sessions TLS du port ou d'ALPN `mqtt` reprises de l'onglet TLS (SNI, JA3/JA4, certificat) et listées dans le
       sous-onglet « Chiffré ». `specs/mqtt.md`.
+      Fusionné le 2026-12-06 (3df949d, ADR-044) : l'analyseur `mqtt` lit lui-même l'Upgrade WebSocket de toute connexion
+      dont le client commence par `GET ` (décodeur RFC 6455 `netsift_dissect::websocket`, démasquage par morceaux, têtes
+      et détection bornées, `permessage-deflate` en métadonnées, perte = arrêt du sens), transport et chemin affichés
+      dans MQTT ; MQTT chiffré (8883, ALPN `mqtt`/`x-amzn-mqtt-ca`) par index partiel `tls_sessions_mqtt` (migration 1601),
+      sous-onglet « Chiffré » et 7e carte ; lien vers IBM MQ ; cible de fuzz `websocket`. Limites : pas de resynchronisation
+      des trames après une perte, HTTP/2 et WebSocket chiffré non reconnus.
 
 Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en parallèle l'une de l'autre et de P5.15b) :
 

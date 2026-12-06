@@ -1120,7 +1120,7 @@ fn ws_timings() {
         println!(
             "{name}: {} packets, {bytes} bytes, {records} records, {elapsed:?} ({:.0} MB/s)",
             sc.packets().len(),
-            bytes as f64 / elapsed.as_secs_f64() / 1e6
+            f64::from(u32::try_from(bytes).unwrap()) / elapsed.as_secs_f64() / 1e6
         );
     }
 }

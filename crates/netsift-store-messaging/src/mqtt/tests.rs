@@ -755,7 +755,7 @@ fn tls_timings() {
         count_tls(&conn, Some("host42."), range).unwrap();
         let search = t.elapsed();
         assert_eq!(n, m);
-        assert!(!page.items.is_empty());
+        assert_ne!(page.items.len(), 0);
         println!("{name}: {n} sessions, list {list:?}, module {module:?}, search {search:?}");
     }
 }

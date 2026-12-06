@@ -1,11 +1,12 @@
 //! Section « Autres protocoles » of the host page, messaging part (P5.12, `docs/specs/hosts.md`,
-//! ADR-043): the MQTT, SIP, Telnet and IBM MQ connections of one host, by role, read from the tables
+//! ADR-043): the MQTT, MQTT-SN, SIP, Telnet and IBM MQ connections of one host, by role, read from the tables
 //! of the messaging group by address. Folded rows, retained under a range when their span overlaps
 //! it (ADR-030).
 //!
 //! Indexes: `mqtt_connections_pair` (client), `mqtt_connections_broker` (server),
-//! `mq_connections_client`, `mq_connections_qmgr` (server); the SIP dialogs and Telnet sessions are
-//! read whole (small tables).
+//! `mq_connections_client`, `mq_connections_qmgr` (server), `mqttsn_sessions_node` (client),
+//! `mqttsn_sessions_gateway` (server); the SIP dialogs and Telnet sessions are read whole (small
+//! tables).
 
 use std::net::IpAddr;
 
@@ -33,6 +34,25 @@ pub const ACTIVITY: &[ActivitySpec] = &[
         "connections",
         "mqtt_connections",
         "server_ip",
+        "client_ip",
+    ),
+    // MQTT-SN: a sub-tab of the MQTT view; the gateway is the server side.
+    spec(
+        "mqtt",
+        "mqtt_sn",
+        "client",
+        "sessions",
+        "mqttsn_sessions",
+        "client_ip",
+        "gateway_ip",
+    ),
+    spec(
+        "mqtt",
+        "mqtt_sn",
+        "server",
+        "sessions",
+        "mqttsn_sessions",
+        "gateway_ip",
         "client_ip",
     ),
     spec(
@@ -146,7 +166,10 @@ mod tests {
              (4, 70, 80, '10.0.0.4', 50000, '10.0.0.9', 1414, 'client', 'port', 'close');
              INSERT INTO sip_dialogs (call_id, method, first_ts, last_ts, client_ip, client_port, \
              server_ip, server_port, transport, requests, responses, state) VALUES \
-             ('a', 'INVITE', 90, 95, '10.0.0.9', 5060, '10.0.0.5', 5060, 'udp', 1, 1, 'ok');",
+             ('a', 'INVITE', 90, 95, '10.0.0.9', 5060, '10.0.0.5', 5060, 'udp', 1, 1, 'ok');
+             INSERT INTO mqttsn_sessions (first_ts, last_ts, client_ip, client_port, gateway_ip, \
+             gateway_port, kind, last_state, expires_ts) VALUES \
+             (100, 110, '10.0.0.6', 50000, '10.0.0.9', 1883, 'connected', 'active', 200);",
         )
         .unwrap();
         let ip: IpAddr = "10.0.0.9".parse().unwrap();
@@ -159,6 +182,7 @@ mod tests {
             rows,
             [
                 ("mqtt", "server", "connections", 2, 2),
+                ("mqtt", "server", "sessions", 1, 1),
                 ("sip", "client", "dialogs", 1, 1),
                 ("telnet", "client", "sessions", 1, 1),
                 ("ibmMq", "server", "connections", 1, 1),

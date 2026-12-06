@@ -33,7 +33,7 @@ de vues du groupe qui possède ses tables (ADR-033, ADR-036, ADR-043) ; l'UI ass
 | DNS et web | `web` | `hosts/{ip}/web` | `dns_messages` (+ `dns_fts`), `http_transactions`, `tls_sessions` |
 | Couche liaison | `local` | `hosts/{ip}/local` | `hosts.macs`, `eth_macs`, `arp_bindings`, `ssdp_messages` |
 | Fichiers | `files` | `hosts/{ip}/files` | `objects`, `smb_sessions`, `ftp_sessions` |
-| Messagerie | `messaging` | `hosts/{ip}/messaging` | `mqtt_connections`, `sip_dialogs`, `telnet_sessions`, `mq_connections` |
+| Messagerie | `messaging` | `hosts/{ip}/messaging` | `mqtt_connections`, `mqttsn_sessions`, `sip_dialogs`, `telnet_sessions`, `mq_connections` |
 
 `{ip}` : adresse IPv4 ou IPv6 (encodée dans l'URL), relue par `IpAddr` puis écrite sous sa forme canonique
 (celle du stockage) ; une adresse invalide donne 400. Comme les autres routes d'analyse : 404 pour une session
@@ -80,7 +80,8 @@ inconnue, 409 pendant un import ou après un échec. Toutes acceptent la plage (
 - `GET /hosts/{ip}/files` -> `HostFiles` : nombre et taille des fichiers extraits dont l'hôte est client ou
   serveur (images, autres), les 10 plus récents (nom, format, catégorie, taille, source, sens, pair), et
   `activity` SMB et FTP (sessions comme client et comme serveur).
-- `GET /hosts/{ip}/messaging` -> `HostMessaging` : `activity` MQTT (connexions comme client ou courtier), SIP
+- `GET /hosts/{ip}/messaging` -> `HostMessaging` : `activity` MQTT (connexions comme client ou courtier), MQTT-SN
+  (sessions comme client ou passerelle, détaillées par le sous-onglet de MQTT), SIP
   (dialogues), Telnet (sessions), IBM MQ (connexions comme client ou gestionnaire de files).
 
 Ligne d'activité (`HostActivity`, type commun de `netsift-api-core`) : vue de l'application qui la détaille

@@ -1,5 +1,5 @@
 //! Messaging part of the « Autres protocoles » section of the host page (P5.12,
-//! `docs/specs/hosts.md`, ADR-043): the MQTT, SIP, Telnet and IBM MQ connections of one host, by
+//! `docs/specs/hosts.md`, ADR-043): the MQTT, MQTT-SN, SIP, Telnet and IBM MQ connections of one host, by
 //! role. The other sections are served by the crate of their group.
 //!
 //! | Method | Path | Response |
@@ -29,7 +29,7 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
 pub struct HostMessaging {
-    /// MQTT, SIP, Telnet and IBM MQ records by role.
+    /// MQTT, MQTT-SN, SIP, Telnet and IBM MQ records by role.
     pub activity: Vec<HostActivity>,
 }
 

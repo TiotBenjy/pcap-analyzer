@@ -6,6 +6,6 @@ import type { HostActivity } from "./HostActivity";
  */
 export type HostMessaging = { 
 /**
- * MQTT, SIP, Telnet and IBM MQ records by role.
+ * MQTT, MQTT-SN, SIP, Telnet and IBM MQ records by role.
  */
 activity: Array<HostActivity>, };

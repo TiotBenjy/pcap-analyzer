@@ -11,6 +11,7 @@ import { hostLabel, isNavId, type SectionProps } from './sections';
 /** Protocol names as written in their specifications (not translated); upper case otherwise. */
 const PROTOCOL_LABELS: Record<string, string> = {
   ibm_mq: 'IBM MQ',
+  mqtt_sn: 'MQTT-SN',
   netbios: 'NetBIOS',
   telnet: 'Telnet',
 };
@@ -19,7 +20,7 @@ const protocolLabel = (p: string) => PROTOCOL_LABELS[p] ?? p.toUpperCase();
 
 /**
  * Section « Autres protocoles »: what the other tabs counted about the host (DNS, HTTP, TLS, ARP,
- * SSDP, SMB, FTP, MQTT, SIP, Telnet, IBM MQ), one row per protocol and role, with a link to the tab.
+ * SSDP, SMB, FTP, MQTT, MQTT-SN, SIP, Telnet, IBM MQ), one row per protocol and role, with a link to the tab.
  * Assembled from the sections of four groups (ADR-043).
  */
 export function OtherSection({ sessionId, ip, host, enabled, folded, onToggle }: SectionProps) {

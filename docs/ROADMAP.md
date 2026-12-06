@@ -772,7 +772,7 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
       XML et Office à macros) ; démo et fixtures. SMB non couvert : tâche P5.25.
       Suivis : statistiques sous une plage de la moitié de la session au-delà de 300 ms (à remesurer sur machine calme) ;
       pas de cible de fuzz pour le classeur (crate `fuzz/` sans dépendance au store) ; objet classé sans blob jamais reclassé.
-- [ ] **P5.25** `feat/smb-files` — Noté par P5.11 le 2026-12-06 : extraction des fichiers transférés par SMB2/3
+- [~] **P5.25** `feat/smb-files` — Noté par P5.11 le 2026-12-06 : extraction des fichiers transférés par SMB2/3
       (CREATE, READ, WRITE, CLOSE, recollage par identifiant de fichier, bornes de réassemblage et budget des objets
       ADR-016/ADR-023) vers la table `objects` (`source = 'smb'`), visibles dans Pictures et Documents. SMB1 hors périmètre
       sauf avis contraire. Après P5.11.

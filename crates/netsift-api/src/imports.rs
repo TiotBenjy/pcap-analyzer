@@ -63,6 +63,9 @@ const MAX_FINISHED: usize = 32;
 /// Anomalies listed per group, and skipped files listed, by a scan.
 const MAX_SCAN_ANOMALIES: usize = 100;
 const MAX_SCAN_SKIPPED: usize = 1_000;
+/// Delay between the two listings that tell the closed chunks of an import that starts a watch:
+/// a file that changed between them is left to the watch (ADR-041).
+const CLOSED_PAUSE: Duration = Duration::from_secs(1);
 /// Files listed at most by the watch of an import (`netsift_capture::chunkset::DEFAULT_MAX_FILES`).
 const DEFAULT_MAX_FILES: usize = 100_000;
 /// Smallest capture file (`netsift_capture::chunkset::MIN_CAPTURE_LEN`).
@@ -549,7 +552,7 @@ fn closed_chunks(root: &std::path::Path, req: &ImportRequest) -> Result<Vec<Path
             "watching a folder takes neither recursive nor group_ids".to_owned(),
         ));
     }
-    let files = folder_files(root, DEFAULT_MAX_FILES)
+    let files = folder_files(root, DEFAULT_MAX_FILES, CLOSED_PAUSE)
         .map_err(|e| ApiError::BadRequest(format!("the folder cannot be watched: {e}")))?;
     if files.closed.is_empty() {
         return Err(ApiError::BadRequest(
@@ -703,13 +706,17 @@ fn run_import(state: &Arc<ServerState>, job: &Job, cancel: &CancelToken, reply: 
     };
     match result {
         Ok(report) => {
-            // The watch starts before the final event: a client that sees `done` sees the watch.
+            // The watch starts before the final event: a client that sees `done` sees the watch
+            // (or why it could not start).
             if let Some(settings) = job.watch
                 && report.state == StoreState::Ready
-                && let Err(e) =
-                    crate::watches::spawn(state, &report.session, job.root.clone(), settings)
             {
-                tracing::warn!(session = %report.session, "cannot start the folder watch: {e}");
+                crate::watches::spawn_after_import(
+                    state,
+                    &report.session,
+                    job.root.clone(),
+                    settings,
+                );
             }
             let h = handle.unwrap_or_else(|| attach(state, &report.session, cancel, &mut reply));
             h.finish(ImportEvent::Done {

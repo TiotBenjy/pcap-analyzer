@@ -194,6 +194,13 @@ impl ServerMonitor {
             .upgrade()
             .map_or(0, |state| state.imports.running_count())
     }
+
+    /// Number of folder watches running now, idle or appending (0 once the server is gone).
+    pub fn running_watches(&self) -> usize {
+        self.0
+            .upgrade()
+            .map_or(0, |state| state.watches.running_count())
+    }
 }
 
 /// Error of [`recover_interrupted`].

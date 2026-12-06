@@ -1423,14 +1423,16 @@ async fn import_and_watch_a_folder_end_to_end() {
         files[2].file_name().unwrap().to_str().unwrap()
     );
 
-    // New chunks: every closed one is appended, the newest stays out.
+    // New chunks: every closed one is appended (the one already stable first, the others once
+    // unchanged between two listings), the newest stays out.
     copy_in_order(&files[3..], &run, 10);
     let summary = wait_summary(&env, &id, |s| {
-        s["watch"]["appends"] == 1
+        s["chunk_count"] == files.len() - 1
             && s["state"] == "ready"
             && !s["watch"]["appending"].as_bool().unwrap()
     })
     .await;
+    assert!(summary["watch"]["appends"].as_u64().unwrap() >= 1);
     assert_eq!(summary["chunk_count"], files.len() - 1);
     assert_eq!(summary["watch"]["chunks_added"], files.len() - 3);
     assert_eq!(summary["watch"]["pending"], 0);
@@ -1458,14 +1460,22 @@ async fn import_and_watch_a_folder_end_to_end() {
 
     // Watching again, then the folder disappears: the watch stops with the error, the session
     // is intact.
-    let (status, json) = env
-        .call(
-            "POST",
-            &watch_uri,
-            &json!({ "path": run.to_str().unwrap(), "interval_s": 5, "settle_s": 1 }),
-        )
-        .await;
-    assert_eq!(status, StatusCode::ACCEPTED, "{json}");
+    // Until the previous thread ends (at most one sleep slice), a new watch is refused.
+    let body = json!({ "path": run.to_str().unwrap(), "interval_s": 5, "settle_s": 1 });
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let json = loop {
+        let (status, json) = env.call("POST", &watch_uri, &body).await;
+        if status == StatusCode::ACCEPTED {
+            break json;
+        }
+        assert_eq!(status, StatusCode::CONFLICT, "{json}");
+        assert!(
+            json["detail"].as_str().unwrap().contains("stopping"),
+            "{json}"
+        );
+        assert!(std::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
     assert_eq!(json["active"], true);
     assert_eq!(json["settle_s"], 1);
     wait_summary(&env, &id, |s| s["watch"]["last_pass_us"].is_i64()).await;
@@ -1546,9 +1556,24 @@ async fn watch_requests_are_checked() {
     let (status, _) = env.call("POST", &watch_uri, &json!({ "path": path })).await;
     assert_eq!(status, StatusCode::ACCEPTED);
     wait_summary(&env, &id, |s| s["watch"]["last_pass_us"].is_i64()).await;
+    assert_eq!(env.state.watches.running_count(), 1);
     env.state.begin_shutdown();
     assert!(env.state.wait_imports(Duration::from_secs(10)).await);
     let info = env.state.watches.info(&id.parse().unwrap()).unwrap();
     assert!(!info.active);
     assert_eq!(info.error, None);
+    assert_eq!(env.state.watches.running_count(), 0);
+
+    // No watch starts once the server stops; one asked by an import says why.
+    let other = catalog_session(&env, netsift_store::SessionState::Ready, None);
+    let other: netsift_store::SessionId = other.parse().unwrap();
+    crate::watches::spawn_after_import(
+        &env.state,
+        &other,
+        run.clone(),
+        crate::watches::settings(netsift_api_core::contract::WatchOptions::default()).unwrap(),
+    );
+    let info = env.state.watches.info(&other).unwrap();
+    assert!(!info.active);
+    assert_eq!(info.error.unwrap().code, "start-failed");
 }

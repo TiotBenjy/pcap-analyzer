@@ -10,7 +10,8 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::extract::{Path as UrlPath, State};
@@ -37,6 +38,8 @@ use crate::sessions::FAILED_MESSAGE;
 
 /// Watches running at once (each one a thread that sleeps between two listings).
 pub(crate) const MAX_WATCHES: usize = 16;
+/// Longest wait for a watch thread to end when its session is deleted.
+pub(crate) const STOP_WAIT: Duration = Duration::from_secs(10);
 
 pub(crate) fn routes() -> Router<Arc<ServerState>> {
     Router::new().route("/sessions/{id}/watch", post(start).delete(stop))
@@ -75,10 +78,45 @@ pub(crate) struct WatchHandle {
     stop: CancelToken,
     /// Cancels the append that runs (also the token of its import handle) and ends the watch.
     cancel: CancelToken,
+    /// `info.active` is true while the thread runs.
     info: Mutex<WatchInfo>,
+    /// Removed by the user while its thread ends: hidden, removed by the thread at its end.
+    dismissed: AtomicBool,
+    /// Set (and notified) when the thread ends.
+    finished: (Mutex<bool>, Condvar),
 }
 
 impl WatchHandle {
+    fn new(info: WatchInfo) -> Self {
+        Self {
+            stop: CancelToken::new(),
+            cancel: CancelToken::new(),
+            info: Mutex::new(info),
+            dismissed: AtomicBool::new(false),
+            finished: (Mutex::new(false), Condvar::new()),
+        }
+    }
+
+    fn is_alive(&self) -> bool {
+        lock(&self.info).active
+    }
+
+    /// Waits at most `limit` for the thread to end; true if it ended.
+    fn wait_finished(&self, limit: Duration) -> bool {
+        let (done, cv) = &self.finished;
+        let guard = lock(done);
+        let (guard, _) = cv
+            .wait_timeout_while(guard, limit, |d| !*d)
+            .unwrap_or_else(PoisonError::into_inner);
+        *guard
+    }
+
+    fn mark_finished(&self) {
+        let (done, cv) = &self.finished;
+        *lock(done) = true;
+        cv.notify_all();
+    }
+
     fn update(&self, f: impl FnOnce(&mut WatchInfo)) {
         f(&mut lock(&self.info));
     }
@@ -116,16 +154,61 @@ impl Registry {
         }
     }
 
-    /// State of the watch of a session, if any.
+    /// State of the watch of a session, if any (a removed watch whose thread ends is hidden).
     pub(crate) fn info(&self, id: &SessionId) -> Option<WatchInfo> {
-        lock(&self.watches).get(id.as_str()).map(|h| h.snapshot())
+        lock(&self.watches)
+            .get(id.as_str())
+            .filter(|h| !h.dismissed.load(Ordering::Acquire))
+            .map(|h| h.snapshot())
     }
 
-    /// Stops the watch of a session (after the append that runs) and forgets it.
-    pub(crate) fn forget(&self, id: &SessionId) {
-        if let Some(h) = lock(&self.watches).remove(id.as_str()) {
-            h.stop.cancel();
+    /// Number of live watch threads (desktop: confirmation before quitting).
+    pub(crate) fn running_count(&self) -> usize {
+        *self.active.borrow()
+    }
+
+    /// Stops the watch of a session (after the append that runs) and hides it. Its handle stays
+    /// until its thread ends: a new watch of the session is refused meanwhile, and it counts
+    /// toward [`MAX_WATCHES`].
+    pub(crate) fn forget(&self, id: &SessionId) -> Option<Arc<WatchHandle>> {
+        let mut watches = lock(&self.watches);
+        let handle = Arc::clone(watches.get(id.as_str())?);
+        handle.stop.cancel();
+        handle.dismissed.store(true, Ordering::Release);
+        if !handle.is_alive() {
+            watches.remove(id.as_str());
         }
+        Some(handle)
+    }
+
+    /// Stops the watch of a session and waits at most `limit` for its thread (deleting the
+    /// session). True if no watch thread runs any more.
+    pub(crate) fn stop_and_wait(&self, id: &SessionId, limit: Duration) -> bool {
+        self.forget(id).is_none_or(|h| h.wait_finished(limit))
+    }
+
+    /// Removes the handle of a removed watch once its thread ended.
+    fn ended(&self, id: &SessionId, handle: &Arc<WatchHandle>) {
+        let mut watches = lock(&self.watches);
+        let same = watches
+            .get(id.as_str())
+            .is_some_and(|h| Arc::ptr_eq(h, handle));
+        if same && handle.dismissed.load(Ordering::Acquire) {
+            watches.remove(id.as_str());
+        }
+    }
+
+    /// Records a watch that could not start (after an import that asked for one), so that the
+    /// client sees why.
+    fn failed(&self, id: &SessionId, mut info: WatchInfo) {
+        info.active = false;
+        info.error = Some(WatchProblem {
+            code: "start-failed".to_owned(),
+            file: None,
+        });
+        let handle = Arc::new(WatchHandle::new(info));
+        handle.mark_finished();
+        lock(&self.watches).entry(id.to_string()).or_insert(handle);
     }
 
     /// Server shutdown: every watch stops and its append is cancelled.
@@ -141,28 +224,36 @@ impl Registry {
         let _ = rx.wait_for(|n| *n == 0).await;
     }
 
-    /// Registers a new watch, unless the session has one running or too many run.
-    fn add(&self, id: &SessionId, info: WatchInfo) -> Result<Arc<WatchHandle>, ApiError> {
+    /// Registers a new watch, unless the server stops, the session has one running (or one
+    /// that is stopping) or too many run. The shutdown is checked under the lock that
+    /// [`Registry::stop_all`] takes, so no watch starts after it.
+    fn add(
+        &self,
+        id: &SessionId,
+        info: WatchInfo,
+        shutting_down: &dyn Fn() -> bool,
+    ) -> Result<Arc<WatchHandle>, ApiError> {
         let mut watches = lock(&self.watches);
-        if watches
-            .get(id.as_str())
-            .is_some_and(|h| lock(&h.info).active)
-        {
+        if shutting_down() {
+            return Err(ApiError::Conflict("the server is shutting down".to_owned()));
+        }
+        if let Some(h) = watches.get(id.as_str()).filter(|h| h.is_alive()) {
             return Err(ApiError::Conflict(
-                "a folder is already watched for this session; stop it first".to_owned(),
+                if h.dismissed.load(Ordering::Acquire) {
+                    "the previous folder watch of this session is stopping; try again"
+                } else {
+                    "a folder is already watched for this session; stop it first"
+                }
+                .to_owned(),
             ));
         }
-        let live = watches.values().filter(|h| lock(&h.info).active).count();
+        let live = watches.values().filter(|h| h.is_alive()).count();
         if live >= MAX_WATCHES {
             return Err(ApiError::Conflict(
                 "too many folder watches running".to_owned(),
             ));
         }
-        let handle = Arc::new(WatchHandle {
-            stop: CancelToken::new(),
-            cancel: CancelToken::new(),
-            info: Mutex::new(info),
-        });
+        let handle = Arc::new(WatchHandle::new(info));
         watches.insert(id.to_string(), Arc::clone(&handle));
         Ok(handle)
     }
@@ -194,28 +285,11 @@ pub(crate) fn spawn(
     folder: PathBuf,
     settings: WatchSettings,
 ) -> Result<WatchInfo, ApiError> {
-    if state.is_shutting_down() {
-        return Err(ApiError::Conflict("the server is shutting down".to_owned()));
-    }
-    let secs = |d: Duration| u32::try_from(d.as_secs()).unwrap_or(u32::MAX);
-    let handle = state.watches.add(
-        session,
-        WatchInfo {
-            path: folder.to_string_lossy().into_owned(),
-            active: true,
-            interval_s: secs(settings.interval),
-            settle_s: secs(settings.settle),
-            started_us: convert::us(SystemClock::default().utc_ns()),
-            last_pass_us: None,
-            last_append_us: None,
-            appends: 0,
-            chunks_added: 0,
-            pending: 0,
-            open_file: None,
-            appending: false,
-            error: None,
-        },
-    )?;
+    let handle = state
+        .watches
+        .add(session, first_info(&folder, settings), &|| {
+            state.is_shutting_down()
+        })?;
     let first = handle.snapshot();
     let live = Live::new(state);
     let thread_state = Arc::clone(state);
@@ -226,13 +300,51 @@ pub(crate) fn spawn(
         .spawn(move || {
             let _live = live;
             run(&thread_state, &thread_handle, &id, &folder, settings);
+            thread_handle.mark_finished();
+            thread_state.watches.ended(&id, &thread_handle);
         });
     if let Err(e) = spawned {
         tracing::error!("cannot start a watch thread: {e}");
+        handle.update(|i| i.active = false);
+        handle.mark_finished();
         state.watches.forget(session);
         return Err(ApiError::Internal);
     }
     Ok(first)
+}
+
+/// Starts the watch asked by an import; a failure is recorded in the state of the session
+/// (`start-failed`), the import itself being done.
+pub(crate) fn spawn_after_import(
+    state: &Arc<ServerState>,
+    session: &SessionId,
+    folder: PathBuf,
+    settings: WatchSettings,
+) {
+    let info = first_info(&folder, settings);
+    if let Err(e) = spawn(state, session, folder, settings) {
+        tracing::warn!(session = %session, "cannot start the folder watch: {e}");
+        state.watches.failed(session, info);
+    }
+}
+
+fn first_info(folder: &std::path::Path, settings: WatchSettings) -> WatchInfo {
+    let secs = |d: Duration| u32::try_from(d.as_secs()).unwrap_or(u32::MAX);
+    WatchInfo {
+        path: folder.to_string_lossy().into_owned(),
+        active: true,
+        interval_s: secs(settings.interval),
+        settle_s: secs(settings.settle),
+        started_us: convert::us(SystemClock::default().utc_ns()),
+        last_pass_us: None,
+        last_append_us: None,
+        appends: 0,
+        chunks_added: 0,
+        pending: 0,
+        open_file: None,
+        appending: false,
+        error: None,
+    }
 }
 
 fn problem(error: &netsift_engine::watch::WatchError) -> WatchProblem {

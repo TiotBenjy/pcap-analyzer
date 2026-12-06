@@ -164,8 +164,12 @@ fn import_closed(
     stop: &CancelToken,
     out: &mut dyn Write,
 ) -> Result<Option<SessionId>> {
-    let files = folder_files(&args.folder, WatchSettings::default().max_files)
-        .with_context(|| format!("cannot watch {}", args.folder.display()))?;
+    let files = folder_files(
+        &args.folder,
+        WatchSettings::default().max_files,
+        Duration::from_secs(1),
+    )
+    .with_context(|| format!("cannot watch {}", args.folder.display()))?;
     if files.closed.is_empty() {
         bail!(
             "no closed chunk in {} yet: the newest file is left to the watch",
@@ -189,10 +193,11 @@ mod tests {
     use super::*;
     use netsift_engine::watch::SystemClock;
 
-    /// Clock whose first sleep stops the watch.
-    struct StopAfterOnePass(CancelToken);
+    /// Clock whose second sleep stops the watch: two passes (a file is read once unchanged
+    /// since the previous listing).
+    struct StopAfterTwoPasses(CancelToken, std::sync::atomic::AtomicU32);
 
-    impl WatchClock for StopAfterOnePass {
+    impl WatchClock for StopAfterTwoPasses {
         fn now(&self) -> Duration {
             Duration::ZERO
         }
@@ -200,7 +205,9 @@ mod tests {
             SystemClock::default().utc_ns()
         }
         fn sleep(&self, _duration: Duration, _wake: &dyn Fn() -> bool) {
-            self.0.cancel();
+            if self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 1 {
+                self.0.cancel();
+            }
         }
     }
 
@@ -253,7 +260,7 @@ mod tests {
         let code = run(
             &parse(&base),
             &stop,
-            &StopAfterOnePass(stop.clone()),
+            &StopAfterTwoPasses(stop.clone(), std::sync::atomic::AtomicU32::new(0)),
             &mut Vec::new(),
             &mut out,
         )
@@ -275,7 +282,7 @@ mod tests {
         let code = run(
             &parse(&argv),
             &stop,
-            &StopAfterOnePass(stop.clone()),
+            &StopAfterTwoPasses(stop.clone(), std::sync::atomic::AtomicU32::new(0)),
             &mut err,
             &mut out,
         )
@@ -299,7 +306,7 @@ mod tests {
         let code = run(
             &parse(&gone),
             &stop,
-            &StopAfterOnePass(stop.clone()),
+            &StopAfterTwoPasses(stop.clone(), std::sync::atomic::AtomicU32::new(0)),
             &mut Vec::new(),
             &mut out,
         )

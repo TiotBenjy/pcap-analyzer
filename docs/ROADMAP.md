@@ -786,7 +786,7 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
       Suivis : un ajout rejoue toutes les étapes sur toute la session (coût de la phase `finalizing`) ; budget des objets
       repart à zéro à chaque ajout ; très courte fenêtre entre le dernier contrôle du drapeau dans `upgrade` et le
       lancement des étapes ; pas de test moteur d'un échec avant la première écriture.
-- [ ] **P5.14** `feat/watch-folder` — Surveillance d'un dossier en direct, après P5.13.
+- [~] **P5.14** `feat/watch-folder` — Surveillance d'un dossier en direct, après P5.13.
 
 ### Vague 5.E — Rapports (après 5.C)
 

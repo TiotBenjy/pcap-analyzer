@@ -46,15 +46,18 @@ export function SnTab({
   onShowInMqtt,
 }: SnTabProps) {
   const { t } = useTranslation();
-  const control = (
+  const choice = (only: 'wide' | 'narrow') => (
     <Choice
+      only={only}
       label={t('views.mqtt.sn.sections.label')}
       value={section}
       options={SN_SECTIONS.map((v) => ({ value: v, label: t(`views.mqtt.sn.sections.${v}`) }))}
       onChange={onSection}
     />
   );
-  const props = { sessionId, enabled, oneDay, ranged, control };
+  // From `sm`, the sections in the header of the card; below, a list at the top of its filters
+  // (the counter stays at the right of the title).
+  const props = { sessionId, enabled, oneDay, ranged, control: choice('wide'), narrowControl: choice('narrow') };
   const showSessions = (f: Partial<SnSessionFilters>) => {
     onSessionFilters({ client: null, gateway: null, signal: null, session: null, ...f });
     onSection('sessions');

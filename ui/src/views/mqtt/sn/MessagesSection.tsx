@@ -35,8 +35,10 @@ interface SectionProps {
   sessionId: string;
   enabled: boolean;
   oneDay: boolean;
-  /** Section control of the sub-tab, shown in the header of the card. */
+  /** Section control of the sub-tab, shown in the header of the card (from `sm`). */
   control: ReactNode;
+  /** The same control below `sm`, at the top of the filters. */
+  narrowControl: ReactNode;
 }
 
 /** Messages: the stored PUBLISH, by time, with their payload. */
@@ -45,6 +47,7 @@ export function MessagesSection({
   enabled,
   oneDay,
   control,
+  narrowControl,
   filters,
   onFilters,
   onShowSession,
@@ -122,6 +125,7 @@ export function MessagesSection({
       }
       filters={
         <>
+          {narrowControl}
           <div role="search" className="flex min-w-0 flex-wrap items-center gap-2">
             <SearchInput value={search} onChange={setSearch} placeholder={t('views.mqtt.sn.messages.search')} />
             <Select

@@ -46,8 +46,10 @@ interface SectionProps {
   enabled: boolean;
   oneDay: boolean;
   ranged: boolean;
-  /** Section control of the sub-tab, shown in the header of the card. */
+  /** Section control of the sub-tab, shown in the header of the card (from `sm`). */
   control: ReactNode;
+  /** The same control below `sm`, at the top of the filters. */
+  narrowControl: ReactNode;
 }
 
 /** Sessions: filters, list, and the detail of each session with its transcript. */
@@ -57,6 +59,7 @@ export function SessionsSection({
   oneDay,
   ranged,
   control,
+  narrowControl,
   filters,
   onFilters,
 }: SectionProps & { filters: SnSessionFilters; onFilters: (f: SnSessionFilters) => void }) {
@@ -132,6 +135,7 @@ export function SessionsSection({
       }
       filters={
         <>
+          {narrowControl}
           <div role="search" className="flex min-w-0 flex-wrap items-center gap-2">
             <SearchInput value={search} onChange={setSearch} placeholder={t('views.mqtt.sn.sessions.search')} />
             <Select
@@ -198,7 +202,7 @@ function StatusBadges({ session: s }: { session: MqttSnSessionInfo }) {
       {s.connack_code !== null && s.connack_code !== 0 && (
         <span className="min-w-0 text-meta break-words text-warning">{rcLabel(t, s.connack_code)}</span>
       )}
-      <Badge>{t(`views.mqtt.sn.sessions.ends.${s.end}`)}</Badge>
+      <Badge>{t(`views.mqtt.sn.sessions.endBadge.${s.end}`)}</Badge>
     </>
   );
 }
@@ -231,7 +235,7 @@ function ClientEnd({ session: s }: { session: MqttSnSessionInfo }) {
 
 function SessionRow({ session: s, oneDay, ranged }: { session: MqttSnSessionInfo; oneDay: boolean; ranged: boolean }) {
   const { t } = useTranslation();
-  const published = t('views.mqtt.sn.sessions.publishValue', { sent: formatCount(s.publish_c2g), received: formatCount(s.publish_g2c) });
+  const published = sentReceived(t, s.publish_c2g, s.publish_g2c);
   const title = t('views.mqtt.sn.sessions.publishTitle', { sent: formatCount(s.publish_c2g), received: formatCount(s.publish_g2c) });
   const sleeps = t('views.mqtt.sn.sessions.sleepsValue', { count: s.sleeps });
   const duration = formatFixedDuration(Math.max(0, s.last_ts_us - s.first_ts_us) / 1e6);
@@ -246,7 +250,9 @@ function SessionRow({ session: s, oneDay, ranged }: { session: MqttSnSessionInfo
       <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-meta text-muted md:hidden">
         <Timestamp us={s.first_ts_us} withDate={!oneDay} />
         <span className="num" title={title}>
-          {ranged ? t('timeRange.wholeSessionColumn', { label: `${published}, ${sleeps}` }) : `${published}, ${sleeps}`}
+          {ranged
+            ? t('timeRange.wholeSessionColumn', { label: `${published}, ${sleeps}, ${duration}` })
+            : `${published}, ${sleeps}, ${duration}`}
         </span>
       </span>
       <span className="hidden min-w-0 flex-col items-end text-meta md:flex xl:hidden" title={title}>
@@ -260,6 +266,11 @@ function SessionRow({ session: s, oneDay, ranged }: { session: MqttSnSessionInfo
       <span className="num hidden text-right text-meta text-muted xl:block">{duration}</span>
     </span>
   );
+}
+
+/** `n sent, m received`, each agreed with its number. */
+function sentReceived(t: TFunction, sent: number, received: number): string {
+  return `${t('views.mqtt.sn.sessions.sentValue', { count: sent, value: formatCount(sent) })}, ${t('views.mqtt.sn.sessions.receivedValue', { count: received, value: formatCount(received) })}`;
 }
 
 /** Client identifier, « unknown » in italics for a session without CONNECT. */
@@ -368,9 +379,7 @@ function ConnectionSection({ detail: d, oneDay }: { detail: MqttSnSessionDetail;
           )}
         </Field>
         <Field label={t('views.mqtt.sn.detail.traffic')}>
-          <span className="num">
-            {t('views.mqtt.sn.detail.trafficValue', { sent: formatCount(d.datagrams_c2g), received: formatCount(d.datagrams_g2c) })}
-          </span>
+          <span className="num">{sentReceived(t, d.datagrams_c2g, d.datagrams_g2c)}</span>
         </Field>
       </dl>
     </Section>
@@ -426,7 +435,11 @@ function SleepSection({ detail: d, oneDay }: { detail: MqttSnSessionDetail; oneD
           ))}
         </ul>
       )}
-      <p className="text-meta text-muted">{t(`views.mqtt.sn.detail.state.${d.session.last_state}`)}</p>
+      <p className="text-meta text-muted">
+        {d.session.end === 'reconnect'
+          ? t(`views.mqtt.sn.detail.stateReconnect.${d.session.last_state}`)
+          : t(`views.mqtt.sn.detail.state.${d.session.last_state}`)}
+      </p>
     </Section>
   );
 }

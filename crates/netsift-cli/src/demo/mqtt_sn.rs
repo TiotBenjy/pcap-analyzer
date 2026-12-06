@@ -47,6 +47,8 @@ fn add(packets: &mut Vec<Packet>, start: i64, seconds: i64) {
     fx::midstream(&mut sc, hosts::forwarder(), hosts::gateway(), fx::GATEWAY_PORT);
     sc.advance(step);
     fx::rogue_advertise(&mut sc, hosts::rogue_gateway(), fx::GATEWAY_PORT);
+    sc.advance(step);
+    long_names(&mut sc);
     sleeping_sensor(&mut sc, start);
     packets.extend(sc.into_packets());
     // The same sensor (address, port, client id), after its wake-up.
@@ -63,6 +65,34 @@ fn add(packets: &mut Vec<Packet>, start: i64, seconds: i64) {
     }
     packets.extend(rounds.into_packets());
     packets.sort_by_key(|p| p.ts_ns);
+}
+
+/// A client of the longest identifier MQTT-SN allows (23 bytes) publishing on a long topic: the
+/// lists and the transcript keep them on one line, truncated in the middle.
+fn long_names(sc: &mut Scenario) {
+    let c = netsift_fixtures::Host::v4([0x02, 0x00, 0x5e, 0x10, 0x00, 0x74], [192, 168, 1, 74]);
+    let g = hosts::gateway();
+    let (cp, gp) = (47_074, fx::GATEWAY_PORT);
+    let id = "greenhouse-humidity-042";
+    let topic = "plant/building-7/floor-3/zone-north/line-12/humidity/sensor-042";
+    for (up, msg) in [
+        (true, wire::connect(flags::CLEAN, 60, id)),
+        (false, wire::connack(rc::ACCEPTED)),
+        (true, wire::register(0, 1, topic)),
+        (false, wire::regack(3, 1, rc::ACCEPTED)),
+        (true, wire::publish(flags::qos(0), 3, 0, b"{\"rh\":61.2}")),
+        (true, wire::publish(flags::qos(1), 3, 2, b"{\"rh\":61.4}")),
+        (false, wire::puback(3, 2, rc::ACCEPTED)),
+        (true, wire::disconnect(None)),
+        (false, wire::disconnect(None)),
+    ] {
+        if up {
+            sc.udp(c, g, cp, gp, &msg);
+        } else {
+            sc.udp(g, c, gp, cp, &msg);
+        }
+        sc.advance(30_000_000);
+    }
 }
 
 /// The sleeping sensor: CONNECT with a will, REGISTER, PUBLISH at every `QoS`, a SUBSCRIBE, then

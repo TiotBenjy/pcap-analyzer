@@ -194,6 +194,8 @@ function detail(): MqttSnSessionDetail {
     bytes_c2g: 300,
     bytes_g2c: 200,
     state_dropped: 0,
+    inherited_from: null,
+    inherited_topics: 0,
     cycles: [{ start_ts_us: T0 + 1_000_000, duration_s: 300, wake_ts_us: T0 + 301_000_000, delivered: 2 }],
     registry: [
       { topic_id: 1, topic: 'plant/line1/temperature', source: 'client', ts_us: T0 + 200_000, return_code: 0 },
@@ -335,6 +337,18 @@ describe('MQTT-SN sub-tab', () => {
     renderApp(`/sessions/${ID}/mqtt`);
     const summary = await screen.findByTestId('mqtt-summary');
     expect(within(summary).queryByText('MQTT-SN')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('mqtt-sn')).not.toBeInTheDocument();
+  });
+
+  it('falls back on the connections for ?tab=sn without MQTT-SN', async () => {
+    vi.mocked(mqttApi.getMqttStats).mockResolvedValue(mqttStats(2));
+    vi.mocked(snApi.getMqttSnStats).mockResolvedValue({ ...snStats(), sessions: 0, advertise: 0, searchgw: 0, gwinfo: 0 });
+    window.location.hash = `#/sessions/${ID}/mqtt?tab=sn`;
+    renderApp(`/sessions/${ID}/mqtt?tab=sn`);
+    await screen.findByTestId('mqtt-summary');
+    await waitFor(() => {
+      expect(mqttApi.listMqttConnections).toHaveBeenCalled();
+    });
     expect(screen.queryByTestId('mqtt-sn')).not.toBeInTheDocument();
   });
 

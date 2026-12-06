@@ -33,10 +33,14 @@ interface SectionProps {
   enabled: boolean;
   oneDay: boolean;
   ranged: boolean;
-  /** Section control of the sub-tab, shown in the header of the card. */
+  /** Section control of the sub-tab, shown in the header of the card (from `sm`). */
   control: ReactNode;
+  /** The same control below `sm`, at the top of the filters. */
+  narrowControl: ReactNode;
 }
 
+/** Rows shown without a scroll of their own (cards included). */
+const SMALL_LIST = 12;
 const MID_QUERY = '(min-width: 1280px)';
 const WIDE_QUERY = '(min-width: 1536px)';
 
@@ -71,6 +75,7 @@ export function ClientsSection({
   oneDay,
   ranged,
   control,
+  narrowControl,
   onSelect,
 }: SectionProps & { onSelect: (c: MqttSnClientInfo) => void }) {
   const { t } = useTranslation();
@@ -203,9 +208,12 @@ export function ClientsSection({
       flush
       actions={actions(control, query.data?.pages[0]?.total_estimate)}
       filters={
+        <>
+          {narrowControl}
         <div role="search" className="flex min-w-0 flex-wrap items-center gap-2">
           <SearchInput value={search} onChange={setSearch} placeholder={t('views.mqtt.sn.clients.search')} />
         </div>
+      </>
       }
     >
       <PagedTable query={query}>
@@ -239,6 +247,7 @@ export function GatewaysSection({
   oneDay,
   ranged,
   control,
+  narrowControl,
   onSelect,
 }: SectionProps & { onSelect: (g: MqttSnGatewayInfo) => void }) {
   const { t } = useTranslation();
@@ -283,15 +292,18 @@ export function GatewaysSection({
         accessorFn: (g) => g.gw_ids.join(' '),
         header: t('views.mqtt.sn.gateways.col.gwIds'),
         size: 110,
-        cell: ({ row }) => (
-          <span className="flex min-w-0 flex-wrap gap-1">
-            {row.original.gw_ids.map((id) => (
-              <Badge key={id} className="font-mono">
-                {id}
-              </Badge>
-            ))}
-          </span>
-        ),
+        cell: ({ row }) =>
+          row.original.gw_ids.length === 0 ? (
+            <span className="text-muted">-</span>
+          ) : (
+            <span className="flex min-w-0 flex-wrap gap-1">
+              {row.original.gw_ids.map((id) => (
+                <Badge key={id} className="font-mono">
+                  {id}
+                </Badge>
+              ))}
+            </span>
+          ),
       },
       {
         id: 'advertise',
@@ -340,9 +352,12 @@ export function GatewaysSection({
         flush
         actions={actions(control, query.data?.pages[0]?.total_estimate)}
         filters={
+          <>
+            {narrowControl}
           <div role="search" className="flex min-w-0 flex-wrap items-center gap-2">
             <SearchInput value={search} onChange={setSearch} placeholder={t('views.mqtt.sn.gateways.search')} />
           </div>
+        </>
         }
       >
         <PagedTable query={query}>
@@ -353,7 +368,8 @@ export function GatewaysSection({
               getRowId={(g) => hostPort(g.gateway.ip, g.port)}
               ariaLabel={t('views.mqtt.sn.gateways.label')}
               cards
-              maxHeight={560}
+              // A few gateways: the whole table, without a scroll of its own.
+              maxHeight={items.length <= SMALL_LIST ? SMALL_LIST * 120 : 560}
               emptyText={t('views.mqtt.sn.gateways.noMatch')}
               onRowClick={onSelect}
             />
@@ -365,13 +381,22 @@ export function GatewaysSection({
   );
 }
 
+/** `ip:port`, `[ipv6]:port` or an address alone, as written by the API; `null` when unreadable. */
+function parseAddress(text: string): { ip: string; port: number | null } | null {
+  const v6 = /^\[([0-9a-fA-F:.]+)\]:(\d+)$/.exec(text);
+  if (v6 !== null) return { ip: v6[1] ?? '', port: Number(v6[2]) };
+  const v4 = /^(\d+\.\d+\.\d+\.\d+)(?::(\d+))?$/.exec(text);
+  if (v4 !== null) return { ip: v4[1] ?? '', port: v4[2] === undefined ? null : Number(v4[2]) };
+  return text.includes(':') && /^[0-9a-fA-F:]+$/.test(text) ? { ip: text, port: null } : null;
+}
+
 function DiscoveryLine({ item: d, oneDay }: { item: MqttSnDiscoveryInfo; oneDay: boolean }) {
   const { t } = useTranslation();
+  const announced = d.gw_add === null ? null : (parseAddress(d.gw_add) ?? d.gw_add);
   const parts: string[] = [];
   if (d.gw_id !== null) parts.push(t('views.mqtt.sn.signals.gwId', { id: d.gw_id }));
   if (d.duration !== null) parts.push(t('views.mqtt.sn.discovery.duration', { seconds: formatCount(d.duration) }));
   if (d.radius !== null) parts.push(t('views.mqtt.sn.discovery.radius', { radius: d.radius }));
-  if (d.gw_add !== null) parts.push(t('views.mqtt.sn.discovery.announced', { address: d.gw_add }));
   parts.push(t('views.mqtt.sn.discovery.count', { count: d.messages }));
   return (
     <li className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-line py-1.5 text-meta last:border-b-0">
@@ -380,9 +405,23 @@ function DiscoveryLine({ item: d, oneDay }: { item: MqttSnDiscoveryInfo; oneDay:
       <span className="min-w-0 max-w-full">
         <Endpoint endpoint={d.src} port={d.src_port} show="address" className="text-meta" />
       </span>
-      <span className="text-muted">
-        {d.broadcast ? t('views.mqtt.sn.discovery.broadcast') : hostPort(d.dst_ip, d.dst_port)}
-      </span>
+      {d.broadcast ? (
+        <span className="text-muted">{t('views.mqtt.sn.discovery.broadcast')}</span>
+      ) : (
+        <span className="min-w-0 max-w-full">
+          <Endpoint endpoint={d.dst_ip} port={d.dst_port} show="address" className="text-meta" />
+        </span>
+      )}
+      {announced !== null && (
+        <span className="flex min-w-0 max-w-full items-center gap-1 text-muted">
+          {t('views.mqtt.sn.discovery.announces')}
+          {typeof announced === 'string' ? (
+            <span className="min-w-0 font-mono break-all">{announced}</span>
+          ) : (
+            <Endpoint endpoint={announced.ip} port={announced.port} show="address" className="text-meta" />
+          )}
+        </span>
+      )}
       <span className="min-w-0 break-words text-muted">{parts.join(', ')}</span>
     </li>
   );
@@ -474,6 +513,7 @@ export function TopicsSection({
   oneDay,
   ranged,
   control,
+  narrowControl,
   onSelect,
   onShowInMqtt,
 }: SectionProps & { onSelect: (topic: MqttSnTopicInfo) => void; onShowInMqtt: (topic: string) => void }) {
@@ -566,6 +606,8 @@ export function TopicsSection({
       flush
       actions={actions(control, query.data?.pages[0]?.total_estimate)}
       filters={
+        <>
+          {narrowControl}
         <div role="search" className="flex min-w-0 flex-wrap items-center gap-2">
           <SearchInput value={search} onChange={setSearch} placeholder={t('views.mqtt.sn.topics.search')} />
           <Select
@@ -575,6 +617,7 @@ export function TopicsSection({
             onChange={setKind}
           />
         </div>
+      </>
       }
     >
       <PagedTable query={query}>

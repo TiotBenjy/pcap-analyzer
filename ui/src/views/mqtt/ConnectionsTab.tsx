@@ -227,7 +227,7 @@ function StatusBadges({ connection: c }: { connection: MqttConnectionInfo }) {
 
 function ConnectionRow({ connection: c, oneDay, ranged }: { connection: MqttConnectionInfo; oneDay: boolean; ranged: boolean }) {
   const { t } = useTranslation();
-  const messages = t('views.mqtt.connections.messagesValue', { sent: formatCount(c.publish_c2s), received: formatCount(c.publish_s2c) });
+  const messages = `${t('views.mqtt.connections.sentValue', { count: c.publish_c2s, value: formatCount(c.publish_c2s) })}, ${t('views.mqtt.connections.receivedValue', { count: c.publish_s2c, value: formatCount(c.publish_s2c) })}`;
   const messagesTitle = t('views.mqtt.connections.messagesTitle', { sent: formatCount(c.publish_c2s), received: formatCount(c.publish_s2c) });
   const duration = formatFixedDuration(Math.max(0, c.last_ts_us - c.first_ts_us) / 1e6);
   return (

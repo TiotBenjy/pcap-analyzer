@@ -15,18 +15,24 @@ export function Choice<V extends string>({
   value,
   options,
   onChange,
+  only,
 }: {
   label: string;
   value: V;
   options: readonly { value: V; label: string }[];
   onChange: (v: V) => void;
+  /** One form only (`wide`: the segmented control from `sm`; `narrow`: the list below it). */
+  only?: 'wide' | 'narrow';
 }) {
   const id = useId();
   return (
     <>
-      <div className="hidden sm:block">
-        <SegmentedControl hideLabel label={label} value={value} options={options} onChange={onChange} />
-      </div>
+      {only !== 'narrow' && (
+        <div className="hidden sm:block">
+          <SegmentedControl hideLabel label={label} value={value} options={options} onChange={onChange} />
+        </div>
+      )}
+      {only !== 'wide' && (
       <div className="w-full sm:hidden">
         <label htmlFor={id} className="sr-only">
           {label}
@@ -46,6 +52,7 @@ export function Choice<V extends string>({
           ))}
         </select>
       </div>
+      )}
     </>
   );
 }

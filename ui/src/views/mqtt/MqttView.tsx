@@ -1,5 +1,5 @@
 import { Link, getRouteApi } from '@tanstack/react-router';
-import { ArrowRight, MessageSquare, Monitor, RadioTower, Server, Waypoints } from 'lucide-react';
+import { Antenna, ArrowRight, MessageSquare, Monitor, RadioTower, Server, Waypoints } from 'lucide-react';
 import { type ReactNode, useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMqttSignals, useMqttStats } from '../../api/mqttQueries';
@@ -74,7 +74,11 @@ export default function MqttView() {
   const [snSessionFilters, setSnSessionFilters] = useState<SnSessionFilters>(NO_SN_SESSION_FILTERS);
   const [snMessageFilters, setSnMessageFilters] = useState<SnMessageFilters>(NO_SN_MESSAGE_FILTERS);
   // Without MQTT connection but with MQTT-SN sessions, the view opens on the MQTT-SN sub-tab.
-  const tab: Tab = chosen ?? (stats.data?.connections === 0 && (snStats.data?.sessions ?? 0) > 0 ? 'sn' : 'connections');
+  const snData = snStats.data;
+  const hasSn = snData !== undefined && snData.sessions + snData.advertise + snData.searchgw + snData.gwinfo > 0;
+  const fallback: Tab = stats.data?.connections === 0 && (snData?.sessions ?? 0) > 0 ? 'sn' : 'connections';
+  // `?tab=sn` without MQTT-SN (or an unreadable sub-tab) falls back on the default one.
+  const tab: Tab = chosen === null || (chosen === 'sn' && snStats.isFetched && !hasSn) ? fallback : chosen;
   const [connectionFilters, setConnectionFilters] = useState<ConnectionFilters>(NO_CONNECTION_FILTERS);
   const [messageFilters, setMessageFilters] = useState<MessageFilters>(NO_MESSAGE_FILTERS);
   const tabsRef = useRef<HTMLDivElement>(null);
@@ -284,7 +288,7 @@ function StatBand({ stats: s, sn }: { stats: MqttStats; sn: MqttSnStats }) {
       />
       {withSn && (
         <StatCard
-          icon={RadioTower}
+          icon={Antenna}
           label={t('views.mqtt.sn.card.title')}
           value={formatCount(sn.sessions)}
           hint={t('views.mqtt.sn.card.hint', {
@@ -380,7 +384,7 @@ function SnItemText({ item }: { item: MqttSnSignalItem }) {
       )}
       {item.gw_id !== null && <span className="font-mono">{t('views.mqtt.sn.signals.gwId', { id: item.gw_id })}</span>}
       {item.filter !== null && <span className="min-w-0 font-mono break-all">{item.filter}</span>}
-      <span className="num text-muted">{formatCount(item.sessions)}</span>
+      <span className="num text-muted">{t('views.mqtt.sn.signals.sessions', { count: item.sessions })}</span>
     </span>
   );
 }

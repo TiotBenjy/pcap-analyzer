@@ -84,7 +84,7 @@ describe('Captures view', () => {
     expect(within(active).getByText('/captures/office')).toBeInTheDocument();
     expect(within(active).getByText('3 chunks added')).toBeInTheDocument();
     expect(within(active).getByText('2 new files waiting')).toBeInTheDocument();
-    expect(within(active).getByText(/ring_00012_20261110120000\.pcapng/)).toBeInTheDocument();
+    expect(within(active).getByTitle('ring_00012_20261110120000.pcapng')).toBeInTheDocument();
     expect(within(failed).getByText('Stopped on an error')).toBeInTheDocument();
     expect(within(failed).getByRole('status')).toHaveTextContent('dmz_9.pcap starts before the end of the session.');
     // The table marks the watched session.

@@ -7,7 +7,8 @@ import { Badge, type BadgeTone } from '../../components/Badge';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { ErrorNote } from '../../components/ErrorNote';
-import { formatCount, formatTimestamp } from '../../lib/format';
+import { MiddleTruncate } from '../../components/MiddleTruncate';
+import { colon, formatCount, formatTimestamp } from '../../lib/format';
 
 /** Codes of `WatchProblem` with a message of their own (ADR-041). */
 const PROBLEMS = new Set([
@@ -22,6 +23,7 @@ const PROBLEMS = new Set([
   'append-earlier',
   'append-overlap',
   'append-linktype',
+  'start-failed',
 ] as const);
 type Problem = typeof PROBLEMS extends Set<infer S> ? S : never;
 const isProblem = (code: string): code is Problem => (PROBLEMS as Set<string>).has(code);
@@ -69,7 +71,7 @@ export function WatchPanel({ sessions, readOnly }: { sessions: readonly SessionS
 }
 
 function WatchRow({ session, watch, readOnly }: { session: SessionSummary; watch: WatchInfo; readOnly: boolean }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const stop = useStopWatch();
   const state = watchState(watch);
   const name = session.name;
@@ -118,12 +120,9 @@ function WatchRow({ session, watch, readOnly }: { session: SessionSummary; watch
           ))}
         </div>
         {watch.active && watch.open_file !== null && (
-          <span
-            data-testid="truncatable"
-            title={watch.open_file}
-            className="block min-w-0 truncate text-meta text-muted"
-          >
-            {t('views.captures.watch.openFile', { name: watch.open_file })}
+          <span className="flex min-w-0 text-meta text-muted">
+            <span className="shrink-0 whitespace-pre">{`${t('views.captures.watch.openFile')}${colon(i18n.language)} `}</span>
+            <MiddleTruncate text={watch.open_file} />
           </span>
         )}
         {stop.isError && (

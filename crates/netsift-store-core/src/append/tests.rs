@@ -140,6 +140,7 @@ fn begin_forgets_the_steps_and_the_next_frame() {
     begin(conn, true).unwrap();
     assert_eq!(meta(conn, MARKER_KEY), None);
     assert_eq!(meta(conn, NEXT_FRAME_KEY), None);
+    assert_eq!(meta(conn, RUNNING_KEY).as_deref(), Some("1"));
     assert_eq!(meta(conn, APPENDS_KEY).as_deref(), Some("1"));
     let lasts: Vec<String> = conn
         .prepare("SELECT kind || '=' || json_extract(detail, '$.last') FROM anomalies ORDER BY id")
@@ -152,4 +153,34 @@ fn begin_forgets_the_steps_and_the_next_frame() {
     set_meta(conn, NEXT_FRAME_KEY, "20");
     begin(conn, false).unwrap();
     assert_eq!(meta(conn, APPENDS_KEY).as_deref(), Some("2"));
+}
+
+#[test]
+fn openings_leave_the_steps_to_a_running_append() {
+    let dir = tempfile::tempdir().unwrap();
+    let steps = &[crate::deferred::FINALIZER];
+    {
+        let session = Session::open(dir.path(), OpenMode::ReadWrite).unwrap();
+        imported(session.conn());
+        begin(session.conn(), false).unwrap();
+        assert!(is_running(session.conn()).unwrap());
+    }
+    let opened = Session::open_finished(dir.path(), crate::Upgrade::Apply, steps).unwrap();
+    assert_eq!(
+        meta(opened.conn(), MARKER_KEY),
+        None,
+        "steps left to the writer"
+    );
+    drop(opened);
+    {
+        let session = Session::open(dir.path(), OpenMode::ReadWrite).unwrap();
+        end(session.conn()).unwrap();
+        assert!(!is_running(session.conn()).unwrap());
+    }
+    // Ended (or cleared after a crash): the next opening runs the pending steps.
+    let opened = Session::open_finished(dir.path(), crate::Upgrade::Apply, steps).unwrap();
+    assert_eq!(
+        meta(opened.conn(), MARKER_KEY).as_deref(),
+        Some("indexes:1")
+    );
 }

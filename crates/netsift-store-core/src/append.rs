@@ -25,6 +25,23 @@ use crate::records::{CHUNK_COLUMNS, ChunkRow, ChunkStatus};
 pub const NEXT_FRAME_KEY: &str = "import.next_frame";
 /// `meta` key counting the appends started on the session.
 pub const APPENDS_KEY: &str = "import.appends";
+/// `meta` key present while an append writes the session (set by [`begin`], removed by [`end`]):
+/// an opening of the session meanwhile ([`crate::Session::open_finished`]) must not run the
+/// end-of-import steps, which the writer of the append runs once its last record is written.
+pub const RUNNING_KEY: &str = "import.append_running";
+
+/// True while an append writes the session (or after one stopped by a crash, until
+/// [`end`]).
+pub fn is_running(conn: &Connection) -> Result<bool> {
+    Ok(get_meta(conn, RUNNING_KEY)?.is_some())
+}
+
+/// Ends an append (after its writer, which ran the steps), or clears what a crashed one left:
+/// openings of the session run the pending end-of-import steps again (ADR-014).
+pub fn end(conn: &Connection) -> Result<()> {
+    conn.execute("DELETE FROM meta WHERE key = ?1", [RUNNING_KEY])?;
+    Ok(())
+}
 
 /// Statistics of the session (`stats.*` in `meta`), to which an append adds its own.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -198,7 +215,8 @@ pub fn frame_floor(conn: &Connection) -> Result<u64> {
 
 /// Starts an append, in one transaction, before the writer opens: forgets the end-of-import steps
 /// done (they run again over the whole session) and the next frame index (rewritten at the end of
-/// the run: its absence marks an interrupted append), and counts the append. When the new chunks
+/// the run: its absence marks an interrupted append), counts the append and marks it running
+/// ([`RUNNING_KEY`], until [`end`]: openings meanwhile leave the steps to the writer). When the new chunks
 /// hold a readable capture, the empty or unreadable chunks reported as the last ones of the session
 /// are no longer the last (`"last": false`, as a single import of every chunk would report them).
 pub fn begin(conn: &Connection, readable_follow: bool) -> Result<()> {
@@ -212,6 +230,11 @@ pub fn begin(conn: &Connection, readable_follow: bool) -> Result<()> {
             "INSERT INTO meta (key, value) VALUES (?1, '1') ON CONFLICT (key) DO UPDATE \
              SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)",
             [APPENDS_KEY],
+        )?;
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, '1') \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [RUNNING_KEY],
         )?;
         if readable_follow {
             conn.execute(

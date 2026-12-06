@@ -338,7 +338,10 @@ fn write_needed(conn: &Connection, set: &MigrationSet, steps: &[Finalizer]) -> R
         Err(StoreError::SchemaOutdated { .. }) => true,
         Err(e) => return Err(e),
     };
-    let finalizers = !crate::finalize::steps_complete(conn, steps)?;
+    // While an append writes the session, its writer runs the steps after its last record: an
+    // opening meanwhile reads the session as it is (ADR-040).
+    let finalizers =
+        !crate::finalize::steps_complete(conn, steps)? && !crate::append::is_running(conn)?;
     Ok(WriteNeeded {
         migrations,
         finalizers,
@@ -356,6 +359,10 @@ fn upgrade(path: &Path, set: &MigrationSet, steps: &[Finalizer]) -> Result<()> {
     conn.busy_timeout(UPGRADE_BUSY_TIMEOUT)?;
     conn.pragma_update(None, "synchronous", "FULL")?;
     migrate_session(&mut conn, set)?;
+    // Checked again on the write connection: an append may have started since `write_needed`.
+    if crate::append::is_running(&conn)? {
+        return Ok(());
+    }
     // End-of-import steps missing from the marker, on the same write connection, after the
     // migrations (ADR-014). A failed step is not an upgrade failure: the session stays
     // readable, the step is retried at the next opening.

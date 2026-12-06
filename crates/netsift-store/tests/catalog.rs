@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use netsift_store::{Catalog, OpenMode, SessionId, SessionState, StoreError};
+use netsift_store::{Catalog, OpenMode, SessionId, SessionInfo, SessionState, StoreError};
 
 #[test]
 fn create_get_list() {
@@ -185,11 +185,12 @@ fn begin_append_moves_finished_sessions_only() {
     let s = catalog
         .create("s", std::slice::from_ref(&first), 10)
         .unwrap();
+    let entry = |catalog: &Catalog| catalog.get(&s.id).unwrap().unwrap();
     // `importing`, then `failed`: refused, nothing changes.
     for state in [SessionState::Importing, SessionState::Failed] {
         catalog.set_state(&s.id, state, Some("x")).unwrap();
-        assert_eq!(catalog.begin_append(&s.id, &first).unwrap(), None);
-        let info = catalog.get(&s.id).unwrap().unwrap();
+        assert!(!catalog.begin_append(&entry(&catalog), &first).unwrap());
+        let info = entry(&catalog);
         assert_eq!(
             (info.state, info.state_detail.as_deref()),
             (state, Some("x"))
@@ -198,23 +199,60 @@ fn begin_append_moves_finished_sessions_only() {
     for state in [SessionState::Ready, SessionState::Incomplete] {
         catalog.set_state(&s.id, state, Some("detail")).unwrap();
         let second = PathBuf::from("/captures/b");
-        let before = catalog.begin_append(&s.id, &second).unwrap().unwrap();
-        assert_eq!(before.state, state);
-        let info = catalog.get(&s.id).unwrap().unwrap();
+        let before = entry(&catalog);
+        assert!(catalog.begin_append(&before, &second).unwrap());
+        let info = entry(&catalog);
         assert_eq!(info.state, SessionState::Importing);
         assert_eq!(info.state_detail, None);
         // A source already listed is not repeated.
         assert_eq!(info.sources, vec![first.clone(), second]);
         assert!(info.updated_ns > before.updated_ns);
-        assert_eq!(
-            catalog.begin_append(&s.id, &first).unwrap(),
-            None,
+        // The entry read before is stale: refused.
+        assert!(
+            !catalog.begin_append(&before, &first).unwrap(),
             "already importing"
         );
+        // Failed before writing anything: back as it was.
+        catalog.restore(&before).unwrap();
+        let back = entry(&catalog);
+        assert_eq!(
+            (back.state, back.state_detail.clone(), back.sources.clone()),
+            (state, Some("detail".to_owned()), before.sources.clone())
+        );
+        catalog.set_state(&s.id, state, Some("detail")).unwrap();
     }
-    let ghost = SessionId::generate();
+    let ghost = SessionInfo {
+        id: SessionId::generate(),
+        ..entry(&catalog)
+    };
     assert!(matches!(
         catalog.begin_append(&ghost, &first),
         Err(StoreError::SessionNotFound(_))
     ));
+}
+
+#[test]
+fn begin_append_refuses_an_entry_changed_since_it_was_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open(tmp.path()).unwrap();
+    let source = PathBuf::from("/captures/a");
+    let s = catalog
+        .create("s", std::slice::from_ref(&source), 10)
+        .unwrap();
+    catalog.set_state(&s.id, SessionState::Ready, None).unwrap();
+    // Read by an append that then computes what the session holds...
+    let read = catalog.get(&s.id).unwrap().unwrap();
+    // ... while another append starts and ends: same state, later `updated_ns`.
+    let other = catalog.get(&s.id).unwrap().unwrap();
+    assert!(catalog.begin_append(&other, &source).unwrap());
+    catalog.set_state(&s.id, SessionState::Ready, None).unwrap();
+    assert_eq!(
+        catalog.get(&s.id).unwrap().unwrap().state,
+        SessionState::Ready
+    );
+    assert!(!catalog.begin_append(&read, &source).unwrap());
+    assert_eq!(
+        catalog.get(&s.id).unwrap().unwrap().state,
+        SessionState::Ready
+    );
 }

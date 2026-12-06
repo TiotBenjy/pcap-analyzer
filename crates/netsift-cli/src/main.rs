@@ -385,6 +385,73 @@ mod tests {
     }
 
     #[test]
+    fn ingest_append_adds_chunks_to_a_session() {
+        use netsift_fixtures::scenarios::{Kind, generate};
+        use netsift_fixtures::{Naming, SplitBy, SplitOptions, split_to_dir};
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let packets = generate(Kind::Demo, 4, 1);
+        let all = tmp.path().join("all");
+        let opts = SplitOptions::new(SplitBy::At(vec![packets.len() / 2]), Naming::Dumpcap);
+        let (_, files) = split_to_dir(&all, &packets, &opts).unwrap();
+        let caps = tmp.path().join("caps");
+        std::fs::create_dir_all(&caps).unwrap();
+        let place = |f: &PathBuf| {
+            std::fs::copy(f, caps.join(f.file_name().unwrap())).unwrap();
+        };
+        place(&files[0]);
+        let data = tmp.path().join("data");
+        let run = |extra: &[&str]| {
+            let mut argv = vec![
+                "netsift",
+                "ingest",
+                caps.to_str().unwrap(),
+                "--out",
+                data.to_str().unwrap(),
+            ];
+            argv.extend_from_slice(extra);
+            let mut out = Vec::new();
+            let result = ingest::run(
+                &parse_ingest(&argv),
+                &CancelToken::new(),
+                false,
+                &mut Vec::new(),
+                &mut out,
+            );
+            (result, String::from_utf8(out).unwrap())
+        };
+        let (code, _) = run(&[]);
+        assert_eq!(code.unwrap(), ExitCode::SUCCESS);
+        let catalog = netsift_store::Catalog::open(&data).unwrap();
+        let id = catalog.list().unwrap()[0].id.to_string();
+
+        place(&files[1]);
+        let (code, out) = run(&["--append", &id]);
+        assert_eq!(code.unwrap(), ExitCode::SUCCESS);
+        assert!(out.contains("state       ready"), "{out}");
+        assert!(
+            out.contains("skipped     1 already in the session"),
+            "{out}"
+        );
+        assert!(out.contains("chunks      1 read, 1 listed"), "{out}");
+        assert_eq!(catalog.list().unwrap().len(), 1, "no new session");
+        let info = catalog.get(&id.parse().unwrap()).unwrap().unwrap();
+        assert_eq!(info.state, netsift_store::SessionState::Ready);
+
+        // Nothing new: refused with the reason; an unknown id and --name are errors.
+        let (result, _) = run(&["--append", &id]);
+        let message = format!("{:#}", result.unwrap_err());
+        assert!(message.contains("already in the session"), "{message}");
+        assert!(run(&["--append", "not-an-id"]).0.is_err());
+        assert!(
+            Cli::try_parse_from([
+                "netsift", "ingest", "caps", "--out", "d", "--append", &id, "--name", "x"
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
     fn export_pcap_writes_a_session_flow_or_range() {
         use netsift_fixtures::scenarios::{Kind, generate};
         use netsift_fixtures::{Encoding, write_file};

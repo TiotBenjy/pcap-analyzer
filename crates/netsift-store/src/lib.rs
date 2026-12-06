@@ -62,7 +62,7 @@ pub use records::{
     AnomalyRow, ChunkFormat, ChunkRow, ChunkStatus, FlowRow, HostRow, MetaRow, StoreRecord,
     TimeseriesRow,
 };
-pub use smb::{SmbAnnounceEntry, SmbAnnounceRow, SmbSessionEntry, SmbSessionRow};
+pub use smb::{SmbAnnounceEntry, SmbAnnounceRow, SmbFileRow, SmbSessionEntry, SmbSessionRow};
 pub use writer::{FinalizeWatch, StoreSender, StoreWriter, WriterConfig, WriterStats};
 
 /// The end-of-import steps and the build of range databases of this build, for the code that

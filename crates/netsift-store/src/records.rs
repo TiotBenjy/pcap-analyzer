@@ -85,6 +85,8 @@ store_records! {
     // dominate the size of every `StoreRecord` (and of the writer's messages).
     /// New NetBIOS browser announcement (`smb_announces`).
     SmbAnnounce(Box<crate::smb::SmbAnnounceRow>),
+    /// One direction of a file read or written over SMB2/3 (`smb_files`).
+    SmbFile(Box<crate::smb::SmbFileRow>),
     /// Commutative merging upsert of an SMB session by flow id (`smb_sessions`).
     SmbSession(Box<crate::smb::SmbSessionRow>),
     /// New SSDP datagram, folded into its device (`ssdp_messages`, `ssdp_devices`).

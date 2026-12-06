@@ -6,14 +6,15 @@ use netsift_analyze::http::{HttpMessage, HttpTransaction};
 use netsift_analyze::ports::OpenPortSeen;
 use netsift_analyze::{
     Credential, FilesRecord, FlowSummary, HostSeen, LocalRecord, MessagingRecord, Record,
-    SmbAnnounce, SmbRecord, SmbSession, TrafficRecord, TrafficSample, WebRecord,
+    SmbAnnounce, SmbFile, SmbRecord, SmbSession, TrafficRecord, TrafficSample, WebRecord,
 };
 use netsift_capture::chunkset::{Anomaly, AnomalyKind, ChunkGroup, ChunkStats, MemberStatus};
 use netsift_capture::{CaptureFormat, ReadWarning};
 use netsift_store::http::{HttpMessageRow, HttpRow};
 use netsift_store::{
     AnomalyRow, ChunkFormat, ChunkRow, ChunkStatus, ConversationRow, FlowRow, HostRow,
-    HostTrafficRow, OpenPortRow, SmbAnnounceRow, SmbSessionRow, StoreRecord, TimeseriesRow,
+    HostTrafficRow, OpenPortRow, SmbAnnounceRow, SmbFileRow, SmbSessionRow, StoreRecord,
+    TimeseriesRow,
 };
 use serde_json::{Value, json};
 
@@ -57,6 +58,7 @@ fn files_row(record: FilesRecord) -> StoreRecord {
         FilesRecord::Smb(SmbRecord::Announce(a)) => {
             StoreRecord::SmbAnnounce(Box::new(smb_announce_row(a)))
         }
+        FilesRecord::Smb(SmbRecord::File(f)) => StoreRecord::SmbFile(Box::new(smb_file_row(*f))),
         FilesRecord::Smb(SmbRecord::Session(s)) => {
             StoreRecord::SmbSession(Box::new(smb_session_row(s)))
         }
@@ -185,6 +187,29 @@ fn smb_session_row(s: SmbSession) -> SmbSessionRow {
         account: s.account,
         workstation: s.workstation,
         ntlm_phase: s.ntlm_phase.map(|p| p.as_str().to_owned()),
+        encrypted: s.encrypted,
+    }
+}
+
+fn smb_file_row(f: SmbFile) -> SmbFileRow {
+    SmbFileRow {
+        flow_id: f.flow_id.0.unsigned_abs(),
+        seq: f.seq,
+        ts: f.ts,
+        end_ts: f.end_ts,
+        client_ip: f.client.ip,
+        client_port: f.client.port,
+        server_ip: f.server.ip,
+        server_port: f.server.port,
+        share: f.share,
+        path: f.path,
+        direction: f.direction.as_str(),
+        size: f.size,
+        bytes: f.bytes,
+        status: f.status.as_str(),
+        closed: f.closed,
+        sha256: f.object.map(|b| b.to_hex()),
+        mime: f.mime,
     }
 }
 

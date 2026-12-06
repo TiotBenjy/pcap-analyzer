@@ -1,0 +1,12 @@
+---
+source: crates/netsift-analyze-files/src/smb/file_tests.rs
+expression: render(&out)
+---
+0 read \\FILESRV02\projects\reports\q3-board.pdf size=Some(311) bytes=311 complete closed=true mime=application/pdf sha256=c9c184da81a3a0e0
+2 read \\FILESRV02\projects\plans\site-plan.bmp size=Some(192054) bytes=192054 complete closed=true mime=image/bmp sha256=e674db1099e5e25f
+5 write \\FILESRV02\projects\backups\projects-2026-12.zip size=Some(1300265) bytes=1300265 complete closed=true mime=application/zip sha256=8e5456b3efdd2274
+7 write \\FILESRV02\projects\badges\new-hire.jpg size=Some(3158) bytes=3158 complete closed=true mime=image/jpeg sha256=cf0c0e66d1d6f3d1
+8 read \\FILESRV02\projects\templates\offer-letter.docx size=Some(652) bytes=652 complete closed=true mime=application/zip sha256=722a9aa3b1cf8ffa
+10 read \\FILESRV02\projects\data\readings-2026.zip size=Some(200238) bytes=65536 partial closed=true mime=- sha256=-
+13 write \\FILESRV02\projects\uploads\notes.txt size=Some(30) bytes=30 failed closed=true mime=- sha256=-
+encrypted messages: 6

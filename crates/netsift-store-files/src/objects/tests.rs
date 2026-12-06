@@ -774,3 +774,121 @@ fn documents_timings() {
         t.elapsed()
     );
 }
+
+/// An SMB file stored complete (`share`: `\\server\share`, or none), first data at `ts`.
+#[allow(clippy::too_many_arguments)]
+fn smb_file(
+    s: &Session,
+    seq: u32,
+    ts: i64,
+    share: Option<&str>,
+    path: &str,
+    direction: &str,
+    mime: &str,
+    sha: &str,
+    data: &[u8],
+) {
+    s.conn()
+        .execute(
+            "INSERT INTO smb_files (flow_id, seq, ts, end_ts, client_ip, client_port, server_ip, \
+             server_port, share, path, direction, size, bytes, status, closed, sha256, mime) \
+             VALUES (40, ?1, ?2, ?2, '10.0.0.5', 50000, '10.0.0.6', 445, ?3, ?4, ?5, ?6, ?6, \
+             'complete', 1, ?7, ?8)",
+            params![seq, ts, share, path, direction, data.len(), sha, mime],
+        )
+        .unwrap();
+    blob(s, sha, data);
+}
+
+#[test]
+fn smb_files_become_objects_with_their_unc_path() {
+    use netsift_fixtures::documents as fx;
+    let (_d, s) = session();
+    let png = netsift_fixtures::images::png(8, 8, 1);
+    let pdf = fx::pdf("smb");
+    smb_file(
+        &s,
+        0,
+        100,
+        Some("\\\\FS01\\finance"),
+        "reports\\q3.pdf",
+        "read",
+        "application/pdf",
+        &digest('a'),
+        &pdf,
+    );
+    smb_file(
+        &s,
+        3,
+        200,
+        None,
+        "scan.png",
+        "write",
+        "image/png",
+        &digest('b'),
+        &png,
+    );
+    // The same PDF read again later: one object, two occurrences.
+    smb_file(
+        &s,
+        4,
+        300,
+        Some("\\\\FS01\\finance"),
+        "copy\\q3.pdf",
+        "read",
+        "application/pdf",
+        &digest('a'),
+        &pdf,
+    );
+    finalize(s.conn()).unwrap();
+    let doc = object(s.conn(), &digest('a')).unwrap().unwrap();
+    assert_eq!(doc.source, "smb");
+    assert_eq!(
+        doc.uri.as_deref(),
+        Some("\\\\FS01\\finance\\reports\\q3.pdf")
+    );
+    assert_eq!(doc.host, None);
+    assert_eq!((doc.flow_id, doc.seq, doc.server_port), (40, 0, 445));
+    assert_eq!(doc.occurrences, 2);
+    assert_eq!(doc.format.as_deref(), Some("pdf"));
+    assert_eq!(doc.category.as_deref(), Some("document"));
+    let img = object(s.conn(), &digest('b')).unwrap().unwrap();
+    assert_eq!(img.uri.as_deref(), Some("scan.png"));
+    assert_eq!(img.thumb, thumb::PENDING);
+
+    let filter = |kind, range| ObjectFilter {
+        kind,
+        source: Some("smb".to_owned()),
+        range,
+        ..ObjectFilter::default()
+    };
+    assert_eq!(
+        count_objects(s.conn(), &filter(ObjectKind::All, None)).unwrap(),
+        2
+    );
+    let late = TimeRange::new(250, 400);
+    assert_eq!(
+        count_objects(s.conn(), &filter(ObjectKind::Documents, late)).unwrap(),
+        1
+    );
+    assert_eq!(
+        count_objects(s.conn(), &filter(ObjectKind::Images, late)).unwrap(),
+        0
+    );
+    let page = objects_page(
+        s.conn(),
+        &filter(ObjectKind::Documents, late),
+        ObjectSort::Time,
+        false,
+        &PageRequest::first(10),
+    )
+    .unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(
+        (page.items[0].occurrences, page.items[0].first_ts),
+        (1, 300)
+    );
+    let st = stats(s.conn(), ObjectKind::Documents, 10, late).unwrap();
+    assert_eq!((st.count, st.occurrences), (1, 1));
+    assert_eq!(st.sources, vec![("smb".to_owned(), 1)]);
+}

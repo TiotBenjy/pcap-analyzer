@@ -47,6 +47,7 @@ mod net;
 pub mod ntp;
 pub mod sdp;
 pub mod sip;
+pub mod smb2;
 pub mod telnet;
 mod transport;
 mod wifi;

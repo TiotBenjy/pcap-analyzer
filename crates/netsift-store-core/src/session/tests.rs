@@ -350,10 +350,11 @@ fn a_lock_timeout_is_reported_as_busy() {
 
 #[test]
 fn an_smb_view_added_on_upgrade_is_reported_as_not_run() {
-    // A session written by a build that predates SMB: every migration but 0500.
+    // A session written by a build that predates SMB: every migration but 0500 (and 2300, which
+    // alters its sessions table).
     let old_migrations: Vec<Migration> = SESSION_MIGRATIONS
         .iter()
-        .filter(|m| m.version != 500)
+        .filter(|m| m.version != 500 && m.version != 2300)
         .copied()
         .collect();
     let old = MigrationSet {

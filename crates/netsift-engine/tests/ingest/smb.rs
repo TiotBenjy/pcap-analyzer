@@ -1,4 +1,4 @@
-//! SMB: a session cut between chunks is the same on any shard count.
+//! SMB: a session cut between chunks, and the files it carries, are the same on any shard count.
 
 use std::fmt::Write as _;
 
@@ -73,4 +73,74 @@ fn smb_session_across_chunks_is_the_same_on_any_shard_count() {
     assert!(reference.contains("authenticate"), "{reference}");
     assert_eq!(smb_tables(&catalog, &one), reference);
     assert_eq!(smb_tables(&catalog, &four), reference);
+}
+
+/// Rendered `smb_files`, the SMB objects and the encrypted counters, for cross-run comparisons.
+fn smb_file_tables(catalog: &Catalog, report: &IngestReport) -> String {
+    let session = catalog
+        .open_session(&report.session, OpenMode::ReadOnly)
+        .unwrap();
+    let mut s = String::new();
+    for r in rows(
+        &session,
+        "SELECT flow_id || ' ' || seq || ' ' || direction || ' ' || coalesce(share, '-') || ' ' || \
+         path || ' ' || coalesce(size, '-') || ' ' || bytes || ' ' || status || ' ' || closed || \
+         ' ' || ts || '..' || end_ts || ' ' || coalesce(sha256, '-') || ' ' || \
+         coalesce(mime, '-') FROM smb_files ORDER BY flow_id, seq",
+    ) {
+        writeln!(s, "file {r}").unwrap();
+    }
+    for r in rows(
+        &session,
+        "SELECT id || ' ' || sha256 || ' ' || size || ' ' || mime || ' ' || uri || ' ' || \
+         occurrences || ' ' || format || ' ' || category || ' ' || thumb FROM objects \
+         WHERE source = 'smb' ORDER BY id",
+    ) {
+        writeln!(s, "object {r}").unwrap();
+    }
+    for r in rows(
+        &session,
+        "SELECT flow_id || ' ' || encrypted FROM smb_sessions WHERE encrypted > 0 \
+         ORDER BY flow_id",
+    ) {
+        writeln!(s, "encrypted {r}").unwrap();
+    }
+    s
+}
+
+#[test]
+fn smb_files_are_the_same_across_chunks_and_shard_counts() {
+    use netsift_fixtures::smb_files::{SMB_IMAGES, SMB_OBJECTS, SMB_PARTIAL, smb_files_showcase};
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+    let mut sc = Scenario::new();
+    smb_files_showcase(&mut sc);
+    let packets = sc.into_packets();
+
+    let file = tmp.path().join("smb-files.pcap");
+    write_file(&file, &packets, &Encoding::pcap()).unwrap();
+    let single = run(&catalog, &file, &options(1));
+    let reference = smb_file_tables(&catalog, &single);
+    let objects = reference.lines().filter(|l| l.starts_with("object ")).count();
+    assert_eq!(objects, SMB_OBJECTS, "{reference}");
+    let images = reference
+        .lines()
+        .filter(|l| l.starts_with("object ") && l.contains(" image/"))
+        .count();
+    assert_eq!(images, SMB_IMAGES, "{reference}");
+    let incomplete = reference
+        .lines()
+        .filter(|l| l.contains(" partial ") || l.contains(" failed "))
+        .count();
+    assert_eq!(incomplete, SMB_PARTIAL, "{reference}");
+    assert!(reference.contains("encrypted "), "{reference}");
+
+    // Chunks of 64 KiB: large reads and writes are cut between files.
+    let dir = tmp.path().join("chunks");
+    let opts = SplitOptions::new(SplitBy::Size(64 * 1024), Naming::Dumpcap);
+    split_to_dir(&dir, &packets, &opts).unwrap();
+    for shards in [1, 4, 7] {
+        let report = run(&catalog, &dir, &options(shards));
+        assert_eq!(smb_file_tables(&catalog, &report), reference, "{shards} shards");
+    }
 }

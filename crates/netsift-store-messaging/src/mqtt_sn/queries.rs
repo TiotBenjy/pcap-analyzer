@@ -1982,3 +1982,15 @@ pub fn signals(conn: &Connection, range: Option<TimeRange>) -> Result<Vec<Signal
     }
     Ok(out)
 }
+
+/// Addresses announcing a gateway id that another address announces too (whole session).
+pub fn conflict_addresses(conn: &Connection) -> Result<Vec<IpAddr>> {
+    let texts: Vec<String> = conn
+        .prepare(&format!(
+            "SELECT DISTINCT src_ip FROM mqttsn_discovery WHERE src_ip IN {CONFLICT_ADDRS} \
+             ORDER BY src_ip"
+        ))?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    texts.iter().map(|t| parse_ip(t, "src_ip")).collect()
+}

@@ -43,7 +43,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// Longest accepted search text or exact filter value, in bytes.
-const MAX_FILTER_LEN: usize = 1024;
+pub(crate) const MAX_FILTER_LEN: usize = 1024;
 
 pub(crate) fn routes() -> Router<Arc<AppState>> {
     Router::new()
@@ -422,7 +422,7 @@ fn hex(bytes: &[u8]) -> String {
         })
 }
 
-fn payload(bytes: &[u8], len: u64, payload_format: Option<u8>) -> MqttPayload {
+pub(crate) fn payload(bytes: &[u8], len: u64, payload_format: Option<u8>) -> MqttPayload {
     let kept = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     let truncated = kept < len;
     MqttPayload {

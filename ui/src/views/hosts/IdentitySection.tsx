@@ -90,7 +90,7 @@ export function IdentitySection({ summary, ...props }: SectionProps & { summary:
             ) : local.data !== undefined && local.data.macs.length > 0 ? (
               <ul className="flex min-w-0 flex-col gap-1.5">
                 {local.data.macs.map((m) => (
-                  <li key={m.address.mac} className="flex min-w-0 flex-col">
+                  <li key={m.address.mac} className="flex max-w-full min-w-0 flex-col items-start">
                     <MacAddress address={m.address} copy />
                     <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-meta text-muted">
                       <VendorName address={m.address} registry={m.registry} small />

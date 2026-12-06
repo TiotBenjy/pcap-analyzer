@@ -237,6 +237,7 @@ fn a_range_keeps_the_records_inside() {
 /// `./x.sh cargo test --release -p netsift-store-web host_web::tests::timings -- --ignored --nocapture`.
 #[test]
 #[ignore = "measurement, run on demand in release mode"]
+#[allow(clippy::too_many_lines)] // Data generation, then one timing per host.
 fn timings() {
     use std::time::Instant;
 

@@ -396,7 +396,7 @@ fn timings() {
     const FLOWS: i64 = 800_000;
     let conn = db();
     let ip = |n: u32| -> String {
-        if n % 5 == 0 {
+        if n.is_multiple_of(5) {
             std::net::Ipv4Addr::from(0x5100_0000 + n).to_string()
         } else {
             std::net::Ipv4Addr::from(0x0a00_0000 + n).to_string()
@@ -417,7 +417,7 @@ fn timings() {
             )
             .unwrap();
         for n in 1..=HOSTS {
-            let public = n % 5 == 0;
+            let public = n.is_multiple_of(5);
             let names = if n % 3 == 0 {
                 format!("[\"host-{n}.example.test\"]")
             } else {
@@ -522,7 +522,9 @@ fn timings() {
             })
             .collect();
         samples.sort_unstable();
-        println!("{label}: median {:.1} ms", samples[2] as f64 / 1000.0);
+        #[allow(clippy::cast_precision_loss)]
+        let ms = samples[2] as f64 / 1000.0;
+        println!("{label}: median {ms:.1} ms");
     };
     let heavy: IpAddr = ip(1).parse().unwrap();
     let light: IpAddr = ip(3).parse().unwrap();

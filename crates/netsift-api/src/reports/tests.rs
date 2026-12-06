@@ -137,6 +137,11 @@ impl Env {
     }
 
     async fn html(&self, job: &Value) -> String {
+        String::from_utf8(self.file(job).await).unwrap()
+    }
+
+    /// The file of a report, downloaded as an attachment.
+    async fn file(&self, job: &Value) -> Vec<u8> {
         let (status, headers, bytes) = self
             .raw(
                 "GET",
@@ -153,7 +158,7 @@ impl Env {
                 .unwrap()
                 .starts_with("attachment;")
         );
-        String::from_utf8(bytes).unwrap()
+        bytes
     }
 }
 
@@ -165,6 +170,7 @@ async fn a_report_is_written_in_the_exports_folder() {
         .report(&json!({ "kind": "technical", "lang": "fr", "file_name": "../../evil.html" }))
         .await;
     assert_eq!(job["state"], "done", "{job}");
+    assert_eq!(job["format"], "html", "HTML by default");
     let name = job["file_name"].as_str().unwrap();
     let prefix = format!("netsift-{}-technical-fr-", session[..8].to_lowercase());
     assert!(name.starts_with(&prefix), "{name}");
@@ -207,6 +213,38 @@ async fn a_report_is_written_in_the_exports_folder() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list.as_array().unwrap().len(), 1);
     assert_eq!(list[0]["id"], job["id"]);
+}
+
+#[tokio::test]
+async fn a_pdf_report_is_written_and_served() {
+    let env = Env::new(false);
+    let session = env.session();
+    let job = env
+        .report(&json!({ "kind": "summary", "lang": "en", "format": "pdf" }))
+        .await;
+    assert_eq!(job["state"], "done", "{job}");
+    assert_eq!(job["format"], "pdf");
+    let name = job["file_name"].as_str().unwrap();
+    let prefix = format!("netsift-{}-summary-en-", session[..8].to_lowercase());
+    assert!(name.starts_with(&prefix), "{name}");
+    assert!(
+        std::path::Path::new(name)
+            .extension()
+            .is_some_and(|e| e == "pdf")
+    );
+    let bytes = env.file(&job).await;
+    assert!(bytes.starts_with(b"%PDF-1."));
+    assert_eq!(bytes.len() as u64, job["bytes_written"].as_u64().unwrap());
+    assert!(env.exports().join(name).exists());
+
+    let (status, _) = env
+        .call(
+            "POST",
+            &format!("/api/v1/sessions/{session}/reports"),
+            &json!({ "kind": "summary", "lang": "en", "format": "docx" }),
+        )
+        .await;
+    assert!(status.is_client_error(), "unknown format refused");
 }
 
 #[tokio::test]
@@ -388,8 +426,10 @@ fn orphan_reports_are_removed_at_startup() {
     let exports = tmp.path().join(EXPORTS_DIR);
     std::fs::create_dir_all(&exports).unwrap();
     std::fs::write(exports.join("netsift-a-summary-en-b.html.part"), "x").unwrap();
+    std::fs::write(exports.join("netsift-a-summary-en-c.pdf.part"), "x").unwrap();
     std::fs::write(exports.join("kept.html"), "x").unwrap();
     super::remove_orphans(tmp.path());
     assert!(!exports.join("netsift-a-summary-en-b.html.part").exists());
+    assert!(!exports.join("netsift-a-summary-en-c.pdf.part").exists());
     assert!(exports.join("kept.html").exists());
 }

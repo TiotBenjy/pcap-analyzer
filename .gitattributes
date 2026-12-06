@@ -6,3 +6,4 @@
 *.pcap binary
 *.pcapng binary
 *.ico binary
+*.ttf binary

@@ -1,5 +1,6 @@
 //! `netsift report`: write the summary or the technical report of a session (or of a time range)
-//! to an HTML file, with the same code as the "Reports" view of the application (ADR-045).
+//! to an HTML or PDF file, with the same code as the "Reports" view of the application (ADR-045,
+//! ADR-046).
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -9,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use clap::{Args, ValueEnum};
 use netsift_report::{
-    CancelFlag, Lang, ReportError, ReportKind, ReportOptions, Section, SessionInput,
+    CancelFlag, Format, Lang, ReportError, ReportKind, ReportOptions, Section, SessionInput,
 };
 use netsift_store::{Catalog, OpenMode, SessionId, SessionState, TimeRange};
 
@@ -23,6 +24,21 @@ pub enum KindArg {
 pub enum LangArg {
     En,
     Fr,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum FormatArg {
+    Html,
+    Pdf,
+}
+
+impl FormatArg {
+    fn format(self) -> Format {
+        match self {
+            Self::Html => Format::Html,
+            Self::Pdf => Format::Pdf,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -70,6 +86,9 @@ pub struct ReportArgs {
     /// Language of the report.
     #[arg(long, value_enum, default_value = "en")]
     pub lang: LangArg,
+    /// File format.
+    #[arg(long, value_enum, default_value = "html")]
+    pub format: FormatArg,
     /// Sections of the technical report, comma separated (default: all).
     #[arg(long, value_enum, value_delimiter = ',')]
     pub sections: Vec<SectionArg>,
@@ -194,13 +213,28 @@ pub fn run(args: &ReportArgs, cancel: &CancelFlag, out: &mut dyn Write) -> Resul
         Err(ReportError::Cancelled) => return Ok(ExitCode::from(crate::ingest::EXIT_INCOMPLETE)),
         Err(e) => return Err(e.into()),
     };
-    let html = netsift_report::render_html(&report);
-    let size = netsift_report::write_file(&html, &args.output)?;
+    let started = std::time::Instant::now();
+    let file = netsift_report::render(&report, args.format.format())?;
+    if args.timings {
+        #[expect(
+            clippy::print_stderr,
+            reason = "measurements asked on the command line"
+        )]
+        {
+            eprintln!(
+                "render {}: {} ms",
+                args.format.format().as_str(),
+                started.elapsed().as_millis()
+            );
+        }
+    }
+    let size = netsift_report::write_file(&file, &args.output)?;
     writeln!(
         out,
-        "{}: {} report, {} finding(s), {size} bytes",
+        "{}: {} report ({}), {} finding(s), {size} bytes",
         args.output.display(),
         options.kind.as_str(),
+        args.format.format().as_str(),
         report.findings.len()
     )?;
     Ok(ExitCode::SUCCESS)
@@ -262,6 +296,7 @@ mod tests {
             session: demo.id.to_string(),
             kind: KindArg::Summary,
             lang: LangArg::Fr,
+            format: FormatArg::Html,
             sections: Vec::new(),
             from_ns: None,
             to_ns: None,
@@ -277,7 +312,11 @@ mod tests {
         let html = std::fs::read_to_string(&output).unwrap();
         assert!(html.contains("<html lang=\"fr\">"));
         assert!(html.contains("Synthèse de la capture réseau"));
-        assert!(String::from_utf8(out).unwrap().contains("summary report"));
+        assert!(
+            String::from_utf8(out)
+                .unwrap()
+                .contains("summary report (html)")
+        );
         assert!(run(&args, &CancelFlag::new(), &mut Vec::new()).is_err());
 
         // A range that covers the session is the whole session.
@@ -292,6 +331,8 @@ mod tests {
         let html = std::fs::read_to_string(&covering.output).unwrap();
         assert!(html.contains("(whole session)"));
         assert!(!html.contains("covers a time range"));
+
+        pdf_reports(tmp.path(), &args);
 
         // A cancelled run writes nothing.
         let cancelled = CancelFlag::new();
@@ -332,6 +373,23 @@ mod tests {
         );
     }
 
+    /// The same report in PDF, for both kinds.
+    fn pdf_reports(dir: &std::path::Path, args: &ReportArgs) {
+        for kind in [KindArg::Summary, KindArg::Technical] {
+            let pdf = ReportArgs {
+                output: dir.join(format!("{kind:?}.pdf")),
+                format: FormatArg::Pdf,
+                kind,
+                ..args.clone()
+            };
+            let mut out = Vec::new();
+            run(&pdf, &CancelFlag::new(), &mut out).unwrap();
+            let bytes = std::fs::read(&pdf.output).unwrap();
+            assert!(bytes.starts_with(b"%PDF-1."));
+            assert!(String::from_utf8(out).unwrap().contains("report (pdf)"));
+        }
+    }
+
     #[test]
     fn inverted_range_is_refused() {
         let args = ReportArgs {
@@ -339,6 +397,7 @@ mod tests {
             session: "x".to_owned(),
             kind: KindArg::Technical,
             lang: LangArg::En,
+            format: FormatArg::Html,
             sections: vec![SectionArg::Web, SectionArg::Findings],
             from_ns: Some(10),
             to_ns: Some(5),

@@ -827,6 +827,7 @@ CREATE TABLE mq_objects (
     object_qmgr TEXT NOT NULL,
     object_name TEXT NOT NULL,
     object_type INTEGER,
+    appl_name   TEXT,                                 -- application of the connection
     opens       INTEGER NOT NULL DEFAULT 0,
     puts        INTEGER NOT NULL DEFAULT 0,
     gets        INTEGER NOT NULL DEFAULT 0,

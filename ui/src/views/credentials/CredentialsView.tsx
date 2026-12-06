@@ -48,6 +48,7 @@ const SELECT_CLASS = 'h-8 w-full min-w-0 rounded-md border border-line bg-surfac
 const PROTOCOL_LABELS: Record<string, string> = {
   ftp: 'FTP',
   http: 'HTTP',
+  'ibm-mq': 'IBM MQ',
   imap: 'IMAP',
   ldap: 'LDAP',
   mqtt: 'MQTT',

@@ -1179,10 +1179,22 @@ pub struct TlsEntry {
     pub mq_channel: Option<String>,
     pub version: Option<u16>,
     pub offered_version: Option<u16>,
+    pub cipher_suite: Option<u16>,
     pub cipher_name: Option<String>,
+    pub cipher_weak: Option<String>,
+    pub alpn_offered: Vec<String>,
+    pub alpn: Option<String>,
+    pub ja3: Option<String>,
+    pub ja3_hash: Option<String>,
     pub ja4: Option<String>,
+    pub resumed: bool,
     pub outcome: String,
+    /// First plaintext alert: level, description, sender (`client`, `server`).
+    pub alert: Option<(u8, u8, String)>,
     pub cert_status: String,
+    pub cert_count: u32,
+    pub leaf_sha256: Option<String>,
+    /// Bits of `netsift_store_web::tls::cert_issue` (stored contract of `tls_sessions`).
     pub cert_issues: u32,
     pub leaf_cn: Option<String>,
     pub client: EndpointInfo,
@@ -1223,7 +1235,9 @@ pub fn tls_page(
                LEFT JOIN hosts hc ON hc.ip = t.client_ip LEFT JOIN hosts hs ON hs.ip = t.server_ip",
         select: "t.id, t.ts, t.client_ip, t.client_port, t.server_ip, t.server_port, t.sni, \
                  t.mq_channel, t.version, t.offered_version, t.cipher_name, t.ja4, t.outcome, \
-                 t.cert_status, t.cert_issues, lc.subject_cn, hc.names AS hc_names, \
+                 t.cert_status, t.cert_issues, lc.subject_cn, t.cipher_suite, t.cipher_weak, \
+                 t.alpn_offered, t.alpn, t.ja3, t.ja3_hash, t.resumed, t.alert_level, \
+                 t.alert_desc, t.alert_from, t.cert_count, t.leaf_sha256, hc.names AS hc_names, \
                  hc.category AS hc_category, hc.country AS hc_country, hs.names AS hs_names, \
                  hs.category AS hs_category, hs.country AS hs_country",
         sort: "t.ts",
@@ -1234,6 +1248,15 @@ pub fn tls_page(
     keyset_page(conn, &query, &c.params(), request, |r| {
         let client: String = r.get(2)?;
         let server: String = r.get(4)?;
+        let alpn: String = r.get(18)?;
+        let alert = match (r.get::<_, Option<u8>>(23)?, r.get::<_, Option<u8>>(24)?) {
+            (Some(level), Some(desc)) => Some((
+                level,
+                desc,
+                r.get::<_, Option<String>>(25)?.unwrap_or_default(),
+            )),
+            _ => None,
+        };
         Ok(TlsEntry {
             id: r.get(0)?,
             ts: r.get(1)?,
@@ -1245,10 +1268,20 @@ pub fn tls_page(
             mq_channel: r.get(7)?,
             version: r.get(8)?,
             offered_version: r.get(9)?,
+            cipher_suite: r.get(16)?,
             cipher_name: r.get(10)?,
+            cipher_weak: r.get(17)?,
+            alpn_offered: serde_json::from_str(&alpn).map_err(|e| conversion(18, e))?,
+            alpn: r.get(19)?,
+            ja3: r.get(20)?,
+            ja3_hash: r.get(21)?,
             ja4: r.get(11)?,
+            resumed: r.get(22)?,
             outcome: r.get(12)?,
+            alert,
             cert_status: r.get(13)?,
+            cert_count: r.get(26)?,
+            leaf_sha256: r.get(27)?,
             cert_issues: r.get(14)?,
             leaf_cn: r.get(15)?,
             client: endpoint_info(r, "hc")?,

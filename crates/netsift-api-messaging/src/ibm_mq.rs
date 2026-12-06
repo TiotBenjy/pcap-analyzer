@@ -757,57 +757,112 @@ pub enum IbmMqTlsReason {
     Sni,
 }
 
-/// A TLS session to port 1414 or announcing an IBM MQ channel.
+/// First plaintext alert of a TLS session (same fields as `TlsAlertInfo` of the TLS view).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct MqTlsAlert {
+    pub level: u8,
+    pub description: u8,
+    /// `client` or `server`.
+    pub from: String,
+}
+
+/// A TLS session to port 1414 or announcing an IBM MQ channel. Carries the fields of a row of
+/// `/tls/sessions` under their names (the UI shows its detail with the component of the TLS
+/// view), plus the endpoints, the channel and the reason.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
 pub struct MqTlsSessionInfo {
-    /// Flow id (detail: `/tls/sessions/{id}`).
-    pub id: i64,
+    /// Flow id (string: may exceed 2^53; detail: `/tls/sessions/{id}`).
+    pub id: String,
     pub ts_us: i64,
     pub client: Endpoint,
+    pub client_ip: String,
     pub client_port: u16,
     pub server: Endpoint,
+    pub server_ip: String,
     pub server_port: u16,
     pub sni: Option<String>,
     /// Channel decoded from the server name at import.
     pub channel: Option<String>,
     pub reason: IbmMqTlsReason,
-    pub version: Option<u16>,
     pub offered_version: Option<u16>,
+    pub version: Option<u16>,
+    pub cipher_suite: Option<u16>,
     pub cipher_name: Option<String>,
+    pub cipher_weak: Option<String>,
+    pub alpn_offered: Vec<String>,
+    pub alpn: Option<String>,
+    pub ja3: Option<String>,
+    pub ja3_hash: Option<String>,
     pub ja4: Option<String>,
+    pub resumed: bool,
     /// `complete` or `partial`.
     pub outcome: String,
+    pub alert: Option<MqTlsAlert>,
     /// `present`, `encrypted` or `none`.
     pub cert_status: String,
-    pub cert_issues: u32,
-    /// Common name of the leaf certificate.
-    pub leaf_cn: Option<String>,
+    pub cert_count: u32,
+    pub leaf_sha256: Option<String>,
+    pub leaf_subject_cn: Option<String>,
+    /// `expired`, `not_yet_valid`, `self_signed`, `weak_key`.
+    pub cert_issues: Vec<String>,
+}
+
+/// Names of the bits of `tls_sessions.cert_issues` (the stored contract written by the TLS
+/// analyzer: `netsift_store_web::tls::cert_issue`, not a dependency of this crate).
+fn issue_names(bits: u32) -> Vec<String> {
+    [
+        (1, "expired"),
+        (2, "not_yet_valid"),
+        (4, "self_signed"),
+        (8, "weak_key"),
+    ]
+    .into_iter()
+    .filter(|(bit, _)| bits & bit != 0)
+    .map(|(_, name)| name.to_owned())
+    .collect()
 }
 
 fn tls_info(t: TlsEntry) -> MqTlsSessionInfo {
     MqTlsSessionInfo {
-        id: t.id,
+        id: t.id.to_string(),
         ts_us: convert::us(t.ts),
         reason: if t.server_port == MQ_PORT {
             IbmMqTlsReason::Port
         } else {
             IbmMqTlsReason::Sni
         },
+        client_ip: t.client_ip.to_string(),
+        server_ip: t.server_ip.to_string(),
         client: Endpoint::new(t.client_ip, t.client),
         client_port: t.client_port,
         server: Endpoint::new(t.server_ip, t.server),
         server_port: t.server_port,
         sni: t.sni,
         channel: t.mq_channel,
-        version: t.version,
         offered_version: t.offered_version,
+        version: t.version,
+        cipher_suite: t.cipher_suite,
         cipher_name: t.cipher_name,
+        cipher_weak: t.cipher_weak,
+        alpn_offered: t.alpn_offered,
+        alpn: t.alpn,
+        ja3: t.ja3,
+        ja3_hash: t.ja3_hash,
         ja4: t.ja4,
+        resumed: t.resumed,
         outcome: t.outcome,
+        alert: t.alert.map(|(level, description, from)| MqTlsAlert {
+            level,
+            description,
+            from,
+        }),
         cert_status: t.cert_status,
-        cert_issues: t.cert_issues,
-        leaf_cn: t.leaf_cn,
+        cert_count: t.cert_count,
+        leaf_sha256: t.leaf_sha256,
+        leaf_subject_cn: t.leaf_cn,
+        cert_issues: issue_names(t.cert_issues),
     }
 }
 

@@ -321,7 +321,7 @@ async fn a_cancelled_report_leaves_no_file() {
         .call(
             "POST",
             &format!("/api/v1/sessions/{session}/reports"),
-            &json!({ "kind": "technical", "lang": "en" }),
+            &json!({ "kind": "technical", "lang": "en", "format": "pdf" }),
         )
         .await;
     assert_eq!(status, StatusCode::ACCEPTED);

@@ -12,3 +12,8 @@ CREATE INDEX flows_host_dst ON flows (dst_ip, first_ts, last_ts, bytes_fwd, byte
 -- HTTP transactions and TLS sessions of one client (the server sides have their index).
 CREATE INDEX http_transactions_client ON http_transactions (client_ip, ts);
 CREATE INDEX tls_sessions_client ON tls_sessions (client_ip, ts);
+
+-- DNS queries of one client (covering, queries only): count, distinct names and servers, errors,
+-- names asked the most, over the session or a range, without reading the rows.
+CREATE INDEX dns_messages_client ON dns_messages (client_ip, ts, qname, qtype, rcode, server_ip)
+    WHERE has_query = 1;

@@ -118,6 +118,22 @@ fn sample() -> Connection {
         "NOERROR",
         &[("other.example", "A", "93.184.216.340")],
     );
+    // Hosts present: the step `dns` gives them their resolved names.
+    for ip in [
+        CLIENT,
+        RESOLVER,
+        "93.184.216.34",
+        "2001:db8::1",
+        "192.168.1.11",
+        "10.0.0.5",
+        "10.0.0.6",
+    ] {
+        conn.execute(
+            "INSERT INTO hosts (ip, first_ts, last_ts) VALUES (?1, 0, 0)",
+            [ip],
+        )
+        .unwrap();
+    }
     crate::dns::finalize(&conn).unwrap();
     http(&conn, 1, CLIENT, "93.184.216.34", "example.com", 100);
     http(&conn, 2, CLIENT, "93.184.216.34", "example.com", 110);
@@ -232,8 +248,8 @@ fn timings() {
             .prepare(
                 "INSERT INTO dns_messages (ts, flow_id, transport, proto, client_ip, client_port, \
                  server_ip, server_port, txid, opcode, qname, qtype, rcode, answers, answers_text, \
-                 has_query, has_response) VALUES (?1, ?1, 17, 'dns', ?2, 50000, '10.0.0.1', 53, \
-                 ?1 % 65536, 'QUERY', ?3, 'A', ?4, ?5, ?6, 1, 1)",
+                 has_query, has_response) VALUES (?1, ?1, 17, ?7, ?2, 50000, ?8, 53, \
+                 ?1 % 65536, 'QUERY', ?3, 'A', ?4, ?5, ?6, 1, ?1 % 20 <> 7)",
             )
             .unwrap();
         for i in 0..MESSAGES {
@@ -252,13 +268,24 @@ fn timings() {
             let answers =
                 format!("[{{\"n\":\"{name}\",\"t\":\"A\",\"v\":\"{value}\",\"ttl\":60}}]");
             let rcode = if i % 50 == 0 { "NXDOMAIN" } else { "NOERROR" };
+            // Mostly unicast DNS to four resolvers, some mDNS, LLMNR and NBNS.
+            let proto = [
+                "dns", "dns", "dns", "dns", "dns", "dns", "dns", "mdns", "llmnr", "nbns",
+            ][usize::try_from(i % 10).unwrap()];
+            let server = if proto == "dns" {
+                format!("10.0.0.{}", 1 + i % 4)
+            } else {
+                "224.0.0.251".to_owned()
+            };
             dns.execute(rusqlite::params![
                 i * 1_000_000_000,
                 client,
                 name,
                 rcode,
                 answers,
-                format!("{name} {value}")
+                format!("{name} {value}"),
+                proto,
+                server
             ])
             .unwrap();
         }
@@ -284,9 +311,34 @@ fn timings() {
             .unwrap();
         }
     }
-    conn.execute_batch("COMMIT").unwrap();
+    conn.execute_batch(
+        "INSERT INTO hosts (ip, first_ts, last_ts) VALUES ('10.0.0.1', 0, 0), ('10.0.0.2', 0, 0), \
+         ('93.184.216.34', 0, 0), ('10.1.3.3', 0, 0);
+         COMMIT",
+    )
+    .unwrap();
     crate::dns::finalize(&conn).unwrap();
     conn.execute_batch("ANALYZE").unwrap();
+    // Size of the covering index of the queries of a client (migration 2400).
+    let pages = |conn: &Connection| -> i64 {
+        conn.query_row("PRAGMA page_count", [], |r| r.get(0))
+            .unwrap()
+    };
+    let with = pages(&conn);
+    conn.execute_batch("DROP INDEX dns_messages_client; VACUUM")
+        .unwrap();
+    let without = pages(&conn);
+    conn.execute_batch(
+        "CREATE INDEX dns_messages_client ON dns_messages (client_ip, ts, qname, qtype, rcode, server_ip) \
+         WHERE has_query = 1; ANALYZE",
+    )
+    .unwrap();
+    let all = pages(&conn);
+    println!(
+        "dns_messages_client: {} pages of {} (file without it: {without})",
+        all - without,
+        all.max(with)
+    );
 
     let time = |label: &str, f: &mut dyn FnMut()| {
         f();

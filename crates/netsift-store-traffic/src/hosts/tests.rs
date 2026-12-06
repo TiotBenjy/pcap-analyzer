@@ -491,6 +491,26 @@ fn timings() {
     conn.execute_batch("COMMIT").unwrap();
     crate::testing::run_steps(&conn);
     conn.execute_batch("ANALYZE").unwrap();
+    // Size of the covering flow indexes (migration 2400) against the indexes they replace.
+    let pages = |conn: &Connection| -> i64 {
+        conn.query_row("PRAGMA page_count", [], |r| r.get(0))
+            .unwrap()
+    };
+    conn.execute_batch("VACUUM").unwrap();
+    let with = pages(&conn);
+    conn.execute_batch(
+        "DROP INDEX flows_host_src; DROP INDEX flows_host_dst; \
+         CREATE INDEX flows_src_ip ON flows (src_ip); CREATE INDEX flows_dst_ip ON flows (dst_ip); VACUUM",
+    )
+    .unwrap();
+    let before = pages(&conn);
+    conn.execute_batch(
+        "DROP INDEX flows_src_ip; DROP INDEX flows_dst_ip; \
+         CREATE INDEX flows_host_src ON flows (src_ip, first_ts, last_ts, bytes_fwd, bytes_rev); \
+         CREATE INDEX flows_host_dst ON flows (dst_ip, first_ts, last_ts, bytes_fwd, bytes_rev); ANALYZE",
+    )
+    .unwrap();
+    println!("flow indexes: {with} pages with the covering indexes, {before} with the former ones");
 
     let time = |label: &str, f: &mut dyn FnMut()| {
         f();

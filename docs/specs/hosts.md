@@ -69,7 +69,8 @@ inconnue, 409 pendant un import ou après un échec. Toutes acceptent la plage (
     erreurs, les 10 noms les plus demandés (nombre, erreurs, type le plus fréquent) ;
   - noms qui résolvent vers l'adresse (réponses A, AAAA, NB dont la valeur est l'adresse), avec leur
     protocole (DNS, mDNS, LLMNR, NBNS) : trouvés par l'index plein texte des réponses (`dns_fts`), au plus les
-    2 000 réponses les plus récentes examinées, 20 noms ;
+    2 000 réponses les plus récentes examinées, 20 noms ; recherche sautée pour un hôte sans nom (l'étape `dns`
+    donne à chaque hôte les noms que ses réponses résolvent) ;
   - HTTP : les 10 hôtes (`Host`) les plus demandés par l'hôte client, les 10 servis par l'hôte serveur ;
   - TLS : les 10 SNI les plus demandés comme client, les 10 servis comme serveur ;
   - `activity` : lignes d'activité (voir plus bas) DNS, HTTP, TLS.
@@ -110,8 +111,11 @@ les « signalements » des autres onglets : simples à compter, ils renvoient ve
   ajoutées.
 - `http_transactions_client (client_ip, ts)` et `tls_sessions_client (client_ip, ts)` : HTTP et TLS d'un
   client (les côtés serveur ont déjà leur index).
+- `dns_messages_client (client_ip, ts, qname, qtype, rcode, server_ip) WHERE has_query = 1`, couvrant pour les
+  requêtes d'un client (compteurs, noms les plus demandés, serveurs) ; nommé par la requête après vérification
+  de son existence, car SQLite lui préfère sinon un parcours par saut moins bon (`docs/perf/hosts.md`).
 - Les autres tables lues par l'adresse ont déjà un index qui commence par elle (`conversations`,
-  `open_ports`, `dns_messages_pairing`, `arp_bindings`, `ssdp_messages_src`, `mqtt_connections_pair`,
+  `open_ports`, `dns_messages_responder`, `arp_bindings`, `ssdp_messages_src`, `mqtt_connections_pair`,
   `mq_connections_client`...) ou sont petites (identifiants repliés, objets, sessions SMB, FTP, Telnet,
   dialogues SIP) et parcourues entières.
 

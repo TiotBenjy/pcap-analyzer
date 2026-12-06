@@ -275,6 +275,10 @@ CREATE TABLE dns_messages (
     is_error     INTEGER GENERATED ALWAYS AS (rcode IS NOT NULL AND rcode <> 'NOERROR') VIRTUAL
 );
 
+-- index dns_messages_client
+CREATE INDEX dns_messages_client ON dns_messages (client_ip, ts, qname, qtype, rcode, server_ip)
+    WHERE has_query = 1;
+
 -- index dns_messages_latency
 CREATE INDEX dns_messages_latency ON dns_messages (latency_ns, ts) WHERE latency_ns IS NOT NULL;
 

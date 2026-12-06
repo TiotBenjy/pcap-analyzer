@@ -1,7 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { useHostSection } from '../../api/hostQueries';
 import { Badge } from '../../components/Badge';
-import { EmptyState } from '../../components/EmptyState';
 import { Skeleton } from '../../components/Skeleton';
 import { Timestamp } from '../../components/Timestamp';
 import { formatCount, labelled } from '../../lib/format';
@@ -37,7 +36,7 @@ export function ServicesSection({ sessionId, ip, host, enabled, folded, onToggle
       <div className="flex min-w-0 flex-col gap-4">
         <Block title={t('views.hosts.services.ports')}>
           {data.ports.length === 0 ? (
-            <EmptyState title={t('views.hosts.services.noPorts')} />
+            <p className="text-faint">{t('views.hosts.services.noPorts')}</p>
           ) : (
             <>
               <ul aria-label={t('views.hosts.services.portsLabel', { host: hostLabel(host) })} className="flex min-w-0 flex-col divide-y divide-line">

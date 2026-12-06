@@ -2026,9 +2026,11 @@ acceptée : la remplacer par une nouvelle qui la référence.
     `netsift-api-core::host`. Un protocole ajouté à un groupe ajoute une ligne à la liste de son groupe,
     rien ailleurs ;
   - **index** (migration `2400_hosts.sql`) : deux index couvrants des flux par adresse source et destination
-    (`first_ts, last_ts, bytes_fwd, bytes_rev`), qui remplacent les index sur l'adresse seule, et les index
-    client de HTTP et TLS ; les autres lectures par adresse avaient déjà leur index ou portent sur des tables
-    petites. Aucune table, aucune étape de fin d'import : la vue est analysée dès que ses sources le sont,
+    (`first_ts, last_ts, bytes_fwd, bytes_rev`), qui remplacent les index sur l'adresse seule, les index
+    client de HTTP et TLS, et un index couvrant partiel des requêtes DNS d'un client ; celui-ci est nommé par la
+    requête (`INDEXED BY`) après vérification de son existence dans `sqlite_master`, seule exception à la règle
+    d'ADR-023 et ADR-030, parce que SQLite lui préfère un parcours par saut cinq fois plus lent sur un client
+    chargé ; les autres lectures par adresse avaient déjà leur index ou portent sur des tables petites. Aucune table, aucune étape de fin d'import : la vue est analysée dès que ses sources le sont,
     sessions anciennes comprises ;
   - **plage temporelle** (ADR-030) : les sections lues dans des tables repliées par la base de plage (liste,
     identité, pairs, services) l'ouvrent comme les vues agrégées ; les autres filtrent leurs enregistrements

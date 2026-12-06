@@ -9,7 +9,7 @@
 
 use std::net::IpAddr;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::error::Result;
 use crate::range::{TimeRange, query_ranged, query_row_ranged};
@@ -159,10 +159,34 @@ fn u64_of(v: i64) -> u64 {
     u64::try_from(v).unwrap_or(0)
 }
 
+/// A query answered with an error or timed out (`is_error`, written on `rcode` so that the index
+/// `dns_messages_client` covers the queries of a client).
+const ERROR: &str = "(rcode IS NOT NULL AND rcode <> 'NOERROR')";
+
 /// ` AND <col> >= ?98 AND <col> < ?99` under a range.
 fn point(range: Option<TimeRange>, col: &str) -> String {
     range.map_or_else(String::new, |_| {
         format!(" AND {col} >= ?98 AND {col} < ?99")
+    })
+}
+
+/// `dns_messages` read through the covering index of the queries of a client (migration 2400) when
+/// it exists. Named: with the statistics of a real session, SQLite prefers a skip-scan of
+/// `dns_messages_responder` (few protocols, few resolvers) that reads every row of a busy client
+/// (five times slower for 100 000 queries, `docs/perf/hosts.md`). Checked first, since ADR-023
+/// drops the secondary indexes during an import (a session served read-only after an interrupted
+/// import may lack it): never a query that fails for a missing index.
+fn client_messages(conn: &Connection) -> Result<&'static str> {
+    let exists: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' \
+         AND name = 'dns_messages_client')",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(if exists {
+        "dns_messages INDEXED BY dns_messages_client"
+    } else {
+        "dns_messages"
     })
 }
 
@@ -171,12 +195,13 @@ pub fn host_web(conn: &Connection, ip: IpAddr, range: Option<TimeRange>) -> Resu
     let text = ip.to_string();
     let mut out = HostWeb::default();
     let ts = point(range, "ts");
+    let messages = client_messages(conn)?;
 
     let (queries, names, errors): (i64, i64, Option<i64>) = query_row_ranged(
         conn,
         &format!(
-            "SELECT count(*), count(DISTINCT qname), sum(is_error) \
-             FROM dns_messages WHERE client_ip = ?1 AND has_query = 1{ts}"
+            "SELECT count(*), count(DISTINCT qname), sum({ERROR}) \
+             FROM {messages} WHERE client_ip = ?1 AND has_query = 1{ts}"
         ),
         &[&text],
         range,
@@ -188,8 +213,8 @@ pub fn host_web(conn: &Connection, ip: IpAddr, range: Option<TimeRange>) -> Resu
     out.asked = query_ranged(
         conn,
         &format!(
-            "SELECT qname, count(*), sum(is_error), group_concat(DISTINCT qtype) \
-             FROM dns_messages WHERE client_ip = ?1 AND has_query = 1 AND qname <> ''{ts} \
+            "SELECT qname, count(*), sum({ERROR}), group_concat(DISTINCT qtype) \
+             FROM {messages} WHERE client_ip = ?1 AND has_query = 1 AND qname <> ''{ts} \
              GROUP BY qname ORDER BY 2 DESC, qname LIMIT {TOP}"
         ),
         &[&text],
@@ -217,9 +242,11 @@ pub fn host_web(conn: &Connection, ip: IpAddr, range: Option<TimeRange>) -> Resu
         query_ranged(
             conn,
             &format!(
-                "SELECT {value}, count(*) FROM {table} \
-                 WHERE {ip_col} = ?1 AND {value} IS NOT NULL AND {value} <> ''{ts} \
-                 GROUP BY {value} ORDER BY 2 DESC, {value} LIMIT {TOP}"
+                // `+value`: grouped after reading the rows of the address, never by walking the
+                // index of the value over the whole table.
+                "SELECT +{value} AS v, count(*) FROM {table} \
+                 WHERE {ip_col} = ?1 AND +{value} IS NOT NULL AND +{value} <> ''{ts} \
+                 GROUP BY v ORDER BY 2 DESC, v LIMIT {TOP}"
             ),
             &[&text],
             range,
@@ -235,12 +262,29 @@ pub fn host_web(conn: &Connection, ip: IpAddr, range: Option<TimeRange>) -> Resu
     out.http_served = top("http_transactions", "server_ip", "host")?;
     out.tls_requested = top("tls_sessions", "client_ip", "sni")?;
     out.tls_served = top("tls_sessions", "server_ip", "sni")?;
-    out.activity = activities(conn, ACTIVITY, ip, range)?;
+    let mut specs = ACTIVITY.to_vec();
+    if let Some(dns_client) = specs.first_mut() {
+        dns_client.table = messages;
+    }
+    out.activity = activities(conn, &specs, ip, range)?;
     Ok(out)
 }
 
 /// Names whose A, AAAA or NB answers give `text`, by number of answers.
 fn resolved(conn: &Connection, text: &str, range: Option<TimeRange>) -> Result<Vec<ResolvedName>> {
+    // The end-of-import step `dns` gives every host present the names its answers resolve
+    // (`hosts.names`): a host without any name was never the value of an answer, and the
+    // full-text search, slow for a common address, is skipped.
+    let named: Option<bool> = conn
+        .query_row(
+            "SELECT names <> '[]' FROM hosts WHERE ip = ?1",
+            [text],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if named != Some(true) {
+        return Ok(Vec::new());
+    }
     // A phrase on the column of the answer values (trigram: case-insensitive substring); the
     // JSON check keeps exact values only ("10.0.0.1" also matches "10.0.0.10").
     let phrase = format!("answers_text : \"{}\"", text.replace('"', ""));

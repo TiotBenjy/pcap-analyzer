@@ -14,6 +14,7 @@ mod error;
 pub mod extract;
 pub mod fs;
 mod guard;
+pub mod host;
 pub mod range;
 pub mod session;
 

@@ -5,6 +5,7 @@
 
 mod arp;
 mod ethernet;
+mod hosts;
 mod ssdp;
 
 use std::sync::Arc;
@@ -17,5 +18,6 @@ pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .merge(arp::routes())
         .merge(ethernet::routes())
+        .merge(hosts::routes())
         .merge(ssdp::routes())
 }

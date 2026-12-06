@@ -6,6 +6,7 @@
 
 mod connections;
 mod credentials;
+mod hosts;
 mod network;
 mod overview;
 mod ports;
@@ -21,6 +22,7 @@ pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .merge(connections::routes())
         .merge(credentials::routes())
+        .merge(hosts::routes())
         .merge(network::routes())
         .merge(overview::routes())
         .merge(ports::routes())

@@ -239,7 +239,7 @@ pub struct NetworkGraph {
 }
 
 /// Known roles of a host, in display order (labels of a newer schema are skipped).
-fn server_roles(labels: Option<Vec<String>>) -> Vec<ServerRole> {
+pub(crate) fn server_roles(labels: Option<Vec<String>>) -> Vec<ServerRole> {
     let mut roles: Vec<ServerRole> = labels
         .unwrap_or_default()
         .iter()

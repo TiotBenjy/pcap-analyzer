@@ -298,7 +298,9 @@ pub fn timeline(
     let points = points.clamp(1, MAX_POINTS);
     let span = period.to_ns().saturating_sub(period.from_ns());
     let n = i64::try_from(points).unwrap_or(1);
+    // A whole number of microseconds (the unit of the API), at least `MIN_BUCKET_NS`.
     let bucket = (span.saturating_add(n - 1) / n).max(MIN_BUCKET_NS);
+    let bucket = bucket.saturating_add(999) / 1000 * 1000;
     let buckets = if span <= 0 {
         0
     } else {

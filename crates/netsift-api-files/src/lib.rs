@@ -5,6 +5,7 @@
 //! A new tab of the group adds its module here: one `mod` line and one `.merge` line, sorted.
 
 mod ftp;
+mod hosts;
 mod objects;
 mod smb;
 
@@ -17,6 +18,7 @@ use netsift_api_core::AppState;
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .merge(ftp::routes())
+        .merge(hosts::routes())
         .merge(objects::routes())
         .merge(smb::routes())
 }

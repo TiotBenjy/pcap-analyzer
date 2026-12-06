@@ -2,10 +2,26 @@
 import type { OsSlice } from "./OsSlice";
 
 /**
- * `GET /smb/stats`: OS distribution plus the three table counts.
+ * `GET /smb/stats`: OS distribution, the table counts, the files and the encrypted sessions.
  */
 export type SmbStats = { os: Array<OsSlice>, 
 /**
  * Distinct announcing hosts.
  */
-announce_count: number, session_count: number, auth_count: number, };
+announce_count: number, session_count: number, auth_count: number, 
+/**
+ * Files read or written over SMB2/3 (one per direction), whose first data is in the range.
+ */
+file_count: number, 
+/**
+ * Of which stored complete (listed by Documents and Pictures).
+ */
+stored_file_count: number, 
+/**
+ * Of which seen in part only (bytes missing, too large, memory bound, refused write).
+ */
+incomplete_file_count: number, 
+/**
+ * SMB sessions with SMB3 encrypted messages (never decrypted).
+ */
+encrypted_session_count: number, };

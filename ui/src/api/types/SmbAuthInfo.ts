@@ -20,4 +20,8 @@ signing: string, domain: string | null, account: string | null, workstation: str
 /**
  * Highest NTLM message reached (`negotiate`, `challenge`, `authenticate`).
  */
-ntlm_phase: string | null, };
+ntlm_phase: string | null, 
+/**
+ * SMB3 encrypted messages seen after the authentication (content not analyzed).
+ */
+encrypted: number, };

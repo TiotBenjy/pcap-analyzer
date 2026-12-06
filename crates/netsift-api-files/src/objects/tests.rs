@@ -601,3 +601,79 @@ async fn documents_filters_are_validated() {
         );
     }
 }
+
+#[tokio::test]
+async fn smb_files_are_listed_with_their_share() {
+    use netsift_fixtures::smb_files::{self, paths};
+    let env = Env::build(true, smb_files::smb_files_showcase);
+    let docs = env.json("/objects?kind=document&source=smb").await;
+    let images = env.json("/objects?kind=image&source=smb").await;
+    assert_eq!(
+        items(&docs).len() + items(&images).len(),
+        smb_files::SMB_OBJECTS
+    );
+    assert_eq!(items(&images).len(), smb_files::SMB_IMAGES);
+    let report = items(&docs)
+        .into_iter()
+        .find(|o| o["format"] == "pdf")
+        .unwrap();
+    assert_eq!(report["source"], "smb");
+    assert_eq!(report["share"], smb_files::SHARE);
+    assert_eq!(
+        report["uri"],
+        format!("{}\\{}", smb_files::SHARE, paths::REPORT)
+    );
+    assert_eq!(report["url"], Value::Null);
+    assert_eq!(report["host"], Value::Null);
+    assert_eq!(report["server_port"], 445);
+    assert_eq!(
+        report["file_name"].as_str().unwrap().split('-').next(),
+        Some("q3")
+    );
+    let sha = report["sha256"].as_str().unwrap();
+    let (status, _, body) = env.raw(&format!("/objects/{sha}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, smb_files::board_report());
+
+    let stats = env.json("/objects/stats?kind=all").await;
+    assert_eq!(stats["sources"][0]["value"], "smb");
+    assert_eq!(stats["sources"][0]["count"], smb_files::SMB_OBJECTS);
+}
+
+#[test]
+fn the_share_is_read_from_the_unc_path() {
+    let row = |source: &str, uri: &str| ObjectRow {
+        id: 1,
+        sha256: "00".repeat(32),
+        size: 1,
+        mime: "application/pdf".to_owned(),
+        declared_type: None,
+        width: None,
+        height: None,
+        thumb: "none".to_owned(),
+        occurrences: 1,
+        first_ts: 0,
+        last_ts: 0,
+        flow_id: 1,
+        seq: 0,
+        client_ip: "10.0.0.1".parse().unwrap(),
+        server_ip: "10.0.0.2".parse().unwrap(),
+        server_port: 445,
+        host: None,
+        uri: Some(uri.to_owned()),
+        source: source.to_owned(),
+        format: None,
+        category: None,
+        mismatch: false,
+        client: netsift_store_core::EndpointInfo::default(),
+        server: netsift_store_core::EndpointInfo::default(),
+    };
+    assert_eq!(
+        share(&row("smb", "\\\\FS\\docs\\a\\b.pdf")).as_deref(),
+        Some("\\\\FS\\docs")
+    );
+    assert_eq!(share(&row("smb", "a\\b.pdf")), None);
+    assert_eq!(share(&row("smb", "\\\\FS\\docs")), None);
+    assert_eq!(share(&row("smb", "\\\\\\x\\y")), None);
+    assert_eq!(share(&row("ftp", "\\\\FS\\docs\\a.pdf")), None);
+}

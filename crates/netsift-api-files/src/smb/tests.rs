@@ -160,6 +160,8 @@ async fn stats_group_host_announcements_by_os() {
     assert_eq!(json["announce_count"], 3);
     assert_eq!(json["session_count"], 1);
     assert_eq!(json["auth_count"], 1);
+    assert_eq!(json["file_count"], 0);
+    assert_eq!(json["encrypted_session_count"], 0);
     let os = json["os"].as_array().unwrap();
     // Two distinct host OSes (the local master is not a host announcement).
     assert_eq!(os.len(), 2);
@@ -191,4 +193,43 @@ async fn auth_lists_sessions_without_any_secret() {
     for forbidden in ["hashcat", "secret", "nt_response", "proof"] {
         assert!(!body.contains(forbidden), "SMB auth leaked `{forbidden}`");
     }
+}
+
+#[tokio::test]
+async fn stats_count_files_and_encrypted_sessions() {
+    use netsift_fixtures::smb_files::{self, SMB_OBJECTS, SMB_PARTIAL};
+    let env = Env::new();
+    let mut sc = Scenario::new();
+    smb_files::smb_files_showcase(&mut sc);
+    let path = env.captures.join("files.pcap");
+    std::fs::write(&path, encode(sc.packets(), &Encoding::pcap()).unwrap()).unwrap();
+    let catalog = Catalog::open(&env.data).unwrap();
+    let id = ingest(
+        &catalog,
+        &path,
+        &IngestOptions::default(),
+        &CancelToken::new(),
+        &mut |_| {},
+    )
+    .unwrap()
+    .session
+    .to_string();
+    let (status, json) = env.get(&format!("/api/v1/sessions/{id}/smb/stats")).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["file_count"], SMB_OBJECTS + SMB_PARTIAL);
+    assert_eq!(json["stored_file_count"], SMB_OBJECTS);
+    assert_eq!(json["incomplete_file_count"], SMB_PARTIAL);
+    assert_eq!(json["encrypted_session_count"], 1);
+    let (_, auth) = env.get(&format!("/api/v1/sessions/{id}/smb/auth")).await;
+    let encrypted: Vec<u64> = auth["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["encrypted"].as_u64().unwrap())
+        .collect();
+    assert_eq!(encrypted.len(), 2);
+    assert!(
+        encrypted.contains(&0) && encrypted.iter().any(|n| *n >= 6),
+        "{encrypted:?}"
+    );
 }

@@ -73,6 +73,7 @@ function item(overrides: Partial<ObjectItem> = {}): ObjectItem {
     host: 'intranet.example.test',
     uri: '/docs/annual-report-2026.pdf',
     source: 'http',
+    share: null,
     format: 'pdf',
     category: 'document',
     mismatch: false,
@@ -130,6 +131,26 @@ describe('Documents view', () => {
     await user.click(screen.getByRole('button', { name: 'Download' }));
     expect(objectsApi.downloadObject).toHaveBeenCalledWith(ID, expect.objectContaining({ sha256: MISLEADING.sha256, file_name: MISLEADING.file_name }));
     expect(objectsApi.fetchRendition).not.toHaveBeenCalled();
+  });
+
+  it('shows the share and the path of a file read over SMB', async () => {
+    const smb = item({
+      sha256: '34'.repeat(32),
+      source: 'smb',
+      share: '\\\\FILESRV02\\projects',
+      uri: '\\\\FILESRV02\\projects\\reports\\q3-board.pdf',
+      url: null,
+      host: null,
+    });
+    vi.mocked(documentsApi.listDocuments).mockResolvedValue(page([smb]));
+    const user = setupUser();
+    renderApp(`/sessions/${ID}/documents`);
+    const list = await screen.findByRole('list', { name: 'Extracted documents' });
+    await user.click(within(list).getAllByRole('button', { expanded: false })[0] as HTMLElement);
+    expect(await screen.findByText('Share')).toBeInTheDocument();
+    expect(screen.getByText('\\\\FILESRV02\\projects')).toBeInTheDocument();
+    expect(screen.getByText('SMB path')).toBeInTheDocument();
+    expect(screen.getByText('\\\\FILESRV02\\projects\\reports\\q3-board.pdf')).toBeInTheDocument();
   });
 
   it('sends the filters to the server', async () => {

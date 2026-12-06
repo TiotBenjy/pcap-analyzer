@@ -121,7 +121,10 @@ fn smb_files_are_the_same_across_chunks_and_shard_counts() {
     write_file(&file, &packets, &Encoding::pcap()).unwrap();
     let single = run(&catalog, &file, &options(1));
     let reference = smb_file_tables(&catalog, &single);
-    let objects = reference.lines().filter(|l| l.starts_with("object ")).count();
+    let objects = reference
+        .lines()
+        .filter(|l| l.starts_with("object "))
+        .count();
     assert_eq!(objects, SMB_OBJECTS, "{reference}");
     let images = reference
         .lines()
@@ -141,6 +144,10 @@ fn smb_files_are_the_same_across_chunks_and_shard_counts() {
     split_to_dir(&dir, &packets, &opts).unwrap();
     for shards in [1, 4, 7] {
         let report = run(&catalog, &dir, &options(shards));
-        assert_eq!(smb_file_tables(&catalog, &report), reference, "{shards} shards");
+        assert_eq!(
+            smb_file_tables(&catalog, &report),
+            reference,
+            "{shards} shards"
+        );
     }
 }

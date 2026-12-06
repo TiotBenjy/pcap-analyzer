@@ -1,6 +1,6 @@
 import { getRouteApi, Link } from '@tanstack/react-router';
 import type { EChartsCoreOption } from 'echarts/core';
-import { FolderTree, KeyRound } from 'lucide-react';
+import { FileText, FolderTree, KeyRound, Lock } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useViewRange } from '../../app/timeRange';
@@ -94,6 +94,7 @@ export default function SmbView() {
         {...(total === null ? {} : { count: <Badge>{formatCount(total)}</Badge> })}
       />
       <SessionGate session={session}>
+        {stats.data !== undefined && <FilesNote stats={stats.data} sessionId={sessionId} />}
         <Card title={t('views.smb.osTitle')}>
           <OsChart query={stats} />
         </Card>
@@ -191,6 +192,54 @@ function OsChart({ query }: { query: Query<SmbStats> }) {
         </ul>
       )}
     </div>
+  );
+}
+
+/** Files read or written over SMB and encrypted sessions, when there are any. */
+function FilesNote({ stats, sessionId }: { stats: SmbStats; sessionId: string }) {
+  const { t } = useTranslation();
+  const files = Number(stats.file_count);
+  const encrypted = Number(stats.encrypted_session_count);
+  if (files === 0 && encrypted === 0) return null;
+  return (
+    <div role="note" className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-meta sm:px-4" data-testid="smb-files">
+      {files > 0 && (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+          <FileText aria-hidden size={16} strokeWidth={1.75} className="shrink-0 text-muted" />
+          <span className="min-w-0">{t('views.smb.files.summary', { count: files })}</span>
+          <span className="num text-muted">{t('views.smb.files.stored', { count: Number(stats.stored_file_count) })}</span>
+          {Number(stats.incomplete_file_count) > 0 && (
+            <span className="num text-muted">{t('views.smb.files.incomplete', { count: Number(stats.incomplete_file_count) })}</span>
+          )}
+          {Number(stats.stored_file_count) > 0 && (
+            <span className="flex flex-wrap items-center gap-3">
+              <Link to="/sessions/$sessionId/documents" params={{ sessionId }} className="font-medium text-accent hover:underline">
+                {t('views.smb.files.toDocuments')}
+              </Link>
+              <Link to="/sessions/$sessionId/pictures" params={{ sessionId }} className="font-medium text-accent hover:underline">
+                {t('views.smb.files.toPictures')}
+              </Link>
+            </span>
+          )}
+        </div>
+      )}
+      {encrypted > 0 && (
+        <div className="flex min-w-0 items-start gap-3">
+          <Lock aria-hidden size={16} strokeWidth={1.75} className="mt-0.5 shrink-0 text-muted" />
+          <span className="min-w-0 text-muted">{t('views.smb.files.encrypted', { count: encrypted })}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Encrypted({ count }: { count: number }) {
+  const { t } = useTranslation();
+  if (count === 0) return null;
+  return (
+    <Badge tone="neutral" title={t('views.smb.auth.encryptedTitle')}>
+      {t('views.smb.auth.encrypted')}
+    </Badge>
   );
 }
 
@@ -355,6 +404,7 @@ function AuthPanel({ query, sessionId, hasAuth }: { query: ListQuery<SmbAuthInfo
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-meta">
                         <span className="text-muted">{s.dialect ?? s.protocol.toUpperCase()}</span>
+                        <Encrypted count={s.encrypted} />
                         <Signing value={s.signing} />
                         <Phase value={s.ntlm_phase} />
                       </div>
@@ -384,7 +434,12 @@ function AuthPanel({ query, sessionId, hasAuth }: { query: ListQuery<SmbAuthInfo
                       <tr key={s.flow_id} className="border-b border-line align-top last:border-b-0">
                         <td className="px-3 py-2 sm:px-4"><Endpoint endpoint={s.client} port={s.client_port} /></td>
                         <td className="px-3 py-2"><Endpoint endpoint={s.server} port={s.server_port} /></td>
-                        <td className="truncate px-3 py-2 text-meta" title={s.dialect ?? s.protocol}>{s.dialect ?? s.protocol.toUpperCase()}</td>
+                        <td className="px-3 py-2 text-meta">
+                          <span className="flex min-w-0 flex-wrap items-center gap-1">
+                            <span className="truncate" title={s.dialect ?? s.protocol}>{s.dialect ?? s.protocol.toUpperCase()}</span>
+                            <Encrypted count={s.encrypted} />
+                          </span>
+                        </td>
                         <td className="truncate px-3 py-2 font-mono text-meta" title={s.domain ?? ''}>{s.domain ?? ''}</td>
                         <td className="truncate px-3 py-2 font-mono text-meta" title={s.account ?? ''}>{s.account ?? ''}</td>
                         <td className="px-3 py-2"><Signing value={s.signing} /></td>

@@ -157,14 +157,24 @@ function Metadata({ item }: { item: ObjectItem }) {
   const { t } = useTranslation();
   const unknown = t('views.pictures.viewer.unknown');
   const url = item.url ?? item.uri;
-  // A file received or sent by FTP has a path, not a URL.
-  const urlLabel = t(item.source === 'ftp' ? 'views.pictures.viewer.ftpPath' : 'views.pictures.viewer.url');
+  // A file received or sent by FTP or SMB has a path, not a URL.
+  const urlLabel = t(
+    item.source === 'ftp'
+      ? 'views.pictures.viewer.ftpPath'
+      : item.source === 'smb'
+        ? 'views.pictures.viewer.smbPath'
+        : 'views.pictures.viewer.url',
+  );
   const shaLabel = t('views.pictures.viewer.sha256');
   const rows: [string, ReactNode][] = [
     [urlLabel, url === null ? unknown : <Copyable value={cleanText(url)} name={urlLabel} />],
-    [t('views.pictures.viewer.host'), item.host === null ? unknown : cleanText(item.host)],
+    item.source === 'smb'
+      ? [t('views.pictures.viewer.share'), item.share === null ? unknown : cleanText(item.share)]
+      : [t('views.pictures.viewer.host'), item.host === null ? unknown : cleanText(item.host)],
+    [t('views.pictures.viewer.protocol'), item.source.toUpperCase()],
     [t('views.pictures.viewer.server'), <Endpoint endpoint={item.server} port={item.server_port} />],
     [t('views.pictures.viewer.client'), <Endpoint endpoint={item.client} />],
+    [t('views.pictures.viewer.flow'), item.flow_id],
     [t('views.pictures.viewer.type'), `${typeLabel(item.mime)} (${item.mime})`],
     [t('views.pictures.viewer.declared'), item.declared_type === null ? unknown : cleanText(item.declared_type)],
     [t('views.pictures.viewer.dimensions'), dimensions(item) ?? unknown],

@@ -272,7 +272,7 @@ fn share(row: &ObjectRow) -> Option<String> {
     (!server.is_empty() && !share.is_empty()).then(|| format!("\\\\{server}\\{share}"))
 }
 
-fn item(row: ObjectRow) -> ObjectItem {
+pub(crate) fn item(row: ObjectRow) -> ObjectItem {
     let (format, category, mismatch) = classification(&row);
     ObjectItem {
         share: share(&row),

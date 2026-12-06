@@ -2,6 +2,7 @@
 //! views and end-of-import steps. Depends on `netsift-store-core` only; `netsift-store` assembles
 //! the records and the steps of every group.
 
+pub mod host_messaging;
 pub mod ibm_mq;
 pub mod mqtt;
 pub mod mqtt_sn;

@@ -221,13 +221,13 @@ pub struct ObjectRow {
     pub server: EndpointInfo,
 }
 
-const COLUMNS: &str = "o.id, o.sha256, o.size, o.mime, o.declared_type, o.width, o.height, \
+pub(crate) const COLUMNS: &str = "o.id, o.sha256, o.size, o.mime, o.declared_type, o.width, o.height, \
                        o.thumb, o.occurrences, o.first_ts, o.last_ts, o.flow_id, o.seq, \
                        o.client_ip, o.server_ip, o.server_port, o.host, o.uri, \
                        hc.names, hc.category, hc.country, hv.names, hv.category, hv.country, \
                        o.source, o.format, o.category, o.mismatch";
 /// `objects` with the hosts of both ends.
-const FROM: &str = "objects AS o LEFT JOIN hosts AS hc ON hc.ip = o.client_ip \
+pub(crate) const FROM: &str = "objects AS o LEFT JOIN hosts AS hc ON hc.ip = o.client_ip \
                     LEFT JOIN hosts AS hv ON hv.ip = o.server_ip";
 
 fn ip(raw: &str, col: usize) -> rusqlite::Result<IpAddr> {
@@ -246,7 +246,7 @@ fn unsigned(v: i64) -> u64 {
 }
 
 impl ObjectRow {
-    fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+    pub(crate) fn from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
         let dim = |v: Option<i64>| v.and_then(|v| u32::try_from(v).ok());
         Ok(Self {
             id: r.get(0)?,

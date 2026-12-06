@@ -446,19 +446,19 @@ fn the_writer_of_an_import_defers_the_secondary_indexes_until_its_end() {
     let tmp = tempfile::tempdir().unwrap();
     // Opening for an import drops nothing: the writer does, when it starts (ADR-036).
     drop(Session::open(tmp.path(), OpenMode::Import).unwrap());
-    assert!(has_index(tmp.path(), "flows_src_ip"));
+    assert!(has_index(tmp.path(), "flows_host_src"));
     let w = writer(tmp.path(), 1, LONG);
     // Seen by another connection while the import runs: dropped and recorded.
-    assert!(!has_index(tmp.path(), "flows_src_ip"));
+    assert!(!has_index(tmp.path(), "flows_host_src"));
     let recorded = get_meta(read_only(tmp.path()).conn(), "import.deferred_indexes").unwrap();
     assert!(
-        recorded.is_some_and(|defs| defs.contains("flows_src_ip")),
+        recorded.is_some_and(|defs| defs.contains("flows_host_src")),
         "definitions recorded in meta"
     );
     w.send(StoreRecord::Flow(flow(1, 0, 10))).unwrap();
     w.finish().unwrap();
     // The step `indexes` built them again and forgot the definitions.
-    assert!(has_index(tmp.path(), "flows_src_ip"));
+    assert!(has_index(tmp.path(), "flows_host_src"));
     assert_eq!(
         get_meta(read_only(tmp.path()).conn(), "import.deferred_indexes").unwrap(),
         None
@@ -470,11 +470,11 @@ fn the_writer_of_another_session_drops_no_index() {
     let tmp = tempfile::tempdir().unwrap();
     let session = Session::open(tmp.path(), OpenMode::ReadWrite).unwrap();
     let w = StoreWriter::spawn(session, WriterConfig::default()).unwrap();
-    assert!(has_index(tmp.path(), "flows_src_ip"));
+    assert!(has_index(tmp.path(), "flows_host_src"));
     assert_eq!(
         get_meta(read_only(tmp.path()).conn(), "import.deferred_indexes").unwrap(),
         None
     );
     w.finish().unwrap();
-    assert!(has_index(tmp.path(), "flows_src_ip"));
+    assert!(has_index(tmp.path(), "flows_host_src"));
 }

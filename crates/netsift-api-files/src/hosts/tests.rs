@@ -68,7 +68,7 @@ async fn files_and_sessions_of_a_host() {
     assert_eq!(recent["client"]["ip"], "192.168.1.10");
     assert_eq!(recent["server"]["ip"], "81.0.0.80");
     assert_eq!(recent["source"], "http");
-    assert!(recent["file_name"].as_str().unwrap().ends_with(".png"));
+    assert_eq!(recent["file_name"].as_str().unwrap().rsplit('.').next(), Some("png"));
     assert_eq!(f["activity"][0]["view"], "ftp");
     assert_eq!(f["activity"][0]["role"], "client");
     assert_eq!(f["activity"][0]["unit"], "sessions");

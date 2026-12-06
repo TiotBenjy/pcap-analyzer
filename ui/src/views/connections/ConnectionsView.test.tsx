@@ -180,7 +180,7 @@ describe('Connections view', () => {
     expect(cards).toHaveLength(2);
     // Source on the first line with the flows action, the other columns as labelled lines.
     expect(cards[0]).toHaveTextContent('192.168.1.3');
-    expect(within(cards[0] as HTMLElement).getByRole('button', { name: /192\.168\.1\.3/ })).toBeInTheDocument();
+    expect(within(cards[0] as HTMLElement).getByRole('button', { name: /^Flows from 192\.168\.1\.3/ })).toBeInTheDocument();
     expect(within(cards[0] as HTMLElement).getAllByRole('term').map((t) => t.textContent)).toContain('To');
   });
 

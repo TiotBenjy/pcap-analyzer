@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from './Button';
 import { cn } from '../lib/cn';
+import { NoHostLink } from './NoHostLink';
 
 /** Lists longer than this (or with more pages to load) are virtualized. */
 export const VIRTUALIZE_FROM = 100;
@@ -112,7 +113,9 @@ export function ExpandableList<T>({
             strokeWidth={1.75}
             className={cn('mt-0.5 shrink-0 text-faint transition-transform', expanded && 'rotate-90')}
           />
-          <span className="block min-w-0 flex-1">{renderRow(item)}</span>
+          <span className="block min-w-0 flex-1">
+            <NoHostLink>{renderRow(item)}</NoHostLink>
+          </span>
         </button>
         {expanded && (
           <div id={detailId} className="border-t border-line bg-app/40 px-3 py-3 sm:px-4">

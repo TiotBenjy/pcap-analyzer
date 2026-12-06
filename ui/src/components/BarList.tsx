@@ -5,6 +5,7 @@ import { cn } from '../lib/cn';
 import { EmptyState } from './EmptyState';
 import { ErrorState } from './ErrorState';
 import { MiddleTruncate } from './MiddleTruncate';
+import { NoHostLink } from './NoHostLink';
 import { Skeleton } from './Skeleton';
 
 /** Part of a stacked bar (both directions of a pair, for instance). */
@@ -17,6 +18,11 @@ export interface BarItem {
   /** Stable key, passed to `onSelect`. */
   key: string;
   label: string;
+  /**
+   * Shown in place of the label text (an `Endpoint`, which truncates itself and links to the host
+   * page); `label` still names the row. Ignored with `truncate: 'middle'`.
+   */
+  node?: ReactNode;
   /** Full description on hover (exact value, share, full name); the label by default. */
   title?: string;
   value: number;
@@ -106,6 +112,8 @@ export function BarList({
               {item.lead}
               {item.truncate === 'middle' ? (
                 <MiddleTruncate text={item.label} title={title} className={cn('flex-1', item.mono && 'font-mono')} />
+              ) : item.node !== undefined ? (
+                <span className="flex min-w-0 flex-1">{item.node}</span>
               ) : (
                 <span data-testid="truncatable" title={title} className={cn('min-w-0 flex-1 truncate', item.mono && 'font-mono')}>
                   {item.label}
@@ -140,7 +148,7 @@ export function BarList({
                 }}
                 className={cn(row, 'min-h-8 hover:bg-subtle')}
               >
-                {content}
+                <NoHostLink>{content}</NoHostLink>
               </button>
             )}
           </li>

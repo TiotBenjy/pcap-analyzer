@@ -33,4 +33,9 @@ export interface ViewManifest {
   readonly timeRange?: boolean;
   /** Code-split module of a session view; the shared placeholder when absent. */
   readonly load?: () => Promise<{ default: ComponentType }>;
+  /**
+   * More routes served by the same module, relative to `path` (`/$ip` -> `/hosts/$ip`, the page of
+   * one host): they belong to the view (sidebar entry, time range).
+   */
+  readonly subPaths?: readonly `/${string}`[];
 }

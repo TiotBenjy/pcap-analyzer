@@ -83,9 +83,40 @@ describe('session routes', () => {
     await waitFor(() => {
       expect(second.router.state.location.pathname).toBe(`/sessions/${ID}/overview`);
     });
-    // Code-split placeholder of a later view, still inside the session.
+    // A code-split view and a route of its `subPaths` (the page of a host), inside the session.
+    const summary = {
+      host: {
+        endpoint: { ip: '2001:db8::1', names: [], category: 'reserved', country: null },
+        macs: [],
+        bytes_sent: 0,
+        bytes_received: 0,
+        packets_sent: 0,
+        packets_received: 0,
+        first_ts_us: 0,
+        last_ts_us: 0,
+      },
+      peers: 0,
+      flows_initiated: 0,
+      flows_received: 0,
+      roles: [],
+    };
+    vi.mocked(client.apiGet).mockImplementation((path: string) =>
+      Promise.resolve(
+        /\/hosts\/2001[^/]*$/.test(path)
+          ? summary
+          : path.includes('/hosts')
+            ? { items: [], next_cursor: null, total_estimate: 0 }
+            : { version: 'test', read_only: false, can_browse: true, status: 'ok' },
+      ),
+    );
+    // Every section folded: the page sends the summary request only.
+    localStorage.setItem('netsift.hosts.folded', JSON.stringify(['identity', 'activity', 'peers', 'services', 'web', 'credentials', 'files', 'other']));
     await second.router.navigate({ to: `/sessions/${ID}/hosts` });
-    expect(await screen.findByText('Not available yet')).toBeInTheDocument();
+    expect(await screen.findByText('No host matches the filters')).toBeInTheDocument();
+    await second.router.navigate({ to: `/sessions/${ID}/hosts/2001:db8::1` });
+    expect(await screen.findByRole('heading', { level: 1, name: '2001:db8::1' })).toBeInTheDocument();
+    expect(findNavItem(second.router.state.location.pathname)?.id).toBe('hosts');
+    localStorage.removeItem('netsift.hosts.folded');
   });
 
   it('forgets an unknown session and shows a not-found state', async () => {

@@ -11,6 +11,10 @@ ALTER TABLE objects ADD COLUMN mismatch INTEGER NOT NULL DEFAULT 0; -- name and 
 CREATE INDEX objects_category ON objects (category, id);
 CREATE INDEX objects_format ON objects (format, id);
 CREATE INDEX objects_source ON objects (source, id);
+-- Keyset orders restricted to the documents (images usually outnumber them): the condition is
+-- written the same way by the queries of the view, so the planner can use these.
+CREATE INDEX objects_documents ON objects (id) WHERE mime NOT LIKE 'image/%';
+CREATE INDEX objects_documents_size ON objects (size, id) WHERE mime NOT LIKE 'image/%';
 
 -- What the Documents view lists (and the overview counts): every object but images.
 CREATE VIEW documents AS SELECT * FROM objects WHERE mime NOT LIKE 'image/%';

@@ -550,3 +550,149 @@ fn documents_page_snapshot() {
         .collect();
     insta::assert_snapshot!(lines.join("\n"));
 }
+
+/// Cost of the Documents queries on 200 000 HTTP images and 50 000 FTP documents, and of the
+/// classification of 5 000 blobs. Run on demand in release mode:
+/// `./x.sh cargo test --release -p netsift-store-files --lib objects::tests::documents_timings -- --ignored --nocapture`.
+#[test]
+#[ignore = "measurement, run on demand in release mode"]
+#[allow(clippy::too_many_lines)]
+fn documents_timings() {
+    use netsift_fixtures::documents as fx;
+    const S: i64 = 1_000_000_000;
+    let (_d, s) = session();
+    let conn = s.conn();
+    conn.execute_batch("BEGIN").unwrap();
+    for i in 0..200_000_i64 {
+        conn.execute(
+            "INSERT INTO http_transactions (flow_id, seq, client_ip, client_port, server_ip, \
+             server_port, ts, end_ts, method, method_group, uri, host, status, status_key, \
+             status_class, content_type, resp_ts, resp_body_len, resp_body_state, \
+             resp_mime_magic, resp_sha256) \
+             VALUES (?1, 0, '10.0.0.1', 40000, '10.0.0.2', 80, ?2, ?2, 'GET', 'GET', ?3, \
+             'cdn.test', 200, 200, '2xx', 'image/png', ?2, 1000, 'complete', 'image/png', ?4)",
+            params![i, i * S, format!("/img/{i}.png"), format!("{i:064x}")],
+        )
+        .unwrap();
+    }
+    let kinds = [
+        ("application/pdf", "pdf"),
+        ("application/zip", "docx"),
+        ("application/x-ole-storage", "doc"),
+        ("application/vnd.microsoft.portable-executable", "exe"),
+        ("application/octet-stream", "csv"),
+    ];
+    for i in 0..50_000_i64 {
+        let (mime, ext) = kinds[usize::try_from(i).unwrap() % kinds.len()];
+        let ts = i * 4 * S;
+        conn.execute_batch(&format!(
+            "INSERT INTO ftp_sessions (flow_id, client_ip, client_port, server_ip, server_port, \
+             first_ts, last_ts) VALUES ({f}, '10.0.0.3', 40001, '10.0.0.4', 21, {ts}, {ts}); \
+             INSERT INTO ftp_transfers (flow_id, seq, ts, command, path, direction, bytes, \
+             sha256, mime) VALUES ({f}, 0, {ts}, 'RETR', 'files/{i}.{ext}', 'download', {b}, \
+             'f{i:063x}', '{mime}');",
+            f = 1_000_000 + i,
+            b = 1000 + i % 5000,
+        ))
+        .unwrap();
+    }
+    let t = std::time::Instant::now();
+    finalize(conn).unwrap();
+    println!(
+        "objects step, 250 000 objects without blobs: {:?}",
+        t.elapsed()
+    );
+    conn.execute_batch("UPDATE objects SET category = NULL")
+        .unwrap();
+    let t = std::time::Instant::now();
+    classify_rows(conn).unwrap();
+    println!(
+        "of which classification (no blob on disk): {:?}",
+        t.elapsed()
+    );
+    conn.execute_batch("COMMIT; ANALYZE").unwrap();
+    let total = 200_000 * S;
+    let text = |v: &str| Some(v.to_owned());
+    for (name, range) in [
+        ("whole", None),
+        ("1 h", TimeRange::new(total / 2, total / 2 + 3_600 * S)),
+        ("half", TimeRange::new(total / 4, total * 3 / 4)),
+    ] {
+        for (label, filter) in [
+            ("all", ObjectFilter::default()),
+            (
+                "executable",
+                ObjectFilter {
+                    category: text("executable"),
+                    ..ObjectFilter::default()
+                },
+            ),
+            (
+                "search",
+                ObjectFilter {
+                    q: text("files/4"),
+                    ..ObjectFilter::default()
+                },
+            ),
+        ] {
+            let filter = ObjectFilter {
+                kind: ObjectKind::Documents,
+                range,
+                ..filter
+            };
+            for sort in [ObjectSort::Time, ObjectSort::Size] {
+                let t = std::time::Instant::now();
+                objects_page(
+                    conn,
+                    &filter,
+                    sort,
+                    sort == ObjectSort::Size,
+                    &PageRequest::first(200),
+                )
+                .unwrap();
+                count_objects(conn, &filter).unwrap();
+                println!("{name} {label} {sort:?}: page + count {:?}", t.elapsed());
+            }
+        }
+        let t = std::time::Instant::now();
+        stats(conn, ObjectKind::Documents, 50, range).unwrap();
+        println!("{name}: stats {:?}", t.elapsed());
+    }
+
+    // Classification from blobs on disk.
+    let blobs: [(&str, Vec<u8>); 5] = [
+        ("application/pdf", fx::pdf("x")),
+        ("application/zip", fx::docx("x")),
+        ("application/x-ole-storage", fx::doc()),
+        (
+            "application/vnd.microsoft.portable-executable",
+            fx::pe(false),
+        ),
+        ("application/octet-stream", fx::CSV.to_vec()),
+    ];
+    conn.execute_batch("UPDATE objects SET category = NULL")
+        .unwrap();
+    for (i, (_, data)) in (0..5_000_usize).zip(blobs.iter().cycle()) {
+        blob(&s, &format!("f{i:063x}"), data);
+    }
+    // Only the objects of these blobs are left to classify.
+    conn.execute_batch(
+        "WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 4999) \
+         UPDATE objects SET format = 'bin', category = 'other' \
+         WHERE sha256 NOT IN (SELECT printf('f%063x', i) FROM n)",
+    )
+    .unwrap();
+    let pending: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM objects WHERE category IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let t = std::time::Instant::now();
+    classify_rows(conn).unwrap();
+    println!(
+        "classification of {pending} objects with blobs: {:?}",
+        t.elapsed()
+    );
+}

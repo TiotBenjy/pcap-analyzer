@@ -116,6 +116,8 @@ pub fn classify_object(
     uri: Option<&str>,
 ) -> documents::Classification {
     let name = uri.map(documents::file_name);
+    // An image is told by its sniffed type alone: no read.
+    let blobs = blobs.filter(|_| !mime.starts_with("image/"));
     let file = blobs
         .zip(netsift_store_core::session::blob_relpath(sha256))
         .and_then(|(dir, rel)| documents::FileSource::open(&dir.join(rel)).ok());
@@ -319,13 +321,31 @@ const RANGE_PAGE_FILTER: &str = "(EXISTS (SELECT 1 FROM http_transactions t \
     OR EXISTS (SELECT 1 FROM ftp_transfers f WHERE f.sha256 = o.sha256 \
     AND f.ts >= ?11 AND f.ts < ?12))";
 
-/// Same objects for a count, which reads them all: the digests of the range are gathered once
-/// (indexes on `ts`), then each object is a lookup in that set rather than two correlated
-/// sub-queries (P5.8, `docs/perf/ftp.md`).
-const RANGE_FILTER: &str = "o.sha256 IN (SELECT t.resp_sha256 FROM http_transactions t \
-    WHERE t.ts >= ?11 AND t.ts < ?12 AND t.resp_sha256 IS NOT NULL \
-    UNION ALL SELECT f.sha256 FROM ftp_transfers f \
-    WHERE f.ts >= ?11 AND f.ts < ?12 AND f.sha256 IS NOT NULL)";
+/// Same objects for a count or statistics, which read them all: the digests of the range
+/// (`from`, `to`: the placeholders of its bounds) are gathered once (indexes on `ts`), then each
+/// object is a lookup in that set rather than two correlated sub-queries (P5.8,
+/// `docs/perf/ftp.md`). The set only keeps the digests of the `kind` (the type sniffed by the
+/// transaction is the type of its object, which is the content of the first one), so that the
+/// documents do not look through every image of the range (P5.11, `docs/perf/documents.md`).
+fn range_digests(kind: ObjectKind, from: &str, to: &str) -> String {
+    let (http, ftp) = match kind {
+        ObjectKind::All => ("", ""),
+        ObjectKind::Images => (
+            " AND t.resp_mime_magic LIKE 'image/%'",
+            " AND f.mime LIKE 'image/%'",
+        ),
+        ObjectKind::Documents => (
+            " AND t.resp_mime_magic NOT LIKE 'image/%'",
+            " AND f.mime NOT LIKE 'image/%'",
+        ),
+    };
+    format!(
+        "o.sha256 IN (SELECT t.resp_sha256 FROM http_transactions t \
+         WHERE t.ts >= {from} AND t.ts < {to} AND t.resp_sha256 IS NOT NULL{http} \
+         UNION ALL SELECT f.sha256 FROM ftp_transfers f \
+         WHERE f.ts >= {from} AND f.ts < {to} AND f.sha256 IS NOT NULL{ftp})"
+    )
+}
 
 /// [`FILTER`] and its values, plus the range when set (`page`: the form for a keyset page).
 fn filter_sql(f: &ObjectFilter, page: bool) -> (String, Vec<Value>) {
@@ -336,9 +356,9 @@ fn filter_sql(f: &ObjectFilter, page: bool) -> (String, Vec<Value>) {
         Some(r) => {
             values.extend(r.values());
             let range = if page {
-                RANGE_PAGE_FILTER
+                RANGE_PAGE_FILTER.to_owned()
             } else {
-                RANGE_FILTER
+                range_digests(f.kind, "?11", "?12")
             };
             (format!("{base} AND {range}"), values)
         }
@@ -486,25 +506,63 @@ pub fn stats(
     range: Option<TimeRange>,
 ) -> Result<ObjectStats> {
     let kind_sql = kind.sql();
-    let in_range = range.map_or("", |_| {
-        " AND o.sha256 IN (SELECT t.resp_sha256 FROM http_transactions t \
-          WHERE t.ts >= ?98 AND t.ts < ?99 AND t.resp_sha256 IS NOT NULL \
-          UNION ALL SELECT f.sha256 FROM ftp_transfers f \
-          WHERE f.ts >= ?98 AND f.ts < ?99 AND f.sha256 IS NOT NULL)"
+    let in_range = range.map_or_else(String::new, |_| {
+        format!(" AND {}", range_digests(kind, "?98", "?99"))
     });
-    let (count, bytes, mut occurrences, mismatches): (i64, i64, i64, i64) = query_row_ranged(
+    // One pass over the objects for every figure but the hosts: per (type, category, format,
+    // origin), aggregated here (a few dozen groups).
+    let groups: Vec<GroupRow> = query_ranged(
         conn,
         &format!(
-            "SELECT count(*), coalesce(sum(size), 0), coalesce(sum(occurrences), 0), \
-                    coalesce(sum(mismatch), 0) \
-             FROM objects o WHERE {kind_sql}{in_range}"
+            "SELECT o.mime, o.category, o.format, o.source, count(*), coalesce(sum(o.size), 0), \
+                    coalesce(sum(o.occurrences), 0), coalesce(sum(o.mismatch), 0) \
+             FROM objects o WHERE {kind_sql}{in_range} GROUP BY 1, 2, 3, 4"
         ),
         &[],
         range,
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        |r| {
+            Ok(GroupRow {
+                mime: r.get(0)?,
+                category: r.get(1)?,
+                format: r.get(2)?,
+                source: r.get(3)?,
+                count: unsigned(r.get(4)?),
+                bytes: unsigned(r.get(5)?),
+                occurrences: unsigned(r.get(6)?),
+                mismatches: unsigned(r.get(7)?),
+            })
+        },
     )?;
+    let mut st = ObjectStats::default();
+    let mut tally = [
+        std::collections::BTreeMap::<String, u64>::new(),
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
+    ];
+    for g in groups {
+        st.count += g.count;
+        st.bytes += g.bytes;
+        st.occurrences += g.occurrences;
+        st.mismatches += g.mismatches;
+        let keys = [Some(g.mime), g.category, g.format, Some(g.source)];
+        for (map, key) in tally.iter_mut().zip(keys) {
+            if let Some(key) = key {
+                *map.entry(key).or_default() += g.count;
+            }
+        }
+    }
+    let [types, categories, formats, sources] = tally.map(|m| {
+        let mut v: Vec<(String, u64)> = m.into_iter().collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        v
+    });
+    st.types = types.into_iter().take(64).collect();
+    st.categories = categories;
+    st.formats = formats.into_iter().take(64).collect();
+    st.sources = sources;
     if range.is_some() {
-        occurrences = query_row_ranged(
+        st.occurrences = unsigned(query_row_ranged(
             conn,
             &format!(
                 "SELECT (SELECT count(*) FROM http_transactions t \
@@ -516,29 +574,33 @@ pub fn stats(
             &[],
             range,
             |r| r.get(0),
-        )?;
+        )?);
     }
-    let pairs = |column: &str, limit: i64| -> Result<Vec<(String, u64)>> {
-        let sql = format!(
-            "SELECT {column}, count(*) AS n FROM objects o \
-             WHERE {column} IS NOT NULL AND {kind_sql}{in_range} \
-             GROUP BY {column} ORDER BY n DESC, {column} LIMIT ?1"
-        );
-        query_ranged(conn, &sql, &[&limit], range, |r| {
-            Ok((r.get::<_, String>(0)?, unsigned(r.get(1)?)))
-        })
-    };
-    Ok(ObjectStats {
-        count: unsigned(count),
-        bytes: unsigned(bytes),
-        occurrences: unsigned(occurrences),
-        types: pairs("o.mime", 64)?,
-        hosts: pairs("o.host", i64::from(top_hosts))?,
-        categories: pairs("o.category", 16)?,
-        formats: pairs("o.format", 64)?,
-        sources: pairs("o.source", 8)?,
-        mismatches: unsigned(mismatches),
-    })
+    let limit = i64::from(top_hosts);
+    st.hosts = query_ranged(
+        conn,
+        &format!(
+            "SELECT o.host, count(*) AS n FROM objects o \
+             WHERE o.host IS NOT NULL AND {kind_sql}{in_range} \
+             GROUP BY o.host ORDER BY n DESC, o.host LIMIT ?1"
+        ),
+        &[&limit],
+        range,
+        |r| Ok((r.get::<_, String>(0)?, unsigned(r.get(1)?))),
+    )?;
+    Ok(st)
+}
+
+/// One group of [`stats`].
+struct GroupRow {
+    mime: String,
+    category: Option<String>,
+    format: Option<String>,
+    source: String,
+    count: u64,
+    bytes: u64,
+    occurrences: u64,
+    mismatches: u64,
 }
 
 /// An object waiting for its thumbnail.

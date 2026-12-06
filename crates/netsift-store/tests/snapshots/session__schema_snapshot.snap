@@ -1080,6 +1080,12 @@ CREATE TABLE objects (
 -- index objects_category
 CREATE INDEX objects_category ON objects (category, id);
 
+-- index objects_documents
+CREATE INDEX objects_documents ON objects (id) WHERE mime NOT LIKE 'image/%';
+
+-- index objects_documents_size
+CREATE INDEX objects_documents_size ON objects (size, id) WHERE mime NOT LIKE 'image/%';
+
 -- index objects_format
 CREATE INDEX objects_format ON objects (format, id);
 

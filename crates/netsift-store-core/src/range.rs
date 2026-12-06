@@ -297,8 +297,9 @@ impl ModuleRows {
             Self::Documents => {
                 "SELECT count(*) FROM objects o WHERE o.mime NOT LIKE 'image/%' AND o.sha256 IN \
                  (SELECT t.resp_sha256 FROM http_transactions t WHERE t.ts >= ?1 AND t.ts < ?2 \
-                  AND t.resp_sha256 IS NOT NULL UNION ALL SELECT f.sha256 FROM ftp_transfers f \
-                  WHERE f.ts >= ?1 AND f.ts < ?2 AND f.sha256 IS NOT NULL)"
+                  AND t.resp_sha256 IS NOT NULL AND t.resp_mime_magic NOT LIKE 'image/%' \
+                  UNION ALL SELECT f.sha256 FROM ftp_transfers f WHERE f.ts >= ?1 \
+                  AND f.ts < ?2 AND f.sha256 IS NOT NULL AND f.mime NOT LIKE 'image/%')"
             }
             Self::EthernetMacs => {
                 "SELECT count(*) FROM eth_macs WHERE first_ts < ?2 AND last_ts >= ?1"

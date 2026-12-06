@@ -185,7 +185,8 @@ const BEFORE_0700: &str = "DROP VIEW pictures; DROP VIEW documents; DROP TABLE o
 /// Undoes migration 2000 (documents) and version 2 of the `objects` step: the session looks
 /// imported by a build that predates the Documents view.
 const BEFORE_2000: &str = "DROP VIEW documents; DROP INDEX objects_category; \
-    DROP INDEX objects_format; DROP INDEX objects_source; \
+    DROP INDEX objects_format; DROP INDEX objects_source; DROP INDEX objects_documents; \
+    DROP INDEX objects_documents_size; \
     ALTER TABLE objects DROP COLUMN format; ALTER TABLE objects DROP COLUMN category; \
     ALTER TABLE objects DROP COLUMN mismatch; \
     DELETE FROM schema_migrations WHERE version = 2000; \

@@ -314,6 +314,7 @@ n'ajoute qu'une ligne ci-dessous, à sa place alphabétique. Une branche qui mes
 complète sa page.
 
 - [`build.md`](perf/build.md) : temps de compilation, découpage des crates (P5.21, P5.23, P5.22)
+- [`documents.md`](perf/documents.md) : Documents (P5.11)
 - [`ftp.md`](perf/ftp.md) : FTP (P5.8)
 - [`mqtt.md`](perf/mqtt.md) : MQTT (P5.15a)
 - [`sip.md`](perf/sip.md) : SIP (P5.6)

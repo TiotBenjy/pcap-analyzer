@@ -1265,7 +1265,7 @@ pub fn tls_page(
     let c = tls_conditions(q, range);
     let w = c.sql();
     let query = Keyset {
-        from: "tls_sessions t INDEXED BY tls_sessions_ibm_mq \
+        from: "tls_sessions t \
                LEFT JOIN tls_certificates lc ON lc.sha256 = t.leaf_sha256 \
                LEFT JOIN hosts hc ON hc.ip = t.client_ip LEFT JOIN hosts hs ON hs.ip = t.server_ip",
         select: "t.id, t.ts, t.client_ip, t.client_port, t.server_ip, t.server_port, t.sni, \
@@ -1331,7 +1331,7 @@ pub fn count_tls(conn: &Connection, q: Option<&str>, range: Option<TimeRange>) -
     count(
         conn,
         &format!(
-            "SELECT count(*) FROM tls_sessions t INDEXED BY tls_sessions_ibm_mq{}",
+            "SELECT count(*) FROM tls_sessions t{}",
             where_sql(&c)
         ),
         &c,

@@ -316,7 +316,7 @@ impl ModuleRows {
             Self::IbmMq => {
                 "SELECT (SELECT count(*) FROM mq_connections WHERE first_ts < ?2 \
                          AND last_ts >= ?1) \
-                      + (SELECT count(*) FROM tls_sessions INDEXED BY tls_sessions_ibm_mq \
+                      + (SELECT count(*) FROM tls_sessions \
                          WHERE (server_port = 1414 OR mq_channel IS NOT NULL) \
                          AND ts >= ?1 AND ts < ?2)"
             }

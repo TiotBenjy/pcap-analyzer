@@ -1,0 +1,170 @@
+---
+source: crates/netsift-cli/src/report.rs
+expression: "netsift_report::render_html(&summary)"
+---
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;sha256-wL6YAKgxpTfIMQAoRsmxCcDGl2vaO2xP8OUvYW41/u8=&#39;; img-src &#39;none&#39;; font-src &#39;none&#39;; script-src &#39;none&#39;; connect-src &#39;none&#39;; object-src &#39;none&#39;; media-src &#39;none&#39;; frame-src &#39;none&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Synthèse de la capture réseau</title>
+<style>
+:root{--fg:#18181b;--muted:#52525b;--faint:#71717a;--line:#e4e4e7;--bg:#fff;--subtle:#f4f4f5;--accent:#2563eb;--high:#dc2626;--medium:#d97706;--low:#52525b}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.page{max-width:1080px;margin:0 auto;padding:32px 24px 48px}
+h1,h2,h3,h4{line-height:1.25;margin:0}
+.doc-title{font-size:22px;font-weight:600}
+.doc-subtitle{color:var(--muted);margin:4px 0 16px;overflow-wrap:anywhere}
+section.s1{margin-top:32px}
+h2.h1{font-size:18px;font-weight:600;padding-bottom:6px;border-bottom:1px solid var(--line);margin-bottom:12px}
+h3.h2{font-size:15px;font-weight:600;margin:20px 0 8px}
+h4.h3{font-size:14px;font-weight:600;margin:16px 0 6px}
+p{margin:8px 0}
+.note{color:var(--muted);font-size:13px}
+.warning{border-left:3px solid var(--medium);padding:6px 10px;background:#fffbeb;font-size:13px}
+dl.meta{display:grid;grid-template-columns:max-content 1fr;gap:2px 16px;margin:0;font-size:13px}
+dl.meta dt{color:var(--muted)}
+dl.meta dd{margin:0;overflow-wrap:anywhere}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:12px 0}
+.stat{border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.stat .label{color:var(--muted);font-size:12px}
+.stat .value{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
+ul{margin:8px 0;padding-left:20px}
+li{margin:4px 0}
+.contents a{color:var(--accent);text-decoration:none}
+.table-wrap{overflow-x:auto;margin:8px 0 12px}
+table{border-collapse:collapse;width:100%;font-size:12.5px}
+caption{text-align:left;font-weight:600;font-size:13px;padding:4px 0}
+th,td{border-bottom:1px solid var(--line);padding:4px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+th{color:var(--muted);font-weight:600;background:var(--subtle)}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+th,td.nowrap{white-space:nowrap;overflow-wrap:normal}
+.mono{font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;font-size:12px}
+.empty,.more{color:var(--faint);font-size:12px;margin:4px 0 12px}
+figure{margin:12px 0}
+figcaption{font-size:13px;font-weight:600;margin-bottom:4px}
+svg.chart{display:block;max-width:100%;height:auto}
+.finding{border:1px solid var(--line);border-left-width:4px;border-radius:8px;padding:10px 14px;margin:12px 0}
+.finding.high{border-left-color:var(--high)}
+.finding.medium{border-left-color:var(--medium)}
+.finding.low{border-left-color:var(--low)}
+.finding.compact{padding:6px 12px;margin:6px 0}
+.finding.compact p{margin:2px 0}
+.finding.compact{break-inside:avoid}
+.finding-head{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}
+.finding-title{font-size:15px;font-weight:600}
+.badge{font-size:12px;font-weight:600;border:1px solid currentColor;border-radius:4px;padding:0 6px}
+.badge.high{color:var(--high)}
+.badge.medium{color:var(--medium)}
+.badge.low{color:var(--low)}
+.total{color:var(--muted);font-size:13px}
+.rec{font-size:13px}
+.rec b{font-weight:600}
+footer{margin-top:40px;padding-top:8px;border-top:1px solid var(--line);color:var(--faint);font-size:12px}
+@page{size:A4;margin:14mm 12mm}
+@media print{
+body{font-size:9pt;line-height:1.4}
+p{margin:4px 0}
+li{margin:1px 0}
+dl.meta{font-size:8.5pt}
+.doc-subtitle{margin-bottom:8px}
+figure{margin:6px 0}
+.finding.compact{padding:3px 10px;margin:4px 0}
+.finding.compact .finding-title{font-size:10pt}
+footer{margin-top:10px;padding-top:4px;font-size:8pt}
+.stats{grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;margin:6px 0}
+td.time{white-space:normal;font-size:7.5pt}
+.stat{padding:4px 8px}
+.stat .value{font-size:12pt}
+section.s1{margin-top:16px}
+h2.h1{font-size:13pt}
+.page{max-width:none;padding:0 2px}
+.table-wrap{overflow:visible}
+table{font-size:8.5pt}
+thead{display:table-header-group}
+tr,.stat,.finding-head,figure{break-inside:avoid}
+h2.h1,h3.h2,h4.h3{break-after:avoid}
+.contents a{color:inherit}
+.warning{background:none}
+}
+</style>
+</head>
+<body>
+<div class="page">
+<header>
+<h1 class="doc-title">Synthèse de la capture réseau</h1>
+<p class="doc-subtitle">Demo chunked capture</p>
+<dl class="meta"><dt>Identifiant de session</dt><dd>demo</dd><dt>Période</dt><dd>2023-11-14 22:13:20 – 2023-11-14 22:26:40 UTC (session entière)</dd><dt>Généré le</dt><dd>1970-01-01 00:00:00 UTC</dd><dt>Générateur</dt><dd>NetSift test</dd><dt>Sources</dt><dd>chunked</dd></dl>
+</header>
+<main>
+<section class="s1">
+<h2 class="h1" id="glance">En bref</h2>
+<div class="stats"><div class="stat"><div class="label">Durée</div><div class="value">13 min 20 s</div></div><div class="stat"><div class="label">Paquets</div><div class="value">25 479</div></div><div class="stat"><div class="label">Volume</div><div class="value">13,3 Mio</div></div><div class="stat"><div class="label">Hôtes</div><div class="value">78</div></div><div class="stat"><div class="label">Flux</div><div class="value">1 663</div></div><div class="stat"><div class="label">Risques</div><div class="value">11</div></div></div>
+<figure><figcaption>Trafic dans le temps (Octets / 10,0 s)</figcaption><svg class="chart" role="img" aria-label="Trafic dans le temps (Octets / 10,0 s)" viewBox="0 0 640 150" width="640" height="150" preserveAspectRatio="xMinYMin meet"><title>Trafic dans le temps (Octets / 10,0 s)</title><line x1="8" y1="22" x2="632" y2="22" stroke="#e4e4e7"/><line x1="8" y1="120" x2="632" y2="120" stroke="#71717a"/><text x="8" y="14" font-size="11" fill="#71717a">5,5 Mio</text><rect x="8" y="22" width="6" height="98" fill="#2563eb"/><rect x="15" y="95" width="7" height="25" fill="#2563eb"/><rect x="23" y="110" width="7" height="10" fill="#2563eb"/><rect x="31" y="115" width="6" height="5" fill="#2563eb"/><rect x="38" y="114" width="7" height="6" fill="#2563eb"/><rect x="46" y="115" width="7" height="5" fill="#2563eb"/><rect x="54" y="114" width="6" height="6" fill="#2563eb"/><rect x="61" y="115" width="7" height="5" fill="#2563eb"/><rect x="69" y="116" width="7" height="4" fill="#2563eb"/><rect x="77" y="115" width="7" height="5" fill="#2563eb"/><rect x="85" y="114" width="6" height="6" fill="#2563eb"/><rect x="92" y="115" width="7" height="5" fill="#2563eb"/><rect x="100" y="119" width="7" height="1" fill="#2563eb"/><rect x="562" y="115" width="7" height="5" fill="#2563eb"/><rect x="570" y="115" width="7" height="5" fill="#2563eb"/><rect x="578" y="114" width="6" height="6" fill="#2563eb"/><rect x="585" y="114" width="7" height="6" fill="#2563eb"/><rect x="593" y="115" width="7" height="5" fill="#2563eb"/><rect x="601" y="114" width="6" height="6" fill="#2563eb"/><rect x="608" y="115" width="7" height="5" fill="#2563eb"/><rect x="616" y="114" width="7" height="6" fill="#2563eb"/><rect x="624" y="119" width="7" height="1" fill="#2563eb"/><text x="8" y="138" font-size="11" fill="#71717a">2023-11-14 22:13:20</text><text x="632" y="138" font-size="11" text-anchor="end" fill="#71717a">2023-11-14 22:26:50</text></svg></figure>
+</section>
+<section class="s1">
+<h2 class="h1" id="observed">Ce qui a été observé</h2>
+<ul><li>25 479 paquets (13,3 Mio) ont été capturés en 13 min 20 s.</li><li>78 machines y ont participé, dont 5 sur Internet (adresses publiques), dans 1 663 connexions.</li><li>L&#39;essentiel du trafic était du HTTP, SMB, TCP.</li><li>6 noms de domaine distincts ont été recherchés et 27 noms de serveurs distincts joints (web et connexions chiffrées).</li><li>50 documents (4,3 Mio) ont été extraits des transferts.</li><li>69 identifiants ont été vus, dont 56 avec un mot de passe en clair.</li><li>Protocoles analysés en détail : DNS, HTTP, TLS, SMB, FTP, Documents, MQTT, MQTT-SN, IBM MQ, SIP, Telnet, ARP, Ethernet, SSDP.</li><li>3 anomalies des fichiers de capture (trous, fichiers manquants ou qui se chevauchent) ont été relevées : une partie du trafic peut manquer.</li></ul>
+</section>
+<section class="s1">
+<h2 class="h1" id="risks">Risques</h2>
+<p>Les risques sont classés par gravité. Chacun provient d&#39;une règle explicite appliquée à la capture.</p>
+<article class="finding high compact">
+<div class="finding-head"><span class="badge high">Élevée</span><h4 class="finding-title">Identifiants transmis en clair</h4><span class="total">56 identifiants</span></div>
+<p>Des mots de passe ont circulé sans chiffrement : toute personne sur le chemin réseau pouvait les lire.</p>
+</article>
+<article class="finding medium compact">
+<div class="finding-head"><span class="badge medium">Moyenne</span><h4 class="finding-title">Accès distant ou transfert de fichiers sans chiffrement</h4><span class="total">184 sessions</span></div>
+<p>Des sessions Telnet ou FTP ont été utilisées : leurs commandes, contenus et fichiers circulent en clair.</p>
+</article>
+<article class="finding medium compact">
+<div class="finding-head"><span class="badge medium">Moyenne</span><h4 class="finding-title">Algorithmes de chiffrement faibles</h4><span class="total">24 sessions TLS</span></div>
+<p>Des connexions chiffrées ont utilisé des algorithmes faibles (RC4 ou 3DES par exemple) qui protègent mal les données.</p>
+</article>
+<article class="finding medium compact">
+<div class="finding-head"><span class="badge medium">Moyenne</span><h4 class="finding-title">Versions de TLS obsolètes</h4><span class="total">8 sessions TLS</span></div>
+<p>Des connexions chiffrées ont utilisé d&#39;anciennes versions de TLS ou SSL, aux faiblesses connues.</p>
+</article>
+<article class="finding medium compact">
+<div class="finding-head"><span class="badge medium">Moyenne</span><h4 class="finding-title">Empreintes de mots de passe cassables hors ligne</h4><span class="total">6 identifiants</span></div>
+<p>Des échanges d&#39;authentification (NTLM par exemple) ont été capturés : un attaquant pourrait tenter d&#39;en retrouver les mots de passe.</p>
+</article>
+<article class="finding medium compact">
+<div class="finding-head"><span class="badge medium">Moyenne</span><h4 class="finding-title">Broker MQTT sans authentification</h4><span class="total">2 connexions</span></div>
+<p>Un broker de messages pour objets connectés (MQTT) a accepté des clients sans identifiant : n&#39;importe qui sur le réseau peut lire ou envoyer des messages.</p>
+</article>
+<article class="finding medium compact">
+<div class="finding-head"><span class="badge medium">Moyenne</span><h4 class="finding-title">Accès IBM MQ par un canal système</h4><span class="total">2 connexions</span></div>
+<p>Des applications se sont connectées au serveur de messages (IBM MQ) par un canal système prédéfini, souvent laissé ouvert avec des droits étendus.</p>
+</article>
+<article class="finding medium compact">
+<div class="finding-head"><span class="badge medium">Moyenne</span><h4 class="finding-title">Fichiers au nom trompeur</h4><span class="total">2 fichiers</span></div>
+<p>Des fichiers ont été transférés sous un nom qui ne correspond pas à leur type réel (un programme nommé comme un PDF par exemple), une ruse courante pour diffuser un logiciel malveillant.</p>
+</article>
+<article class="finding medium compact">
+<div class="finding-head"><span class="badge medium">Moyenne</span><h4 class="finding-title">Adresse revendiquée par plusieurs machines</h4><span class="total">2 adresses</span></div>
+<p>La même adresse IP a été annoncée par plusieurs cartes réseau : signe possible d&#39;une usurpation ARP visant à intercepter le trafic, ou d&#39;une erreur de configuration.</p>
+</article>
+<article class="finding medium compact">
+<div class="finding-head"><span class="badge medium">Moyenne</span><h4 class="finding-title">Outil de balayage de téléphonie</h4><span class="total">1 source</span></div>
+<p>Des requêtes de téléphonie (SIP) provenaient d&#39;un outil de balayage connu, souvent utilisé pour trouver et détourner des comptes téléphoniques.</p>
+</article>
+<article class="finding low compact">
+<div class="finding-head"><span class="badge low">Faible</span><h4 class="finding-title">Problèmes de certificats</h4><span class="total">172 sessions TLS</span></div>
+<p>Des serveurs ont présenté des certificats expirés, auto-signés ou à clé courte : les utilisateurs ne peuvent pas être sûrs de joindre le bon serveur.</p>
+</article>
+<p class="note">Le rapport technique donne les preuves de chaque risque (numéros de trame et de flux).</p>
+</section>
+<section class="s1">
+<h2 class="h1" id="recommendations">Recommandations</h2>
+<ul><li>Changer les mots de passe exposés et remplacer ces protocoles par des versions chiffrées (SFTP, HTTPS, IMAPS…).</li><li>Remplacer Telnet par SSH et FTP par SFTP ou FTPS.</li><li>Retirer les suites de chiffrement faibles de la configuration des serveurs.</li><li>Désactiver SSL 3.0, TLS 1.0 et TLS 1.1 sur les serveurs concernés et exiger TLS 1.2 ou plus.</li><li>Imposer des mots de passe robustes, préférer Kerberos, désactiver NTLMv1 et LM.</li><li>Exiger une authentification sur le broker et chiffrer les connexions (MQTT sur TLS).</li><li>Désactiver ou restreindre les canaux SYSTEM.* (règles d&#39;authentification de canal) et utiliser des canaux dédiés.</li><li>Analyser ces fichiers dans un environnement isolé et vérifier les machines qui les ont reçus.</li><li>Vérifier les machines derrière ces adresses MAC et activer l&#39;inspection ARP dynamique sur les commutateurs.</li><li>Bloquer la source, restreindre SIP aux correspondants connus et vérifier les comptes téléphoniques.</li><li>Renouveler les certificats concernés auprès d&#39;une autorité de confiance, avec des clés d&#39;au moins 2048 bits (RSA).</li><li>Conserver cette capture et ce rapport : ils servent de base à toute investigation ultérieure.</li></ul>
+</section>
+</main>
+<footer>Généré hors ligne par NetSift à partir d&#39;une capture réseau. Peut contenir des informations sensibles. NetSift test</footer>
+</div>
+</body>
+</html>

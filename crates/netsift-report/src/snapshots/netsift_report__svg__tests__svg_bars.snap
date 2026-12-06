@@ -1,0 +1,5 @@
+---
+source: crates/netsift-report/src/svg.rs
+expression: "bars(\"Traffic by protocol\", &rows)"
+---
+<svg class="chart" role="img" aria-label="Traffic by protocol" viewBox="0 0 640 80" width="640" height="80" preserveAspectRatio="xMinYMin meet"><title>Traffic by protocol</title><text x="162" y="20" font-size="12" text-anchor="end" fill="#18181b">HTTP</text><rect x="170" y="9" width="312" height="14" rx="2" fill="#2563eb"/><text x="488" y="20" font-size="12" fill="#71717a">9.0 KiB (67.7%)</text><text x="162" y="44" font-size="12" text-anchor="end" fill="#18181b">aaaaaaaaaaaaaaaaaaaaaaaa…</text><rect x="170" y="33" width="62" height="14" rx="2" fill="#2563eb"/><text x="238" y="44" font-size="12" fill="#71717a">1.8 KiB (13.3%)</text><text x="162" y="68" font-size="12" text-anchor="end" fill="#18181b">&lt;x&gt;</text><rect x="170" y="57" width="0" height="14" rx="2" fill="#2563eb"/><text x="176" y="68" font-size="12" fill="#71717a">0 B</text></svg>

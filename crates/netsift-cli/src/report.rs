@@ -248,6 +248,7 @@ mod tests {
         )
         .unwrap();
         insta::assert_json_snapshot!("demo_technical_model", report);
+        html_snapshots(&session, &input, &report);
         let ids: Vec<&str> = report.findings.iter().map(|f| f.rule.as_str()).collect();
         for rule in ["cleartext-credentials", "crackable-hashes", "sip-scanner"] {
             assert!(ids.contains(&rule), "{rule} missing: {ids:?}");
@@ -304,6 +305,31 @@ mod tests {
             ExitCode::from(crate::ingest::EXIT_INCOMPLETE)
         );
         assert!(!other.output.exists());
+    }
+
+    /// The HTML of the demo reports, fixed: a change of the renderers shows here.
+    fn html_snapshots(
+        session: &netsift_store::Session,
+        input: &SessionInput,
+        technical: &netsift_report::Report,
+    ) {
+        insta::assert_snapshot!(
+            "demo_technical_html",
+            netsift_report::render_html(technical)
+        );
+        let summary = netsift_report::build(
+            session.conn(),
+            input,
+            &ReportOptions::new(ReportKind::Summary, Lang::Fr),
+            "NetSift test",
+            &CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+        insta::assert_snapshot!(
+            "demo_summary_fr_html",
+            netsift_report::render_html(&summary)
+        );
     }
 
     #[test]

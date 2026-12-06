@@ -119,6 +119,28 @@ fn scale(value: u64, max: u64, span: u32) -> u32 {
 mod tests {
     use super::*;
 
+    /// The SVG of both charts, fixed: a change of their geometry shows here.
+    #[test]
+    fn charts_are_stable() {
+        let rows = vec![
+            ("HTTP".to_owned(), 9_000, "9.0 KiB (67.7%)".to_owned()),
+            ("a".repeat(30), 1_800, "1.8 KiB (13.3%)".to_owned()),
+            ("<x>".to_owned(), 0, "0 B".to_owned()),
+        ];
+        insta::assert_snapshot!("svg_bars", bars("Traffic by protocol", &rows));
+        let values: Vec<u64> = (0..12).map(|i| (i * 37) % 11 * 100).collect();
+        insta::assert_snapshot!(
+            "svg_series",
+            series(
+                "Traffic over time",
+                &values,
+                "1.0 KiB",
+                "2023-11-14 22:13:20",
+                "2023-11-14 22:26:50"
+            )
+        );
+    }
+
     #[test]
     fn bars_escape_and_cut_labels() {
         let svg = bars(

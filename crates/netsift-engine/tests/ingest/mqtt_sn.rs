@@ -75,6 +75,7 @@ fn deadlines(sc: &mut Scenario) {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // One capture, every table.
 fn mqtt_sn_tables_are_the_same_on_any_shard_count_and_chunking() {
     let tmp = TempDir::new().unwrap();
     let catalog = Catalog::open(tmp.path().join("data")).unwrap();

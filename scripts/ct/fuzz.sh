@@ -6,6 +6,7 @@
 #   ./x.sh fuzz corpus               régénère les graines (fuzz/seeds/<cible>) depuis netsift-fixtures
 #   ./x.sh fuzz <cible> [durée]      fuzz une cible (60 s par défaut)
 #   ./x.sh fuzz all [durée] [jobs]   campagne : toutes les cibles en parallèle (jobs = cœurs - 2),
+#                                    une part seulement avec FUZZ_SHARD=k/n,
 #                                    journaux et bilan dans .artifacts/fuzz/
 #   ./x.sh fuzz tmin <cible> <fichier>   minimise une entrée qui plante
 #
@@ -112,6 +113,17 @@ campaign() { # [durée] [jobs]
   mkdir -p "$LOG_DIR"
   rm -f "$LOG_DIR"/*.rc "$LOG_DIR"/*.log "$LOG_DIR/summary.txt"
   mapfile -t list < <(targets)
+  # FUZZ_SHARD=k/n (1 <= k <= n) : seulement les cibles de rang k, k+n, k+2n... (CI : n machines
+  # en parallèle, chacune une part des cibles).
+  if [[ -n "${FUZZ_SHARD:-}" ]]; then
+    local k="${FUZZ_SHARD%/*}" n="${FUZZ_SHARD#*/}" i shard=()
+    if ! [[ "$k" =~ ^[0-9]+$ && "$n" =~ ^[0-9]+$ ]] || (( n < 1 || k < 1 || k > n )); then
+      echo "FUZZ_SHARD invalide : $FUZZ_SHARD (attendu k/n, 1 <= k <= n)" >&2
+      return 2
+    fi
+    for i in "${!list[@]}"; do (( i % n == k - 1 )) && shard+=("${list[$i]}"); done
+    list=("${shard[@]}")
+  fi
   echo ">> Campagne : ${#list[@]} cibles, ${d}s chacune, ${jobs} en parallèle (journaux : $LOG_DIR)"
   local running=0 t
   for t in "${list[@]}"; do

@@ -124,7 +124,9 @@ export function statusOption(statuses: readonly HttpCount[], fmt: ChartFormat): 
   const total = sorted.reduce((s, c) => s + c.count, 0);
   return {
     grid: { left: 8, right: 16, top: 12, bottom: 32, containLabel: true },
-    legend: { data: classes },
+    // Compact keys: the six classes (1xx to 5xx, other) fit on one line of a third-width card,
+    // so the scroll legend never pages.
+    legend: { data: classes, icon: 'roundRect', itemWidth: 10, itemHeight: 10, itemGap: 8 },
     tooltip: {
       trigger: 'axis',
       axisPointer: { type: 'shadow' },

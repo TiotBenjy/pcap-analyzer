@@ -736,7 +736,7 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       déclaré par deux protocoles est écrasé sans erreur (test à ajouter dans `ui/src/views/registry.test.ts`) ;
       `scripts/ct/shots.sh` affiche « Vue inconnue » sur une erreur de compilation d'un fichier de captures ; noms
       des fichiers de graines renumérotés (contenus identiques).
-- [ ] **P5.15b** `feat/mqtt-ws-tls` — Après P5.15a, en parallèle de P5.16 et P5.17. MQTT sur WebSocket (Upgrade HTTP,
+- [~] **P5.15b** `feat/mqtt-ws-tls` — Après P5.15a, en parallèle de P5.16 et P5.17. MQTT sur WebSocket (Upgrade HTTP,
       sous-protocole `mqtt`, trames WebSocket RFC 6455 démasquées dans l'analyseur HTTP existant et confiées au moteur
       MQTT, ADR à écrire ; `permessage-deflate` en métadonnées seulement). MQTT sur TLS (8883) : pas de déchiffrement,
       sessions TLS du port ou d'ALPN `mqtt` reprises de l'onglet TLS (SNI, JA3/JA4, certificat) et listées dans le
@@ -744,12 +744,19 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
 
 Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en parallèle l'une de l'autre et de P5.15b) :
 
-- [~] **P5.16** `feat/mqtt-sn` — MQTT-SN 1.2 sur UDP (1883/1884, détection heuristique) dans l'onglet MQTT :
+- [x] **P5.16** `feat/mqtt-sn` — MQTT-SN 1.2 sur UDP (1883/1884, détection heuristique) dans l'onglet MQTT :
       CONNECT, REGISTER (topic id -> nom, table par client), PUBLISH par topic id résolu, topics prédéfinis et courts,
       SEARCHGW/GWINFO/ADVERTISE (passerelles), mode veille. Spec : MQTT-SN v1.2 (publication OASIS / IBM).
       Phase 1 fusionnée le 2026-12-03 (8c08611) : spec `specs/mqtt-sn.md` (décisions retenues : sous-onglet à sections,
       fins de session résolues à la fin de l'import pour un résultat identique quel que soit le nombre de shards, ADR-038
       réservé), parseur `netsift_dissect::mqtt_sn`, fixtures, cible de fuzz. Reste la phase 2 (analyseur, store, API, vue).
+      Phase 2 fusionnée le 2026-12-06 (44ed0c8, ADR-038) : analyseur `mqtt_sn` (sessions gardées par shard au-delà du
+      flux UDP, index par client, échéances et fenêtre d'héritage d'une heure en temps paquet, entrées héritées non
+      recopiées), migration 1800 et étape `mqttsn` (fins résolues contre la fin de capture, rejouable après un ajout),
+      routes `/mqtt/sn/...`, sous-onglet MQTT-SN à cinq sections, démo, équivalence 1/4/7 shards (réveil, borne d'une
+      heure, candidates concurrentes), fuzz. `MODULE_EXTRAS` unifie les comptes additionnels de MQTT-SN et IBM MQ.
+      Suivis : passerelles sous une plage de la moitié de la session au-delà de 300 ms (206-396 ms) ; libellé stocké
+      `mqtt_sn` (et `ibm_mq`) au lieu du tiret de la spec.
 - [x] **P5.17** `feat/ibm-mq` — MQSeries / IBM MQ (TCP 1414 et détection sur l'en-tête `TSH`) : canaux, gestionnaire
       de files, files, utilisateur annoncé (vers Credentials s'il est présent), opérations (CONNECT, OPEN, PUT, GET),
       tailles de messages, version et plateforme. Risque : pas de RFC, format documenté seulement en partie par IBM

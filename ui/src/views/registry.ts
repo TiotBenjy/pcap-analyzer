@@ -16,6 +16,7 @@ export * as ibmMq from './ibmMq/ibmMq.view';
 export * as mqtt from './mqtt/mqtt.view';
 export * as network from './network/network.view';
 export * as openPorts from './openPorts/openPorts.view';
+export * as reports from './reports/reports.view';
 export * as overview from './overview/overview.view';
 export * as pictures from './pictures/pictures.view';
 export * as servers from './servers/servers.view';

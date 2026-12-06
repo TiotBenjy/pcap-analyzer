@@ -1,0 +1,180 @@
+# Rapports (synthèse et rapport technique)
+
+Tâche ROADMAP P5.18. Décision d'architecture : ADR-045. Le PDF natif (P5.19) partira du même modèle.
+
+## But
+
+Remettre à un tiers ce que la capture montre, sans lui donner l'application : une **synthèse non
+technique** (une à deux pages) pour un responsable, et un **rapport technique** pour l'analyste qui
+reprendra l'enquête, chacun en anglais ou en français, sur la session entière ou sur une plage horaire.
+Les risques sont des **constats de règles explicites**, chacun relié à ses preuves (trame, flux), jamais
+une appréciation libre.
+
+## Données
+
+Crate `netsift-report` (lecture seule du store, aucune autre dépendance interne) :
+
+1. `build` lit le **modèle** (`model::Report`) dans la base de la session : volume, trafic dans le temps
+   et par protocole, constats des règles, et selon les sections sources, hôtes, flux, serveurs, ports,
+   sections par protocole, indicateurs, identifiants. Tout est borné : top 10, 10 preuves par constat,
+   25 fichiers sources, 20 anomalies, 50 identifiants, 120 points de série, textes coupés à 160
+   caractères. La taille du modèle ne dépend pas de celle de la session.
+2. `compose` en fait un **document neutre** (`doc::Document` : titres, paragraphes, tableaux, paires,
+   chiffres, graphiques en données, constats) dans la langue demandée (`i18n`), chiffres et dates formatés.
+3. `html::render` écrit le **fichier HTML autonome**. Un futur rendu PDF (P5.19) n'a qu'à dessiner le même
+   document.
+
+### Période (ADR-030)
+
+`[from, to)` en nanosecondes ; enregistrement ponctuel retenu par son horodatage (`ts`), élément replié
+(flux, session, correspondance ARP, identifiant, port ouvert) retenu s'il chevauche la plage, compté en
+entier. Volume : séries temporelles de la plage (`traffic_totals_in`), flux et hôtes actifs. Sur la
+session entière, les tables repliées en fin d'import servent (`host_traffic`, `conversations`) ; sous
+plage, les flux qui chevauchent sont sommés par SQLite. Fichiers sources et anomalies : toujours ceux de
+la session (le rapport le dit). Une plage qui couvre la session est abandonnée (même règle que les vues).
+
+### Sections
+
+| Section | Contenu | Rapport |
+|---|---|---|
+| (toujours) | en-tête (session, identifiant, période, date de génération UTC, générateur, noms des sources), « En bref » (durée, paquets, volume, hôtes, flux, risques), trafic dans le temps, trafic par protocole | les deux |
+| `findings` | constats, du plus grave au moins grave, avec explication, recommandation et preuves (trame, flux, heure à la µs, source, cible, détails) | technique ; la synthèse les liste sans preuves |
+| `sources` | fichiers (n°, nom seul, format, état, paquets, taille, début, fin, empreinte des 64 premiers Kio), états, types de liaison, ordre de lecture, anomalies par type et premières anomalies | technique |
+| `traffic` | hôtes principaux (nom, pays, catégorie, envoyé, reçu), catégories, pays, conversations, flux les plus volumineux, protocoles applicatifs, serveurs d'infrastructure par rôle, ports ouverts | technique |
+| `web` | DNS, HTTP, TLS | technique |
+| `files` | SMB, FTP, documents | technique |
+| `messaging` | MQTT, MQTT-SN, IBM MQ, SIP, Telnet | technique |
+| `local` | ARP, Ethernet, SSDP | technique |
+| `indicators` | adresses publiques, noms DNS, noms TLS, hôtes HTTP, JA3, JA4, certificats (SHA-256, sujet, émetteur, expiration), fichiers extraits (SHA-256, nom, format, taille) | technique |
+| `credentials` | totaux (en clair, récupérables), par protocole, 50 identifiants (protocole, type, état, client, serveur, utilisateur, domaine, secret, flux) | technique |
+| `appendix` | règles appliquées (identifiant, nom, gravité, condition exacte), méthode, limites, numérotation des trames | technique |
+
+Une section par protocole est déclarée comme des données (`collect/modules.rs` : table principale,
+chiffres, listes) : « non analysé » si la table manque ou a été ajoutée après l'import (ADR-013), « rien
+observé » si son compteur principal est nul. La synthèse lit en plus quelques chiffres transverses
+(`Observed` : noms DNS distincts, noms de serveurs joints, documents, identifiants, modules vus).
+
+### Règles de risque
+
+Chaque règle a un identifiant stable, une gravité fixe, une requête de comptage (tous les éléments) et
+une requête de preuves (les 10 premiers) ; sa condition exacte est écrite dans l'annexe. Une règle dont la
+table n'a pas été analysée est sautée.
+
+| Identifiant | Gravité | Condition | Preuve |
+|---|---|---|---|
+| `cleartext-credentials` | élevée | identifiant `plaintext` | flux, client, serveur, protocole, utilisateur |
+| `crackable-hashes` | moyenne | identifiant `recoverable` (NTLM...) | flux, utilisateur, type |
+| `cleartext-remote-access` | moyenne | session Telnet, ou FTP jamais passée en TLS | flux, utilisateur, résultat |
+| `obsolete-tls` | moyenne | version négociée < TLS 1.2 | flux, nom du serveur, version |
+| `weak-cipher` | moyenne | suite négociée marquée faible | flux, suite |
+| `certificate-issues` | faible | certificat expiré, pas encore valide, auto-signé ou clé courte | flux, problèmes |
+| `port-scan` | élevée | source d'au moins 25 tentatives TCP échouées (SYN sans réponse ou refusé, ≤ 4 paquets) vers des couples hôte-port distincts | premier flux, tentatives, hôtes, ports |
+| `sip-scanner` | moyenne | message SIP d'un outil de balayage (`scanner`), par source et outil | premier flux, outil, messages |
+| `unusual-port` | faible | service reconnu par son contenu (SSH, HTTP, FTP, SMTP, POP3, IMAP, VNC, SMB, RTSP) hors de ses ports standard ; TLS non jugé | premier flux vers le port, service |
+| `mqtt-no-auth` | moyenne | connexion MQTT acceptée sans aucune authentification | flux, identifiant client |
+| `ibm-mq-system-channel` | moyenne | connexion IBM MQ sur un canal `SYSTEM.*` non rejetée | flux, canal, gestionnaire, utilisateur |
+| `misleading-document` | moyenne | document dont extension et contenu divergent (ADR-039) | flux, fichier, format réel, type déclaré |
+| `smb1` | moyenne | session SMB1 | flux, dialecte |
+| `arp-conflict` | moyenne | adresse IPv4 liée à plusieurs MAC sur la période | trame du premier message ARP, MAC |
+
+Les numéros de trame sont ceux de l'application (à partir de 0 dans l'ordre de lecture ; Wireshark
+commence à 1) ; un flux porte le numéro de la trame de son premier paquet (ADR-022). Le rapport le dit.
+
+### Format HTML
+
+- Un seul fichier, `<!DOCTYPE html>`, `lang` de la langue du rapport, polices système.
+- CSP en `meta`, premier élément de `head` après `charset` : `default-src 'none'; style-src
+  'sha256-…'` (empreinte de la feuille de style intégrée, rien d'autre ne s'applique), toutes les autres
+  directives à `'none'`, `base-uri` et `form-action` fermés ; `referrer` à `no-referrer`.
+- Aucun script, aucune image externe, aucun `url()`, aucun `@import`, aucun attribut `style` (interdit
+  par la CSP), seuls liens : ancres internes (`#sources`).
+- Tout texte échappé (`& < > " '`) ; caractères invisibles (contrôles, remplacements bidirectionnels,
+  largeur nulle) écrits `[U+XXXX]` : un nom `facture‮fdp.exe` ne s'affiche pas `facture exe.pdf`.
+- Graphiques en SVG intégré, générés en Rust (attributs de présentation, libellés échappés et coupés).
+- Impression : `@page` A4, tailles en points, en-têtes de tableaux répétés, pas de coupure dans une ligne.
+
+### API
+
+| Méthode | Chemin | Réponse |
+|---|---|---|
+| POST | `/sessions/{id}/reports` `{ kind, lang, sections?, from_us?, to_us?, show_credentials? }` | 202 `ReportJob` |
+| GET | `/sessions/{id}/reports` | `ReportJob[]`, plus récent d'abord |
+| GET | `/reports/{job}` | `ReportJob` (`running`, `done`, `failed`, `cancelled` ; étapes faites sur total, constats, taille) |
+| POST | `/reports/{job}/cancel` | `ReportJob` |
+| GET | `/reports/{job}/file` | fichier en pièce jointe, `application/octet-stream`, `CSP: sandbox` |
+
+- Erreurs synchrones : 404 session inconnue, 400 plage inversée ou hors bornes, 409
+  `too-many-reports` (2 rapports simultanés), 403 `read-only` (serveur `--read-only`, comme Save PCAP).
+- Fichier : `<données>/exports/netsift-<session>-<summary|technical>-<en|fr>-<job>.html`, nom choisi par
+  le serveur, écrit en `.part` puis renommé, jamais écrasé ; `.html.part` orphelins supprimés au démarrage.
+- `show_credentials` n'est vrai que s'il est envoyé `true` ; faux, la colonne des secrets n'est même pas
+  lue en base.
+- Annulation : drapeau vérifié entre les étapes et interruption SQLite (`sqlite3_interrupt`) d'une requête
+  longue ; rien n'est écrit.
+
+### CLI
+
+`netsift report --data-dir D --session ID [--kind summary|technical] [--lang en|fr]
+[--sections a,b] [--from-ns A --to-ns B] [--show-credentials] -o FICHIER` (même code ; fichier jamais
+écrasé ; session `importing` ou `failed` refusée ; Ctrl-C annule, code 130).
+
+## Mise en page
+
+Vue « Rapports » (`/sessions/<id>/reports`), groupe `session` de la barre latérale (ordre 260), sans
+carte parmi les modules de l'Overview :
+
+- carte « Nouveau rapport » : rapport (Synthèse / Technique, avec une phrase qui décrit chacun), langue
+  (celle de l'interface par défaut), période (plage active ou session entière, quand une plage est
+  active ; la période affichée), sections (technique seulement, cases, Toutes / Aucune, au moins une),
+  interrupteur « Afficher les identifiants » (désactivé par défaut, avertissement quand il est activé),
+  bouton « Générer » (désactivé en lecture seule, avec la raison) ;
+- carte « Rapports de cette session » : un élément par rapport (titre, heure de lancement, étiquettes
+  « Plage horaire » et « Identifiants affichés »), état : étape *n* sur *N* et Annuler, réussite
+  (constats, taille, nom du fichier, « Ouvrir le rapport » et « Ouvrir le dossier » en desktop par le
+  plugin opener limité à `exports/`, « Télécharger » en web), échec traduit, annulé ;
+- 1 colonne sous 1024 px, 2 au-delà.
+
+Le rapport n'est **jamais** rendu dans la webview : le desktop l'ouvre avec l'application par défaut du
+système (un navigateur), le web le télécharge en pièce jointe.
+
+## Questions ouvertes et recommandations
+
+1. **Où placer l'entrée ?** Recommandation appliquée : une vue du groupe `session` (comme Sources), pas du
+   groupe `more` : un rapport est une action sur la session, pas un onglet d'analyse ; le groupe `more`
+   aurait demandé une carte de module (compteur) qui n'a pas de sens.
+2. **Serveur `--read-only` : dossier temporaire ou refus ?** Recommandation appliquée : refus (403), comme
+   Save PCAP ; un fichier écrit dans un dossier temporaire ne serait accessible que par téléchargement et
+   disparaîtrait au redémarrage.
+3. **Heures locales ou UTC ?** Recommandation appliquée : UTC, indiqué dans le rapport. Un rapport circule
+   hors de la machine : l'heure locale de l'analyste n'a pas de sens pour le lecteur.
+4. **Masquer aussi les noms d'utilisateur ?** Recommandation appliquée : non, comme la vue Identifiants ;
+   seuls les secrets (mot de passe, ligne hashcat) sont masqués par défaut, et la synthèse n'en imprime
+   jamais, même avec l'option.
+5. **Chemins complets des sources ?** Recommandation appliquée : nom de fichier seul (un chemin révèle
+   l'organisation du poste), plus l'empreinte des 64 premiers Kio pour l'intégrité.
+6. **Seuil du balayage de ports** : 25 cibles distinctes en échec. Recommandation appliquée : seuil fixe et
+   documenté (annexe) plutôt que réglable, tant qu'aucun cas réel ne le contredit ; les balayages UDP ne
+   sont pas couverts (limite écrite).
+7. **Rapports conservés ?** Les jobs vivent en mémoire comme les exports ; les fichiers restent dans
+   `exports/`. Recommandation appliquée : pas d'historique persistant en P5.18.
+
+## Critères d'acceptation
+
+- Règles : cas positifs et négatifs de chacune, période (ponctuel et replié), preuves (trame ou flux,
+  extrémités, détails), preuves bornées, tri (`crates/netsift-report/src/rules/tests.rs`).
+- Échappement : capture synthétique (nom DNS, hôte HTTP, chemin, user-agent avec remplacement
+  bidirectionnel, utilisateur FTP) et lignes écrites à la main (noms de fichiers, certificats, SNI, JA3,
+  identifiants, chemins de chunk avec `<script>` et `</style>`) : aucune balise hors de la liste du
+  rendu, aucun attribut `style`, `src`, `on*`, lien externe ou URL absolue dans une balise, une seule
+  feuille de style, CSP avant le titre et le style (`crates/netsift-report/src/tests.rs`).
+- Identifiants masqués par défaut (absents du modèle et du fichier), imprimés avec l'option, jamais dans
+  la synthèse.
+- Instantané `insta` du modèle technique sur la session de démonstration
+  (`crates/netsift-cli/src/snapshots/`).
+- Job : fichier écrit, nom non contrôlable par le client, pièce jointe, options transmises, plage vide
+  valide, annulation sans fichier restant, refus en lecture seule, erreurs
+  (`crates/netsift-api/src/reports/tests.rs`).
+- Vue : tests Vitest (requêtes envoyées, plage, sections, identifiants, états, ouverture desktop,
+  téléchargement web, lecture seule) ; `./x.sh shots` verts en `en` et `fr` pour `reports`,
+  `reports-technical`, `reports-range` et `reports-jobs`.
+- Mesures sur une grosse session : `docs/perf/reports.md`.

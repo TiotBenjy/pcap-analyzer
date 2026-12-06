@@ -78,25 +78,25 @@ pub struct FtpShowcase {
 }
 
 /// Runs `f` on a parked connection.
-fn on(sc: &mut Scenario, conn: &mut ParkedTcp, f: impl FnOnce(&mut TcpSession<'_>)) {
+pub(crate) fn on(sc: &mut Scenario, conn: &mut ParkedTcp, f: impl FnOnce(&mut TcpSession<'_>)) {
     let mut s = sc.resume(conn);
     f(&mut s);
     *conn = s.park();
 }
 
-fn close(sc: &mut Scenario, conn: ParkedTcp) {
+pub(crate) fn close(sc: &mut Scenario, conn: ParkedTcp) {
     sc.resume(&conn).close();
 }
 
 /// `h1,h2,h3,h4,p1,p2` of an IPv4 host and a port.
-fn host_port(host: Host, port: u16) -> String {
+pub(crate) fn host_port(host: Host, port: u16) -> String {
     let ip = host.ipv4().map_or([0; 4], |ip| ip.octets());
     let [hi, lo] = port.to_be_bytes();
     format!("{},{},{},{},{hi},{lo}", ip[0], ip[1], ip[2], ip[3])
 }
 
 /// Opens a control connection and logs in (`230` when `accepted`).
-fn login(
+pub(crate) fn login(
     sc: &mut Scenario,
     client: Host,
     server: Host,
@@ -117,7 +117,7 @@ fn login(
     s.park()
 }
 
-fn quit(sc: &mut Scenario, mut ctl: ParkedTcp) {
+pub(crate) fn quit(sc: &mut Scenario, mut ctl: ParkedTcp) {
     on(sc, &mut ctl, |s| {
         s.client_send(b"QUIT\r\n");
         s.server_send(b"221 Goodbye.\r\n");

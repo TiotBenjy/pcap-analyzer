@@ -857,7 +857,7 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
       `POST /sessions/{id}/reports` (2 simultanés, annulation avec `sqlite3_interrupt`, refus en lecture seule),
       `netsift report`, vue « Rapports ». 5 s et 16 Mio pour le rapport technique d'une session de 5 Go. Suivis : le
       rapport n'expose pas encore les fichiers SMB ni MQTT chiffré ; aide de l'étendue qui répète « Toute la session ».
-- [ ] **P5.19** `feat/reports-pdf` — PDF natif des deux rapports, généré côté Rust depuis le même modèle que P5.18
+- [~] **P5.19** `feat/reports-pdf` — PDF natif des deux rapports, généré côté Rust depuis le même modèle que P5.18
       (crate pure Rust à licence permissive à choisir et justifier dans un ADR : polices embarquées, tableaux,
       graphiques vectoriels, taille du binaire). Après P5.18.
 

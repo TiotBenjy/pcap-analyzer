@@ -67,6 +67,7 @@ fn showcase() -> Scenario {
 }
 
 /// One line per connection, operation and object (no secret).
+#[allow(clippy::too_many_lines)] // One line format per record type.
 fn render(out: &Out) -> String {
     let opt = |o: &Option<String>| o.clone().unwrap_or_else(|| "-".to_owned());
     let mut s = String::new();
@@ -438,7 +439,7 @@ fn not_ibm_mq() {
     let mut sc = Scenario::new();
     fx::not_mq(&mut sc, mq_hosts::intruder(), mq_hosts::qm1());
     fx::tls_sessions(&mut sc, mq_hosts::app(), mq_hosts::qm1());
-    assert!(records(&sc).conns.is_empty());
+    assert_eq!(records(&sc).conns, Vec::new());
 }
 
 #[test]

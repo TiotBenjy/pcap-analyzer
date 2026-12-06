@@ -210,6 +210,7 @@ enum ObjEvent<'a> {
 
 /// One IBM MQ connection being followed.
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools)] // Independent facts about one connection.
 pub(crate) struct Conn {
     row: Box<MqConnection>,
     /// Client side, then server side.
@@ -222,7 +223,7 @@ pub(crate) struct Conn {
     /// Next operation sequence number.
     seq: u32,
     /// Queue manager named by the first MQCONN.
-    conn_qmgr: Option<String>,
+    mqconn_qmgr: Option<String>,
     /// Application type of the first message descriptor (platform hint).
     md_appl_type: Option<i32>,
     /// Application name of the first message descriptor (objects of a connection without MQCONN).
@@ -380,7 +381,7 @@ impl Conn {
             other_objects: ObjAgg::default(),
             other_segments: BTreeMap::new(),
             seq: 0,
-            conn_qmgr: None,
+            mqconn_qmgr: None,
             md_appl_type: None,
             md_appl_name: None,
             started: false,
@@ -415,6 +416,7 @@ impl Conn {
     // ---- framing ---------------------------------------------------------------------------
 
     /// In-order data of one direction (`client`: sent by the client).
+    #[allow(clippy::too_many_lines)] // One arm per framing state.
     pub(crate) fn feed(
         &mut self,
         client: bool,
@@ -827,7 +829,7 @@ impl Conn {
                 .qmgr
                 .clone()
                 .or_else(|| self.row.qmgr_requested.clone())
-                .or_else(|| self.conn_qmgr.clone())
+                .or_else(|| self.mqconn_qmgr.clone())
                 .unwrap_or_default()
         } else {
             od.object_qmgr.clone()
@@ -1045,8 +1047,8 @@ impl Conn {
                             r.appl_type = Some(ci.appl_type);
                             r.appl_type_name = wire::appl_type_name(ci.appl_type);
                         }
-                        if self.conn_qmgr.is_none() {
-                            self.conn_qmgr = non_empty(&ci.queue_manager);
+                        if self.mqconn_qmgr.is_none() {
+                            self.mqconn_qmgr = non_empty(&ci.queue_manager);
                         }
                         if let Some(csp) = ci.csp {
                             self.row.csp_auth_type = Some(csp.auth_type);
@@ -1084,15 +1086,12 @@ impl Conn {
                         }
                         self.set_md(&mut op, &md);
                         op.options = pmo.map(|p| p.options);
-                        let (len, more) = match &message {
-                            Some(m) => {
-                                let more = Self::set_message(&mut op, MsgDir::Put, m);
-                                (u64::from(m.declared_len), more)
-                            }
-                            None => {
-                                op.msg_dir = Some(MsgDir::Put);
-                                (0, 0)
-                            }
+                        let (len, more) = if let Some(m) = &message {
+                            let more = Self::set_message(&mut op, MsgDir::Put, m);
+                            (u64::from(m.declared_len), more)
+                        } else {
+                            op.msg_dir = Some(MsgDir::Put);
+                            (0, 0)
                         };
                         self.row.puts = self.row.puts.saturating_add(1);
                         self.row.put_bytes = self.row.put_bytes.saturating_add(len);

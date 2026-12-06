@@ -4,6 +4,7 @@
 //! records (`ts`).
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::net::IpAddr;
 
 use rusqlite::types::Value;
@@ -342,7 +343,7 @@ fn connection_select() -> &'static str {
          hs.names AS hs_names, hs.category AS hs_category, hs.country AS hs_country",
         );
         for (i, sig) in Signal::ALL.iter().enumerate() {
-            s.push_str(&format!(", ({}) AS sig{i}", sig.sql()));
+            let _ = write!(s, ", ({}) AS sig{i}", sig.sql());
         }
         s
     })
@@ -823,8 +824,8 @@ pub fn count_messages(conn: &Connection, filter: &MessageFilter) -> Result<u64> 
 
 // ---- grouped pages (queue managers, queues) ----------------------------------------------------
 
-fn group_cursor(a: Value, b: &str) -> Result<String> {
-    encode_cursor(&a, &Value::Text(b.to_owned()))
+fn group_cursor(a: &Value, b: &str) -> Result<String> {
+    encode_cursor(a, &Value::Text(b.to_owned()))
 }
 
 /// Filters of the queue manager list.
@@ -891,7 +892,7 @@ fn qmgr_group(range: Option<TimeRange>) -> &'static str {
 /// One page of queue managers, by connections (descending) then key: one pass over the
 /// connections, in the order of `mq_connections_qmgr` over the whole session (no sort of the
 /// rows), on the span index under a range.
-#[allow(clippy::items_after_statements)] // The row type next to its query.
+#[allow(clippy::items_after_statements, clippy::too_many_lines)] // One grouped query, then the rows.
 pub fn queue_managers_page(
     conn: &Connection,
     filter: &GroupFilter,
@@ -1008,7 +1009,7 @@ pub fn queue_managers_page(
         last = Some((n, key));
     }
     let next_cursor = match (more, last) {
-        (true, Some((n, key))) => Some(group_cursor(Value::Integer(n), &key)?),
+        (true, Some((n, key))) => Some(group_cursor(&Value::Integer(n), &key)?),
         _ => None,
     };
     Ok(Page { items, next_cursor })
@@ -1167,7 +1168,7 @@ pub fn queues_page(
     let more = items.len() > take;
     items.truncate(take);
     let next_cursor = match (more, items.last()) {
-        (true, Some(last)) => Some(group_cursor(Value::Text(last.qmgr.clone()), &last.name)?),
+        (true, Some(last)) => Some(group_cursor(&Value::Text(last.qmgr.clone()), &last.name)?),
         _ => None,
     };
     Ok(Page { items, next_cursor })

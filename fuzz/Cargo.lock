@@ -649,7 +649,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-analyze"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "netsift-analyze-core",
  "netsift-analyze-files",
@@ -663,7 +663,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-analyze-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64",
  "netsift-dissect",
@@ -673,7 +673,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-analyze-files"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "netsift-analyze-core",
  "netsift-dissect",
@@ -682,7 +682,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-analyze-local"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "httparse",
  "netsift-analyze-core",
@@ -692,7 +692,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-analyze-messaging"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "netsift-analyze-core",
  "netsift-dissect",
@@ -701,7 +701,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-analyze-traffic"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64",
  "ldap-parser",
@@ -713,7 +713,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-analyze-web"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64",
  "brotli-decompressor",
@@ -731,7 +731,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-capture"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bytes",
  "flate2",
@@ -744,7 +744,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-dissect"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "etherparse",
  "thiserror",
@@ -752,7 +752,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-engine"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "image",
  "netsift-analyze",
@@ -766,7 +766,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-fixtures"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -780,7 +780,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-flow"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "netsift-dissect",
 ]
@@ -800,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-geo"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "flate2",
  "lru",
@@ -811,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-store"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "netsift-store-core",
  "netsift-store-files",
@@ -823,7 +823,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-store-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "rusqlite",
  "serde_json",
@@ -833,7 +833,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-store-files"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "netsift-store-core",
  "rusqlite",
@@ -842,7 +842,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-store-local"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "netsift-store-core",
  "rusqlite",
@@ -851,7 +851,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-store-messaging"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "netsift-store-core",
  "rusqlite",
@@ -860,7 +860,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-store-traffic"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "netsift-store-core",
  "rusqlite",
@@ -870,7 +870,7 @@ dependencies = [
 
 [[package]]
 name = "netsift-store-web"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "netsift-store-core",
  "rusqlite",

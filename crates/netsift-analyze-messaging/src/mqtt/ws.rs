@@ -30,6 +30,12 @@ use crate::record::MessagingRecord;
 const SUBPROTOCOLS: [&str; 2] = ["mqtt", "mqttv3.1"];
 /// Client data frames looked at for a first CONNECT on a WebSocket without MQTT subprotocol.
 const PROBE_FRAMES: u64 = 16;
+/// Server frames tolerated before the client's first CONNECT on a WebSocket without MQTT
+/// subprotocol.
+const PROBE_SERVER_FRAMES: u64 = 16;
+/// Share of the probe budget that the heads of WebSocket openings may take (one quarter): HTTP
+/// requests cut between segments never starve the MQTT probes of other ports.
+pub(super) const HEAD_SHARE: usize = 4;
 /// State of a WebSocket connection followed, beyond the engine's own: the flow state, its two
 /// decoders and the scratch buffer where client payloads are unmasked.
 pub(super) const WS_COST: usize = std::mem::size_of::<WsFlow>() + CHUNK;
@@ -95,6 +101,9 @@ pub(super) struct WsFlow {
     text_messages: u32,
     /// Bytes charged to the probe budget of the shard.
     charged: usize,
+    /// Part of `charged` held by the heads (request, answer) and the client bytes before the
+    /// answer: at most [`HEAD_SHARE`] of the probe budget for all the flows of the shard.
+    head_charged: usize,
 }
 
 impl WsFlow {
@@ -118,6 +127,7 @@ impl WsFlow {
             close_code: None,
             text_messages: 0,
             charged: 0,
+            head_charged: 0,
         }
     }
 
@@ -158,8 +168,7 @@ impl MqttAnalyzer {
                 self.flows.insert(ctx.id, Flow::Ws(w));
             }
             Keep::No => {
-                self.probe_bytes = self.probe_bytes.saturating_sub(w.charged);
-                w.charged = 0;
+                self.ws_release(&mut w);
                 // A connection already followed is kept until the end of its flow.
                 let flow = if matches!(w.stage, Stage::Mqtt(_)) {
                     Flow::Ws(w)
@@ -174,6 +183,24 @@ impl MqttAnalyzer {
     /// Brings the probe charge of the flow to what it buffers; `No` when the probe budget of the
     /// shard does not have it.
     fn ws_settle(&mut self, w: &mut WsFlow) -> Keep {
+        let heading = matches!(w.stage, Stage::Request | Stage::Response(_));
+        let head_held = if heading {
+            w.head.len().saturating_add(w.early.len())
+        } else {
+            0
+        };
+        if head_held > w.head_charged {
+            let more = head_held.saturating_sub(w.head_charged);
+            if self.ws_head_bytes.saturating_add(more) > self.config.max_probe_bytes / HEAD_SHARE {
+                return Keep::No;
+            }
+            self.ws_head_bytes = self.ws_head_bytes.saturating_add(more);
+        } else {
+            self.ws_head_bytes = self
+                .ws_head_bytes
+                .saturating_sub(w.head_charged.saturating_sub(head_held));
+        }
+        w.head_charged = head_held;
         let held = w.buffered();
         if held > w.charged {
             let more = held.saturating_sub(w.charged);
@@ -228,11 +255,12 @@ impl MqttAnalyzer {
                     Read::Invalid => Keep::No,
                     Read::Wait => Keep::Yes,
                     Read::Complete(req, rest) => {
-                        if !req.websocket {
+                        // Client bytes after the request are kept whole or the flow is dropped:
+                        // a cut would feed the frame decoder a broken stream.
+                        if !req.websocket || rest.bytes().len() > PROBE_BYTES {
                             return Keep::No;
                         }
-                        w.early = rest;
-                        w.early.truncate(PROBE_BYTES);
+                        w.early = rest.into_vec();
                         w.early_ts = ctx.ts_ns;
                         w.stage = Stage::Response(Box::new(req));
                         Keep::Yes
@@ -252,7 +280,7 @@ impl MqttAnalyzer {
             Stage::Response(_) => match read_head(&mut w.head, data, wsw::response_head) {
                 Read::Invalid => Keep::No,
                 Read::Wait => Keep::Yes,
-                Read::Complete(resp, rest) => self.ws_answer(w, ctx, &resp, &rest, out),
+                Read::Complete(resp, rest) => self.ws_answer(w, ctx, &resp, rest.bytes(), out),
             },
             Stage::Detect | Stage::Mqtt(_) => self.ws_frames(w, ctx, role, data, ctx.ts_ns, out),
         }
@@ -421,6 +449,7 @@ impl MqttAnalyzer {
             }
         });
         let client_frames = w.decoders.first().map_or(0, Decoder::frames);
+        let server_frames = w.decoders.get(1).map_or(0, Decoder::frames);
         if fatal {
             w.stopped = [true, true];
         } else if let Some(s) = w.deflated.get_mut(d) {
@@ -439,12 +468,21 @@ impl MqttAnalyzer {
             Some(false) => Keep::No,
             None if w.overflow
                 || client_frames >= PROBE_FRAMES
+                || server_frames >= PROBE_SERVER_FRAMES
                 || w.deflated.first().copied().unwrap_or(true) =>
             {
                 Keep::No
             }
             None => Keep::Yes,
         }
+    }
+
+    /// Gives back the probe charges of a flow (dropped, decided, or ended).
+    fn ws_release(&mut self, w: &mut WsFlow) {
+        self.probe_bytes = self.probe_bytes.saturating_sub(w.charged);
+        self.ws_head_bytes = self.ws_head_bytes.saturating_sub(w.head_charged);
+        w.charged = 0;
+        w.head_charged = 0;
     }
 
     /// End of a flow that started with `GET `.
@@ -454,7 +492,8 @@ impl MqttAnalyzer {
         ctx: Option<&FlowCtx>,
         out: &mut dyn RecordSink<MessagingRecord>,
     ) {
-        self.probe_bytes = self.probe_bytes.saturating_sub(w.charged);
+        let mut w = w;
+        self.ws_release(&mut w);
         if let Stage::Mqtt(conn) = w.stage {
             self.end(conn, ctx.map(|c| (c, false)), out);
         }
@@ -462,22 +501,49 @@ impl MqttAnalyzer {
 }
 
 /// Outcome of a head read across segments.
-enum Read<T> {
+enum Read<'a, T> {
     Wait,
     Invalid,
     /// The head, and the bytes that follow it in what was read.
-    Complete(T, Vec<u8>),
+    Complete(T, Rest<'a>),
+}
+
+/// Bytes after a head: borrowed from the segment when it held the whole head (no copy), else
+/// gathered from the kept head bytes and the segment.
+enum Rest<'a> {
+    Borrowed(&'a [u8]),
+    Owned(Vec<u8>),
+}
+
+impl Rest<'_> {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Borrowed(b) => b,
+            Self::Owned(v) => v,
+        }
+    }
+
+    fn into_vec(self) -> Vec<u8> {
+        match self {
+            Self::Borrowed(b) => b.to_vec(),
+            Self::Owned(v) => v,
+        }
+    }
 }
 
 /// Reads a head from the bytes kept in `head` (at most `MAX_HEAD`) followed by `data`, parsed
 /// in place when `data` holds it whole (the usual case: no copy).
-fn read_head<T>(head: &mut Vec<u8>, data: &[u8], parse: fn(&[u8]) -> Head<T>) -> Read<T> {
+fn read_head<'a, T>(
+    head: &mut Vec<u8>,
+    data: &'a [u8],
+    parse: fn(&[u8]) -> Head<T>,
+) -> Read<'a, T> {
     let room = wsw::MAX_HEAD.saturating_sub(head.len()).min(data.len());
     if head.is_empty() {
         return match parse(data) {
             Head::Invalid => Read::Invalid,
             Head::Complete(h, len) => {
-                Read::Complete(h, data.get(len..).unwrap_or_default().to_vec())
+                Read::Complete(h, Rest::Borrowed(data.get(len..).unwrap_or_default()))
             }
             Head::Incomplete => {
                 head.extend_from_slice(data.get(..room).unwrap_or_default());
@@ -494,7 +560,7 @@ fn read_head<T>(head: &mut Vec<u8>, data: &[u8], parse: fn(&[u8]) -> Head<T>) ->
             let mut rest = head.get(len..).unwrap_or_default().to_vec();
             rest.extend_from_slice(data.get(room..).unwrap_or_default());
             *head = Vec::new();
-            Read::Complete(h, rest)
+            Read::Complete(h, Rest::Owned(rest))
         }
     }
 }

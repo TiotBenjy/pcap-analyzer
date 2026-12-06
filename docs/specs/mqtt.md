@@ -227,7 +227,10 @@ texte nettoyé). Indice déclaratif, comme les user-agents SIP.
 - Trame invalide : les deux sens s'arrêtent (`protocol_errors` + 1), la connexion garde ce qu'elle avait. Trou
   de réassemblage dans les trames : le sens s'arrête (`gaps` + 1), le découpage WebSocket ne se resynchronise
   pas.
-- Bornes : têtes et charges en attente de décision imputées au budget de sonde (32 Mio partagés) ; une
+- Bornes : têtes et charges en attente de décision imputées au budget de sonde (32 Mio partagés ; têtes
+  coupées entre segments et octets du client avant la réponse : un quart au plus) ; plus de 64 Kio du client
+  avant la réponse, ou 16 trames du serveur sans CONNECT du client (détection sans sous-protocole) : connexion
+  abandonnée ; une
   connexion suivie prend, en plus de sa part fixe, l'état WebSocket (environ 4,5 Kio : décodeurs et tampon de
   démasquage) ; au-delà, ou à la borne de connexions, elle est comptée non suivie.
 - Limites : le premier segment du client doit contenir `GET ` en entier ; WebSocket sur HTTP/2 (RFC 8441) et

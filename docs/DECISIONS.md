@@ -2023,7 +2023,10 @@ acceptée : la remplacer par une nouvelle qui la référence.
     réassemblage dans les trames : le sens s'arrête (compté dans `gaps`), le découpage WebSocket ne se
     resynchronise pas ;
   - **bornes** (ADR-023) : les têtes et les charges en attente de décision sont imputées au budget de sonde
-    de `mqtt` (32 Mio partagés) ; une connexion suivie prend en plus de sa part fixe l'état WebSocket
+    de `mqtt` (32 Mio partagés), les têtes coupées entre segments et les octets du client avant la réponse à
+    un quart au plus de ce budget (les sondes MQTT des autres ports ne sont pas affamées) ; des octets du
+    client au-delà de 64 Kio avant la réponse font abandonner la connexion (jamais coupés) ; la détection
+    sans sous-protocole abandonne après 16 trames du client ou 16 trames du serveur ; une connexion suivie prend en plus de sa part fixe l'état WebSocket
     (décodeurs et tampon de démasquage, environ 4,5 Kio) sur le budget d'état ; au-delà ou à la borne de
     connexions, elle est comptée non suivie, comme sur TCP ;
   - (a) écarté : il faudrait un canal entre analyseurs (le trait `Analyzer` est figé et ne permet pas à un

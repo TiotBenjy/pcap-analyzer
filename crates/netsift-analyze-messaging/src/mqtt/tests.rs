@@ -1124,3 +1124,97 @@ fn ws_timings() {
         );
     }
 }
+
+/// A reassembly hole inside the client frames of a followed WebSocket connection: the client
+/// direction stops (counted once in `gaps`), the broker direction goes on.
+#[test]
+fn ws_hole_stops_one_direction() {
+    let m = Mqtt::V311;
+    let mut sc = Scenario::new();
+    let mut s = sc.tcp_open(
+        ws_hosts::browser(),
+        mqtt_hosts::broker(),
+        &TcpOptions::new(9001),
+    );
+    s.client_send(&ws::request("/mqtt", "b", &["mqtt"], None));
+    s.server_send(&ws::response(Some("mqtt"), None));
+    s.client_send(&ws::binary(
+        Some([1, 1, 1, 1]),
+        &ConnectSpec::v311("holey").encode(),
+    ));
+    s.server_send(&ws::binary(None, &m.connack(false, 0, None)));
+    s.client_send(&ws::binary(
+        Some([2, 2, 2, 2]),
+        &m.publish("a/before", b"1"),
+    ));
+    let lost = s.client_send(&ws::binary(Some([3, 3, 3, 3]), &m.publish("a/lost", b"2")));
+    s.client_send(&ws::binary(Some([4, 4, 4, 4]), &m.publish("a/after", b"3")));
+    s.client_send(&ws::binary(
+        Some([5, 5, 5, 5]),
+        &m.publish("a/after2", b"4"),
+    ));
+    s.server_send(&ws::binary(None, &m.publish("b/delivered", b"5")));
+    s.server_send(&ws::binary(None, &m.publish("b/delivered", b"6")));
+    s.close();
+    sc.remove_packets(lost);
+    let (out, analyzer) = records_with(&sc, &MessagingConfig::default());
+    let [c] = out.conns.as_slice() else {
+        panic!("{:?}", out.conns)
+    };
+    assert_eq!(c.gaps, 1);
+    assert_eq!(c.publish_c2s, 1, "only the PUBLISH before the hole");
+    assert_eq!(c.publish_s2c, 2, "the broker direction goes on");
+    let topics: Vec<_> = out.topics.iter().filter_map(|t| t.topic.clone()).collect();
+    assert!(topics.contains(&"a/before".to_owned()), "{topics:?}");
+    assert!(
+        !topics.iter().any(|t| t.starts_with("a/after")),
+        "{topics:?}"
+    );
+    assert_eq!(analyzer.probe_bytes, 0);
+    assert_eq!(analyzer.ws_head_bytes, 0);
+}
+
+/// Detection of a WebSocket without MQTT subprotocol gives up after 16 server frames without
+/// a client CONNECT; heads cut between segments take at most a quarter of the probe budget.
+#[test]
+fn ws_detection_and_heads_are_bounded() {
+    let mut sc = Scenario::new();
+    let mut s = sc.tcp_open(
+        ws_hosts::browser(),
+        mqtt_hosts::broker(),
+        &TcpOptions::new(8080),
+    );
+    s.client_send(&ws::request("/ws", "b", &[], None));
+    s.server_send(&ws::response(None, None));
+    for _ in 0..20 {
+        s.server_send(&ws::frame(true, false, ws::TEXT, None, b"tick"));
+    }
+    s.client_send(&ws::binary(
+        Some([1, 2, 3, 4]),
+        &ConnectSpec::v311("late").encode(),
+    ));
+    s.close();
+    let (out, analyzer) = records_with(&sc, &MessagingConfig::default());
+    assert_eq!(out.conns.len(), 0);
+    assert_eq!(analyzer.probe_bytes, 0);
+
+    // A request head cut in two: refused when the head share of the budget cannot hold it.
+    let mut sc = Scenario::new();
+    let mut opts = TcpOptions::new(9001);
+    opts.mss = 40;
+    let mut s = sc.tcp_open(ws_hosts::browser(), mqtt_hosts::broker(), &opts);
+    s.client_send(&ws::request("/mqtt", "b", &["mqtt"], None));
+    s.server_send(&ws::response(Some("mqtt"), None));
+    s.client_send(&ws::binary(
+        Some([1, 2, 3, 4]),
+        &ConnectSpec::v311("cut").encode(),
+    ));
+    s.close();
+    let mut config = MessagingConfig::default();
+    config.mqtt.max_probe_bytes = 4 * 64;
+    let (out, analyzer) = records_with(&sc, &config);
+    assert_eq!(out.conns.len(), 0);
+    assert_eq!((analyzer.probe_bytes, analyzer.ws_head_bytes), (0, 0));
+    let (out, _) = records_with(&sc, &MessagingConfig::default());
+    assert_eq!(out.conns.len(), 1);
+}

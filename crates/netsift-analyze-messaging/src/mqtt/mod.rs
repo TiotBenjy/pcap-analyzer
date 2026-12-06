@@ -662,6 +662,8 @@ pub struct MqttAnalyzer {
     active: usize,
     /// Bytes held by the probes of the shard (at most [`MqttConfig::max_probe_bytes`]).
     probe_bytes: usize,
+    /// Part of `probe_bytes` held by WebSocket opening heads (at most a quarter, `ws::HEAD_SHARE`).
+    ws_head_bytes: usize,
     shared: Shared,
     /// MQTT connections detected but not followed ([`MqttRecord::Unfollowed`]).
     unfollowed: u64,
@@ -685,6 +687,7 @@ impl MqttAnalyzer {
             flows: HashMap::new(),
             active: 0,
             probe_bytes: 0,
+            ws_head_bytes: 0,
             shared: Shared::new(&config.mqtt),
             unfollowed: 0,
         }

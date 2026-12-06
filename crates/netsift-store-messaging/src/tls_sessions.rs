@@ -106,17 +106,9 @@ fn conditions(view: &TlsView, q: Option<&str>, range: Option<TimeRange>) -> Cond
     c
 }
 
-/// One page of the sessions of `view`, by time then id.
-pub fn page(
-    conn: &Connection,
-    view: &TlsView,
-    q: Option<&str>,
-    range: Option<TimeRange>,
-    request: &PageRequest,
-) -> Result<Page<TlsEntry>> {
-    let c = conditions(view, q, range);
-    let w = c.sql();
-    let query = Keyset {
+/// The page query of a view, `filter` being its conditions.
+fn keyset(filter: Option<&str>) -> Keyset<'_> {
+    Keyset {
         from: "tls_sessions t \
                LEFT JOIN tls_certificates lc ON lc.sha256 = t.leaf_sha256 \
                LEFT JOIN hosts hc ON hc.ip = t.client_ip LEFT JOIN hosts hs ON hs.ip = t.server_ip",
@@ -130,8 +122,36 @@ pub fn page(
         sort: "t.ts",
         tiebreak: "t.id",
         descending: false,
-        filter: w.as_deref(),
-    };
+        filter,
+    }
+}
+
+/// The SQL of the page and count queries of `view` as [`page`] and [`count`] run them (query
+/// plan tests).
+pub fn queries_sql(view: &TlsView, q: Option<&str>, range: Option<TimeRange>) -> [String; 2] {
+    let c = conditions(view, q, range);
+    let w = c.sql();
+    [keyset(w.as_deref()).sql(true), count_sql(&c)]
+}
+
+fn count_sql(c: &Conditions) -> String {
+    format!(
+        "SELECT count(*) FROM tls_sessions t{}",
+        c.sql().map_or_else(String::new, |w| format!(" WHERE {w}"))
+    )
+}
+
+/// One page of the sessions of `view`, by time then id.
+pub fn page(
+    conn: &Connection,
+    view: &TlsView,
+    q: Option<&str>,
+    range: Option<TimeRange>,
+    request: &PageRequest,
+) -> Result<Page<TlsEntry>> {
+    let c = conditions(view, q, range);
+    let w = c.sql();
+    let query = keyset(w.as_deref());
     keyset_page(conn, &query, &c.params(), request, |r| {
         let client: String = r.get(2)?;
         let server: String = r.get(4)?;
@@ -185,10 +205,7 @@ pub fn count(
     range: Option<TimeRange>,
 ) -> Result<u64> {
     let c = conditions(view, q, range);
-    let sql = format!(
-        "SELECT count(*) FROM tls_sessions t{}",
-        c.sql().map_or_else(String::new, |w| format!(" WHERE {w}"))
-    );
+    let sql = count_sql(&c);
     let n: i64 = conn.query_row(&sql, c.params().as_slice(), |r| r.get(0))?;
     Ok(u64::try_from(n).unwrap_or(0))
 }

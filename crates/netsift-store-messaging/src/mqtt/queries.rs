@@ -1993,6 +1993,11 @@ pub fn tls_page(
     tls_sessions::page(conn, &TLS_VIEW, q, range, request)
 }
 
+/// SQL of the page and count queries of [`tls_page`] and [`count_tls`] (query plan tests).
+pub fn tls_queries_sql(q: Option<&str>, range: Option<TimeRange>) -> [String; 2] {
+    tls_sessions::queries_sql(&TLS_VIEW, q, range)
+}
+
 /// Number of TLS sessions of MQTT.
 pub fn count_tls(conn: &Connection, q: Option<&str>, range: Option<TimeRange>) -> Result<u64> {
     tls_sessions::count(conn, &TLS_VIEW, q, range)

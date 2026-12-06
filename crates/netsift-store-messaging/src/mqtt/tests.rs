@@ -692,19 +692,28 @@ fn tls_sessions_of_mqtt() {
             .unwrap(),
         2
     );
-    // Both read through the partial index.
+    // The queries of the list, its total and the module count read through the partial index,
+    // with and without range (the generated SQL, `?` unbound).
+    let [page_sql, count_sql] = tls_queries_sql(None, None);
+    let [ranged_page, ranged_count] = tls_queries_sql(None, TimeRange::new(15 * S, 35 * S));
     for sql in [
-        "SELECT t.id FROM tls_sessions t WHERE (t.server_port = 8883 OR t.alpn IN ('mqtt', \
-         'x-amzn-mqtt-ca') OR instr(t.alpn_offered, '\"mqtt\"') > 0 OR instr(t.alpn_offered, \
-         '\"x-amzn-mqtt-ca\"') > 0) ORDER BY t.ts, t.id",
+        page_sql,
+        count_sql,
+        ranged_page,
+        ranged_count,
         "SELECT count(*) FROM tls_sessions WHERE (server_port = 8883 OR alpn IN ('mqtt', \
          'x-amzn-mqtt-ca') OR instr(alpn_offered, '\"mqtt\"') > 0 OR instr(alpn_offered, \
-         '\"x-amzn-mqtt-ca\"') > 0) AND ts >= 1 AND ts < 2",
+         '\"x-amzn-mqtt-ca\"') > 0) AND ts >= 1 AND ts < 2"
+            .to_owned(),
     ] {
-        let plan: Vec<String> = conn
-            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
-            .unwrap()
-            .query_map([], |r| r.get::<_, String>(3))
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        // Parameters bound as integers, as the range bounds, cursor and limit are.
+        let n = stmt.parameter_count();
+        let plan: Vec<String> = stmt
+            .query_map(
+                rusqlite::params_from_iter(std::iter::repeat_n(1_i64, n)),
+                |r| r.get::<_, String>(3),
+            )
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();

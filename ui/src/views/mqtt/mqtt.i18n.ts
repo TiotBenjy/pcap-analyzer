@@ -2,6 +2,7 @@
 // (`nav.items.mqtt`, `nav.modules.mqtt`, `views.mqtt`). Same keys in both languages (i18n.test.ts).
 
 import { defineTexts } from '../../i18n/types';
+import { mqttSnEn, mqttSnFr } from './sn/mqttSn.i18n';
 
 export const mqttEn = {
   subtitle: 'MQTT connections, clients, brokers and topics',
@@ -57,7 +58,9 @@ export const mqttEn = {
     brokers: 'Brokers',
     topics: 'Topics',
     messages: 'Messages',
+    sn: 'MQTT-SN',
   },
+  sn: mqttSnEn,
   filter: {
     remove: 'Remove the filter {{label}}',
     client: 'Client: {{client}}',
@@ -493,7 +496,9 @@ export const mqttFr: typeof mqttEn = {
     brokers: 'Brokers',
     topics: 'Topics',
     messages: 'Messages',
+    sn: 'MQTT-SN',
   },
+  sn: mqttSnFr,
   filter: {
     remove: 'Retirer le filtre {{label}}',
     client: 'Client : {{client}}',
@@ -891,7 +896,7 @@ export const texts = defineTexts(
 );
 
 /** Words spelled the same in French (i18n.test.ts). */
-export const sameInFrench = ['broker', 'brokers', 'retain', 'topic', 'topics'];
+export const sameInFrench = ['broker', 'brokers', 'forwarder', 'forwarders', 'retain', 'topic', 'topics'];
 
 /** Field names of the MQTT specifications, written as they are in every language (i18n.test.ts). */
 export const names = [

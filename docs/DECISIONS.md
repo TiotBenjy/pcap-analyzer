@@ -1569,6 +1569,59 @@ acceptée : la remplacer par une nouvelle qui la référence.
   revue d'une branche vérifie la liste des sources de la spec ; `deny.toml` reste la barrière pour les
   dépendances.
 
+## ADR-038 — MQTT-SN : état d'une session qui survit à son flux UDP
+
+- Contexte : P5.16 (`docs/specs/mqtt-sn.md`, décision 11). Une session MQTT-SN (un client vu par une
+  passerelle) dure souvent bien plus que le flux UDP qui la porte : un capteur endormi se tait plusieurs
+  minutes (au-delà de l'expiration de 60 s des flux UDP), revient parfois depuis un autre port (NAT, port
+  éphémère), et un `CONNECT` sans Clean Session reprend la table des identifiants de topics de sa session
+  précédente. Les analyseurs sont instanciés par shard sans état partagé (ARCHITECTURE.md) et le résultat
+  doit être le même quel que soit le nombre de shards et le découpage en chunks.
+- Décision :
+  - **état par shard, clé sans flux** : l'analyseur `mqtt_sn` garde ses sessions dans une table de shard
+    indexée par (adresse et port du client, adresse et port de la passerelle, identifiant du nœud sans fil
+    s'il est encapsulé), et non par flux. `shard_hash` (ADR-032, interface figée) place une paire d'adresses
+    non ordonnée sur un shard, ports ignorés : tous les flux d'une session, et ceux d'un même client vers la
+    même passerelle depuis un autre port, arrivent au même shard, dans l'ordre de capture. Aucun partage entre
+    shards ; un test de l'analyseur vérifie que `shard_hash` ignore les ports (garde-fou si le routage change) ;
+  - **vivant = horodatages, pas mémoire** : après chaque message, la session reçoit `expires_ts` (horodatage du
+    message plus 1,5 fois la durée de veille annoncée si elle dort, sinon 1,5 fois le keep alive, entre 60 s et
+    24 h ; 300 s si le keep alive est inconnu). Elle est vivante pour un message à `t` si et seulement si
+    `t <= expires_ts`, que le shard l'ait encore en mémoire ou non : un message après l'échéance ne la prolonge
+    jamais, il ouvre une session `partial`. Le shard balaie les sessions échues au plus toutes les 30 s de temps
+    paquet (et à `finish`) : quand il le fait ne change rien au résultat ;
+  - **fin résolue en fin d'import** : seules les fins portées par un message (`disconnect`, `gateway`,
+    `reconnect`) sont écrites par l'analyseur ; les autres sessions sont émises avec `end_kind` NULL, leur
+    échéance et leur dernier état, et l'étape `mqttsn` les résout contre le dernier horodatage de la capture
+    (`stats.last_ts`, identique quel que soit le découpage) : `capture` si l'échéance ne l'a pas atteint, sinon
+    `asleep` si elle dormait, sinon `timeout`. Aucun état de fin ne dépend de l'horloge d'un shard ;
+  - **héritage dans une fenêtre fixe** : un `CONNECT` sans Clean Session reprend la table de la session du même
+    ClientId entre les mêmes adresses et vers la même passerelle (adresse et port) dont le dernier message est le
+    plus récent, s'il date d'au plus 1 h (`INHERIT_WINDOW`, temps paquet), quelle que soit la fin de cette
+    session. Le shard garde la table de la dernière session finie de chaque (adresse du client, passerelle,
+    ClientId) au moins jusqu'à `last_ts + 1 h` et ne la purge que sur ce critère ; les sessions encore en mémoire
+    sont aussi candidates : le choix ne dépend que des horodatages ;
+  - **réveil depuis un autre port** : un `PINGREQ` avec ClientId sans session vivante de sa clé est rattaché à la
+    session vivante endormie du même ClientId entre les mêmes adresses et vers le même port de passerelle
+    (`port_changes`) ; jamais entre adresses différentes, faute de garantie de shard. Hors des ports 1883 et
+    1884, le premier datagramme d'un flux est retenu s'il reprend ainsi une session vivante ;
+  - **bornes** : 65 536 sessions suivies (vivantes et tables gardées pour l'héritage) et 32 Mio d'état, partagés
+    entre les shards (ADR-023, au moins 16 sessions et 1 Mio par shard) ; au-delà, une session n'est pas suivie
+    et elle est comptée (`mqtt_sn.sessions_unfollowed`, « au moins n »), une table refusée faute de budget est
+    comptée dans `state_dropped`. Le résultat ne dépend du nombre de shards que lorsqu'une borne est atteinte.
+- Conséquences et limites :
+  - un client silencieux plus longtemps que son keep alive ou sa veille annoncés, puis accepté par la passerelle,
+    apparaît en deux sessions (la seconde `partial`) ; un identifiant enregistré avant la capture reste non résolu ;
+  - réveil d'un client dont l'adresse change (NAT avec une autre adresse publique, DHCP) : nouvelle session ;
+  - la recherche d'un candidat à l'héritage ou au réveil parcourt les sessions du shard (bornées) : linéaire, mais
+    seulement sur un `CONNECT` sans Clean Session ou un `PINGREQ` avec ClientId sans session de sa clé ;
+  - les identifiants de lignes (`mqttsn_messages.id`) suivent l'ordre d'arrivée au writer : les comparaisons
+    entre imports portent sur `(session_id, seq)` ; l'identifiant d'une session est l'index de trame du message
+    qui l'ouvre (ADR-022), stable ;
+  - test d'équivalence fichier unique et chunks d'une minute (coupures pendant les veilles), 1, 4 et 7 shards,
+    avec une capture dont une paire d'adresses envoie beaucoup après l'échéance d'une session d'une autre paire
+    (`crates/netsift-engine/tests/ingest/mqtt_sn.rs`).
+
 ## ADR-039 — Documents : objets non images retenus par HTTP, classés à la fin de l'import
 
 - Contexte : P5.11 (onglet Documents, `docs/specs/documents.md`). ADR-016 ne confiait au disque que les

@@ -248,7 +248,7 @@ fn run(
 /// Imports the closed chunks of the live folder (the open one excluded), as the API does before
 /// it starts a watch.
 fn import_closed(catalog: &Catalog, live: &Live) -> SessionId {
-    let files = folder_files(&live.dir, 1000).unwrap();
+    let files = folder_files(&live.dir, 1000, Duration::ZERO).unwrap();
     let report = ingest_files(
         catalog,
         &live.dir,
@@ -664,7 +664,8 @@ fn a_folder_that_disappears_ends_the_watch() {
     assert_eq!(outcome.error, Some(WatchError::SessionGone));
 }
 
-const BAD: &str = "capture_00009_20000101000000.pcapng";
+/// Named before chunk 1 (not the last capture by name), with packets inside the session.
+const BAD: &str = "capture_00001_19990101000000.pcapng";
 
 #[test]
 fn a_refused_chunk_ends_the_watch_without_touching_the_session() {
@@ -714,4 +715,144 @@ fn a_refused_chunk_ends_the_watch_without_touching_the_session() {
     }
     assert_eq!(state(&catalog, &session), SessionState::Ready);
     assert_eq!(dump(&catalog, &session), before);
+}
+
+/// Runs a watch of the live folder until `stop_at` seconds, with `events` scheduled before.
+fn watch_until(
+    catalog: &Catalog,
+    session: &SessionId,
+    live: &Live,
+    clock: &FakeClock,
+    stop_at: u64,
+) -> (WatchOutcome, Recorder) {
+    let stop = CancelToken::new();
+    let s = stop.clone();
+    clock.at(stop_at, move || s.cancel());
+    let mut recorder = Recorder::default();
+    let outcome = run(
+        catalog,
+        session,
+        &live.dir,
+        settings(),
+        clock,
+        &stop,
+        &CancelToken::new(),
+        &mut recorder,
+    );
+    (outcome, recorder)
+}
+
+#[test]
+fn a_newer_file_that_is_not_a_capture_does_not_close_the_open_chunk() {
+    let tmp = TempDir::new().unwrap();
+    let (catalog, live, session) = started(&tmp, 3);
+    let clock = FakeClock::default();
+    // A log written after chunk 1 was opened: the newest file of the folder.
+    let l = clone(&live);
+    clock.at(10, move || {
+        put(&l.dir.join("capture.log"), b"rotating soon", 10_000);
+    });
+    let l = clone(&live);
+    clock.at(50, move || l.rotate(1, 50));
+    let (outcome, recorder) = watch_until(&catalog, &session, &live, &clock, 150);
+    assert_eq!(outcome.error, None);
+    // The log is tried once (not a capture), chunk 1 only once closed, whole.
+    assert_eq!(recorder.appends, [None, Some(1)]);
+    assert!(
+        recorder
+            .statuses
+            .iter()
+            .filter(|s| s.passes <= 10)
+            .all(|s| s.open_file.as_deref() == Some(live.name(1).as_str()))
+    );
+    assert_eq!(
+        chunk_names(&catalog, &session),
+        [live.name(0), live.name(1)]
+    );
+    let size = |i: usize| std::fs::metadata(&live.sources[i]).unwrap().len();
+    assert_eq!(
+        catalog.get(&session).unwrap().unwrap().source_bytes,
+        size(0) + size(1)
+    );
+}
+
+#[test]
+fn a_file_dated_in_the_future_does_not_close_the_open_chunk() {
+    let tmp = TempDir::new().unwrap();
+    let (catalog, live, session) = started(&tmp, 3);
+    let clock = FakeClock::default();
+    // A capture copied with a date in the future: the newest by date, not the last by name.
+    let l = clone(&live);
+    clock.at(10, move || {
+        put(
+            &l.dir.join("a-future.pcapng"),
+            &std::fs::read(&l.sources[2]).unwrap(),
+            100 * 365 * 86_400_000,
+        );
+    });
+    let l = clone(&live);
+    clock.at(50, move || l.rotate(1, 50));
+    let (outcome, recorder) = watch_until(&catalog, &session, &live, &clock, 150);
+    assert_eq!(outcome.error, None);
+    // Chunk 1 is read once closed, whole; the future file stays the newest, never read.
+    assert_eq!(recorder.appends, [Some(1)]);
+    assert_eq!(
+        chunk_names(&catalog, &session),
+        [live.name(0), live.name(1)]
+    );
+    assert_eq!(outcome.status.pending, 0);
+}
+
+#[test]
+fn a_chunk_older_than_the_previous_one_is_not_read_while_open() {
+    let tmp = TempDir::new().unwrap();
+    let (catalog, live, session) = started(&tmp, 4);
+    let clock = FakeClock::default();
+    // The clock steps back: chunk 2 (being written) is dated before chunk 1 (closed).
+    let l = clone(&live);
+    clock.at(10, move || {
+        l.close(1, 20_000);
+        l.open(2, 15_000);
+    });
+    // Chunk 3 appears, dated after both: chunks 1 and 2 are closed.
+    let l = clone(&live);
+    clock.at(100, move || {
+        l.close(2, 25_000);
+        l.open(3, 30_000);
+    });
+    let (outcome, recorder) = watch_until(&catalog, &session, &live, &clock, 250);
+    assert_eq!(outcome.error, None);
+    // Nothing is read before 100 s (neither the newest by date nor the last by name). Then
+    // chunk 1, unchanged for long, is read at once; chunk 2, just completed, one interval later.
+    assert!(
+        recorder
+            .statuses
+            .iter()
+            .filter(|s| s.passes <= 20)
+            .all(|s| s.appends == 0 && !s.appending)
+    );
+    assert_eq!(recorder.appends, [Some(1), Some(1)]);
+    assert_eq!(
+        chunk_names(&catalog, &session),
+        [live.name(0), live.name(1), live.name(2)]
+    );
+}
+
+#[test]
+fn a_compressed_copy_of_a_chunk_of_the_session_is_skipped() {
+    let tmp = TempDir::new().unwrap();
+    let (catalog, live, session) = started(&tmp, 3);
+    let clock = FakeClock::default();
+    // gzip after the rotation (tcpdump -z): chunk 0 compressed next to chunk 1 being written.
+    let l = clone(&live);
+    clock.at(10, move || {
+        // Its content does not matter: a copy is recognized by its name, never opened.
+        let name = format!("{}.gz", l.name(0));
+        put(&l.dir.join(name), b"\x1f\x8b compressed copy", 9_000);
+        std::fs::remove_file(l.path(0)).unwrap();
+    });
+    let (outcome, recorder) = watch_until(&catalog, &session, &live, &clock, 100);
+    assert_eq!(outcome.error, None);
+    assert_eq!(recorder.appends, Vec::<Option<usize>>::new());
+    assert_eq!(outcome.status.pending, 0);
 }

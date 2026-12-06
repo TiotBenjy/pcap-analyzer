@@ -6,11 +6,13 @@
 //! - **listing only**: each pass lists the folder (names, sizes, modification times, never the
 //!   content), non-recursively, at most [`WatchSettings::max_files`] files; hidden files (name
 //!   starting with `.`, temporary files of copy and sync tools) are ignored;
-//! - **open file**: the newest file of the folder (modification time, then natural name order:
-//!   `cap.pcap10` after `cap.pcap9`) is the one the capture tool may be writing. It is never opened,
-//!   not even probed, until a newer file appears. With [`WatchSettings::settle`], the other files
-//!   must also keep the same size and modification time for that long (folders filled by a copy
-//!   or sync tool);
+//! - **open files**: among the files named like captures, the newest by modification time and the
+//!   last in natural name order (`cap.pcap10` after `cap.pcap9`) are the ones the capture tool may
+//!   be writing (both: a clock step, a file dated in the future or a compression after rotation can
+//!   make them differ). They are never opened, not even probed, until newer files take their
+//!   place. Any other file is read only once its size and modification time are the same as at
+//!   the previous listing, and, with [`WatchSettings::settle`], for that long (folders filled by a
+//!   copy or sync tool);
 //! - **grouping**: a pass appends every new closed file at once, and never less than
 //!   [`WatchSettings::interval`] after the end of the previous append, because each append runs
 //!   the end-of-import steps again over the whole session (ADR-040). Files that arrive during an
@@ -51,6 +53,13 @@ pub const MAX_SETTLE: Duration = Duration::from_hours(1);
 const SLEEP_SLICE: Duration = Duration::from_millis(100);
 /// Chunk rows read per query when loading the files of the session.
 const CHUNK_PAGE: u32 = 1000;
+/// Consecutive listings that may fail (network share briefly unreachable) before the watch ends
+/// with [`WatchError::FolderUnavailable`].
+pub const MAX_LISTING_FAILURES: u32 = 3;
+/// Compression suffixes of a capture file name (`netsift_capture` naming).
+const COMPRESSION_SUFFIXES: [&str; 3] = [".gz", ".zst", ".lz4"];
+/// Extensions of capture files, also with a tcpdump `-C` number (`cap.pcap1`).
+const CAPTURE_EXTENSIONS: [&str; 4] = ["pcap", "pcapng", "cap", "dmp"];
 
 /// Settings of a watch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -241,12 +250,13 @@ impl ListedFile {
     }
 }
 
-/// Files of a folder as the watch sees them: the newest one, which the capture tool may be
-/// writing, and the others (closed), in natural name order.
+/// Files of a folder as the watch sees them: those the capture tool may be writing, and the
+/// others (closed), in natural name order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FolderFiles {
     pub closed: Vec<ListedFile>,
-    pub open: Option<ListedFile>,
+    /// Newest capture by modification time and last capture by name (one file when they agree).
+    pub open: Vec<ListedFile>,
 }
 
 impl FolderFiles {
@@ -256,11 +266,27 @@ impl FolderFiles {
     }
 }
 
-/// Lists `folder` and splits its files into closed ones and the open one (see the module).
-/// Only file metadata is read.
-pub fn folder_files(folder: &Path, max_files: usize) -> Result<FolderFiles, WatchError> {
-    let mut closed = list_folder(folder, max_files)?;
-    let open = open_index(&closed).map(|i| closed.remove(i));
+/// Lists `folder` twice, `pause` apart, and splits its files into the open ones (see the
+/// module) and the closed ones that did not change between the two listings. Only file metadata
+/// is read. Used before an import that starts a watch.
+pub fn folder_files(
+    folder: &Path,
+    max_files: usize,
+    pause: Duration,
+) -> Result<FolderFiles, WatchError> {
+    let first = list_folder(folder, max_files)?;
+    std::thread::sleep(pause);
+    let mut files = list_folder(folder, max_files)?;
+    let open_at = open_indices(&files);
+    let mut open = Vec::new();
+    let mut closed = Vec::new();
+    for (i, f) in files.drain(..).enumerate() {
+        if open_at.contains(&i) {
+            open.push(f);
+        } else if first.contains(&f) {
+            closed.push(f);
+        }
+    }
     Ok(FolderFiles { closed, open })
 }
 
@@ -276,7 +302,13 @@ pub fn list_folder(folder: &Path, max_files: usize) -> Result<Vec<ListedFile>, W
         });
     }
     let mut out = Vec::new();
+    let mut walked = 0usize;
     for item in fs::read_dir(folder).map_err(unavailable)? {
+        // Every entry counts (hidden files and folders too): the bound is on the listing work.
+        walked += 1;
+        if walked > max_files {
+            return Err(WatchError::TooManyFiles { max: max_files });
+        }
         // An error while reading the listing itself (folder unmounted meanwhile).
         let item = item.map_err(unavailable)?;
         let name = item.file_name().to_string_lossy().into_owned();
@@ -294,9 +326,6 @@ pub fn list_folder(folder: &Path, max_files: usize) -> Result<Vec<ListedFile>, W
         if !meta.is_file() {
             continue;
         }
-        if out.len() >= max_files {
-            return Err(WatchError::TooManyFiles { max: max_files });
-        }
         out.push(ListedFile {
             path,
             name,
@@ -312,19 +341,49 @@ pub fn list_folder(folder: &Path, max_files: usize) -> Result<Vec<ListedFile>, W
     Ok(out)
 }
 
-/// Index of the file the capture tool may be writing: the newest by modification time, ties
-/// (coarse timestamps) broken by natural name order.
-fn open_index(files: &[ListedFile]) -> Option<usize> {
-    files
-        .iter()
-        .enumerate()
-        .max_by(|(_, a), (_, b)| {
-            a.mtime_ns
-                .cmp(&b.mtime_ns)
-                .then_with(|| natural_cmp(&a.name, &b.name))
-                .then_with(|| a.path.cmp(&b.path))
-        })
-        .map(|(i, _)| i)
+/// Name without its compression suffix, when it has one.
+fn strip_compression(name: &str) -> Option<&str> {
+    COMPRESSION_SUFFIXES.iter().find_map(|suffix| {
+        let cut = name.len().checked_sub(suffix.len())?;
+        let (stem, tail) = (name.get(..cut)?, name.get(cut..)?);
+        (cut > 0 && tail.eq_ignore_ascii_case(suffix)).then_some(stem)
+    })
+}
+
+/// True for a name a capture tool writes: `.pcap`, `.pcapng`, `.cap`, `.dmp` (also numbered by
+/// tcpdump `-C`: `cap.pcap1`), a number (`trace.1`), or no extension (tcpdump `-C` without one),
+/// each possibly compressed (`.gz`, `.zst`, `.lz4`).
+pub fn capture_name(name: &str) -> bool {
+    let name = strip_compression(name).unwrap_or(name);
+    let Some((_, ext)) = name.rsplit_once('.') else {
+        return true;
+    };
+    let ext = ext.to_ascii_lowercase();
+    let base = ext.trim_end_matches(|c: char| c.is_ascii_digit());
+    base.is_empty() || CAPTURE_EXTENSIONS.contains(&base)
+}
+
+/// Indexes of the files the capture tool may be writing, among those named like captures: the
+/// newest by modification time (ties broken by name) and the last in natural name order.
+fn open_indices(files: &[ListedFile]) -> Vec<usize> {
+    let captures = || {
+        files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| capture_name(&f.name))
+    };
+    let by_name = |a: &ListedFile, b: &ListedFile| {
+        natural_cmp(&a.name, &b.name).then_with(|| a.path.cmp(&b.path))
+    };
+    let newest = captures()
+        .max_by(|(_, a), (_, b)| a.mtime_ns.cmp(&b.mtime_ns).then_with(|| by_name(a, b)))
+        .map(|(i, _)| i);
+    let last = captures()
+        .max_by(|(_, a), (_, b)| by_name(a, b))
+        .map(|(i, _)| i);
+    let mut out: Vec<usize> = newest.into_iter().chain(last).collect();
+    out.dedup();
+    out
 }
 
 /// Natural order of file names: digit runs compare as numbers (`cap.pcap9` < `cap.pcap10`), the
@@ -424,8 +483,9 @@ struct Memory {
     /// Files already given to an append that took nothing from them (copies of chunks of the
     /// session, files that are not captures), or read by an append.
     handled: HashSet<(PathBuf, u64, Option<i64>)>,
-    /// Size and modification time of each listed file, and since when they are the same.
-    seen: HashMap<PathBuf, (FileKey, Duration)>,
+    /// Size and modification time of each listed file, and since when (clock, pass) they are the
+    /// same.
+    seen: HashMap<PathBuf, (FileKey, Duration, u64)>,
     /// End of the last append (clock of the watch).
     last_append_end: Option<Duration>,
 }
@@ -440,12 +500,21 @@ impl Memory {
             })
     }
 
+    /// True for a compressed copy of a chunk of the session (tcpdump `-z`, `gzip` after the
+    /// rotation): same folder, same name without the compression suffix.
+    fn compressed_copy(&self, f: &ListedFile) -> bool {
+        strip_compression(&f.name).is_some_and(|stem| {
+            self.known
+                .contains_key(f.path.with_file_name(stem).to_string_lossy().as_ref())
+        })
+    }
+
     fn is_new(&self, f: &ListedFile) -> bool {
-        !self.in_session(f) && !self.handled.contains(&f.key())
+        !self.in_session(f) && !self.handled.contains(&f.key()) && !self.compressed_copy(f)
     }
 
     /// Records the listing; forgets the files that disappeared.
-    fn observe(&mut self, files: &[ListedFile], now: Duration) {
+    fn observe(&mut self, files: &[ListedFile], now: Duration, pass: u64) {
         let present: HashSet<&Path> = files.iter().map(|f| f.path.as_path()).collect();
         self.seen.retain(|p, _| present.contains(p.as_path()));
         self.handled
@@ -453,21 +522,23 @@ impl Memory {
         for f in files {
             let key = (f.size, f.mtime_ns);
             match self.seen.get_mut(&f.path) {
-                Some((k, _)) if *k == key => {}
-                Some(entry) => *entry = (key, now),
+                Some((k, _, _)) if *k == key => {}
+                Some(entry) => *entry = (key, now, pass),
                 None => {
-                    self.seen.insert(f.path.clone(), (key, now));
+                    self.seen.insert(f.path.clone(), (key, now, pass));
                 }
             }
         }
     }
 
-    fn settled(&self, f: &ListedFile, now: Duration, settle: Duration) -> bool {
-        settle.is_zero()
-            || self
-                .seen
-                .get(&f.path)
-                .is_some_and(|(_, since)| now.saturating_sub(*since) >= settle)
+    /// True when the file has the same size and modification time as at a previous listing
+    /// (never one that changed since the last pass), for at least `settle`.
+    fn settled(&self, f: &ListedFile, now: Duration, pass: u64, settle: Duration) -> bool {
+        self.seen
+            .get(&f.path)
+            .is_some_and(|(_, since, since_pass)| {
+                *since_pass < pass && now.saturating_sub(*since) >= settle
+            })
     }
 }
 
@@ -510,6 +581,8 @@ impl Watch<'_> {
             ..Memory::default()
         };
         let poll = self.settings.poll.max(Duration::from_millis(1));
+        let mut failures = 0u32;
+        let mut listing = 0u64;
         loop {
             if self.stop.is_cancelled() {
                 return Ok(());
@@ -517,7 +590,18 @@ impl Watch<'_> {
             if self.cancel.is_cancelled() {
                 return Err(WatchError::Cancelled);
             }
-            self.pass(&folder, &mut memory, status, observer)?;
+            listing = listing.saturating_add(1);
+            match self.pass(&folder, listing, &mut memory, status, observer) {
+                Ok(()) => failures = 0,
+                // A network share briefly unreachable: tried again at the next pass.
+                Err(WatchError::FolderUnavailable { reason })
+                    if failures.saturating_add(1) < MAX_LISTING_FAILURES =>
+                {
+                    failures += 1;
+                    tracing::debug!("folder listing failed ({failures}): {reason}");
+                }
+                Err(e) => return Err(e),
+            }
             observer.status(status);
             let (stop, cancel) = (self.stop, self.cancel);
             self.clock
@@ -528,22 +612,35 @@ impl Watch<'_> {
     fn pass(
         &self,
         folder: &Path,
+        listing: u64,
         memory: &mut Memory,
         status: &mut WatchStatus,
         observer: &mut dyn WatchObserver,
     ) -> Result<(), WatchError> {
-        let mut files = list_folder(folder, self.settings.max_files)?;
+        let all = list_folder(folder, self.settings.max_files)?;
         let now = self.clock.now();
-        memory.observe(&files, now);
-        let open = open_index(&files).map(|i| files.remove(i));
+        memory.observe(&all, now, listing);
+        let open_at = open_indices(&all);
+        // The last capture by name: the file being written in the usual case.
+        status.open_file = open_at
+            .iter()
+            .filter_map(|&i| all.get(i))
+            .max_by(|a, b| natural_cmp(&a.name, &b.name))
+            .map(|f| f.name.clone());
+        let files: Vec<&ListedFile> = all
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !open_at.contains(i))
+            .map(|(_, f)| f)
+            .collect();
         status.passes = status.passes.saturating_add(1);
         status.last_pass_ns = Some(self.clock.utc_ns());
-        status.open_file = open.map(|f| f.name);
         status.pending = files.iter().filter(|f| memory.is_new(f)).count();
         let settle = self.settings.settle;
         let new: Vec<&ListedFile> = files
             .iter()
-            .filter(|f| memory.is_new(f) && memory.settled(f, now, settle))
+            .copied()
+            .filter(|f| memory.is_new(f) && memory.settled(f, now, listing, settle))
             .collect();
         if new.is_empty() {
             return Ok(());
@@ -551,14 +648,19 @@ impl Watch<'_> {
         let due = memory
             .last_append_end
             .is_none_or(|end| now.saturating_sub(end) >= self.settings.interval);
-        if !due || !observer.may_append() {
+        // Stopped meanwhile (a sleep woken by the stop, or a slow listing): no new append.
+        if !due || self.stop.is_cancelled() || self.cancel.is_cancelled() {
+            return Ok(());
+        }
+        if !observer.may_append() {
             return Ok(());
         }
         // The last chunk of the session still in the folder goes with the new ones (it is
         // skipped by the append): a tcpdump `-C` set needs two files to be recognized as such.
         let anchor = files
             .iter()
-            .filter(|f| memory.in_session(f) && memory.settled(f, now, settle))
+            .copied()
+            .filter(|f| memory.in_session(f) && memory.settled(f, now, listing, settle))
             .max_by(|a, b| natural_cmp(&a.name, &b.name));
         let mut input: Vec<PathBuf> = new.iter().map(|f| f.path.clone()).collect();
         let handled: Vec<_> = new.iter().map(|f| f.key()).collect();
@@ -594,6 +696,18 @@ impl Watch<'_> {
         status.appending = false;
         memory.last_append_end = Some(self.clock.now());
         observer.appended(&result);
+        self.settle_append(result, &files, handled, memory, status)
+    }
+
+    /// What an append leaves to the next passes; the errors that end the watch.
+    fn settle_append(
+        &self,
+        result: Result<AppendReport, EngineError>,
+        files: &[&ListedFile],
+        handled: Vec<(PathBuf, u64, Option<i64>)>,
+        memory: &mut Memory,
+        status: &mut WatchStatus,
+    ) -> Result<(), WatchError> {
         match result {
             Ok(report) => {
                 status.last_append_ns = Some(self.clock.utc_ns());
@@ -680,21 +794,56 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_file_is_open_ties_broken_by_name() {
+    fn the_newest_and_the_last_captures_are_open() {
         let files = [
             file("cap.pcap", Some(5)),
             file("cap.pcap1", Some(9)),
             file("cap.pcap2", Some(7)),
         ];
-        assert_eq!(open_index(&files), Some(1));
+        // A clock step: the last by name is older than the one before it.
+        assert_eq!(open_indices(&files), [1, 2]);
         // Same second (coarse timestamps): the next number is the open one.
         let files = [
             file("cap.pcap9", Some(5)),
             file("cap.pcap10", Some(5)),
             file("cap.pcap8", Some(4)),
         ];
-        assert_eq!(open_index(&files), Some(1));
-        assert_eq!(open_index(&[]), None);
+        assert_eq!(open_indices(&files), [1]);
+        // A newer file that is not a capture is not the open one.
+        let files = [
+            file("run_00001_20261206100000.pcapng", Some(5)),
+            file("run_00002_20261206100500.pcapng", Some(6)),
+            file("Thumbs.db", Some(9)),
+            file("capture.log", Some(9)),
+        ];
+        assert_eq!(open_indices(&files), [1]);
+        // gzip after the rotation: the compressed copy is the newest.
+        let files = [file("cap.pcap1.gz", Some(9)), file("cap.pcap2", Some(8))];
+        assert_eq!(open_indices(&files), [0, 1]);
+        assert_eq!(open_indices(&[]), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn capture_names() {
+        for name in [
+            "cap.pcap",
+            "cap.pcap12",
+            "x_00001_20261206100000.pcapng",
+            "a.cap",
+            "b.dmp",
+            "trace",
+            "trace.1",
+            "cap.pcap.gz",
+            "cap.pcap3.ZST",
+            "c.PCAPNG.lz4",
+        ] {
+            assert!(capture_name(name), "{name}");
+        }
+        for name in ["Thumbs.db", "desktop.ini", "capture.log", "notes.txt"] {
+            assert!(!capture_name(name), "{name}");
+        }
+        assert_eq!(strip_compression("a.pcap.GZ"), Some("a.pcap"));
+        assert_eq!(strip_compression(".gz"), None);
     }
 
     #[test]
@@ -708,9 +857,10 @@ mod tests {
         let names: Vec<_> = files.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["b9.pcap", "b10.pcap"]);
         assert_eq!(files[0].size, 2);
+        // Every entry counts toward the bound, hidden files and folders included.
         assert_eq!(
-            list_folder(tmp.path(), 1),
-            Err(WatchError::TooManyFiles { max: 1 })
+            list_folder(tmp.path(), 3),
+            Err(WatchError::TooManyFiles { max: 3 })
         );
         let missing = list_folder(&tmp.path().join("gone"), 10).unwrap_err();
         assert_eq!(missing.code(), "folder-unavailable");

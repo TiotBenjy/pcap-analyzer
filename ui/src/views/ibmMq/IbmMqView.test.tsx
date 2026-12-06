@@ -3,17 +3,23 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as mqApi from '../../api/ibmMq';
 import * as overviewApi from '../../api/overview';
 import * as api from '../../api/sessions';
+import * as tlsApi from '../../api/tls';
 import type { Endpoint } from '../../api/types/Endpoint';
 import type { IbmMqStats } from '../../api/types/IbmMqStats';
 import type { MqConnectionDetail } from '../../api/types/MqConnectionDetail';
 import type { MqConnectionInfo } from '../../api/types/MqConnectionInfo';
 import type { MqOperationInfo } from '../../api/types/MqOperationInfo';
+import type { MqTlsSessionInfo } from '../../api/types/MqTlsSessionInfo';
 import type { OverviewSummary } from '../../api/types/OverviewSummary';
 import { renderApp, setViewportWide } from '../../test/renderApp';
 import { page, session } from '../../test/sessionFixtures';
 import { setupUser } from '../../test/user';
 
 vi.mock('../../api/sessions');
+vi.mock('../../api/tls', async (importOriginal) => ({
+  ...(await importOriginal<typeof tlsApi>()),
+  getTlsSession: vi.fn(),
+}));
 vi.mock('../../api/overview', async (importOriginal) => {
   const actual = await importOriginal<typeof overviewApi>();
   return { ...actual, getOverviewSummary: vi.fn() };
@@ -467,5 +473,51 @@ describe('IBM MQ view', () => {
     renderApp(`/sessions/${ID}/ibm-mq`);
     const note = await screen.findByTestId('ibm-mq-unfollowed');
     expect(note.textContent).toBe('At least 1,240 IBM MQ connections not analyzed (connection or memory bound reached during the import)');
+  });
+
+  it('lists the TLS sessions with their JA4 in a tooltip, never a button inside the row', async () => {
+    const user = setupUser();
+    const tls: MqTlsSessionInfo = {
+      id: '51',
+      ts_us: T0 + 3_000_000,
+      client: endpoint('10.0.0.5'),
+      client_ip: '10.0.0.5',
+      client_port: 50_001,
+      server: endpoint('10.0.0.1'),
+      server_ip: '10.0.0.1',
+      server_port: 1414,
+      sni: 'app12e-svrconn.chl.mq.ibm.com',
+      channel: 'APP1.SVRCONN',
+      reason: 'port',
+      offered_version: 772,
+      version: 772,
+      cipher_suite: 4865,
+      cipher_name: 'TLS_AES_128_GCM_SHA256',
+      cipher_weak: null,
+      alpn_offered: [],
+      alpn: null,
+      ja3: null,
+      ja3_hash: null,
+      ja4: 't13d0812h2_8daaf6152771_02713d6af862',
+      resumed: false,
+      outcome: 'complete',
+      alert: null,
+      cert_status: 'encrypted',
+      cert_count: 0,
+      leaf_sha256: null,
+      leaf_subject_cn: null,
+      cert_issues: [],
+    };
+    vi.mocked(mqApi.listIbmMqTls).mockResolvedValue(page([tls]));
+    vi.mocked(tlsApi.getTlsSession).mockRejectedValue(new Error('not loaded in this test'));
+    window.location.hash = `#/sessions/${ID}/ibm-mq?tab=tls`;
+    renderApp(`/sessions/${ID}/ibm-mq?tab=tls`);
+    const list = await screen.findByRole('list', { name: 'TLS sessions of IBM MQ' });
+    expect(within(list).getByText('APP1.SVRCONN')).toBeInTheDocument();
+    expect(within(list).getByTitle('t13d0812h2_8daaf6152771_02713d6af862')).toBeInTheDocument();
+    const row = within(list).getByRole('button', { expanded: false });
+    expect(row.querySelector('button')).toBeNull();
+    await user.click(row);
+    expect(within(list).getByRole('button', { expanded: true })).toBeInTheDocument();
   });
 });

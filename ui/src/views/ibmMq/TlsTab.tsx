@@ -4,7 +4,6 @@ import { useIbmMqTls } from '../../api/ibmMqQueries';
 import type { MqTlsSessionInfo } from '../../api/types/MqTlsSessionInfo';
 import { Badge } from '../../components/Badge';
 import { Card } from '../../components/Card';
-import { CopyButton } from '../../components/CopyButton';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
 import { ExpandableList } from '../../components/ExpandableList';
@@ -133,12 +132,10 @@ function SessionRow({ session: s, oneDay }: { session: MqTlsSessionInfo; oneDay:
       <ChannelCell session={s} />
       <span className="hidden min-w-0 flex-wrap items-center gap-1.5 text-meta xl:flex">
         {version !== null && <Badge className="font-mono">{version}</Badge>}
+        {/* The whole JA4 is in the tooltip and in the detail (copyable there: no button inside the row's button). */}
         {s.ja4 !== null && (
-          <span className="flex min-w-0 items-center gap-1">
-            <span data-testid="truncatable" title={s.ja4} className="min-w-0 truncate font-mono text-muted">
-              {shortJa4(s.ja4)}
-            </span>
-            <CopyButton value={s.ja4} name="JA4" />
+          <span data-testid="truncatable" title={s.ja4} className="min-w-0 truncate font-mono text-muted">
+            {shortJa4(s.ja4)}
           </span>
         )}
       </span>

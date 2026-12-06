@@ -321,15 +321,18 @@ function StatBand({ stats: s, sn }: { stats: MqttStats; sn: MqttSnStats }) {
       />
       <StatCard icon={Lock} label={t('views.mqtt.stat.encrypted')} value={formatCount(s.encrypted)} hint={t('views.mqtt.stat.encryptedHint')} />
       {withSn && (
-        <StatCard
-          icon={Antenna}
-          label={t('views.mqtt.sn.card.title')}
-          value={formatCount(sn.sessions)}
-          hint={t('views.mqtt.sn.card.hint', {
-            gateways: formatCount(Math.max(sn.gateways, sn.gateways_announced)),
-            asleep: formatCount(sn.asleep),
-          })}
-        />
+        // Seventh card: across the last line where it would be alone (2 and 3 columns).
+        <div className="col-span-2 grid sm:col-span-3 lg:col-span-1">
+          <StatCard
+            icon={Antenna}
+            label={t('views.mqtt.sn.card.title')}
+            value={formatCount(sn.sessions)}
+            hint={t('views.mqtt.sn.card.hint', {
+              gateways: formatCount(Math.max(sn.gateways, sn.gateways_announced)),
+              asleep: formatCount(sn.asleep),
+            })}
+          />
+        </div>
       )}
     </section>
   );

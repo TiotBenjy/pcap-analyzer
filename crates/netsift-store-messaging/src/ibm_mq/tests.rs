@@ -418,3 +418,163 @@ fn bad_cursor_is_an_error() {
     assert!(queues_page(&conn, &QueueFilter::default(), &request).is_err());
     assert!(queue_managers_page(&conn, &GroupFilter::default(), &request).is_err());
 }
+
+/// Query times on a large synthetic session: 100 000 connections (50 queue managers, 10 000
+/// clients), 1 000 000 stored messages, 200 000 object aggregates over 2 000 queues and 10 000 TLS
+/// sessions (`docs/perf/ibm-mq.md`). Run with
+/// `./x.sh cargo test --release -p netsift-store-messaging ibm_mq::tests::timings -- --ignored --nocapture`.
+#[test]
+#[ignore = "measurement, run on demand in release mode"]
+#[allow(clippy::too_many_lines)] // Data generation, then one timing per query.
+fn timings() {
+    let conn = db();
+    conn.execute_batch("BEGIN").unwrap();
+    for i in 0..100_000_i64 {
+        let n = u32::try_from(i).unwrap();
+        let first = i * 10;
+        let mut c = connection(
+            i,
+            IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + n % 10_000)),
+            first,
+            first + 8,
+        );
+        c.server_ip = IpAddr::V4(Ipv4Addr::from(0xc0a8_0000 + n % 50));
+        c.qmgr = Some(format!("QM{}", i % 50));
+        c.channel = Some(format!("APP{}.SVRCONN", i % 40));
+        c.puts = 10;
+        if i % 7 == 0 {
+            c.login = Some("rejected");
+            c.conn_rc = Some(2035);
+        }
+        if i % 3 == 0 {
+            c.has_password = true;
+            c.password = Some("pw-fixture".to_owned());
+        }
+        IbmMqRow::Connection(Box::new(c)).insert(&conn).unwrap();
+        for k in 0..10_u32 {
+            let queue = format!("APP.Q{}", (i * 10 + i64::from(k)) % 2_000);
+            IbmMqRow::Operation(Box::new(put(
+                i,
+                k,
+                first + i64::from(k),
+                &queue,
+                b"hello world",
+            )))
+            .insert(&conn)
+            .unwrap();
+        }
+        for k in 0..2 {
+            let mut o = object(
+                i,
+                &format!("APP.Q{}", (i * 10 + k) % 2_000),
+                first,
+                first + 8,
+            );
+            o.object_qmgr = format!("QM{}", i % 50);
+            IbmMqRow::Object(Box::new(o)).insert(&conn).unwrap();
+        }
+        if i % 10 == 0 {
+            conn.execute(
+                "INSERT INTO tls_sessions (id, ts, client_ip, client_port, server_ip, server_port, \
+                 outcome, cert_status) VALUES (?1, ?2, '10.0.0.9', 50000, '10.0.0.1', 1414, \
+                 'complete', 'none')",
+                rusqlite::params![1_000_000 + i, first * S],
+            )
+            .unwrap();
+        }
+    }
+    // Other TLS sessions, not of the view.
+    for i in 0..100_000_i64 {
+        conn.execute(
+            "INSERT INTO tls_sessions (id, ts, client_ip, client_port, server_ip, server_port, \
+             outcome, cert_status) VALUES (?1, ?2, '10.0.0.9', 50000, '10.0.0.2', 443, \
+             'complete', 'none')",
+            rusqlite::params![2_000_000 + i, i * 10 * S],
+        )
+        .unwrap();
+    }
+    conn.execute_batch("COMMIT; ANALYZE").unwrap();
+    let total = 1_000_000 * S;
+    for (name, range) in [
+        ("whole", None),
+        ("1 h", TimeRange::new(total / 2, total / 2 + 3_600 * S)),
+        ("half", TimeRange::new(total / 4, total * 3 / 4)),
+    ] {
+        let time = |f: &mut dyn FnMut()| {
+            let t = std::time::Instant::now();
+            f();
+            t.elapsed()
+        };
+        let stats_time = time(&mut || {
+            stats(&conn, range).unwrap();
+        });
+        let filter = ConnectionFilter {
+            range,
+            ..ConnectionFilter::default()
+        };
+        let list_time = time(&mut || {
+            connections_page(&conn, &filter, &PageRequest::first(200)).unwrap();
+            count_connections(&conn, &filter).unwrap();
+        });
+        let signal = ConnectionFilter {
+            signal: Some(Signal::AuthFailures),
+            range,
+            ..ConnectionFilter::default()
+        };
+        let signal_time = time(&mut || {
+            connections_page(&conn, &signal, &PageRequest::first(200)).unwrap();
+            count_connections(&conn, &signal).unwrap();
+        });
+        let signals_time = time(&mut || {
+            signals(&conn, range).unwrap();
+        });
+        let group = GroupFilter { q: None, range };
+        let qmgr_time = time(&mut || {
+            queue_managers_page(&conn, &group, &PageRequest::first(200)).unwrap();
+            count_queue_managers(&conn, &group).unwrap();
+        });
+        let queues = QueueFilter {
+            range,
+            ..QueueFilter::default()
+        };
+        let queues_time = time(&mut || {
+            queues_page(&conn, &queues, &PageRequest::first(200)).unwrap();
+            count_queues(&conn, &queues).unwrap();
+        });
+        let messages = MessageFilter {
+            range,
+            ..MessageFilter::default()
+        };
+        let messages_time = time(&mut || {
+            messages_page(&conn, &messages, &PageRequest::first(200)).unwrap();
+            count_messages(&conn, &messages).unwrap();
+        });
+        let by_queue = MessageFilter {
+            queue: Some("APP.Q7".to_owned()),
+            range,
+            ..MessageFilter::default()
+        };
+        let queue_time = time(&mut || {
+            messages_page(&conn, &by_queue, &PageRequest::first(200)).unwrap();
+            count_messages(&conn, &by_queue).unwrap();
+        });
+        let ops = OperationFilter { call: None, range };
+        let ops_time = time(&mut || {
+            operations_page(&conn, 50_000, &ops, &PageRequest::first(500)).unwrap();
+            count_operations(&conn, 50_000, &ops).unwrap();
+        });
+        let tls_time = time(&mut || {
+            tls_page(&conn, None, range, &PageRequest::first(200)).unwrap();
+            count_tls(&conn, None, range).unwrap();
+        });
+        let detail_time = time(&mut || {
+            connection_detail(&conn, 50_000).unwrap();
+        });
+        println!(
+            "{name}: stats {stats_time:?}, connections {list_time:?}, signal filter \
+             {signal_time:?}, signals {signals_time:?}, queue managers {qmgr_time:?}, queues \
+             {queues_time:?}, messages {messages_time:?}, messages of a queue {queue_time:?}, \
+             operations {ops_time:?}, tls {tls_time:?}, detail {detail_time:?}"
+        );
+    }
+}

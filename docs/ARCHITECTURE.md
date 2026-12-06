@@ -214,7 +214,8 @@ jusqu'à un réimport (ADR-013).
   (index de trame et chunks qui reprennent où la session s'arrêtait, étapes de fin d'import rejouées, ADR-040).
   Surveillance d'un dossier en cours d'écriture : `POST /sessions/{id}/watch { path, interval_s? }` /
   `DELETE`, ou `watch` dans la requête d'import ; un thread par surveillance liste le dossier toutes les 5 s
-  (métadonnées seulement), ne lit jamais le fichier le plus récent (ouvert par l'outil de capture) et ajoute
+  (métadonnées seulement), ne lit jamais les fichiers que l'outil de capture peut écrire (le plus récent par
+  date et le dernier par nom) ni un fichier qui vient de changer, et ajoute
   les nouveaux chunks fermés ensemble, au plus une fois par intervalle ; état dans `SessionSummary.watch`,
   progression sur le même flux, arrêt avec le serveur, pas de reprise au lancement suivant (ADR-041).
 - Save PCAP : `POST /sessions/{id}/exports/pcap` -> job (202), polling `GET /exports/{job}`,
@@ -233,7 +234,8 @@ jusqu'à un réimport (ADR-013).
   (`create: false`) sur `ui/dist`. Si une étape échoue, un dialogue natif l'explique, car une release
   Windows n'a pas de console (ADR-012).
 - Instance unique : un second lancement ramène la fenêtre existante au premier plan et quitte.
-- Fermeture (fenêtre ou Cmd+Q sous macOS) : si un import tourne, un dialogue natif demande confirmation.
+- Fermeture (fenêtre ou Cmd+Q sous macOS) : si un import ou une surveillance de dossier tourne, un dialogue
+  natif demande confirmation.
   À la sortie, l'API arrête les surveillances de dossiers, annule les imports et attend leur writer pendant
   au plus `STOP_LIMIT` (environ 15 s) ; les sessions annulées passent `incomplete`.
 - Plugins : `dialog` (choix de dossier ou de fichier, `nativePicker()` côté UI ; enregistrement d'un

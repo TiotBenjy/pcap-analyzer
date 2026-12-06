@@ -132,10 +132,12 @@ peut aussi démarrer la surveillance (`POST /sessions/import { ..., watch }`), i
 fermés.
 
 1. **Sondage** toutes les 5 s : nom, taille et date de modification des fichiers du dossier, jamais leur
-   contenu ; non récursif, fichiers cachés ignorés, 100 000 fichiers au plus.
-2. **Fichier ouvert** : le plus récent (date, puis ordre naturel des noms) est celui que l'outil écrit ; il
-   n'est ni ouvert ni sondé tant qu'un fichier plus récent n'est pas apparu. Option : taille et date
-   inchangées depuis N secondes (dossier rempli par copie).
+   contenu ; non récursif, fichiers cachés ignorés, 100 000 entrées au plus ; deux listings en échec de
+   suite tolérés (partage réseau).
+2. **Fichiers ouverts** : parmi les fichiers nommés comme des captures, le plus récent par date **et** le
+   dernier par ordre naturel des noms ; ils ne sont ni ouverts ni sondés tant que d'autres n'ont pas pris
+   leur place. Un autre fichier n'est lu que si sa taille et sa date n'ont pas changé depuis le listing
+   précédent. Option : inchangées depuis N secondes (dossier rempli par copie).
 3. **Nouveaux fichiers fermés** (absents de la session tels quels) : ajoutés ensemble par l'ajout de chunks
    (ADR-040), au plus une fois par intervalle (60 s par défaut) ; ceux qui arrivent pendant un ajout attendent
    le suivant. Seuls ces fichiers, plus le dernier chunk de la session, sont inventoriés.
@@ -144,7 +146,12 @@ fermés.
    été ajouté.
 
 Limites : le dernier chunk d'une capture terminée reste « ouvert » (l'ajouter à la main une fois la capture
-arrêtée) ; un anneau qui réutilise ses noms (tcpdump `-C -W`) n'est pas pris en charge ; un seul outil de
-capture par dossier. La surveillance ne survit pas à l'arrêt de l'application. Tests :
+arrêtée), comme un fichier daté dans le futur ou un chunk daté après le suivant (recul d'horloge) tant
+qu'aucun fichier plus récent n'apparaît ; un anneau qui réutilise ses noms (tcpdump `-C -W`) n'est pas pris
+en charge ; un seul outil de capture par dossier. Compression après rotation (tcpdump `-z gzip`) : le chunk
+est lu non compressé quand le suivant apparaît ; sa copie compressée (même nom suffixé `.gz`, `.zst` ou
+`.lz4`) est ignorée, mais si l'outil compresse avant que la surveillance ait lu le chunk (intervalle long)
+et supprime l'original, c'est la copie compressée qui est lue. L'étape 2 de l'assistant inventorie le
+dossier : elle lit l'en-tête et le premier paquet du fichier en cours d'écriture, sans rien enregistrer. La surveillance ne survit pas à l'arrêt de l'application. Tests :
 `netsift-engine/tests/watch.rs` (horloge simulée) : dossier qui grandit égal à l'import unique, fichier
 ouvert jamais lu, regroupement, arrêt, annulation, dossier disparu, refus.

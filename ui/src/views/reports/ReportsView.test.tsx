@@ -36,6 +36,7 @@ function job(over: Partial<ReportJob> = {}): ReportJob {
     session_id: ID,
     kind: 'technical',
     lang: 'fr',
+    format: 'html',
     sections: [],
     from_us: null,
     to_us: null,
@@ -76,11 +77,12 @@ describe('Reports view', () => {
     expect(await screen.findByText('No report yet')).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: 'Summary' })).toBeChecked();
     expect(screen.getByRole('radio', { name: 'English' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'HTML' })).toBeChecked();
     expect(screen.getByRole('switch', { name: 'Show credentials' })).toHaveAttribute('aria-checked', 'false');
     expect(screen.queryByText('Sections')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Generate' }));
     await waitFor(() => {
-      expect(reportsApi.startReport).toHaveBeenCalledWith(ID, { kind: 'summary', lang: 'en', show_credentials: false });
+      expect(reportsApi.startReport).toHaveBeenCalledWith(ID, { kind: 'summary', lang: 'en', format: 'html', show_credentials: false });
     });
   });
 
@@ -98,6 +100,7 @@ describe('Reports view', () => {
       expect(reportsApi.startReport).toHaveBeenCalledWith(ID, {
         kind: 'technical',
         lang: 'fr',
+        format: 'html',
         show_credentials: true,
         sections: ['findings', 'sources', 'traffic', 'web', 'files', 'messaging', 'local', 'indicators', 'credentials'],
       });
@@ -109,6 +112,20 @@ describe('Reports view', () => {
     expect(screen.getByRole('button', { name: 'Generate' })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'All' }));
     expect(screen.getByRole('button', { name: 'Generate' })).toBeEnabled();
+  });
+
+  it('writes a PDF when the format is chosen', async () => {
+    const user = setupUser();
+    renderApp(`/sessions/${ID}/reports`);
+    await screen.findByText('No report yet');
+    expect(screen.getByText('A single self-contained file, read in a web browser.')).toBeInTheDocument();
+    await user.click(screen.getByText('PDF', { exact: true }));
+    expect(screen.getByRole('radio', { name: 'PDF' })).toBeChecked();
+    expect(screen.getByText('A4 pages with page numbers, to print or send.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Generate' }));
+    await waitFor(() => {
+      expect(reportsApi.startReport).toHaveBeenCalledWith(ID, expect.objectContaining({ kind: 'summary', format: 'pdf' }));
+    });
   });
 
   it('uses the active time range unless the whole session is chosen', async () => {
@@ -133,7 +150,13 @@ describe('Reports view', () => {
     const user = setupUser();
     vi.mocked(reportsApi.listReports).mockResolvedValue([
       job({ id: '01JC0FFEE0000000000000JOB2', kind: 'summary', lang: 'en', state: 'running', steps_done: 3, steps_total: 9, findings: null, path: null }),
-      job({ show_credentials: true, from_us: T0, to_us: T0 + 1 }),
+      job({
+        show_credentials: true,
+        from_us: T0,
+        to_us: T0 + 1,
+        format: 'pdf',
+        file_name: 'netsift-01jc0ffe-technical-fr-00000job1.pdf',
+      }),
     ]);
     vi.mocked(reportsApi.cancelReport).mockResolvedValue(job({ state: 'cancelled' }));
     renderApp(`/sessions/${ID}/reports`);
@@ -143,6 +166,8 @@ describe('Reports view', () => {
     expect(within(list).getByText('Writing, step 3 of 9')).toBeInTheDocument();
     expect(within(list).getByText('Credentials shown')).toBeInTheDocument();
     expect(within(list).getByText('Time range')).toBeInTheDocument();
+    expect(within(list).getByText('PDF')).toBeInTheDocument();
+    expect(within(list).getByText('HTML')).toBeInTheDocument();
     expect(within(list).getByText(/^3 findings/)).toBeInTheDocument();
     const download = within(list).getByRole('link', { name: 'Download' });
     expect(download).toHaveAttribute('href', '/api/v1/reports/01JC0FFEE0000000000000JOB1/file');

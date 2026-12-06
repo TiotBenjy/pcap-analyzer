@@ -8,6 +8,7 @@ import { useServerInfo } from '../../api/queries';
 import { useSessionReports, useStartReport } from '../../api/reportQueries';
 import { TOO_MANY_REPORTS } from '../../api/reports';
 import { useSession } from '../../api/sessionQueries';
+import type { ReportFormat } from '../../api/types/ReportFormat';
 import type { ReportJob } from '../../api/types/ReportJob';
 import type { ReportKind } from '../../api/types/ReportKind';
 import type { ReportLang } from '../../api/types/ReportLang';
@@ -98,6 +99,7 @@ function ReportItem({ job, sessionId }: { job: ReportJob; sessionId: string }) {
   const { t } = useTranslation();
   const title = t(`views.reports.list.item.${ITEM_KEYS[job.kind][job.lang]}`);
   const tags = [
+    t(`views.reports.list.format.${job.format}`),
     job.from_us !== null || job.to_us !== null ? t('views.reports.list.rangeTag') : null,
     job.show_credentials ? t('views.reports.list.credentialsTag') : null,
   ].filter((x): x is string => x !== null);
@@ -134,6 +136,7 @@ function ReportForm({ sessionId, range, firstUs, lastUs }: ReportFormProps) {
   const { t, i18n } = useTranslation();
   const [kind, setKind] = useState<ReportKind>('summary');
   const [lang, setLang] = useState<ReportLang>(i18n.language.startsWith('fr') ? 'fr' : 'en');
+  const [format, setFormat] = useState<ReportFormat>('html');
   const [period, setPeriod] = useState<Period>('range');
   const [sections, setSections] = useState<ReadonlySet<ReportSection>>(new Set(SECTIONS));
   const [showCredentials, setShowCredentials] = useState(false);
@@ -145,7 +148,7 @@ function ReportForm({ sessionId, range, firstUs, lastUs }: ReportFormProps) {
   const noSection = kind === 'technical' && sections.size === 0;
 
   const submit = () => {
-    const request: ReportRequest = { kind, lang, show_credentials: showCredentials };
+    const request: ReportRequest = { kind, lang, format, show_credentials: showCredentials };
     if (kind === 'technical' && sections.size < SECTIONS.length) {
       request.sections = SECTIONS.filter((s) => sections.has(s));
     }
@@ -202,6 +205,18 @@ function ReportForm({ sessionId, range, firstUs, lastUs }: ReportFormProps) {
               { value: 'fr', label: t('views.reports.form.fr') },
             ]}
             onChange={setLang}
+          />
+        </Field>
+        <Field label={t('views.reports.form.format')} hint={format === 'html' ? t('views.reports.form.htmlHint') : t('views.reports.form.pdfHint')}>
+          <SegmentedControl
+            hideLabel
+            label={t('views.reports.form.format')}
+            value={format}
+            options={[
+              { value: 'html', label: t('views.reports.form.html') },
+              { value: 'pdf', label: t('views.reports.form.pdf') },
+            ]}
+            onChange={setFormat}
           />
         </Field>
         <Field label={t('views.exportPcap.dialog.scope')} hint={periodText}>

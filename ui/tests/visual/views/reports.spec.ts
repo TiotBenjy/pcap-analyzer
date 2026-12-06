@@ -13,6 +13,7 @@ function job(id: string, over: Partial<ReportJob>): ReportJob {
     session_id: '',
     kind: 'technical',
     lang: 'en',
+    format: 'html',
     sections: [],
     from_us: null,
     to_us: null,
@@ -38,7 +39,14 @@ async function mockJobs(page: Page): Promise<void> {
       if (route.request().method() !== 'GET') return route.continue();
       const jobs: ReportJob[] = [
         job('01JZZZZZZZZZZZZZZZZZZZJOB4', { kind: 'summary', lang: 'fr', state: 'running', steps_done: 4, steps_total: 7, findings: null }),
-        job('01JZZZZZZZZZZZZZZZZZZZJOB3', { show_credentials: true, from_us: T0, to_us: T0 + 60_000_000, created_at_us: T0 - 600_000_000 }),
+        job('01JZZZZZZZZZZZZZZZZZZZJOB3', {
+          format: 'pdf',
+          file_name: 'netsift-01jzzzzz-technical-en-zzzzjob3.pdf',
+          show_credentials: true,
+          from_us: T0,
+          to_us: T0 + 60_000_000,
+          created_at_us: T0 - 600_000_000,
+        }),
         job('01JZZZZZZZZZZZZZZZZZZZJOB2', {
           kind: 'summary',
           state: 'failed',
@@ -70,6 +78,14 @@ defineShots({
       await expect(page.getByRole('checkbox', { name: D.views.reports.section.appendix })).toBeChecked();
       await page.getByRole('switch', { name: D.views.reports.form.credentials }).click();
       await expect(page.getByText(D.views.reports.form.credentialsWarning)).toBeVisible();
+    },
+  },
+  'reports-pdf': {
+    path: sessionView('reports'),
+    check: async ({ page, D }) => {
+      await page.getByText(D.views.reports.form.pdf, { exact: true }).click();
+      await expect(page.getByRole('radio', { name: D.views.reports.form.pdf })).toBeChecked();
+      await expect(page.getByText(D.views.reports.form.pdfHint)).toBeVisible();
     },
   },
   'reports-range': {

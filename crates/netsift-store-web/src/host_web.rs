@@ -11,7 +11,7 @@ use std::net::IpAddr;
 
 use rusqlite::{Connection, OptionalExtension};
 
-use crate::error::Result;
+use crate::error::{Result, StoreError};
 use crate::range::{TimeRange, query_ranged, query_row_ranged};
 use netsift_store_core::host::{ActivitySpec, HostActivity, activities};
 
@@ -192,10 +192,31 @@ fn client_messages(conn: &Connection) -> Result<&'static str> {
 
 /// What the web group knows about `ip`, over `range` when given.
 pub fn host_web(conn: &Connection, ip: IpAddr, range: Option<TimeRange>) -> Result<HostWeb> {
+    let messages = client_messages(conn)?;
+    match read(conn, ip, range, messages) {
+        // Dropped between the check and the query: an append started meanwhile (ADR-040).
+        Err(e) if messages != "dns_messages" && is_missing_index(&e) => {
+            read(conn, ip, range, "dns_messages")
+        }
+        other => other,
+    }
+}
+
+/// True for the error of a query naming an index that no longer exists.
+fn is_missing_index(e: &StoreError) -> bool {
+    matches!(e, StoreError::Sqlite(rusqlite::Error::SqliteFailure(_, Some(msg))) if msg.contains("no such index"))
+}
+
+/// [`host_web`], the queries of a client reading `messages` (the table, with its index or not).
+fn read(
+    conn: &Connection,
+    ip: IpAddr,
+    range: Option<TimeRange>,
+    messages: &str,
+) -> Result<HostWeb> {
     let text = ip.to_string();
     let mut out = HostWeb::default();
     let ts = point(range, "ts");
-    let messages = client_messages(conn)?;
 
     let (queries, names, errors): (i64, i64, Option<i64>) = query_row_ranged(
         conn,
@@ -263,8 +284,10 @@ pub fn host_web(conn: &Connection, ip: IpAddr, range: Option<TimeRange>) -> Resu
     out.tls_requested = top("tls_sessions", "client_ip", "sni")?;
     out.tls_served = top("tls_sessions", "server_ip", "sni")?;
     let mut specs = ACTIVITY.to_vec();
-    if let Some(dns_client) = specs.first_mut() {
-        dns_client.table = messages;
+    if let Some(dns_client) = specs.first_mut()
+        && messages != "dns_messages"
+    {
+        dns_client.table = "dns_messages INDEXED BY dns_messages_client";
     }
     out.activity = activities(conn, &specs, ip, range)?;
     Ok(out)

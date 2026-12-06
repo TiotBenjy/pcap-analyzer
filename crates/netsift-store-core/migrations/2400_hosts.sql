@@ -17,3 +17,10 @@ CREATE INDEX tls_sessions_client ON tls_sessions (client_ip, ts);
 -- names asked the most, over the session or a range, without reading the rows.
 CREATE INDEX dns_messages_client ON dns_messages (client_ip, ts, qname, qtype, rcode, server_ip)
     WHERE has_query = 1;
+
+-- An import or an append interrupted before its step `indexes` keeps the definitions of the indexes it
+-- dropped (ADR-023, ADR-040): the former indexes of the flows must not come back with them.
+UPDATE meta
+SET value = (SELECT json_group_array(json(e.value)) FROM json_each(meta.value) e
+             WHERE json_extract(e.value, '$[0]') NOT IN ('flows_src_ip', 'flows_dst_ip'))
+WHERE key = 'import.deferred_indexes';

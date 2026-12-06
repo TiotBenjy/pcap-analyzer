@@ -12,3 +12,12 @@ export function hostPath(sessionId: string, ip: string): string {
 export function hostsPath(sessionId: string): string {
   return sessionPath(sessionId, '/hosts');
 }
+
+/** The address of a host path parameter, or `null` when it is not valid percent-encoding. */
+export function decodedAddress(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}

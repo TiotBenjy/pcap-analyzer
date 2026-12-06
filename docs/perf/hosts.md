@@ -74,7 +74,15 @@ dates de ses transactions lus ligne par ligne par `http_transactions_server`), c
 - `http_transactions_client` et `tls_sessions_client` : deux colonnes, négligeables à côté.
 
 Index différés pendant l'import et construits par l'étape `indexes` (ADR-023), ou par la migration à la première
-ouverture d'une session existante.
+ouverture d'une session existante. Pour une grosse session ancienne, cette première ouverture construit les cinq
+index d'un coup, dans la transaction de la migration (ADR-013) : un tri par index, soit, par extrapolation des
+mesures de l'étape `indexes` (`docs/PERFORMANCE.md`, environ 5 s pour les index du filtre temporel sur le banc de
+8,9 M paquets), quelques secondes de plus sur ce banc avant la réponse de la première requête ; les ouvertures
+suivantes n'en paient rien. Non mesuré sur le banc lui-même.
+
+Suivi : `objects` n'a pas d'index par adresse ; la section Fichiers parcourt la table (une ligne par contenu
+distinct, petite à côté des flux sur les sessions mesurées). Un index `(client_ip)` et `(server_ip)` serait à
+ajouter si une capture réelle en extrait des centaines de milliers.
 
 ### Interface
 

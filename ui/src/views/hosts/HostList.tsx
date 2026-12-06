@@ -33,6 +33,8 @@ import { hostPath } from './hostPath';
 
 const SELECT_CLASS = 'h-8 w-full min-w-0 rounded-md border border-line bg-surface px-2 text-body sm:w-auto sm:max-w-56';
 const SORTS: readonly HostListSort[] = ['bytes', 'last_seen', 'address'];
+/** Longest search text of `/hosts` (`netsift_store_traffic::hosts::MAX_QUERY_LEN`). */
+const MAX_QUERY_LEN = 256;
 
 /** Filters of the list, kept in the URL (back from a host page finds the list as it was). */
 interface ListSearch {
@@ -198,7 +200,13 @@ export function HostList({ sessionId }: { sessionId: string }) {
           }
           filters={
             <div role="search" className="flex min-w-0 flex-wrap items-center gap-2">
-              <SearchInput value={text} onChange={setText} placeholder={t('views.hosts.list.search')} className="flex-1 basis-48 sm:max-w-72" />
+              <SearchInput
+                value={text}
+                onChange={setText}
+                placeholder={t('views.hosts.list.search')}
+                className="flex-1 basis-48 sm:max-w-72"
+                maxLength={MAX_QUERY_LEN}
+              />
               {categoryOptions.length > 0 && (
                 <MultiSelect
                   label={t('views.hosts.list.categories')}

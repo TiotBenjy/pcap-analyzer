@@ -232,6 +232,27 @@ fn a_range_keeps_the_records_inside() {
     assert_eq!(resolved.resolved[0].count, 1);
 }
 
+#[test]
+fn the_queries_of_a_client_do_without_their_index() {
+    let conn = sample();
+    let ip: IpAddr = CLIENT.parse().unwrap();
+    let with = host_web(&conn, ip, None).unwrap();
+    // Dropped by an import or an append (ADR-023, ADR-040): the plain table, same answer.
+    conn.execute_batch("DROP INDEX dns_messages_client")
+        .unwrap();
+    assert_eq!(client_messages(&conn).unwrap(), "dns_messages");
+    assert_eq!(host_web(&conn, ip, None).unwrap(), with);
+    // A query naming the missing index fails with the error that `host_web` replays.
+    let e = read(
+        &conn,
+        ip,
+        None,
+        "dns_messages INDEXED BY dns_messages_client",
+    )
+    .unwrap_err();
+    assert!(is_missing_index(&e), "{e}");
+}
+
 /// Query timings of the « DNS et web » section on a large synthetic session
 /// (`docs/perf/hosts.md`). Run with
 /// `./x.sh cargo test --release -p netsift-store-web host_web::tests::timings -- --ignored --nocapture`.

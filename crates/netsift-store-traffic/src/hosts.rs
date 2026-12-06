@@ -306,8 +306,7 @@ pub fn timeline(
     } else {
         usize::try_from(span.saturating_add(bucket - 1) / bucket).unwrap_or(0)
     };
-    let mut sent = vec![0f64; buckets];
-    let mut received = vec![0f64; buckets];
+    let mut spread = Spread::new(period, bucket, buckets);
     if buckets > 0 {
         let text = ip.to_string();
         // Flows initiated (sent = forward bytes), then received (sent = reverse bytes).
@@ -320,69 +319,112 @@ pub fn timeline(
         let mut rows = stmt.query(params![text, period.from_ns(), period.to_ns()])?;
         while let Some(r) = rows.next()? {
             let (first, last): (i64, i64) = (r.get(0)?, r.get(1)?);
-            let (out, inn): (i64, i64) = (r.get(2)?, r.get(3)?);
-            spread(
-                &mut sent,
-                &mut received,
-                period.from_ns(),
-                bucket,
-                (first, last.max(first)),
-                period.to_ns(),
-                (out, inn),
-            );
+            spread.add(first, last.max(first), [r.get(2)?, r.get(3)?]);
         }
     }
-    let round = |v: Vec<f64>| -> Vec<u64> {
-        v.into_iter()
-            .map(|x| {
-                // Bounded, non-negative: the cast saturates.
-                #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                let r = x.round().max(0.0) as u64;
-                r
-            })
-            .collect()
-    };
+    let [sent, received] = spread.finish();
     Ok(Timeline {
         start_ns: period.from_ns(),
         bucket_ns: bucket,
-        sent: round(sent),
-        received: round(received),
+        sent,
+        received,
     })
 }
 
-/// Adds the bytes of one flow (`[first, last]`, inclusive) to the buckets of `[start, end)`.
-#[allow(clippy::cast_precision_loss)] // byte counts and durations far below 2^53 in practice
-fn spread(
-    sent: &mut [f64],
-    received: &mut [f64],
+/// Bytes of flows spread evenly over their span into the buckets of a period, in constant time per
+/// flow: the partial first and last buckets of a flow are added directly, the full buckets between
+/// them through a difference array (one addition at each end), summed once at the end.
+struct Spread {
     start: i64,
-    bucket: i64,
-    (first, last): (i64, i64),
     end: i64,
-    (out, inn): (i64, i64),
-) {
-    let a = first.max(start);
-    let b = last.min(end.saturating_sub(1));
-    if b < a || bucket <= 0 {
-        return;
+    bucket: i64,
+    /// Sent, received: bytes of the partial buckets.
+    direct: [Vec<f64>; 2],
+    /// Sent, received: difference array of the bytes of the full buckets (one more slot).
+    full: [Vec<f64>; 2],
+}
+
+impl Spread {
+    fn new(period: TimeRange, bucket: i64, buckets: usize) -> Self {
+        Self {
+            start: period.from_ns(),
+            end: period.to_ns(),
+            bucket,
+            direct: [vec![0.0; buckets], vec![0.0; buckets]],
+            full: [vec![0.0; buckets + 1], vec![0.0; buckets + 1]],
+        }
     }
-    let duration = (last - first).saturating_add(1) as f64;
-    let (out, inn) = (out.max(0) as f64, inn.max(0) as f64);
-    let first_bucket = usize::try_from((a - start) / bucket).unwrap_or(0);
-    let last_bucket = usize::try_from((b - start) / bucket).unwrap_or(0);
-    for i in first_bucket..=last_bucket.min(sent.len().saturating_sub(1)) {
-        let i64_i = i64::try_from(i).unwrap_or(i64::MAX);
-        let lo = start.saturating_add(i64_i.saturating_mul(bucket));
-        let hi = lo.saturating_add(bucket).saturating_sub(1);
-        let overlap = (b.min(hi) - a.max(lo)).saturating_add(1);
-        if overlap <= 0 {
-            continue;
+
+    fn buckets(&self) -> usize {
+        self.direct[0].len()
+    }
+
+    /// Adds one flow (`[first, last]`, inclusive), `bytes` sent and received by the host.
+    #[allow(clippy::cast_precision_loss)] // byte counts and durations far below 2^53 in practice
+    fn add(&mut self, first: i64, last: i64, bytes: [i64; 2]) {
+        let n = self.buckets();
+        let a = first.max(self.start);
+        let b = last.min(self.end.saturating_sub(1));
+        if b < a || self.bucket <= 0 || n == 0 {
+            return;
         }
-        let share = overlap as f64 / duration;
-        if let (Some(s), Some(r)) = (sent.get_mut(i), received.get_mut(i)) {
-            *s += out * share;
-            *r += inn * share;
+        let duration = last.saturating_sub(first).saturating_add(1) as f64;
+        let first_bucket = usize::try_from((a - self.start) / self.bucket).unwrap_or(0);
+        let last_bucket = usize::try_from((b - self.start) / self.bucket)
+            .unwrap_or(usize::MAX)
+            .min(n - 1);
+        let (start, bucket) = (self.start, self.bucket);
+        let overlap = |i: usize| -> f64 {
+            let lo =
+                start.saturating_add(i64::try_from(i).unwrap_or(i64::MAX).saturating_mul(bucket));
+            let hi = lo.saturating_add(bucket).saturating_sub(1);
+            b.min(hi).saturating_sub(a.max(lo)).saturating_add(1).max(0) as f64
+        };
+        for (dir, value) in bytes.into_iter().enumerate() {
+            let rate = value.max(0) as f64 / duration;
+            let (Some(direct), Some(full)) = (self.direct.get_mut(dir), self.full.get_mut(dir))
+            else {
+                continue;
+            };
+            if let Some(d) = direct.get_mut(first_bucket) {
+                *d += rate * overlap(first_bucket);
+            }
+            if last_bucket > first_bucket {
+                if let Some(d) = direct.get_mut(last_bucket) {
+                    *d += rate * overlap(last_bucket);
+                }
+                if last_bucket > first_bucket + 1 {
+                    let whole = rate * bucket as f64;
+                    if let Some(f) = full.get_mut(first_bucket + 1) {
+                        *f += whole;
+                    }
+                    if let Some(f) = full.get_mut(last_bucket) {
+                        *f -= whole;
+                    }
+                }
+            }
         }
+    }
+
+    /// Bytes sent and received per bucket, rounded.
+    fn finish(self) -> [Vec<u64>; 2] {
+        let [ds, dr] = self.direct;
+        let [fs, fr] = self.full;
+        let sum = |direct: Vec<f64>, full: Vec<f64>| -> Vec<u64> {
+            let mut running = 0.0;
+            direct
+                .into_iter()
+                .zip(full)
+                .map(|(d, f)| {
+                    running += f;
+                    // Bounded, non-negative: the cast saturates.
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    let v = (d + running).round().max(0.0) as u64;
+                    v
+                })
+                .collect()
+        };
+        [sum(ds, fs), sum(dr, fr)]
     }
 }
 

@@ -58,6 +58,29 @@ impl Window {
     }
 }
 
+/// Period conditions written by the queries of this crate, the longest first. Over the whole
+/// session they are always true and are removed from the text before it is prepared: left in,
+/// they lead SQLite to scan a table through a time index (one lookup per row) instead of reading
+/// it in order, several times slower on millions of flows.
+const PERIOD_TERMS: [&str; 3] = [
+    "s.ts >= ?1 AND s.ts < ?2",
+    "first_ts < ?2 AND last_ts >= ?1",
+    "ts >= ?1 AND ts < ?2",
+];
+
+/// The query for the period: as written under a range, without its period conditions over the
+/// whole session (they become `1`, and the statement then has no placeholder).
+pub(crate) fn sql_for(sql: &str, w: Window) -> std::borrow::Cow<'_, str> {
+    if w.range.is_some() || !PERIOD_TERMS.iter().any(|t| sql.contains(t)) {
+        return std::borrow::Cow::Borrowed(sql);
+    }
+    let mut s = sql.to_owned();
+    for t in PERIOD_TERMS {
+        s = s.replace(t, "1");
+    }
+    std::borrow::Cow::Owned(s)
+}
+
 /// Binds the period to the first placeholders the statement has (`?1`, then `?2`).
 fn bind<'s>(stmt: &'s mut Statement<'_>, w: Window) -> rusqlite::Result<rusqlite::Rows<'s>> {
     let all = [w.from, w.to];
@@ -76,7 +99,7 @@ pub(crate) fn unsigned(v: i64) -> u64 {
 
 /// One integer (`NULL` reads 0).
 pub(crate) fn count(conn: &Connection, sql: &str, w: Window) -> Result<u64> {
-    let mut stmt = conn.prepare(sql)?;
+    let mut stmt = conn.prepare(&sql_for(sql, w))?;
     let mut rows = bind(&mut stmt, w)?;
     Ok(match rows.next()? {
         Some(row) => unsigned(row.get::<_, Option<i64>>(0)?.unwrap_or(0)),
@@ -87,7 +110,7 @@ pub(crate) fn count(conn: &Connection, sql: &str, w: Window) -> Result<u64> {
 /// `(label, count)` rows, as many as the query returns (it carries its own `LIMIT`). A `NULL`
 /// label reads as empty (rendered as "unknown").
 pub(crate) fn counts(conn: &Connection, sql: &str, w: Window) -> Result<Vec<Count>> {
-    let mut stmt = conn.prepare(sql)?;
+    let mut stmt = conn.prepare(&sql_for(sql, w))?;
     let mut rows = bind(&mut stmt, w)?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
@@ -95,6 +118,37 @@ pub(crate) fn counts(conn: &Connection, sql: &str, w: Window) -> Result<Vec<Coun
         let value = unsigned(row.get::<_, Option<i64>>(1)?.unwrap_or(0));
         out.push(Count::new(crate::model::bounded(&label), value));
     }
+    Ok(out)
+}
+
+/// Calls `f` on each row of a query for the period, without keeping them (streamed: a caller
+/// that keeps a bounded part of the rows uses bounded memory).
+pub(crate) fn for_each(
+    conn: &Connection,
+    sql: &str,
+    w: Window,
+    mut f: impl FnMut(&rusqlite::Row<'_>) -> Result<()>,
+) -> Result<()> {
+    let mut stmt = conn.prepare(&sql_for(sql, w))?;
+    let mut rows = bind(&mut stmt, w)?;
+    while let Some(row) = rows.next()? {
+        f(row)?;
+    }
+    Ok(())
+}
+
+/// Rows of a query for the period, mapped one by one (the query bounds them with its `LIMIT`).
+pub(crate) fn rows<T>(
+    conn: &Connection,
+    sql: &str,
+    w: Window,
+    mut map: impl FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+) -> Result<Vec<T>> {
+    let mut out = Vec::new();
+    for_each(conn, sql, w, |row| {
+        out.push(map(row)?);
+        Ok(())
+    })?;
     Ok(out)
 }
 
@@ -153,6 +207,20 @@ pub(crate) fn transport_name(proto: i64) -> String {
     }
 }
 
+fn session_meta(session: &SessionInput) -> crate::model::SessionMeta {
+    crate::model::SessionMeta {
+        id: session.id.clone(),
+        name: crate::model::bounded(&session.name),
+        state: session.state.clone(),
+        sources: session
+            .sources
+            .iter()
+            .take(crate::model::MAX_FILES)
+            .map(|p| file_name(&p.to_string_lossy()))
+            .collect(),
+    }
+}
+
 /// Builds the report.
 pub(crate) fn build(
     conn: &Connection,
@@ -169,7 +237,7 @@ pub(crate) fn build(
         .filter(|s| options.has(s.module.section()))
         .collect();
     let has = |s: Section| sections.contains(&s);
-    let total = 3
+    let total = 4
         + u32::from(has(Section::Sources))
         + u32::from(has(Section::Traffic) && options.kind == crate::ReportKind::Technical)
         + u32::try_from(module_specs.len()).unwrap_or(0)
@@ -194,6 +262,7 @@ pub(crate) fn build(
     let traffic = overview::traffic(conn, w, session_first_ns, session_last_ns)?;
     step(progress)?;
     let findings = crate::rules::evaluate(conn, w)?;
+    step(progress)?;
     let observed = modules::observed(conn, w)?;
     step(progress)?;
     let sources = if has(Section::Sources) {
@@ -235,17 +304,7 @@ pub(crate) fn build(
         lang: options.lang,
         generator: generator.to_owned(),
         generated_at_ns: options.generated_at_ns,
-        session: crate::model::SessionMeta {
-            id: session.id.clone(),
-            name: crate::model::bounded(&session.name),
-            state: session.state.clone(),
-            sources: session
-                .sources
-                .iter()
-                .take(crate::model::MAX_FILES)
-                .map(|p| file_name(&p.to_string_lossy()))
-                .collect(),
-        },
+        session: session_meta(session),
         period: Period {
             session_first_ns,
             session_last_ns,
@@ -280,5 +339,18 @@ mod tests {
         assert_eq!(file_name("/a/dir/"), "dir");
         assert_eq!(transport_name(6), "TCP");
         assert_eq!(transport_name(47), "IP 47");
+    }
+
+    #[test]
+    fn period_terms_are_dropped_over_the_whole_session() {
+        let sql = "SELECT 1 FROM t s WHERE a = 1 AND s.ts >= ?1 AND s.ts < ?2 \
+                   UNION SELECT 1 FROM f WHERE first_ts < ?2 AND last_ts >= ?1 AND ts >= ?1 AND ts < ?2";
+        assert_eq!(
+            sql_for(sql, Window::new(None)),
+            "SELECT 1 FROM t s WHERE a = 1 AND 1 UNION SELECT 1 FROM f WHERE 1 AND 1"
+        );
+        let ranged = Window::new(TimeRange::new(1, 2));
+        assert_eq!(sql_for(sql, ranged), sql);
+        assert_eq!(sql_for("SELECT 1", Window::new(None)), "SELECT 1");
     }
 }

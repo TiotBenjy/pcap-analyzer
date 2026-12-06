@@ -158,9 +158,7 @@ fn evidence(
     w: Window,
     map: impl Fn(&rusqlite::Row<'_>) -> rusqlite::Result<Evidence>,
 ) -> Result<Vec<Evidence>> {
-    let mut stmt = conn.prepare(&format!("{sql} LIMIT {MAX_EVIDENCE}"))?;
-    let rows = stmt.query_map([w.from, w.to], map)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    crate::collect::rows(conn, &format!("{sql} LIMIT {MAX_EVIDENCE}"), w, map)
 }
 
 fn fact(key: FactKey, value: Option<String>) -> Option<Fact> {
@@ -361,36 +359,42 @@ fn certificate_issues(conn: &Connection, w: Window) -> Result<(u64, Vec<Evidence
 
 /// Sources of at least [`SCAN_MIN_TARGETS`] failed TCP attempts (SYN unanswered or reset, at most
 /// [`SCAN_MAX_PACKETS`] packets) to distinct `(host, port)` pairs.
+///
+/// One scan of the flows, read in table order (`NOT INDEXED`: grouping through the index of the
+/// source address costs one table lookup per flow, 30 times slower on 850 000 flows); every source
+/// is counted and the [`MAX_EVIDENCE`] with the most attempts are kept.
 fn port_scan(conn: &Connection, w: Window) -> Result<(u64, Vec<Evidence>)> {
     let grouped = format!(
-        "SELECT src_ip, count(*) AS attempts, count(DISTINCT dst_ip) AS hosts, \
-                count(DISTINCT dst_port) AS ports, min(first_ts) AS first, min(id) AS flow \
-         FROM flows WHERE transport = 6 AND tcp_state IN ('syn_sent', 'reset') \
+        "SELECT src_ip, count(*), count(DISTINCT dst_ip), count(DISTINCT dst_port), \
+                min(first_ts), min(id) \
+         FROM flows NOT INDEXED WHERE transport = 6 AND tcp_state IN ('syn_sent', 'reset') \
            AND packets_fwd + packets_rev <= {SCAN_MAX_PACKETS} \
            AND first_ts < ?2 AND last_ts >= ?1 \
          GROUP BY src_ip HAVING count(DISTINCT dst_ip || ' ' || dst_port) >= {SCAN_MIN_TARGETS}"
     );
-    let total = count(conn, &format!("SELECT count(*) FROM ({grouped})"), w)?;
-    let ev = evidence(
-        conn,
-        &format!("SELECT * FROM ({grouped}) ORDER BY attempts DESC, src_ip"),
-        w,
-        |r| {
-            Ok(Evidence {
-                frame: None,
-                flow: flow_of(r, 5)?,
-                ts_ns: r.get(4)?,
-                source: Some(label(r, 0)?),
-                target: None,
-                facts: facts([
-                    fact(FactKey::Attempts, Some(label(r, 1)?)),
-                    fact(FactKey::Hosts, Some(label(r, 2)?)),
-                    fact(FactKey::Ports, Some(label(r, 3)?)),
-                ]),
-            })
-        },
-    )?;
-    Ok((total, ev))
+    let mut total = 0u64;
+    let mut kept: Vec<(u64, Evidence)> = Vec::new();
+    crate::collect::for_each(conn, &grouped, w, |r| {
+        total += 1;
+        let attempts = unsigned(r.get(1)?);
+        let evidence = Evidence {
+            frame: None,
+            flow: flow_of(r, 5)?,
+            ts_ns: r.get(4)?,
+            source: Some(label(r, 0)?),
+            target: None,
+            facts: facts([
+                fact(FactKey::Attempts, Some(label(r, 1)?)),
+                fact(FactKey::Hosts, Some(label(r, 2)?)),
+                fact(FactKey::Ports, Some(label(r, 3)?)),
+            ]),
+        };
+        kept.push((attempts, evidence));
+        kept.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.source.cmp(&b.1.source)));
+        kept.truncate(MAX_EVIDENCE);
+        Ok(())
+    })?;
+    Ok((total, kept.into_iter().map(|(_, e)| e).collect()))
 }
 
 /// SIP messages whose user agent names a scanning tool (`sip_messages.scanner`), per source.

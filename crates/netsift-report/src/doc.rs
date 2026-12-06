@@ -63,6 +63,8 @@ pub struct Column {
     pub align: Align,
     /// Fixed-width font (addresses, hashes, numbers of frames).
     pub mono: bool,
+    /// Never wrapped (frame and flow numbers, timestamps).
+    pub nowrap: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +79,7 @@ impl Column {
             label: label.into(),
             align: Align::Left,
             mono: false,
+            nowrap: false,
         }
     }
 
@@ -85,6 +88,17 @@ impl Column {
             label: label.into(),
             align: Align::Left,
             mono: true,
+            nowrap: false,
+        }
+    }
+
+    /// Identifier or timestamp: fixed width, never wrapped.
+    pub fn id(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            align: Align::Left,
+            mono: true,
+            nowrap: true,
         }
     }
 
@@ -93,6 +107,7 @@ impl Column {
             label: label.into(),
             align: Align::Right,
             mono: false,
+            nowrap: true,
         }
     }
 }
@@ -124,9 +139,9 @@ pub struct FindingBlock {
     pub title: String,
     /// What it means, in plain language.
     pub explanation: String,
-    pub recommendation: String,
-    /// Label of the recommendation line.
-    pub recommendation_label: String,
+    /// The recommendation, with the label of its line (technical report; the summary gathers the
+    /// recommendations in a list of their own).
+    pub recommendation: Option<(String, String)>,
     /// `3 flows` / `3 occurrences`...
     pub total: String,
     /// The proofs (technical report only).

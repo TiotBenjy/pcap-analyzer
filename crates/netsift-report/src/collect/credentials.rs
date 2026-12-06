@@ -4,7 +4,7 @@
 use netsift_store::Connection;
 use netsift_store::query::table_analyzed;
 
-use super::{Window, count, endpoint, label, text, top, unsigned};
+use super::{Window, count, endpoint, label, rows, text, top, unsigned};
 use crate::Result;
 use crate::model::{CredentialLine, CredentialsData, MAX_CREDENTIALS};
 
@@ -26,33 +26,31 @@ pub fn read(conn: &Connection, w: Window, show_secrets: bool) -> Result<Credenti
     } else {
         "NULL"
     };
-    let mut stmt = conn.prepare(&format!(
+    let sql = format!(
         "SELECT protocol, kind, secret_state, client_ip, client_port, server_ip, server_port, \
          username, domain, (secret IS NOT NULL OR hashcat_line IS NOT NULL), {secret}, flow_id, \
          first_ts, seen_count FROM credentials WHERE {OVERLAP} \
          ORDER BY CASE secret_state WHEN 'plaintext' THEN 0 WHEN 'recoverable' THEN 1 ELSE 2 END, \
                   first_ts, id LIMIT {MAX_CREDENTIALS}"
-    ))?;
-    let items = stmt
-        .query_map([w.from, w.to], |r| {
-            let client: Option<String> = r.get(3)?;
-            let server: Option<String> = r.get(5)?;
-            Ok(CredentialLine {
-                protocol: label(r, 0)?,
-                kind: label(r, 1)?,
-                state: label(r, 2)?,
-                client: client.map(|ip| endpoint(&ip, r.get(4).ok().flatten())),
-                server: server.map(|ip| endpoint(&ip, r.get(6).ok().flatten())),
-                username: text(r, 7)?,
-                domain: text(r, 8)?,
-                has_secret: r.get::<_, i64>(9)? != 0,
-                secret: if show_secrets { text(r, 10)? } else { None },
-                flow: r.get::<_, Option<i64>>(11)?.map(unsigned),
-                first_ns: r.get(12)?,
-                seen: unsigned(r.get(13)?),
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
+    );
+    let items = rows(conn, &sql, w, |r| {
+        let client: Option<String> = r.get(3)?;
+        let server: Option<String> = r.get(5)?;
+        Ok(CredentialLine {
+            protocol: label(r, 0)?,
+            kind: label(r, 1)?,
+            state: label(r, 2)?,
+            client: client.map(|ip| endpoint(&ip, r.get(4).ok().flatten())),
+            server: server.map(|ip| endpoint(&ip, r.get(6).ok().flatten())),
+            username: text(r, 7)?,
+            domain: text(r, 8)?,
+            has_secret: r.get::<_, i64>(9)? != 0,
+            secret: if show_secrets { text(r, 10)? } else { None },
+            flow: r.get::<_, Option<i64>>(11)?.map(unsigned),
+            first_ns: r.get(12)?,
+            seen: unsigned(r.get(13)?),
+        })
+    })?;
     Ok(CredentialsData {
         total: count(
             conn,

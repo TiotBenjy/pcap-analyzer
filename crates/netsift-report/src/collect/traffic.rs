@@ -6,7 +6,7 @@
 
 use netsift_store::Connection;
 
-use super::{Window, count, endpoint, label, text, top, transport_name, unsigned};
+use super::{Window, count, endpoint, label, rows, text, top, transport_name, unsigned};
 use crate::Result;
 use crate::model::{ConversationLine, FlowLine, HostLine, HostsData, PortLine, ServerLine, TOP_N};
 
@@ -79,16 +79,10 @@ fn top_hosts(conn: &Connection, w: Window) -> Result<Vec<HostLine>> {
              GROUP BY ip ORDER BY sum(sent) + sum(received) DESC, ip LIMIT {TOP_N}"
         )
     };
-    let mut out = Vec::new();
-    let mut stmt = conn.prepare(&sql)?;
-    let rows: Vec<(String, i64, i64)> = if w.range.is_none() {
-        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<rusqlite::Result<_>>()?
-    } else {
-        stmt.query_map([w.from, w.to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<rusqlite::Result<_>>()?
-    };
-    for (ip, sent, received) in rows {
+    let top: Vec<(String, i64, i64)> =
+        rows(conn, &sql, w, |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let mut out = Vec::with_capacity(top.len());
+    for (ip, sent, received) in top {
         let (name, country, category) = host_info(conn, &ip)?;
         out.push(HostLine {
             ip,
@@ -115,8 +109,7 @@ fn conversations(conn: &Connection, w: Window) -> Result<Vec<ConversationLine>> 
              ORDER BY 3 DESC, 1, 2 LIMIT {TOP_N}"
         )
     };
-    let mut stmt = conn.prepare(&sql)?;
-    let map = |r: &rusqlite::Row<'_>| -> rusqlite::Result<ConversationLine> {
+    rows(conn, &sql, w, |r| {
         Ok(ConversationLine {
             client: label(r, 0)?,
             server: label(r, 1)?,
@@ -124,54 +117,42 @@ fn conversations(conn: &Connection, w: Window) -> Result<Vec<ConversationLine>> 
             packets: unsigned(r.get(3)?),
             flows: unsigned(r.get(4)?),
         })
-    };
-    let out = if w.range.is_none() {
-        stmt.query_map([], map)?.collect::<rusqlite::Result<_>>()?
-    } else {
-        stmt.query_map([w.from, w.to], map)?
-            .collect::<rusqlite::Result<_>>()?
-    };
-    Ok(out)
+    })
 }
 
 fn flows(conn: &Connection, w: Window) -> Result<Vec<FlowLine>> {
-    let mut stmt = conn.prepare(&format!(
+    let sql = format!(
         "SELECT id, transport, src_ip, src_port, dst_ip, dst_port, app_proto, bytes_total, \
          packets_total, first_ts, last_ts FROM flows WHERE {FLOW_OVERLAP} \
          ORDER BY bytes_total DESC, id LIMIT {TOP_N}"
-    ))?;
-    let out = stmt
-        .query_map([w.from, w.to], |r| {
-            Ok(FlowLine {
-                id: unsigned(r.get(0)?),
-                transport: transport_name(r.get(1)?),
-                client: endpoint(&label(r, 2)?, r.get(3)?),
-                server: endpoint(&label(r, 4)?, r.get(5)?),
-                app_proto: text(r, 6)?,
-                bytes: unsigned(r.get(7)?),
-                packets: unsigned(r.get(8)?),
-                first_ns: r.get(9)?,
-                last_ns: r.get(10)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(out)
+    );
+    rows(conn, &sql, w, |r| {
+        Ok(FlowLine {
+            id: unsigned(r.get(0)?),
+            transport: transport_name(r.get(1)?),
+            client: endpoint(&label(r, 2)?, r.get(3)?),
+            server: endpoint(&label(r, 4)?, r.get(5)?),
+            app_proto: text(r, 6)?,
+            bytes: unsigned(r.get(7)?),
+            packets: unsigned(r.get(8)?),
+            first_ns: r.get(9)?,
+            last_ns: r.get(10)?,
+        })
+    })
 }
 
 /// Infrastructure servers (Servers view roles) active in the period, at most [`TOP_N`] per role.
 fn servers(conn: &Connection, w: Window) -> Result<Vec<ServerLine>> {
-    let mut stmt = conn.prepare(&format!(
+    let sql = format!(
         "SELECT role, ip FROM ( \
            SELECT role, ip, sum(count) AS n, \
                   row_number() OVER (PARTITION BY role ORDER BY sum(count) DESC, ip) AS k \
            FROM server_evidence WHERE first_ts < ?2 AND last_ts >= ?1 GROUP BY role, ip) \
          WHERE k <= {TOP_N} ORDER BY role, k"
-    ))?;
-    let rows: Vec<(String, String)> = stmt
-        .query_map([w.from, w.to], |r| Ok((label(r, 0)?, label(r, 1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut out = Vec::with_capacity(rows.len());
-    for (role, ip) in rows {
+    );
+    let found: Vec<(String, String)> = rows(conn, &sql, w, |r| Ok((label(r, 0)?, label(r, 1)?)))?;
+    let mut out = Vec::with_capacity(found.len());
+    for (role, ip) in found {
         let (name, _, _) = host_info(conn, &ip)?;
         out.push(ServerLine { role, ip, name });
     }
@@ -179,23 +160,20 @@ fn servers(conn: &Connection, w: Window) -> Result<Vec<ServerLine>> {
 }
 
 fn open_ports(conn: &Connection, w: Window) -> Result<Vec<PortLine>> {
-    let mut stmt = conn.prepare(&format!(
+    let sql = format!(
         "SELECT ip, transport, port, service, detected, banner FROM open_ports \
          WHERE first_ts < ?2 AND last_ts >= ?1 \
          ORDER BY port, transport, ip LIMIT {}",
         TOP_N * 2
-    ))?;
-    let out = stmt
-        .query_map([w.from, w.to], |r| {
-            Ok(PortLine {
-                ip: label(r, 0)?,
-                transport: transport_name(r.get(1)?),
-                port: u16::try_from(r.get::<_, i64>(2)?).unwrap_or(0),
-                service: text(r, 3)?,
-                detected: text(r, 4)?,
-                banner: text(r, 5)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(out)
+    );
+    rows(conn, &sql, w, |r| {
+        Ok(PortLine {
+            ip: label(r, 0)?,
+            transport: transport_name(r.get(1)?),
+            port: u16::try_from(r.get::<_, i64>(2)?).unwrap_or(0),
+            service: text(r, 3)?,
+            detected: text(r, 4)?,
+            banner: text(r, 5)?,
+        })
+    })
 }

@@ -38,8 +38,8 @@ export const reportsEn = {
     traffic: 'Hosts, flows and servers',
     web: 'DNS, HTTP, TLS',
     files: 'SMB, FTP, documents',
-    messaging: 'Messaging and remote access',
-    local: 'Local network',
+    messaging: 'MQTT, IBM MQ, SIP, Telnet',
+    local: 'ARP, Ethernet, SSDP',
     indicators: 'Indicators',
     credentials: 'Credentials',
     appendix: 'Appendix',
@@ -117,8 +117,8 @@ export const texts = defineTexts(
         traffic: 'Hôtes, flux et serveurs',
         web: 'DNS, HTTP, TLS',
         files: 'SMB, FTP, documents',
-        messaging: 'Messagerie et accès distant',
-        local: 'Réseau local',
+        messaging: 'MQTT, IBM MQ, SIP, Telnet',
+        local: 'ARP, Ethernet, SSDP',
         indicators: 'Indicateurs',
         credentials: 'Identifiants',
         appendix: 'Annexe',
@@ -158,3 +158,6 @@ export const texts = defineTexts(
 
 /** Words written the same in French. */
 export const sameInFrench = ['sections', 'section'];
+
+/** Protocol names in the labels of the sections. */
+export const names = ['IBM MQ', 'Telnet', 'Ethernet'];

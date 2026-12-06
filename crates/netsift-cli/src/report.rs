@@ -85,6 +85,9 @@ pub struct ReportArgs {
     /// File to write; never overwritten.
     #[arg(long, short)]
     pub output: PathBuf,
+    /// Print the duration of each step on stderr (measurements, docs/perf/reports.md).
+    #[arg(long)]
+    pub timings: bool,
 }
 
 impl ReportArgs {
@@ -148,13 +151,32 @@ pub fn run(args: &ReportArgs, cancel: &CancelFlag, out: &mut dyn Write) -> Resul
         state: info.state.as_str().to_owned(),
         sources: info.sources.clone(),
     };
+    let mut last = std::time::Instant::now();
+    let mut on_progress = |p: netsift_report::Progress| {
+        if args.timings {
+            let now = std::time::Instant::now();
+            #[expect(
+                clippy::print_stderr,
+                reason = "measurements asked on the command line"
+            )]
+            {
+                eprintln!(
+                    "step {}/{}: {} ms",
+                    p.done,
+                    p.total,
+                    now.duration_since(last).as_millis()
+                );
+            }
+            last = now;
+        }
+    };
     let report = match netsift_report::build(
         session.conn(),
         &input,
         &options,
         &generator(),
         cancel,
-        &mut |_| {},
+        &mut on_progress,
     ) {
         Ok(r) => r,
         Err(ReportError::Cancelled) => return Ok(ExitCode::from(crate::ingest::EXIT_INCOMPLETE)),
@@ -232,6 +254,7 @@ mod tests {
             to_ns: None,
             show_credentials: false,
             output: output.clone(),
+            timings: false,
         };
         let mut out = Vec::new();
         assert_eq!(
@@ -270,6 +293,7 @@ mod tests {
             to_ns: Some(5),
             show_credentials: false,
             output: "x.html".into(),
+            timings: false,
         };
         assert!(args.options().is_err());
         let ok = ReportArgs {

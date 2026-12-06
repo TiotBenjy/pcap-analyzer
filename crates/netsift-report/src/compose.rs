@@ -57,7 +57,6 @@ fn period_text(r: &Report, s: &Strings) -> String {
 
 fn header(r: &Report, s: &Strings) -> Vec<(String, String)> {
     let mut h = vec![
-        (s.session.to_owned(), r.session.name.clone()),
         (s.session_id.to_owned(), r.session.id.clone()),
         (s.period.to_owned(), {
             let p = period_text(r, s);
@@ -182,8 +181,8 @@ fn finding_block(r: &Report, f: &Finding, with_evidence: bool) -> FindingBlock {
         severity_label: i18n::severity(l, f.severity).to_owned(),
         title: title.to_owned(),
         explanation: explanation.to_owned(),
-        recommendation: recommendation.to_owned(),
-        recommendation_label: s.recommendation.to_owned(),
+        recommendation: with_evidence
+            .then(|| (s.recommendation.to_owned(), recommendation.to_owned())),
         total: i18n::finding_total(l, f.rule, f.total),
         evidence: with_evidence.then(|| evidence_table(l, s, f)),
     }
@@ -205,9 +204,9 @@ fn evidence_table(lang: Lang, s: &Strings, f: &Finding) -> Table {
     Table {
         caption: None,
         columns: vec![
-            Column::mono(s.c_frame),
-            Column::mono(s.c_flow),
-            Column::mono(s.c_time),
+            Column::id(s.c_frame),
+            Column::id(s.c_flow),
+            Column::id(s.c_time),
             Column::mono(s.c_source),
             Column::mono(s.c_target),
             Column::text(s.c_details),
@@ -238,7 +237,6 @@ fn evidence_table(lang: Lang, s: &Strings, f: &Finding) -> Table {
 fn summary(r: &Report, s: &Strings, out: &mut Vec<Block>) {
     let l = r.lang;
     out.push(h(1, s.at_a_glance, Some("glance")));
-    out.push(Block::Pairs(vec![(s.period.to_owned(), period_text(r, s))]));
     out.push(stats(r, s));
     if let Some(t) = &r.traffic {
         out.push(traffic_chart(t, l, s));
@@ -284,9 +282,6 @@ fn summary(r: &Report, s: &Strings, out: &mut Vec<Block>) {
         items.push(observed::anomalies(l, v.anomalies));
     }
     out.push(Block::List(items));
-    if let Some(chart) = r.traffic.as_ref().and_then(|t| protocols_chart(t, l, s)) {
-        out.push(chart);
-    }
 
     out.push(h(1, s.risks, Some("risks")));
     if r.findings.is_empty() {
@@ -420,6 +415,41 @@ fn plain(label: &str) -> String {
     label.to_owned()
 }
 
+/// `2026-11-08 14:03:12 - 14:05:00`: start and end of a file (the end without its date on the
+/// same day).
+fn span(first: Option<i64>, last: Option<i64>) -> String {
+    match (first.map(text::timestamp), last.map(text::timestamp)) {
+        (Some(a), Some(b)) => {
+            let end = if a.get(..10) == b.get(..10) {
+                b.get(11..).unwrap_or(&b).to_owned()
+            } else {
+                b
+            };
+            format!("{a} \u{2013} {end}")
+        }
+        (Some(a), None) => a,
+        (None, Some(b)) => b,
+        (None, None) => String::new(),
+    }
+}
+
+/// Name of a pcap link type (`LINKTYPE_*`), with its number.
+fn link_type(t: u32) -> String {
+    let name = match t {
+        0 => "Null/Loopback",
+        1 => "Ethernet",
+        101 => "Raw IP",
+        105 => "IEEE 802.11",
+        113 => "Linux SLL",
+        127 => "Radiotap",
+        228 => "IPv4",
+        229 => "IPv6",
+        276 => "Linux SLL2",
+        _ => return t.to_string(),
+    };
+    format!("{name} ({t})")
+}
+
 fn sources(l: Lang, s: &Strings, src: &Sources, out: &mut Vec<Block>) {
     out.push(Block::Pairs(vec![
         (s.files.to_owned(), text::count(l, src.chunks)),
@@ -428,7 +458,7 @@ fn sources(l: Lang, s: &Strings, src: &Sources, out: &mut Vec<Block>) {
             s.link_types.to_owned(),
             src.link_types
                 .iter()
-                .map(u32::to_string)
+                .map(|t| link_type(*t))
                 .collect::<Vec<_>>()
                 .join(", "),
         ),
@@ -454,32 +484,27 @@ fn sources(l: Lang, s: &Strings, src: &Sources, out: &mut Vec<Block>) {
         columns: vec![
             Column::number(s.c_seq),
             Column::mono(s.c_file),
-            Column::text(s.c_format),
             Column::text(s.c_status),
             Column::number(s.c_packets),
             Column::number(s.c_size),
-            Column::mono(s.c_start),
-            Column::mono(s.c_end),
+            Column::mono(s.period),
             Column::mono(s.c_head_hash),
         ],
         rows: src
             .files
             .iter()
             .map(|f| {
-                let fmt = f.format.clone().unwrap_or_default();
+                let mut format = f.format.clone().unwrap_or_default();
+                if f.compressed {
+                    format.push_str(", z");
+                }
                 vec![
                     f.seq.map_or_else(String::new, |n| n.to_string()),
                     f.name.clone(),
-                    if f.compressed {
-                        format!("{fmt} (z)")
-                    } else {
-                        fmt
-                    },
-                    f.status.clone(),
+                    format!("{} ({format})", f.status),
                     text::count(l, f.packets),
                     text::bytes(l, f.file_size),
-                    f.first_ns.map(text::timestamp).unwrap_or_default(),
-                    f.last_ns.map(text::timestamp).unwrap_or_default(),
+                    span(f.first_ns, f.last_ns),
                     f.head_hash.clone().unwrap_or_default(),
                 ]
             })
@@ -504,7 +529,7 @@ fn sources(l: Lang, s: &Strings, src: &Sources, out: &mut Vec<Block>) {
     out.push(Block::Table(Table {
         caption: Some(s.first_anomalies.to_owned()),
         columns: vec![
-            Column::mono(s.c_time),
+            Column::id(s.c_time),
             Column::mono(s.c_kind),
             Column::mono(s.c_file),
         ],
@@ -595,14 +620,14 @@ fn traffic(l: Lang, s: &Strings, d: &HostsData, out: &mut Vec<Block>) {
     out.push(Block::Table(Table {
         caption: None,
         columns: vec![
-            Column::mono(s.c_flow),
+            Column::id(s.c_flow),
             Column::text(s.c_transport),
             Column::mono(s.c_client),
             Column::mono(s.c_server),
             Column::text(s.c_protocol),
             Column::number(s.c_bytes),
             Column::number(s.c_packets),
-            Column::mono(s.c_start),
+            Column::id(s.c_start),
         ],
         rows: d
             .flows
@@ -847,8 +872,8 @@ fn credentials(l: Lang, s: &Strings, c: &CredentialsData, shown: bool, out: &mut
             Column::text(s.c_user),
             Column::text(s.c_domain),
             Column::mono(s.c_secret),
-            Column::mono(s.c_flow),
-            Column::mono(s.c_time),
+            Column::id(s.c_flow),
+            Column::id(s.c_time),
             Column::number(s.c_seen),
         ],
         rows: c

@@ -18,7 +18,7 @@ const CSS: &str = r#"
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
 .page{max-width:1080px;margin:0 auto;padding:32px 24px 48px}
-h1,h2,h3{line-height:1.25;margin:0}
+h1,h2,h3,h4{line-height:1.25;margin:0}
 .doc-title{font-size:22px;font-weight:600}
 .doc-subtitle{color:var(--muted);margin:4px 0 16px;overflow-wrap:anywhere}
 section.s1{margin-top:32px}
@@ -44,6 +44,7 @@ caption{text-align:left;font-weight:600;font-size:13px;padding:4px 0}
 th,td{border-bottom:1px solid var(--line);padding:4px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
 th{color:var(--muted);font-weight:600;background:var(--subtle)}
 td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+th,td.nowrap{white-space:nowrap;overflow-wrap:normal}
 .mono{font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;font-size:12px}
 .empty,.more{color:var(--faint);font-size:12px;margin:4px 0 12px}
 figure{margin:12px 0}
@@ -53,6 +54,8 @@ svg.chart{display:block;max-width:100%;height:auto}
 .finding.high{border-left-color:var(--high)}
 .finding.medium{border-left-color:var(--medium)}
 .finding.low{border-left-color:var(--low)}
+.finding.compact{padding:6px 12px;margin:6px 0}
+.finding.compact p{margin:2px 0}
 .finding-head{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}
 .finding-title{font-size:15px;font-weight:600}
 .badge{font-size:12px;font-weight:600;border:1px solid currentColor;border-radius:4px;padding:0 6px}
@@ -65,7 +68,13 @@ svg.chart{display:block;max-width:100%;height:auto}
 footer{margin-top:40px;padding-top:8px;border-top:1px solid var(--line);color:var(--faint);font-size:12px}
 @page{size:A4;margin:14mm 12mm}
 @media print{
-body{font-size:10pt}
+body{font-size:9.5pt}
+.stats{grid-template-columns:repeat(6,1fr);gap:4px;margin:6px 0}
+.stat{padding:4px 8px}
+.stat .value{font-size:12pt}
+svg.chart{max-height:42mm}
+section.s1{margin-top:16px}
+h2.h1{font-size:13pt}
 .page{max-width:none;padding:0}
 .table-wrap{overflow:visible}
 table{font-size:8.5pt}
@@ -258,19 +267,25 @@ fn severity_class(s: Severity) -> &'static str {
 
 fn finding_html(out: &mut String, f: &FindingBlock) {
     let class = severity_class(f.severity);
+    let compact = if f.evidence.is_none() { " compact" } else { "" };
     let _ = write!(
         out,
-        "<article class=\"finding {class}\">\n<div class=\"finding-head\">\
+        "<article class=\"finding {class}{compact}\">\n<div class=\"finding-head\">\
          <span class=\"badge {class}\">{sev}</span><h4 class=\"finding-title\">{title}</h4>\
-         <span class=\"total\">{total}</span></div>\n<p>{exp}</p>\n\
-         <p class=\"rec\"><b>{rec_label}</b> {rec}</p>\n",
+         <span class=\"total\">{total}</span></div>\n<p>{exp}</p>\n",
         sev = escape(&f.severity_label),
         title = escape(&f.title),
         total = escape(&f.total),
         exp = escape(&f.explanation),
-        rec_label = escape(&f.recommendation_label),
-        rec = escape(&f.recommendation),
     );
+    if let Some((label, rec)) = &f.recommendation {
+        let _ = writeln!(
+            out,
+            "<p class=\"rec\"><b>{}</b> {}</p>",
+            escape(label),
+            escape(rec)
+        );
+    }
     if let Some(t) = &f.evidence {
         table_html(out, t);
     }
@@ -293,10 +308,12 @@ fn table_html(out: &mut String, t: &Table) {
     let classes: Vec<&str> = t
         .columns
         .iter()
-        .map(|c| match (c.align, c.mono) {
-            (Align::Right, _) => " class=\"num\"",
-            (Align::Left, true) => " class=\"mono\"",
-            (Align::Left, false) => "",
+        .map(|c| match (c.align, c.mono, c.nowrap) {
+            (Align::Right, _, _) => " class=\"num\"",
+            (Align::Left, true, true) => " class=\"mono nowrap\"",
+            (Align::Left, true, false) => " class=\"mono\"",
+            (Align::Left, false, true) => " class=\"nowrap\"",
+            (Align::Left, false, false) => "",
         })
         .collect();
     for c in &t.columns {

@@ -53,7 +53,8 @@ pub static SPECS: &[Spec] = &[
             ),
             (
                 ListKey::DnsServers,
-                "SELECT coalesce(responder_ip, server_ip), count(*) FROM dns_messages \
+                // Read in table order: through the responder index, one lookup per message.
+                "SELECT coalesce(responder_ip, server_ip), count(*) FROM dns_messages NOT INDEXED \
                  WHERE proto = 'dns' AND ts >= ?1 AND ts < ?2 GROUP BY 1",
             ),
             (
@@ -474,7 +475,7 @@ pub fn observed(conn: &Connection, w: Window) -> Result<Observed> {
                 o.dns_names = count(
                     conn,
                     "SELECT count(DISTINCT lower(qname)) FROM dns_messages \
-                     WHERE proto = 'dns' AND qname <> '' AND ts >= ?1 AND ts < ?2",
+                     WHERE +proto = 'dns' AND qname <> '' AND ts >= ?1 AND ts < ?2",
                     w,
                 )?;
             }

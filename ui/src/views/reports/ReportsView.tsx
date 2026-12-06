@@ -201,7 +201,7 @@ function ReportForm({ sessionId, range, firstUs, lastUs }: ReportFormProps) {
         />
         {range === null ? (
           <p className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1">
-            <span className="w-28 shrink-0 text-muted">{t('views.reports.form.period')}</span>
+            <span className="mr-4 w-28 shrink-0 text-muted">{t('views.reports.form.period')}</span>
             <span className="num min-w-0 text-meta text-muted [overflow-wrap:anywhere]">
               {t('views.reports.form.sessionValue', { period: formatPeriod(firstUs, lastUs) })}
             </span>

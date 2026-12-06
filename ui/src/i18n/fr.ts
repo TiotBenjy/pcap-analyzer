@@ -62,6 +62,7 @@ export const fr: Dictionary = {
       titleFolder: 'Importer un dossier',
       titleFile: 'Importer un fichier',
       titleProgress: "Progression de l'import",
+      titleAppend: 'Ajouter des chunks à {{name}}',
       step: 'Étape {{n}} sur 3\u00a0: {{label}}',
       stepSelect: 'Sélection',
       stepReview: 'Vérification',
@@ -102,6 +103,22 @@ export const fr: Dictionary = {
       starting: 'Démarrage',
       startError: "L'import n'a pas pu démarrer\u00a0: {{message}}",
       readOnly: "Serveur en lecture seule\u00a0: l'import est désactivé",
+      kindLabel: 'Chunks à ajouter',
+      kindFolder: 'Dossier',
+      kindFile: 'Fichier',
+      startAppend: 'Ajouter les chunks',
+      appendNote:
+        'Les chunks déjà présents dans la session sont ignorés. Les nouveaux chunks doivent commencer après la fin de la session\u00a0; les flux en cours à la jonction sont comptés deux fois.',
+      appendError: "Les chunks n'ont pas pu être ajoutés\u00a0: {{message}}",
+      appendRefused: {
+        'not-appendable': 'Seule une session prête ou incomplète accepte de nouveaux chunks.',
+        'nothing-new': 'Tous les chunks de cette sélection sont déjà dans la session.',
+        modified: '{{name}} a déjà été lu dans la session et a changé depuis.',
+        earlier: '{{name}} commence avant la session.',
+        overlap: '{{name}} commence avant la fin de la session.',
+        linktype:
+          'Les types de lien de ces chunks ne correspondent pas à ceux de la session\u00a0: importez-les dans une nouvelle session.',
+      },
       pattern: {
         dumpcap: 'Tampon circulaire dumpcap',
         dumpcap_name_time_num: 'dumpcap, nom heure numéro',

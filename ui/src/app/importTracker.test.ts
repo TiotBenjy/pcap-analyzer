@@ -8,6 +8,7 @@ import {
   getImportState,
   MAX_WARNINGS,
   onImportSettled,
+  openAppendWizard,
   openImportWizard,
   resetImportTracker,
   trackImport,
@@ -144,5 +145,15 @@ describe('import tracker', () => {
     expect(getImportState().current?.status).toBe('failed');
     closeImportWizard();
     expect(getImportState().current).toBeNull();
+  });
+
+  it('remembers the session to add chunks to until the wizard closes', () => {
+    openAppendWizard({ sessionId: 'S7', name: 'office' });
+    expect(getImportState()).toMatchObject({ wizardOpen: true, wizardKind: 'folder', appendTo: { sessionId: 'S7' } });
+    closeImportWizard();
+    expect(getImportState().appendTo).toBeNull();
+    openAppendWizard({ sessionId: 'S7', name: 'office' });
+    openImportWizard('file');
+    expect(getImportState()).toMatchObject({ wizardKind: 'file', appendTo: null });
   });
 });

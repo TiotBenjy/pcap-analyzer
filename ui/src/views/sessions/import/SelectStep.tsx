@@ -16,14 +16,40 @@ import { WizardDialog } from './WizardDialog';
 interface SelectStepProps {
   kind: PickKind;
   onPick: (path: string) => void;
+  /** Given when the user may switch between a folder and a file (adding chunks). */
+  onKindChange?: (kind: PickKind) => void;
 }
 
 /** Step 1: native dialog in the desktop app, in-app folder browser in web mode. */
-export function SelectStep({ kind, onPick }: SelectStepProps) {
-  return nativePicker() === null ? <BrowserSelect kind={kind} onPick={onPick} /> : <NativeSelect kind={kind} onPick={onPick} />;
+export function SelectStep(props: SelectStepProps) {
+  return nativePicker() === null ? <BrowserSelect {...props} /> : <NativeSelect {...props} />;
 }
 
-function NativeSelect({ kind, onPick }: SelectStepProps) {
+/** Folder or file choice, shown when adding chunks. */
+function KindSwitch({ kind, onKindChange }: { kind: PickKind; onKindChange: (kind: PickKind) => void }) {
+  const { t } = useTranslation();
+  const name = useId();
+  return (
+    <fieldset className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+      <legend className="sr-only">{t('views.import.kindLabel')}</legend>
+      {(['folder', 'file'] as const).map((k) => (
+        <label key={k} className="inline-flex items-center gap-2 text-body">
+          <input
+            type="radio"
+            name={name}
+            checked={kind === k}
+            onChange={() => {
+              onKindChange(k);
+            }}
+          />
+          {k === 'folder' ? t('views.import.kindFolder') : t('views.import.kindFile')}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+function NativeSelect({ kind, onPick, onKindChange }: SelectStepProps) {
   const { t } = useTranslation();
   const [error, setError] = useState<string | null>(null);
   const choose = () => {
@@ -44,6 +70,7 @@ function NativeSelect({ kind, onPick }: SelectStepProps) {
       footer={<Button onClick={closeImportWizard}>{t('common.cancel')}</Button>}
     >
       <div className="flex flex-col items-start gap-3">
+        {onKindChange !== undefined && <KindSwitch kind={kind} onKindChange={onKindChange} />}
         <p className="text-muted">{t('views.import.nativeHint')}</p>
         <Button variant="primary" data-autofocus onClick={choose}>
           {kind === 'folder' ? t('views.import.chooseFolder') : t('views.import.chooseFile')}
@@ -60,7 +87,7 @@ function NativeSelect({ kind, onPick }: SelectStepProps) {
 
 const joinPath = (dir: string, name: string) => `${dir.replace(/[/\\]+$/, '')}/${name}`;
 
-function BrowserSelect({ kind, onPick }: SelectStepProps) {
+function BrowserSelect({ kind, onPick, onKindChange }: SelectStepProps) {
   const { t } = useTranslation();
   const [dir, setDir] = useState<string | undefined>(undefined);
   const [file, setFile] = useState<string | null>(null);
@@ -130,6 +157,15 @@ function BrowserSelect({ kind, onPick }: SelectStepProps) {
         </div>
       ) : (
         <div className="flex min-w-0 flex-col gap-3">
+          {onKindChange !== undefined && (
+            <KindSwitch
+              kind={kind}
+              onKindChange={(k) => {
+                setFile(null);
+                onKindChange(k);
+              }}
+            />
+          )}
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <Button
               icon

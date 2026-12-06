@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
 import { mockImportProgress } from '../support/anomalyMocks';
+import { APPEND_SESSION, mockAppend } from '../support/appendMocks';
 import { expectGeoipNotice, mockGeoipNotice } from '../support/geoip';
 import { defineShots, demoSessionId, filled, NO_SESSION } from '../support/shots';
 
@@ -32,6 +33,19 @@ defineShots({
       const dialog = page.getByRole('dialog', { name: D.views.import.titleProgress });
       await expect(dialog.getByText(D.views.import.done, { exact: true })).toBeVisible();
       await expect(dialog.getByRole('region', { name: D.views.import.warnings }).getByRole('listitem')).toHaveCount(6);
+    },
+  },
+  'append-chunks': {
+    path: '/captures',
+    mock: mockAppend,
+    check: async ({ page, D }) => {
+      // Add chunks to a ready session: folder chosen, scan reviewed, append refused (overlap).
+      await page.getByRole('button', { name: filled(D.views.captures.addChunks, { name: APPEND_SESSION }) }).click();
+      const dialog = page.getByRole('dialog', { name: filled(D.views.import.titleAppend, { name: APPEND_SESSION }) });
+      await dialog.getByRole('button', { name: D.views.import.selectFolder }).click();
+      await expect(dialog.getByTestId('scan-group')).toHaveCount(1);
+      await dialog.getByRole('button', { name: D.views.import.startAppend, exact: true }).click();
+      await expect(dialog.getByRole('alert')).toBeVisible();
     },
   },
 });

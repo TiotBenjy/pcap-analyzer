@@ -16,7 +16,8 @@ liste dans `about.toml` pour la liste des licences tierces, plus `0BSD`, `Unlice
 
 ## Licences tierces
 
-L'application embarque la liste des logiciels tiers qu'elle contient, avec leurs textes de licence :
+L'application embarque la liste des logiciels tiers qu'elle contient (crates, paquets npm, polices), avec leurs
+textes de licence :
 
 | Fichier (commité) | Usage |
 |---|---|
@@ -41,10 +42,14 @@ la main :
    `ui/package-lock.json` et, dans `ui/node_modules` (après `npm ci`), leurs fichiers `LICENSE*`,
    `COPYING*`, `licenses/*` (code tiers intégré) et `NOTICE`. Un paquet sans fichier de licence reçoit
    le texte de référence de sa licence (marqué comme tel). Une licence hors liste fait échouer.
-3. Le même script fusionne les deux listes (tri stable, textes dédupliqués, ni date, ni version, ni
+3. **Polices** : `EMBEDDED_FONTS` (même script) liste les polices embarquées dans le binaire Rust, IBM Plex Sans
+   et Mono pour les rapports PDF (ADR-046), avec leur version amont et leur licence (OFL-1.1, texte lu dans
+   `crates/netsift-report/fonts/OFL.txt`) ; « Police embarquée » dans l'interface, `embedded font` dans
+   `THIRD_PARTY_LICENSES`. Une police ajoutée ou mise à jour se déclare là (`crates/netsift-report/fonts/README.md`).
+4. Le même script fusionne les trois listes (tri stable, textes dédupliqués, ni date, ni version, ni
    chemin absolu) et écrit les deux fichiers ; les fichiers `NOTICE` des crates sont repris aussi
    (Apache-2.0, section 4 d) : tout fichier dont le nom contient « notice » ;
-4. pour chaque paquet sous MPL-2.0 (licence retenue), `THIRD_PARTY_LICENSES` indique où obtenir son
+5. pour chaque paquet sous MPL-2.0 (licence retenue), `THIRD_PARTY_LICENSES` indique où obtenir son
    code source à cette version (crates.io ou npmjs.com), comme l'exige la MPL-2.0 (section 3.2) pour
    une distribution sous forme exécutable. Aujourd'hui : `cssparser` 0.37.0, `cssparser-macros`
    0.7.1, `dtoa-short` 0.3.5, `option-ext` 0.2.0 et `selectors` 0.38.0 (Rust, tirés par Tauri et
@@ -70,6 +75,7 @@ limité au dossier `exports/`).
 |---|---|---|
 | Base pays DB-IP IP to Country Lite | `resources/geoip/` (bundle) | CC BY 4.0, attribution dans « À propos » et `THIRD_PARTY_LICENSES` |
 | Noms de services IANA des ports | `crates/netsift-analyze-core/data/iana-services.csv` | domaine public (CC0 1.0) |
+| Polices IBM Plex Sans (normal, demi-gras) et IBM Plex Mono (rapports PDF) | `crates/netsift-report/fonts/` (dans le binaire) | SIL OFL 1.1, nom réservé « Plex », fichiers non modifiés, sous-ensembles dans les PDF ; licence dans `THIRD_PARTY_LICENSES` |
 | Constructeurs des préfixes MAC (IEEE MA-L, MA-M, MA-S, IAB) | `crates/netsift-analyze-local/data/ieee-oui.tsv` | listes publiques, sans droit d'auteur revendiqué par l'IEEE selon le paquet Debian `ieee-data` (conditions de l'IEEE à vérifier avant la prochaine release) ; source citée dans `THIRD_PARTY_LICENSES` (ADR-031) |
 
 Origine, contenu et régénération des deux tables : `crates/netsift-analyze-core/data/README.md` (IANA) et `crates/netsift-analyze-local/data/README.md` (IEEE).

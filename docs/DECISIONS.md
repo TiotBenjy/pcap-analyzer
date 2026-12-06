@@ -2155,3 +2155,59 @@ acceptée : la remplacer par une nouvelle qui la référence.
   démonstration est fixé par un instantané `insta` du modèle. Limites : balayages UDP non détectés,
   conflits ARP légitimes (VRRP) signalés comme possibles, règles limitées à ce que les analyseurs
   enregistrent. Mesures : `docs/perf/reports.md`.
+
+## ADR-046 — Rapports PDF : krilla, polices IBM Plex embarquées, mise en page propre au PDF
+
+- Contexte : P5.19. Les deux rapports d'ADR-045 doivent aussi exister en PDF natif, généré côté Rust depuis le
+  même document neutre (`doc::Document`) que le HTML, sans navigateur ni outil externe : polices embarquées,
+  tableaux sur plusieurs pages, graphiques vectoriels, texte sélectionnable et copiable (français, adresses IPv6),
+  aucun contenu actif. Contraintes du dépôt : Rust pur, licences permissives (`deny.toml`, une seule version par
+  crate), taille du binaire.
+- Options comparées (versions de décembre 2026) :
+
+  | Crate | Licence | Niveau | Polices | Dépendances | Constat |
+  |---|---|---|---|---|---|
+  | `printpdf` 0.13 | MIT AND BSD-3-Clause | haut (mise en page HTML intégrée) | sous-ensembles via sa pile de texte | par défaut `azul-layout`, `azul-css`, `rust-fontconfig`, césure, décodeurs d'images ; API refaite à chaque version majeure | trop lourd pour un document que nous mettons en page nous-mêmes ; la mise en page HTML intégrée n'apporte rien ici |
+  | `pdf-writer` 0.15 | MIT OR Apache-2.0 | bas (objets PDF un à un) | à écrire : sous-ensemble (`subsetter`), polices CID, `ToUnicode`, largeurs | minimales | le plus léger, mais tout le traitement des polices et des annotations serait notre code à maintenir |
+  | `krilla` 0.8 | MIT OR Apache-2.0 | moyen (surfaces, glyphes, chemins) | TrueType/OpenType, sous-ensembles (`subsetter`), `ToUnicode`, métriques (`skrifa`) | `pdf-writer`, `skrifa`/`read-fonts`/`write-fonts`, `subsetter`, `kurbo`, `tiny-skia-path`, `xmp-writer` ; sans les fonctions par défaut, ni décodeurs d'images ni `rustybuzz` | retenu |
+
+- Décision :
+  - **krilla** sans ses fonctions par défaut (`raster-images`, `simple-text`), utilisé par l'export PDF de Typst,
+    maintenu, construit sur `pdf-writer` : il écrit les polices CID en sous-ensemble avec leur `ToUnicode`, les
+    chemins, les liens internes, les signets et les métadonnées (titre, langue), et sort un PDF 1.7 à table de
+    références croisées classique. `skrifa` (même version que krilla) donne la table des caractères et les
+    chasses pour la mise en page ;
+  - **polices IBM Plex** (SIL OFL 1.1) : Plex Sans normal et demi-gras pour le texte et les titres, Plex Mono pour
+    les adresses, empreintes, identifiants et heures (un zéro distinct de la lettre O, des colonnes qui
+    s'alignent). Deux familles plutôt qu'une : une police à chasse fixe seule rend les paragraphes de la synthèse
+    longs et peu lisibles, une proportionnelle seule fait danser les empreintes. Couverture : latin étendu, grec,
+    cyrillique, espaces typographiques du français. Fichiers TTF non modifiés dans `crates/netsift-report/fonts/`
+    (origine et empreintes dans son `README.md`), inclus par `include_bytes!` (environ 590 Kio), licence ajoutée
+    aux licences tierces comme troisième sorte de paquet (`EMBEDDED_FONTS`, `docs/LICENSES.md`). Les polices
+    déjà présentes dans l'image de dev (Liberation 1.07) sont sous GPLv2 avec exception : écartées ;
+  - **texte glyphe par glyphe**, sans mise en forme OpenType (ni ligature ni crénage) : un hash ou une adresse
+    se lit et se copie exactement comme écrit, et la largeur mesurée pour couper les lignes est celle dessinée.
+    Un caractère que les polices n'ont pas (CJK, arabe, emoji) est écrit `[U+XXXX]`, comme les caractères
+    invisibles déjà neutralisés par `compose` (ADR-045) ; il n'y a donc jamais de texte bidirectionnel à
+    ordonner ;
+  - **mise en page propre au PDF** (`pdf/layout.rs`, `pdf/table.rs`, `pdf/blocks.rs`) : flux de blocs en pages
+    A4 sous forme d'opérations de dessin, écrites quand toutes les pages sont connues (« Page n sur N », numéros
+    de page du sommaire, destinations des liens). Les tableaux calculent leurs largeurs sur le contenu
+    (identifiants, chiffres, adresses et heures d'abord entiers, petites colonnes de texte servies avant les
+    longues, texte réduit jusqu'à 76 % pour un tableau très large avant de couper un identifiant), répètent leur
+    en-tête et ne coupent une ligne entre deux pages que si elle dépasse une page ; mêmes règles de coupure que
+    le HTML (`text::address_port`). Les graphiques sont dessinés depuis la géométrie partagée avec le SVG
+    (`chart.rs`) : un seul calcul des barres et des libellés pour les deux rendus ;
+  - **rien d'actif** : ni JavaScript, ni `OpenAction`/`AA`, ni action autre que les liens internes du sommaire,
+    ni pièce jointe, ni formulaire, ni lien externe ; métadonnées réduites au titre du rapport, à la langue et
+    au créateur (`NetSift`), sans le nom de la session ni aucun texte de capture ; PDF non balisé (pas
+    d'arborescence de structure) ;
+  - **intégration** : option `format` (`html` par défaut, `pdf`) du job de rapport (`ReportJob.format`, fichier
+    `.pdf` dans `exports/`, mêmes `.part`, annulation vérifiée aussi après le rendu), `netsift report --format`,
+    choix « HTML | PDF » dans la vue Rapports.
+- Conséquences : le rendu PDF ne prend aucune décision de contenu (ADR-045) : un bloc ajouté au document doit
+  être dessiné par les deux rendus. Les tests relisent chaque PDF avec `lopdf` (dev-dependency, MIT) : structure,
+  texte extrait par `ToUnicode`, absence de noms actifs. Taille ajoutée au binaire `netsift` en release et mesures
+  du rendu : `docs/perf/reports.md`. Limites : pas de police pour les écritures non latines, grecques ou
+  cyrilliques (écrites par point de code), pas de PDF balisé (accessibilité) ni PDF/A, pas de liens dans le texte
+  courant (le document neutre n'a pas de renvoi en ligne).

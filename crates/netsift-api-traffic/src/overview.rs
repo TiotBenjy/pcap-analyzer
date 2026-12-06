@@ -189,7 +189,7 @@ impl TrafficProtocol {
         match label {
             "ftp" | "ibm_mq" | "imap" | "ldap" | "mqtt" | "pop3" | "rdp" | "smtp" | "telnet"
             | "tcp" => Self::OtherTcp,
-            "ntp" | "sip" | "ssdp" | "syslog" | "udp" => Self::OtherUdp,
+            "mqtt_sn" | "ntp" | "sip" | "ssdp" | "syslog" | "udp" => Self::OtherUdp,
             other => Self::from_id(other)
                 .filter(|p| !matches!(p, Self::OtherTcp | Self::OtherUdp | Self::Other))
                 .unwrap_or(Self::Other),
@@ -274,6 +274,16 @@ const MODULES: &[(&str, &str)] = &[
     ("tls", "tls_sessions"),
 ];
 
+/// Rows counted with a module besides the rows of its table (sub-tabs of its view, or a filtered
+/// subset of another table): `(module, table, rows)`, counted when `table` was analyzed, over the
+/// whole session ([`ModuleRows::count_all`]) or a time range ([`ModuleRows::count`]).
+/// Registration point: one line per entry, sorted by module then table.
+const MODULE_EXTRAS: &[(&str, &str, ModuleRows)] = &[
+    ("ibmMq", "tls_sessions", ModuleRows::IbmMqTls),
+    ("mqtt", "mqttsn_discovery", ModuleRows::MqttSnDiscovery),
+    ("mqtt", "mqttsn_sessions", ModuleRows::MqttSnSessions),
+];
+
 /// Count over a time range of a module of [`MODULES`] read from the session; `None` for the
 /// aggregated views, counted in the range database ([`aggregated`], `/modules`). Sorted by id.
 fn ranged_rows(module: &str) -> Option<ModuleRows> {
@@ -330,16 +340,24 @@ fn build_summary(
     };
     let mut modules = Vec::with_capacity(MODULES.len());
     for (module, table) in MODULES {
-        if let Some(session_count) = count(table)? {
-            let (count, scope) = match (range, ranged_rows(module)) {
-                (None, rows) => {
-                    let whole = match rows {
-                        Some(rows) => rows.count_session(conn)?,
-                        None => None,
-                    };
-                    (whole.unwrap_or(session_count), None)
+        if let Some(rows_of_table) = count(table)? {
+            // The extras of the module, over the whole session and over the range.
+            let mut session_count = rows_of_table;
+            let mut extra_in_range = 0u64;
+            for (_, extra, rows) in MODULE_EXTRAS.iter().filter(|(m, _, _)| m == module) {
+                if count(extra)?.is_some() {
+                    session_count = session_count.saturating_add(rows.count_all(conn)?);
+                    if let Some(r) = range {
+                        extra_in_range = extra_in_range.saturating_add(rows.count(conn, r)?);
+                    }
                 }
-                (Some(r), Some(rows)) => (rows.count(conn, r)?, Some(CountScope::Range)),
+            }
+            let (count, scope) = match (range, ranged_rows(module)) {
+                (None, _) => (session_count, None),
+                (Some(r), Some(rows)) => (
+                    rows.count(conn, r)?.saturating_add(extra_in_range),
+                    Some(CountScope::Range),
+                ),
                 // Never wait for the range database here (`/modules`).
                 (Some(_), None) if aggregated(module) => (session_count, Some(CountScope::Pending)),
                 (Some(_), None) => (session_count, Some(CountScope::Session)),

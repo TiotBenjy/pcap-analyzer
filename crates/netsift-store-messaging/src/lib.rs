@@ -4,6 +4,7 @@
 
 pub mod ibm_mq;
 pub mod mqtt;
+pub mod mqtt_sn;
 pub mod sip;
 pub mod telnet;
 

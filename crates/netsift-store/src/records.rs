@@ -72,6 +72,9 @@ store_records! {
     IbmMq(Box<crate::ibm_mq::IbmMqRow>),
     /// New MQTT connection, packet, topic aggregate or subscription (`mqtt_*`), boxed: wide.
     Mqtt(Box<crate::mqtt::MqttRow>),
+    /// New MQTT-SN session, message, topic table entry, subscription, topic or discovery
+    /// aggregate (`mqttsn_*`), boxed: wide.
+    MqttSn(Box<crate::mqtt_sn::MqttSnRow>),
     /// Commutative merging upsert of an open port (`ports`).
     OpenPort(crate::ports::OpenPortRow),
     /// DHCP message, NTP response or KDC reply (`servers`, see [`crate::servers`]).

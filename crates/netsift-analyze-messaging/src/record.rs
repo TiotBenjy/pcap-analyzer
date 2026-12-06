@@ -12,6 +12,9 @@ pub enum MessagingRecord {
     IbmMq(crate::ibm_mq::IbmMqRecord),
     /// `mqtt`: connection, stored packet, topic aggregate or subscription.
     Mqtt(crate::mqtt::MqttRecord),
+    /// `mqtt_sn`: session, stored message, topic table entry, subscription, topic aggregate,
+    /// discovery aggregate or counters of a shard.
+    MqttSn(crate::mqtt_sn::MqttSnRecord),
     /// One SIP message on UDP or TCP 5060 (`sip` analyzer), boxed: wide.
     Sip(Box<crate::sip::SipRecord>),
     /// One Telnet connection with its transcript (`telnet` analyzer), boxed: wide.

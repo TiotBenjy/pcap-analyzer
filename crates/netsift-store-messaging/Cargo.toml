@@ -1,6 +1,6 @@
 [package]
 name = "netsift-store-messaging"
-description = "Session store of the messaging tabs: SIP, Telnet, MQTT."
+description = "Session store of the messaging tabs: SIP, Telnet, MQTT, MQTT-SN."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

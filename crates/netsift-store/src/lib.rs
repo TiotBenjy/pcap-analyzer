@@ -37,6 +37,7 @@ pub use netsift_store_local::ethernet;
 pub use netsift_store_local::ssdp;
 pub use netsift_store_messaging::ibm_mq;
 pub use netsift_store_messaging::mqtt;
+pub use netsift_store_messaging::mqtt_sn;
 pub use netsift_store_messaging::sip;
 pub use netsift_store_messaging::telnet;
 pub use netsift_store_traffic::connections;

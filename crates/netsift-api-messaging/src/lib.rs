@@ -1,10 +1,11 @@
-//! HTTP API routes of the messaging tabs: SIP, Telnet, MQTT.
+//! HTTP API routes of the messaging tabs: SIP, Telnet, MQTT (and its MQTT-SN sub-tab).
 //!
 //! Crate of views of the `messaging` group (ADR-033): depends on `netsift-api-core` and the store only.
 //! A new tab of the group adds its module here: one `mod` line and one `.merge` line, sorted.
 
 mod ibm_mq;
 mod mqtt;
+mod mqtt_sn;
 mod sip;
 mod telnet;
 
@@ -18,6 +19,7 @@ pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .merge(ibm_mq::routes())
         .merge(mqtt::routes())
+        .merge(mqtt_sn::routes())
         .merge(sip::routes())
         .merge(telnet::routes())
 }

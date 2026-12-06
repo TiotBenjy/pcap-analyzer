@@ -2,6 +2,7 @@
 // (`nav.items.mqtt`, `nav.modules.mqtt`, `views.mqtt`). Same keys in both languages (i18n.test.ts).
 
 import { defineTexts } from '../../i18n/types';
+import { mqttSnEn, mqttSnFr } from './sn/mqttSn.i18n';
 
 export const mqttEn = {
   subtitle: 'MQTT connections, clients, brokers and topics',
@@ -57,7 +58,9 @@ export const mqttEn = {
     brokers: 'Brokers',
     topics: 'Topics',
     messages: 'Messages',
+    sn: 'MQTT-SN',
   },
+  sn: mqttSnEn,
   filter: {
     remove: 'Remove the filter {{label}}',
     client: 'Client: {{client}}',
@@ -104,7 +107,10 @@ export const mqttEn = {
       duration: 'Duration',
     },
     rowLabel: 'Connection of {{client}} to {{broker}} at {{time}}',
-    messagesValue: '{{sent}} sent, {{received}} received',
+    sentValue_one: '{{value}} sent',
+    sentValue_other: '{{value}} sent',
+    receivedValue_one: '{{value}} received',
+    receivedValue_other: '{{value}} received',
     messagesTitle: '{{sent}} PUBLISH sent by the client, {{received}} received from the broker',
     emptyId: 'empty identifier',
     unknownId: 'unknown',
@@ -493,7 +499,9 @@ export const mqttFr: typeof mqttEn = {
     brokers: 'Brokers',
     topics: 'Topics',
     messages: 'Messages',
+    sn: 'MQTT-SN',
   },
+  sn: mqttSnFr,
   filter: {
     remove: 'Retirer le filtre {{label}}',
     client: 'Client : {{client}}',
@@ -540,7 +548,10 @@ export const mqttFr: typeof mqttEn = {
       duration: 'Durée',
     },
     rowLabel: 'Connexion de {{client}} vers {{broker}} à {{time}}',
-    messagesValue: '{{sent}} envoyés, {{received}} reçus',
+    sentValue_one: '{{value}} envoyé',
+    sentValue_other: '{{value}} envoyés',
+    receivedValue_one: '{{value}} reçu',
+    receivedValue_other: '{{value}} reçus',
     messagesTitle: '{{sent}} PUBLISH envoyés par le client, {{received}} reçus du broker',
     emptyId: 'identifiant vide',
     unknownId: 'inconnu',
@@ -891,7 +902,7 @@ export const texts = defineTexts(
 );
 
 /** Words spelled the same in French (i18n.test.ts). */
-export const sameInFrench = ['broker', 'brokers', 'retain', 'topic', 'topics'];
+export const sameInFrench = ['broker', 'brokers', 'forwarder', 'forwarders', 'retain', 'topic', 'topics'];
 
 /** Field names of the MQTT specifications, written as they are in every language (i18n.test.ts). */
 export const names = [

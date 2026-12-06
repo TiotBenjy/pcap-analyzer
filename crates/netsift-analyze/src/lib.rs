@@ -66,6 +66,7 @@ pub use netsift_analyze_local::oui;
 pub use netsift_analyze_local::ssdp;
 pub use netsift_analyze_messaging::ibm_mq;
 pub use netsift_analyze_messaging::mqtt;
+pub use netsift_analyze_messaging::mqtt_sn;
 pub use netsift_analyze_messaging::sip;
 pub use netsift_analyze_messaging::telnet;
 pub use netsift_analyze_traffic::connections;

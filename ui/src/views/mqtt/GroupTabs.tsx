@@ -30,7 +30,7 @@ interface ListQuery<T> {
 }
 
 /** Body of a keyset table: loading, error, rows and the "load more" footer. */
-function PagedTable<T>({ query, children }: { query: ListQuery<T>; children: (items: T[]) => ReactNode }) {
+export function PagedTable<T>({ query, children }: { query: ListQuery<T>; children: (items: T[]) => ReactNode }) {
   const { t } = useTranslation();
   if (query.isError)
     return (
@@ -65,7 +65,7 @@ function PagedTable<T>({ query, children }: { query: ListQuery<T>; children: (it
 }
 
 /** Columns by width: cards below 768 px show them all; a table shows what fits without scrolling. */
-interface ColumnSets {
+export interface ColumnSets {
   narrow: readonly string[];
   mid: readonly string[];
   all: readonly string[];

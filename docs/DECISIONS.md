@@ -1922,3 +1922,71 @@ acceptée : la remplacer par une nouvelle qui la référence.
     modification de la session. Tests unitaires du listing, de l'ordre naturel et des codes ; tests de l'API
     (import puis surveillance de bout en bout, refus, bornes, arrêt du serveur, lecture seule), de la CLI et
     de la vue Captures.
+
+## ADR-042 — SMB : fichiers recollés par identifiant et par sens, seuls les fichiers complets deviennent des objets
+
+- Contexte : P5.25 (`docs/specs/smb.md`, `docs/specs/documents.md`). L'analyseur SMB sautait les PDU `READ` et
+  `WRITE` sans les mettre en tampon ; aucun fichier n'arrivait dans `objects`. En SMB2/3, une réponse `READ` ne
+  rappelle ni le fichier ni le décalage, un client garde plusieurs requêtes en vol (crédits) servies dans le
+  désordre, une PDU porte jusqu'à 8 Mio de données, et une chaîne composée (`CREATE` + `READ` + `CLOSE`)
+  désigne le fichier qu'elle ouvre par un identifiant de substitution. Il fallait aussi décider du sort d'un
+  fichier dont on n'a vu qu'une partie.
+- Décision :
+  - **parseurs** dans `netsift-dissect` (`smb2` : en-tête, chaîne composée, parties fixes de `TREE_CONNECT`,
+    `CREATE`, `CLOSE`, `READ`, `WRITE`, `SET_INFO` fin de fichier, en-tête de transformation SMB3), règles
+    anti-panique du crate ; l'état dans `netsift-analyze-files` (`smb::files`, `smb::segments`) ;
+  - **lecture en flux** : une PDU de plus de `max_pdu` (64 Kio) n'est plus sautée. Chacun de ses messages est
+    mis en tampon jusqu'à 64 Kio, un message plus gros jusqu'à ses 512 premiers octets, de quoi lire où sont
+    ses données ; celles-ci vont directement au fichier, sans copie intermédiaire. Le tampon de découpage reste
+    borné par shard (16 Mio) ;
+  - **appariement** requête et réponse par `MessageId` (une réponse provisoire `STATUS_PENDING` laisse la
+    requête en attente), au plus 1 024 requêtes en vol par connexion ; un fichier ouvert est créé dès la
+    requête `CREATE`, sous le `MessageId` de celle-ci jusqu'à ce que la réponse donne son `FileId` : une
+    écriture composée avec son `CREATE` arrive dans le bon fichier. Arbres (`TREE_CONNECT`) retenus par
+    connexion (64 au plus) ; les partages de tubes nommés et d'imprimantes, les répertoires et les fichiers
+    ouverts avant la capture ne sont pas suivis. Sur un arbre dont le `TREE_CONNECT` n'a pas été vu (peut-être
+    `IPC$`), une ouverture n'est pas suivie si son nom est celui d'un tube connu (`srvsvc`, `lsarpc`, `samr`,
+    `netlogon`, `wkssvc`, `spoolss`...) ou si la réponse `CREATE` ressemble à un tube (horodatages ou attributs
+    nuls). Un `MessageId` réutilisé avant la réponse d'un `CREATE` libère l'ouverture en attente. La fin de
+    fichier d'un `SET_INFO` n'est retenue qu'à sa réponse en succès. Les noms sont décodés sans caractères de
+    contrôle ni de mise en forme bidirectionnelle (U+200E, U+200F, U+202A à U+202E, U+2066 à U+2069) ;
+  - **recollage par fichier et par sens** : lecture et écriture d'un même fichier ouvert sont deux recollages
+    distincts, chacun en parties disjointes indexées par décalage (les parties contiguës fusionnent, 4 096
+    parties au plus). Un octet reçu deux fois garde, **en lecture, son premier exemplaire** (le fichier n'a pas
+    changé entre deux lectures) et, **en écriture, son dernier** : c'est ce que le serveur conserve (un
+    archiveur qui réécrit l'en-tête local après le corps, Office, une base de données) ; garder la première
+    écriture donnerait un objet « complet » dont l'empreinte ne correspond à aucun fichier réel. Le
+    remplacement ne débite pas de nouveau le budget ;
+  - **mémoire** : la capacité des tampons, débitée avant toute allocation d'un budget de 128 Mio partagé par
+    les shards et recréé à chaque import (même mécanisme que FTP, ADR-032, ADR-023), jamais une taille lue
+    dans la capture. Un tampon double par pas de 8 Mio au plus (copies amorties), ou grandit au plus juste
+    quand le budget ne permet pas plus : la mémoire réelle ne dépasse pas le budget. 4 096 fichiers ouverts
+    suivis au total (part de chaque shard, au moins 16) ;
+  - **complet** = les octets reçus couvrent exactement `[0, taille)`, taille donnée par la réponse `CLOSE`
+    (attributs demandés), sinon par `SET_INFO` (écriture) ou par la réponse `CREATE` (lecture ; écriture :
+    la plus grande de la taille à l'ouverture et de la fin des octets écrits), et aucune écriture refusée par
+    le serveur. Un fichier complet de 64 Mio au plus est confié à `put_object` (budget de session des objets,
+    ADR-016) et listé par l'étape `objects` (`source = 'smb'`, `uri` = `\\serveur\partage\chemin`) : même
+    classement (ADR-039), mêmes vues ;
+  - **un fichier partiel est compté, jamais retenu comme objet** : sa ligne `smb_files` (migration 2300) garde
+    le partage, le chemin, le sens, la taille connue, les octets vus et la raison (`partial`, `too_large`,
+    `memory`, `failed`) ; la vue SMB les compte. Écarté : stocker la partie vue comme objet « partiel ». Son
+    empreinte ne désignerait aucun fichier réel (inutilisable pour une recherche d'indicateur), les trous
+    seraient comblés de zéros ou recollés bout à bout, le classement lirait un contenu tronqué (format et
+    « nom trompeur » faux), et la table `objects` est dédupliquée par contenu. C'est aussi la règle de HTTP
+    (pas de `206`, pas de corps tronqué) et de FTP (transfert tronqué sans objet) ;
+  - **SMB3 chiffré** : chaque message à en-tête de transformation est compté (`smb_sessions.encrypted`), rien
+    n'est déchiffré ; la vue SMB signale les sessions chiffrées. SMB 3.1.1 compressé (`\xfcSMB`) et SMB1 ne
+    sont pas lus.
+- Conséquences : la table `smb_files` ne dépend ni de l'ordre d'arrivée ni du nombre de shards (une connexion
+  est traitée par un seul shard, lignes écrites une fois sur `(flow_id, seq)`), vérifié par le test
+  d'équivalence fichier unique et chunks de 64 Kio, 1, 4 et 7 shards ; le résultat ne dépend du nombre de
+  shards que lorsqu'une borne partagée est atteinte. Le recalage après une trame illisible se fait sur place
+  dans la boucle de découpage, sans copie ni récursion (coût linéaire, au plus 7 octets gardés entre deux
+  segments). Limites : multicanal SMB 3 (un même fichier lu par
+  plusieurs connexions TCP, qui peuvent être sur des shards différents) non recollé ; un message dont les
+  données commencent au-delà de 512 octets n'est pas suivi ; une perte de segments rend le fichier en cours
+  partiel et force une resynchronisation sur la PDU suivante ; un nom contenant `#` est coupé par
+  `documents::file_name` pour l'extension (sans effet sur le contenu). Sessions antérieures : `smb_files` est
+  créée vide par la mise à niveau, donc « non analysée » jusqu'à un réimport (ADR-013) ; la vue SMB le dit
+  (`SmbStats.files_analyzed`).

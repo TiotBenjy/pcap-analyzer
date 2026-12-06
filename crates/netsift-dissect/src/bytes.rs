@@ -40,3 +40,7 @@ pub(crate) fn be32(data: &[u8], off: usize) -> Option<u32> {
 pub(crate) fn le32(data: &[u8], off: usize) -> Option<u32> {
     array(data, off).map(u32::from_le_bytes)
 }
+
+pub(crate) fn le64(data: &[u8], off: usize) -> Option<u64> {
+    array(data, off).map(u64::from_le_bytes)
+}

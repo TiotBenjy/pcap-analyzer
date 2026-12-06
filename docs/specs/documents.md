@@ -34,11 +34,10 @@ La table `objects` (migration 0700, ADR-016) réunit à la fin de l'import, une 
   512 premiers octets décodés portent une signature d'image **ou de document**.
 - **FTP** : tous les fichiers transférés en entier (64 Mio au plus, ADR-032), quel que soit leur type,
   déjà présents depuis P5.8.
-- **SMB** : l'analyseur SMB ne lit aujourd'hui que la négociation et l'authentification (les PDU
-  `READ`/`WRITE` sont sautées sans être mises en tampon) : aucun fichier n'en est extrait. L'extraction de
-  fichiers SMB2 (suivi `CREATE`/`READ`/`WRITE`/`CLOSE`, recollage par décalage, budget) est un travail
-  d'analyseur à part entière, proposé en tâche distincte (question ouverte 1). La vue et la table sont
-  prêtes : `objects.source` vaudra `smb` et le filtre de protocole le proposera sans autre changement.
+- **SMB** (P5.25, ADR-042) : fichiers lus ou écrits en SMB2/3 et recollés en entier (octets couvrant exactement
+  `[0, taille)`, 64 Mio au plus), quel que soit leur type, comme FTP. `uri` vaut `\\serveur\partage\chemin`
+  (le chemin seul si le `TREE_CONNECT` n'a pas été vu), sans hôte ; un fichier partiel n'est jamais un objet
+  (compté dans `smb_files` et la vue SMB). Voir `smb.md`.
 
 Documents liste les objets dont le type détecté n'est **pas** une image (`mime NOT LIKE 'image/%'`),
 complément exact de Pictures. Une session importée avant cette tâche n'a pas stocké les documents HTTP :
@@ -124,8 +123,8 @@ un objet non image.
 
 ### Filtre temporel (ADR-030)
 
-Même sémantique que Pictures : un objet est retenu s'il a été porté par au moins une transaction HTTP ou un
-transfert FTP *ponctuel(`ts`)* dans la plage ; `occurrences`, `first_ts` et `last_ts` sont alors ceux de la
+Même sémantique que Pictures : un objet est retenu s'il a été porté par au moins une transaction HTTP, un
+transfert FTP ou un fichier SMB *ponctuel(`ts`)* dans la plage ; `occurrences`, `first_ts` et `last_ts` sont alors ceux de la
 plage. Statistiques et total suivent la plage de la liste. Le téléchargement n'est pas filtré (fichier par
 identifiant). La vue s'inscrit avec `timeRange: true`.
 
@@ -156,7 +155,7 @@ fin de l'import (mesuré au même endroit).
   - ligne large (`md`+) : format (badge), nom de fichier tronqué au milieu, taille, protocole, client
     vers serveur (`xl`+), heure de première apparition ; badge « Nom trompeur » ;
   - ligne étroite : nom puis format, taille et heure sur une deuxième ligne ;
-  - détail : type détecté et type annoncé, catégorie, URL ou chemin (texte, jamais un lien actif), client et
+  - détail : type détecté et type annoncé, catégorie, partage (SMB), URL ou chemin FTP ou SMB (texte, jamais un lien actif), client et
     serveur (`Endpoint`), flux, occurrences, première et dernière apparition, SHA-256 complet (copie),
     explication du nom trompeur, bouton Télécharger (erreur affichée sous le bouton).
 - États : chargement (squelette), erreur (réessayer), vide (« Aucun document extrait »), aucun résultat
@@ -196,14 +195,13 @@ fin de l'import (mesuré au même endroit).
 - Un objet classé sans blob (fichier absent ou illisible lors de l'étape) garde ce classement, tiré du type
   détecté et du nom seuls : il n'est jamais reclassé si le fichier réapparaît (seul un changement de
   première occurrence remet le classement à NULL).
-- Extraction de fichiers SMB2 (question ouverte 1).
 
 ## Questions ouvertes
 
 1. **Extraction SMB.** Elle n'existe pas (voir « Origine des objets ») et représente un travail d'analyseur
    (état par `FileId`, PDU de plusieurs Mio lues en flux, recollage borné, SMB3 chiffré exclu, tests et
    fuzz). *Recommandation* : tâche distincte (`feat/smb-files`) ; cette tâche livre la vue et la table prêtes
-   pour `source = 'smb'`. Appliquée.
+   pour `source = 'smb'`. Appliquée ; réalisée par P5.25 (ADR-042).
 2. **Types HTTP retenus.** Faut-il aussi stocker HTML, scripts ou médias ? *Recommandation* : non, liste
    fermée de documents, archives et exécutables (forensiquement utiles, peu nombreux en navigation) ; les
    pages et scripts restent hors disque comme le veut ADR-016. Appliquée.

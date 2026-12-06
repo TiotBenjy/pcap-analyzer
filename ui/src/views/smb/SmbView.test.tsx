@@ -60,6 +60,7 @@ function auth(overrides: Partial<SmbAuthInfo> = {}): SmbAuthInfo {
     account: 'alice',
     workstation: 'WS01',
     ntlm_phase: 'authenticate',
+    encrypted: 0,
     ...overrides,
   };
 }
@@ -73,6 +74,11 @@ function stats(overrides: Partial<SmbStats> = {}): SmbStats {
     announce_count: 3,
     session_count: 1,
     auth_count: 1,
+    file_count: 0,
+    stored_file_count: 0,
+    incomplete_file_count: 0,
+    encrypted_session_count: 0,
+    files_analyzed: true,
     ...overrides,
   };
 }
@@ -107,4 +113,34 @@ it('switches to the authentications tab without exposing any secret', async () =
   await waitFor(() => expect(screen.getByText('alice')).toBeInTheDocument());
   expect(screen.getByText('CORP')).toBeInTheDocument();
   expect(document.body.textContent ?? '').not.toMatch(/hashcat|NTLMSSP|[0-9a-f]{32}/i);
+});
+
+it('summarizes the files and the encrypted sessions', async () => {
+  vi.mocked(smbApi.getSmbStats).mockResolvedValue(
+    stats({ file_count: 7, stored_file_count: 5, incomplete_file_count: 2, encrypted_session_count: 1 }),
+  );
+  vi.mocked(smbApi.listSmbAuth).mockResolvedValue(page([auth({ encrypted: 6 })]));
+  const user = setupUser();
+  renderApp(`/sessions/${ID}/smb`);
+  const note = await screen.findByTestId('smb-files');
+  expect(within(note).getByText('7 files read or written over SMB')).toBeInTheDocument();
+  expect(within(note).getByText('5 stored')).toBeInTheDocument();
+  expect(within(note).getByText('2 incomplete')).toBeInTheDocument();
+  expect(within(note).getByText('1 encrypted session (SMB3), content not analyzed')).toBeInTheDocument();
+  expect(within(note).getByRole('link', { name: 'Documents' })).toBeInTheDocument();
+  await user.click(screen.getByRole('radio', { name: /Authentications/ }));
+  await waitFor(() => expect(screen.getByText('Encrypted')).toBeInTheDocument());
+});
+
+it('has no files note without files nor encryption', async () => {
+  renderApp(`/sessions/${ID}/smb`);
+  await waitFor(() => expect(screen.getByText('FILESRV01')).toBeInTheDocument());
+  expect(screen.queryByTestId('smb-files')).toBeNull();
+});
+
+it('says when the files of an older session were not extracted', async () => {
+  vi.mocked(smbApi.getSmbStats).mockResolvedValue(stats({ files_analyzed: false }));
+  renderApp(`/sessions/${ID}/smb`);
+  const note = await screen.findByTestId('smb-files');
+  expect(note).toHaveTextContent('imported by an earlier version');
 });

@@ -47,8 +47,8 @@ pub use registry::{AnalyzerConfig, Factory, Registry, factory};
 
 // --- group crates: one line per group (record enum, settings, shared types), sorted ---
 pub use netsift_analyze_files::{
-    AnnouncementKind, FilesConfig, FilesRecord, NtlmPhase, Signing, SmbAnnounce, SmbProtocol,
-    SmbRecord, SmbSession,
+    AnnouncementKind, FilesConfig, FilesRecord, NtlmPhase, Signing, SmbAnnounce, SmbFile,
+    SmbFileDirection, SmbFileStatus, SmbProtocol, SmbRecord, SmbSession,
 };
 pub use netsift_analyze_local::{LocalConfig, LocalRecord};
 pub use netsift_analyze_messaging::{MessagingConfig, MessagingRecord};

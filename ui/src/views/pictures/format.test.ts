@@ -13,6 +13,12 @@ it('names an image after its URL, safely', () => {
   expect(cleanText('a⁦b⁩c\u0007')).toBe('abc');
 });
 
+it('names a file of an SMB share after the last segment of its path', () => {
+  const uri = '\\\\FILESRV02\\projects\\badges\\new #1%20.jpg';
+  expect(displayName({ ...base, uri, source: 'smb' })).toBe('new #1%20.jpg');
+  expect(displayName({ ...base, uri: 'scans\\a.png' })).toBe('a.png');
+});
+
 it('labels types and dimensions', () => {
   expect(typeLabel('image/png')).toBe('PNG');
   expect(typeLabel('image/x-icon')).toBe('ICO');

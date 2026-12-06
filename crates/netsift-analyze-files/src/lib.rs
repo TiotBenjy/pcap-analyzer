@@ -1,7 +1,8 @@
 //! Analyzers of the file transfer group (ADR-034): SMB and FTP, with the files they carry.
 //!
 //! - [`ftp`]: FTP control sessions (transcripts), data connections and transferred files;
-//! - [`smb`]: NetBIOS browser announcements, SMB negotiation and NTLMSSP.
+//! - [`smb`]: NetBIOS browser announcements, SMB negotiation and NTLMSSP, files read and written
+//!   over SMB2/3.
 //!
 //! Every analyzer emits [`FilesRecord`]s and is built from [`FilesConfig`]; the registry
 //! (`netsift-analyze`) lifts them into the application-wide record type.
@@ -24,8 +25,8 @@ pub mod smb;
 use netsift_analyze_core::analyzer;
 
 pub use record::{
-    AnnouncementKind, FilesRecord, NtlmPhase, Signing, SmbAnnounce, SmbProtocol, SmbRecord,
-    SmbSession,
+    AnnouncementKind, FilesRecord, NtlmPhase, Signing, SmbAnnounce, SmbFile, SmbFileDirection,
+    SmbFileStatus, SmbProtocol, SmbRecord, SmbSession,
 };
 
 /// Settings of the analyzers of the group: one field per analyzer that has settings, sorted.
@@ -42,5 +43,6 @@ impl FilesConfig {
     /// analyzer, sorted).
     pub fn for_import(&mut self, shards: usize) {
         self.ftp.for_import(shards);
+        self.smb.for_import(shards);
     }
 }

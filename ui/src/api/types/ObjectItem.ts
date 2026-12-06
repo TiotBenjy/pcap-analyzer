@@ -31,13 +31,20 @@ thumb: string, occurrences: number, first_ts_us: number, last_ts_us: number,
  */
 flow_id: string, client: Endpoint, server: Endpoint, server_port: number, host: string | null, 
 /**
- * Request target as sent (HTTP), or path of the transfer (FTP).
+ * Request target as sent (HTTP), path of the transfer (FTP), or UNC path of the file
+ * (`\\server\share\dir\file`, SMB; only the path relative to the share when its tree
+ * connect was not seen).
  */
 uri: string | null, 
 /**
- * Protocol of the first occurrence: `http` (response body) or `ftp` (transferred file).
+ * Protocol of the first occurrence: `http` (response body), `ftp` (transferred file) or
+ * `smb` (file read or written over SMB2/3).
  */
 source: string, 
+/**
+ * Share of an SMB file (`\\server\share`), when known.
+ */
+share: string | null, 
 /**
  * Format read from the content (`pdf`, `docx`, `exe`, `bin`...).
  */

@@ -7,7 +7,9 @@
 //! No shard writes this table. The end-of-import step [`finalize`] derives it from the
 //! transactions whose response body was stored (`http_transactions.resp_sha256`) and from the FTP
 //! transfers whose file was stored (`ftp_transfers.sha256`, `source` = `ftp`, `uri` = the path,
-//! `flow_id` / `seq` = control flow and transfer): one row per digest, the first occurrence being
+//! `flow_id` / `seq` = control flow and transfer) and from the SMB files stored complete
+//! (`smb_files.sha256`, `source` = `smb`, `uri` = `\\server\share\path`, no host, `flow_id` /
+//! `seq` = connection and file direction, P5.25): one row per digest, the first occurrence being
 //! the smallest `(time, flow_id, seq)`, the count of occurrences and the last time aggregated over
 //! every transaction and transfer. The result depends neither
 //! on the arrival order of the transactions nor on the number of shards. The step is an upsert
@@ -51,7 +53,7 @@ pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
     // `objects` stays "not analyzed" (ADR-013) rather than empty; one imported before P5.11
     // never stored HTTP documents, so its `documents` view stays "not analyzed" too.
     fills: &[],
-    reads: &["http_transactions", "ftp_transfers"],
+    reads: &["http_transactions", "ftp_transfers", "smb_files"],
     run: finalize,
 };
 
@@ -81,6 +83,13 @@ pub fn finalize(conn: &Connection) -> Result<()> {
                         s.server_ip, s.server_port, NULL, f.path, 'ftp', f.ts \
                  FROM ftp_transfers AS f JOIN ftp_sessions AS s ON s.flow_id = f.flow_id \
                  WHERE f.sha256 IS NOT NULL AND f.mime IS NOT NULL \
+                 UNION ALL \
+                 SELECT m.sha256, m.size, m.mime, NULL, m.flow_id, m.seq, m.client_ip, \
+                        m.server_ip, m.server_port, NULL, \
+                        CASE WHEN m.share IS NULL THEN m.path ELSE m.share || '\\' || m.path END, \
+                        'smb', m.ts \
+                 FROM smb_files AS m \
+                 WHERE m.sha256 IS NOT NULL AND m.mime IS NOT NULL AND m.size IS NOT NULL \
              ) \
              WINDOW w AS (PARTITION BY sha) \
          ) WHERE rn = 1 \
@@ -197,9 +206,9 @@ pub struct ObjectRow {
     pub server_ip: IpAddr,
     pub server_port: u16,
     pub host: Option<String>,
-    /// Request target (HTTP) or path (FTP).
+    /// Request target (HTTP), path (FTP) or UNC path (`\\server\share\path`, SMB).
     pub uri: Option<String>,
-    /// `http` or `ftp`.
+    /// `http`, `ftp` or `smb`.
     pub source: String,
     /// Format and category ([`crate::documents`]); `None` until the end-of-import step classified
     /// the row (session served read-only before its steps ran).
@@ -316,7 +325,7 @@ pub struct ObjectFilter {
     pub category: Option<String>,
     /// Exact format (`docx`).
     pub format: Option<String>,
-    /// Exact origin (`http`, `ftp`).
+    /// Exact origin (`http`, `ftp`, `smb`).
     pub source: Option<String>,
     /// Only objects whose name and content disagree.
     pub mismatch_only: bool,
@@ -346,12 +355,15 @@ const FILTER: &str = "(?1 IS NULL OR o.mime = ?1) \
      AND (?9 IS NULL OR o.source = ?9) \
      AND (?10 = 0 OR o.mismatch = 1)";
 
-/// Objects carried by a transaction or an FTP transfer of the range (`?11`, `?12`), for a page:
-/// correlated look-ups (indexes `(resp_sha256, ts)` and `(sha256, ts)`) that stop with the page.
+/// Objects carried by a transaction, an FTP transfer or an SMB file of the range (`?11`, `?12`),
+/// for a page: correlated look-ups (indexes `(resp_sha256, ts)` and `(sha256, ts)`) that stop
+/// with the page.
 const RANGE_PAGE_FILTER: &str = "(EXISTS (SELECT 1 FROM http_transactions t \
     WHERE t.resp_sha256 = o.sha256 AND t.ts >= ?11 AND t.ts < ?12) \
     OR EXISTS (SELECT 1 FROM ftp_transfers f WHERE f.sha256 = o.sha256 \
-    AND f.ts >= ?11 AND f.ts < ?12))";
+    AND f.ts >= ?11 AND f.ts < ?12) \
+    OR EXISTS (SELECT 1 FROM smb_files m WHERE m.sha256 = o.sha256 \
+    AND m.ts >= ?11 AND m.ts < ?12))";
 
 /// Same objects for a count or statistics, which read them all: the digests of the range
 /// (`from`, `to`: the placeholders of its bounds) are gathered once (indexes on `ts`), then each
@@ -360,22 +372,26 @@ const RANGE_PAGE_FILTER: &str = "(EXISTS (SELECT 1 FROM http_transactions t \
 /// transaction is the type of its object, which is the content of the first one), so that the
 /// documents do not look through every image of the range (P5.11, `docs/perf/documents.md`).
 fn range_digests(kind: ObjectKind, from: &str, to: &str) -> String {
-    let (http, ftp) = match kind {
-        ObjectKind::All => ("", ""),
+    let (http, ftp, smb) = match kind {
+        ObjectKind::All => ("", "", ""),
         ObjectKind::Images => (
             " AND t.resp_mime_magic LIKE 'image/%'",
             " AND f.mime LIKE 'image/%'",
+            " AND m.mime LIKE 'image/%'",
         ),
         ObjectKind::Documents => (
             " AND t.resp_mime_magic NOT LIKE 'image/%'",
             " AND f.mime NOT LIKE 'image/%'",
+            " AND m.mime NOT LIKE 'image/%'",
         ),
     };
     format!(
         "o.sha256 IN (SELECT t.resp_sha256 FROM http_transactions t \
          WHERE t.ts >= {from} AND t.ts < {to} AND t.resp_sha256 IS NOT NULL{http} \
          UNION ALL SELECT f.sha256 FROM ftp_transfers f \
-         WHERE f.ts >= {from} AND f.ts < {to} AND f.sha256 IS NOT NULL{ftp})"
+         WHERE f.ts >= {from} AND f.ts < {to} AND f.sha256 IS NOT NULL{ftp} \
+         UNION ALL SELECT m.sha256 FROM smb_files m \
+         WHERE m.ts >= {from} AND m.ts < {to} AND m.sha256 IS NOT NULL{smb})"
     )
 }
 
@@ -405,7 +421,9 @@ fn fill_range(conn: &Connection, row: &mut ObjectRow, range: TimeRange) -> Resul
                  SELECT coalesce(resp_ts, ts) AS t FROM http_transactions \
                  WHERE resp_sha256 = ?1 AND ts >= ?2 AND ts < ?3 \
                  UNION ALL \
-                 SELECT ts FROM ftp_transfers WHERE sha256 = ?1 AND ts >= ?2 AND ts < ?3)",
+                 SELECT ts FROM ftp_transfers WHERE sha256 = ?1 AND ts >= ?2 AND ts < ?3 \
+                 UNION ALL \
+                 SELECT ts FROM smb_files WHERE sha256 = ?1 AND ts >= ?2 AND ts < ?3)",
         )?
         .query_row(params![row.sha256, range.from_ns(), range.to_ns()], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
@@ -514,7 +532,7 @@ pub struct ObjectStats {
     /// Distinct objects and their total size.
     pub count: u64,
     pub bytes: u64,
-    /// Transactions and FTP transfers that carried them.
+    /// Transactions, FTP transfers and SMB files that carried them.
     pub occurrences: u64,
     /// Objects per detected type, most frequent first.
     pub types: Vec<(String, u64)>,
@@ -601,7 +619,9 @@ pub fn stats(
                          JOIN objects o ON o.sha256 = t.resp_sha256 \
                          WHERE t.ts >= ?98 AND t.ts < ?99 AND {kind_sql}) \
                       + (SELECT count(*) FROM ftp_transfers f JOIN objects o ON o.sha256 = f.sha256 \
-                         WHERE f.ts >= ?98 AND f.ts < ?99 AND {kind_sql})"
+                         WHERE f.ts >= ?98 AND f.ts < ?99 AND {kind_sql}) \
+                      + (SELECT count(*) FROM smb_files m JOIN objects o ON o.sha256 = m.sha256 \
+                         WHERE m.ts >= ?98 AND m.ts < ?99 AND {kind_sql})"
             ),
             &[],
             range,

@@ -1886,6 +1886,36 @@ CREATE INDEX smb_announces_last_ts ON smb_announces (last_ts, src_ip);
 -- index smb_announces_os
 CREATE INDEX smb_announces_os ON smb_announces (kind, os_label, server_name);
 
+-- table smb_files
+CREATE TABLE smb_files (
+    id          INTEGER PRIMARY KEY,                  -- tie-breaker only
+    flow_id     INTEGER NOT NULL,                     -- flows.id of the SMB connection
+    seq         INTEGER NOT NULL,
+    ts          INTEGER NOT NULL,                     -- first data of this direction
+    end_ts      INTEGER NOT NULL,                     -- last data, or the close when later
+    client_ip   TEXT NOT NULL,
+    client_port INTEGER NOT NULL DEFAULT 0,
+    server_ip   TEXT NOT NULL,
+    server_port INTEGER NOT NULL DEFAULT 0,
+    share       TEXT,                                 -- \\server\share of the tree, when seen
+    path        TEXT NOT NULL,                        -- relative to the share
+    direction   TEXT NOT NULL CHECK (direction IN ('read', 'write')),
+    size        INTEGER,                              -- size the content is checked against
+    bytes       INTEGER NOT NULL DEFAULT 0,           -- data bytes carried
+    status      TEXT NOT NULL
+                CHECK (status IN ('complete', 'partial', 'too_large', 'memory', 'failed')),
+    closed      INTEGER NOT NULL DEFAULT 0,
+    sha256      TEXT,                                 -- stored content (objects)
+    mime        TEXT,
+    UNIQUE (flow_id, seq)
+);
+
+-- index smb_files_sha256
+CREATE INDEX smb_files_sha256 ON smb_files (sha256, ts);
+
+-- index smb_files_ts
+CREATE INDEX smb_files_ts ON smb_files (ts);
+
 -- view smb_items
 CREATE VIEW smb_items (kind) AS
     SELECT 'announce' FROM smb_announces
@@ -1909,7 +1939,7 @@ CREATE TABLE smb_sessions (
     account     TEXT,                                -- NTLM account name
     workstation TEXT,                                -- NTLM workstation name
     ntlm_phase  TEXT                                 -- negotiate / challenge / authenticate
-);
+, encrypted INTEGER NOT NULL DEFAULT 0);
 
 -- index smb_sessions_account
 CREATE INDEX smb_sessions_account ON smb_sessions (account);

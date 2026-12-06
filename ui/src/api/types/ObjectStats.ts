@@ -38,7 +38,7 @@ categories: Array<ObjectValueCount>,
  */
 formats: Array<ObjectValueCount>, 
 /**
- * Per origin (`http`, `ftp`), most frequent first.
+ * Per origin (`http`, `ftp`, `smb`), most frequent first.
  */
 sources: Array<ObjectValueCount>, 
 /**

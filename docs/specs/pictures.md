@@ -8,7 +8,7 @@ Parcourir les images transférées en HTTP (clair), reconstruites depuis les cor
 
 ## Données
 
-Depuis `objects` (analyseur `http`, branche `feat/http`) filtrés sur les types image
+Depuis `objects` (corps HTTP, fichiers FTP et fichiers SMB complets, ADR-032, ADR-042) filtrés sur les types image
 (`image/png|jpeg|gif|webp|bmp|svg+xml`, détectés par magic). Miniatures PNG générées **côté Rust**
 (crate `image`, décodeurs purs Rust ; dimensions bornées, délai borné, images malformées ignorées proprement) ;
 le SVG n'est **pas rendu** dans la webview (vignette « SVG » générique, téléchargement possible).
@@ -24,7 +24,7 @@ toujours en pièce jointe `application/octet-stream`, jamais affiché. La webvie
 - **Grille régulière** de vignettes de taille fixe (ratio conservé, recadrage centré, fond neutre),
   `grid` responsive (`repeat(auto-fill, minmax(140px, 1fr))`) — correction directe du défaut de la référence
   (images de tailles disparates posées sans alignement). Lazy-loading, virtualisation au-delà de ~300 items.
-- Survol : URL tronquée + taille. Clic : visionneuse (aperçu PNG ré-encodé de 1 600 px au plus, sur fond neutre ;
+- Survol : URL tronquée + taille. Clic : visionneuse (URL ou chemin FTP ou SMB, hôte ou partage SMB, protocole, flux) (aperçu PNG ré-encodé de 1 600 px au plus, sur fond neutre ;
   métadonnées, bouton Télécharger, navigation précédent/suivant au clic et aux flèches). Barre de filtres : recherche URL, type, hôte.
 - Vignette = image statique servie par le backend (jamais le contenu distant ; aucune requête réseau sortante).
 

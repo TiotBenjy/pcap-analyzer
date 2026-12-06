@@ -73,6 +73,7 @@ function item(overrides: Partial<ObjectItem> = {}): ObjectItem {
     host: 'intranet.example.test',
     uri: '/docs/annual-report-2026.pdf',
     source: 'http',
+    share: null,
     format: 'pdf',
     category: 'document',
     mismatch: false,
@@ -132,6 +133,26 @@ describe('Documents view', () => {
     expect(objectsApi.fetchRendition).not.toHaveBeenCalled();
   });
 
+  it('shows the share and the path of a file read over SMB', async () => {
+    const smb = item({
+      sha256: '34'.repeat(32),
+      source: 'smb',
+      share: '\\\\FILESRV02\\projects\u202E',
+      uri: '\\\\FILESRV02\\projects\\reports\\q3-board\u2066.pdf',
+      url: null,
+      host: null,
+    });
+    vi.mocked(documentsApi.listDocuments).mockResolvedValue(page([smb]));
+    const user = setupUser();
+    renderApp(`/sessions/${ID}/documents`);
+    const list = await screen.findByRole('list', { name: 'Extracted documents' });
+    await user.click(within(list).getAllByRole('button', { expanded: false })[0] as HTMLElement);
+    expect(await screen.findByText('Share')).toBeInTheDocument();
+    expect(screen.getByText('\\\\FILESRV02\\projects')).toBeInTheDocument();
+    expect(screen.getByText('SMB path')).toBeInTheDocument();
+    expect(screen.getByText('\\\\FILESRV02\\projects\\reports\\q3-board.pdf')).toBeInTheDocument();
+  });
+
   it('sends the filters to the server', async () => {
     const user = setupUser();
     renderApp(`/sessions/${ID}/documents`);
@@ -183,6 +204,8 @@ describe('Documents helpers', () => {
   it('names and labels files', () => {
     expect(displayName({ uri: '/a/b/report.pdf?x=1#y' })).toBe('report.pdf');
     expect(displayName({ uri: 'shared\\contract.doc' })).toBe('contract.doc');
+    // A right-to-left override hiding the real extension is removed.
+    expect(displayName({ uri: '/invoice\u202Efdp.exe' })).toBe('invoicefdp.exe');
     expect(displayName({ uri: '/' })).toBeNull();
     expect(displayName({ uri: null })).toBeNull();
     expect(formatLabel('docx')).toBe('DOCX');

@@ -112,6 +112,8 @@ pub struct SmbAuthInfo {
     pub workstation: Option<String>,
     /// Highest NTLM message reached (`negotiate`, `challenge`, `authenticate`).
     pub ntlm_phase: Option<String>,
+    /// SMB3 encrypted messages seen after the authentication (content not analyzed).
+    pub encrypted: u64,
 }
 
 fn auth_info(e: SmbSessionEntry) -> SmbAuthInfo {
@@ -129,6 +131,7 @@ fn auth_info(e: SmbSessionEntry) -> SmbAuthInfo {
         account: e.account,
         workstation: e.workstation,
         ntlm_phase: e.ntlm_phase,
+        encrypted: e.encrypted,
     }
 }
 
@@ -141,7 +144,7 @@ pub struct OsSlice {
     pub count: u64,
 }
 
-/// `GET /smb/stats`: OS distribution plus the three table counts.
+/// `GET /smb/stats`: OS distribution, the table counts, the files and the encrypted sessions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
 pub struct SmbStats {
@@ -150,6 +153,17 @@ pub struct SmbStats {
     pub announce_count: u64,
     pub session_count: u64,
     pub auth_count: u64,
+    /// Files read or written over SMB2/3 (one per direction), whose first data is in the range.
+    pub file_count: u64,
+    /// Of which stored complete (listed by Documents and Pictures).
+    pub stored_file_count: u64,
+    /// Of which seen in part only (bytes missing, too large, memory bound, refused write).
+    pub incomplete_file_count: u64,
+    /// SMB sessions with SMB3 encrypted messages (never decrypted).
+    pub encrypted_session_count: u64,
+    /// False for a session imported before the file extraction (ADR-013): its files were not
+    /// looked for, the counts above are not "no file".
+    pub files_analyzed: bool,
 }
 
 async fn announces(
@@ -208,11 +222,17 @@ async fn stats(
             .into_iter()
             .map(|(label, count)| OsSlice { label, count })
             .collect();
+        let files = smb::file_counts(conn, range)?;
         Ok(SmbStats {
             os,
             announce_count: smb::count_announces(conn, range)?,
             session_count: smb::count_sessions(conn, false, range)?,
             auth_count: smb::count_sessions(conn, true, range)?,
+            file_count: files.files,
+            stored_file_count: files.stored,
+            incomplete_file_count: files.incomplete,
+            encrypted_session_count: files.encrypted_sessions,
+            files_analyzed: smb::files_analyzed(conn)?,
         })
     })
     .await

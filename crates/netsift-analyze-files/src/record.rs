@@ -4,6 +4,8 @@ use std::net::IpAddr;
 
 use netsift_flow::{Endpoint, FlowId};
 
+use crate::analyzer::BlobRef;
+
 pub use netsift_analyze_core::credential::{Credential, SecretState};
 
 /// One record of an analyzer of the file transfer group.
@@ -23,6 +25,8 @@ pub enum FilesRecord {
 pub enum SmbRecord {
     /// NetBIOS browser announcement (UDP 138, `\MAILSLOT\BROWSE`).
     Announce(SmbAnnounce),
+    /// One direction of a file read or written over SMB2/3 (`smb_files`), boxed: wide.
+    File(Box<SmbFile>),
     /// SMB session over TCP (139/445): negotiation and NTLM authentication metadata.
     Session(SmbSession),
 }
@@ -148,4 +152,85 @@ pub struct SmbSession {
     pub account: Option<String>,
     pub workstation: Option<String>,
     pub ntlm_phase: Option<NtlmPhase>,
+    /// SMB3 encrypted messages (transform header) seen on the connection: their content, files
+    /// included, is not analyzed.
+    pub encrypted: u64,
+}
+
+/// Which way a file's data went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SmbFileDirection {
+    /// `READ`: from the server to the client.
+    Read,
+    /// `WRITE`: from the client to the server.
+    Write,
+}
+
+impl SmbFileDirection {
+    /// Stable label stored in the database.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Write => "write",
+        }
+    }
+}
+
+/// Whether a file was rebuilt in full, and why not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SmbFileStatus {
+    /// Every byte of the file, from 0 to its size, was seen: stored as an object.
+    Complete,
+    /// Bytes are missing (not read or not written, lost segments, size unknown or larger).
+    Partial,
+    /// Larger than the largest object (`SmbConfig::object_max_bytes`).
+    TooLarge,
+    /// The memory budget shared by the shards was spent, or the file had too many holes.
+    Memory,
+    /// The server refused a write.
+    Failed,
+}
+
+impl SmbFileStatus {
+    /// Stable label stored in the database.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Partial => "partial",
+            Self::TooLarge => "too_large",
+            Self::Memory => "memory",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// One direction of a file opened over SMB2/3 (`smb_files`): what was read from it or written to
+/// it between its `CREATE` and its `CLOSE` (or the end of the connection).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmbFile {
+    pub flow_id: FlowId,
+    /// Order within the connection: twice the order of the `CREATE`, plus 1 for the write side.
+    pub seq: u32,
+    pub client: Endpoint,
+    pub server: Endpoint,
+    /// Share path of the tree (`\\server\share`), when its `TREE_CONNECT` was seen.
+    pub share: Option<String>,
+    /// Path relative to the share, as sent in the `CREATE`.
+    pub path: String,
+    pub direction: SmbFileDirection,
+    /// First and last data of this direction (or the close, when later).
+    pub ts: i64,
+    pub end_ts: i64,
+    /// Size of the file the content is checked against: when closed, else when opened (read),
+    /// or the end of the written bytes (write).
+    pub size: Option<u64>,
+    /// Data bytes carried in this direction (repeated reads counted each time).
+    pub bytes: u64,
+    pub status: SmbFileStatus,
+    /// The `CLOSE` was answered (else the connection ended first).
+    pub closed: bool,
+    /// Stored content (complete files only).
+    pub object: Option<BlobRef>,
+    /// Type detected from the stored content.
+    pub mime: Option<String>,
 }

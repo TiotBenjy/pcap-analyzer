@@ -201,6 +201,314 @@ pub fn smb1_session_setup_andx_request(blob: &[u8]) -> Vec<u8> {
     m
 }
 
+// ---- file commands (MS-SMB2 2.2.9 to 2.2.22, 2.2.39, 2.2.41) ---------------------------------
+
+/// Fields of an SMB2 header that the file commands vary.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Head {
+    pub message_id: u64,
+    pub tree_id: u32,
+    pub session_id: u64,
+    pub status: u32,
+    /// Part of a compound chain reusing the previous file (`SMB2_FLAGS_RELATED_OPERATIONS`).
+    pub related: bool,
+    /// Credits charged (large reads and writes charge one per 64 KiB).
+    pub credit_charge: u16,
+}
+
+impl Head {
+    pub fn new(message_id: u64, tree_id: u32, session_id: u64) -> Self {
+        Self {
+            message_id,
+            tree_id,
+            session_id,
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn with_status(mut self, status: u32) -> Self {
+        self.status = status;
+        self
+    }
+
+    #[must_use]
+    pub fn related(mut self) -> Self {
+        self.related = true;
+        self
+    }
+
+    #[must_use]
+    pub fn with_credit_charge(mut self, charge: u16) -> Self {
+        self.credit_charge = charge;
+        self
+    }
+
+    fn bytes(&self, command: u16, response: bool) -> Vec<u8> {
+        let mut flags = if response { FLAG_RESPONSE } else { 0 };
+        if self.related {
+            flags |= 0x0000_0004;
+        }
+        let mut h = Vec::with_capacity(64);
+        h.extend_from_slice(b"\xfeSMB");
+        h.extend_from_slice(&64u16.to_le_bytes());
+        h.extend_from_slice(&self.credit_charge.to_le_bytes());
+        h.extend_from_slice(&(if response { self.status } else { 0 }).to_le_bytes());
+        h.extend_from_slice(&command.to_le_bytes());
+        h.extend_from_slice(&1u16.to_le_bytes());
+        h.extend_from_slice(&flags.to_le_bytes());
+        h.extend_from_slice(&0u32.to_le_bytes()); // NextCommand, set by `compound`
+        h.extend_from_slice(&self.message_id.to_le_bytes());
+        h.extend_from_slice(&0u32.to_le_bytes());
+        h.extend_from_slice(&self.tree_id.to_le_bytes());
+        h.extend_from_slice(&self.session_id.to_le_bytes());
+        h.extend_from_slice(&[0u8; 16]);
+        h
+    }
+}
+
+/// SMB2 file handle (persistent, volatile).
+pub type FileId = (u64, u64);
+
+/// The placeholder file of a related compound message.
+pub const RELATED_FILE: FileId = (u64::MAX, u64::MAX);
+
+/// `STATUS_PENDING`, `STATUS_END_OF_FILE`, `STATUS_ACCESS_DENIED`.
+pub const STATUS_PENDING: u32 = 0x0000_0103;
+pub const STATUS_END_OF_FILE: u32 = 0xC000_0011;
+pub const STATUS_ACCESS_DENIED: u32 = 0xC000_0022;
+
+fn push_file_id(m: &mut Vec<u8>, id: FileId) {
+    m.extend_from_slice(&id.0.to_le_bytes());
+    m.extend_from_slice(&id.1.to_le_bytes());
+}
+
+fn u16_len(n: usize) -> u16 {
+    u16::try_from(n).expect("fits in u16")
+}
+
+/// `TREE_CONNECT` request for `path` (`\\server\share`).
+pub fn tree_connect_request(head: Head, path: &str) -> Vec<u8> {
+    let mut m = head.bytes(0x0003, false);
+    let name = utf16(path);
+    m.extend_from_slice(&9u16.to_le_bytes());
+    m.extend_from_slice(&0u16.to_le_bytes()); // Flags
+    m.extend_from_slice(&72u16.to_le_bytes()); // PathOffset
+    m.extend_from_slice(&u16_len(name.len()).to_le_bytes());
+    m.extend_from_slice(&name);
+    m
+}
+
+/// `TREE_CONNECT` response of a share of `share_type` (1 disk, 2 pipe, 3 print); the tree id is
+/// in `head`.
+pub fn tree_connect_response(head: Head, share_type: u8) -> Vec<u8> {
+    let mut m = head.bytes(0x0003, true);
+    m.extend_from_slice(&16u16.to_le_bytes());
+    m.push(share_type);
+    m.push(0);
+    m.extend_from_slice(&0u32.to_le_bytes()); // ShareFlags
+    m.extend_from_slice(&0u32.to_le_bytes()); // Capabilities
+    m.extend_from_slice(&0x001f_01ffu32.to_le_bytes()); // MaximalAccess
+    m
+}
+
+/// `CREATE` request opening `name` (relative to the share) with `disposition`
+/// (1 `FILE_OPEN`, 5 `FILE_OVERWRITE_IF`...).
+pub fn create_request(head: Head, name: &str, disposition: u32) -> Vec<u8> {
+    let mut m = head.bytes(0x0005, false);
+    let name = utf16(name);
+    m.extend_from_slice(&57u16.to_le_bytes());
+    m.push(0); // SecurityFlags
+    m.push(0); // RequestedOplockLevel
+    m.extend_from_slice(&2u32.to_le_bytes()); // ImpersonationLevel
+    m.extend_from_slice(&0u64.to_le_bytes()); // SmbCreateFlags
+    m.extend_from_slice(&0u64.to_le_bytes()); // Reserved
+    m.extend_from_slice(&0x0012_0089u32.to_le_bytes()); // DesiredAccess
+    m.extend_from_slice(&0x80u32.to_le_bytes()); // FileAttributes
+    m.extend_from_slice(&7u32.to_le_bytes()); // ShareAccess
+    m.extend_from_slice(&disposition.to_le_bytes());
+    m.extend_from_slice(&0x40u32.to_le_bytes()); // CreateOptions: FILE_NON_DIRECTORY_FILE
+    m.extend_from_slice(&120u16.to_le_bytes()); // NameOffset
+    m.extend_from_slice(&u16_len(name.len()).to_le_bytes());
+    m.extend_from_slice(&0u32.to_le_bytes()); // CreateContextsOffset
+    m.extend_from_slice(&0u32.to_le_bytes()); // CreateContextsLength
+    if name.is_empty() {
+        m.push(0);
+    } else {
+        m.extend_from_slice(&name);
+    }
+    m
+}
+
+/// `CREATE` response: `file` opened, of size `end_of_file`, a directory when `directory`.
+pub fn create_response(head: Head, file: FileId, end_of_file: u64, directory: bool) -> Vec<u8> {
+    let mut m = head.bytes(0x0005, true);
+    m.extend_from_slice(&89u16.to_le_bytes());
+    m.push(0); // OplockLevel
+    m.push(0); // Flags
+    m.extend_from_slice(&1u32.to_le_bytes()); // CreateAction: FILE_OPENED
+    for _ in 0..4 {
+        m.extend_from_slice(&FILETIME.to_le_bytes()); // creation, access, write, change
+    }
+    m.extend_from_slice(&end_of_file.next_multiple_of(4096).to_le_bytes()); // AllocationSize
+    m.extend_from_slice(&end_of_file.to_le_bytes());
+    m.extend_from_slice(&(if directory { 0x10u32 } else { 0x20 }).to_le_bytes());
+    m.extend_from_slice(&0u32.to_le_bytes());
+    push_file_id(&mut m, file);
+    m.extend_from_slice(&0u32.to_le_bytes());
+    m.extend_from_slice(&0u32.to_le_bytes());
+    m
+}
+
+/// 2026-12-01 00:00:00 UTC as a Windows `FILETIME` (100 ns since 1601).
+const FILETIME: u64 = 134_090_208_000_000_000;
+
+/// `CREATE` response opening a named pipe: no times, `FILE_ATTRIBUTE_NORMAL`.
+pub fn create_response_pipe(head: Head, file: FileId) -> Vec<u8> {
+    let mut m = create_response(head, file, 0, false);
+    m[72..104].fill(0);
+    m[120..124].copy_from_slice(&0x80u32.to_le_bytes());
+    m
+}
+
+/// An error response (`status` in `head`): `ErrorResponse`, `StructureSize` 9.
+pub fn error_response(head: Head, command: u16) -> Vec<u8> {
+    let mut m = head.bytes(command, true);
+    m.extend_from_slice(&9u16.to_le_bytes());
+    m.extend_from_slice(&[0u8; 6]);
+    m.push(0);
+    m
+}
+
+/// `READ` request of `length` bytes at `offset` of `file`.
+pub fn read_request(head: Head, file: FileId, offset: u64, length: u32) -> Vec<u8> {
+    let mut m = head.bytes(0x0008, false);
+    m.extend_from_slice(&49u16.to_le_bytes());
+    m.push(0x50); // Padding
+    m.push(0); // Flags
+    m.extend_from_slice(&length.to_le_bytes());
+    m.extend_from_slice(&offset.to_le_bytes());
+    push_file_id(&mut m, file);
+    m.extend_from_slice(&1u32.to_le_bytes()); // MinimumCount
+    m.extend_from_slice(&0u32.to_le_bytes()); // Channel
+    m.extend_from_slice(&0u32.to_le_bytes()); // RemainingBytes
+    m.extend_from_slice(&0u16.to_le_bytes());
+    m.extend_from_slice(&0u16.to_le_bytes());
+    m.push(0); // Buffer
+    m
+}
+
+/// `READ` response carrying `data` (at offset 0x50 of the message).
+pub fn read_response(head: Head, data: &[u8]) -> Vec<u8> {
+    let mut m = head.bytes(0x0008, true);
+    m.extend_from_slice(&17u16.to_le_bytes());
+    m.push(0x50); // DataOffset
+    m.push(0);
+    m.extend_from_slice(&u32::try_from(data.len()).expect("fits").to_le_bytes());
+    m.extend_from_slice(&0u32.to_le_bytes()); // DataRemaining
+    m.extend_from_slice(&0u32.to_le_bytes()); // Reserved2
+    m.extend_from_slice(data);
+    m
+}
+
+/// `WRITE` request of `data` at `offset` of `file` (data at offset 0x70 of the message).
+pub fn write_request(head: Head, file: FileId, offset: u64, data: &[u8]) -> Vec<u8> {
+    let mut m = head.bytes(0x0009, false);
+    m.extend_from_slice(&49u16.to_le_bytes());
+    m.extend_from_slice(&0x70u16.to_le_bytes()); // DataOffset
+    m.extend_from_slice(&u32::try_from(data.len()).expect("fits").to_le_bytes());
+    m.extend_from_slice(&offset.to_le_bytes());
+    push_file_id(&mut m, file);
+    m.extend_from_slice(&0u32.to_le_bytes()); // Channel
+    m.extend_from_slice(&0u32.to_le_bytes()); // RemainingBytes
+    m.extend_from_slice(&0u16.to_le_bytes());
+    m.extend_from_slice(&0u16.to_le_bytes());
+    m.extend_from_slice(&0u32.to_le_bytes()); // Flags
+    m.extend_from_slice(data);
+    m
+}
+
+/// `WRITE` response acknowledging `count` bytes.
+pub fn write_response(head: Head, count: u32) -> Vec<u8> {
+    let mut m = head.bytes(0x0009, true);
+    m.extend_from_slice(&17u16.to_le_bytes());
+    m.extend_from_slice(&0u16.to_le_bytes());
+    m.extend_from_slice(&count.to_le_bytes());
+    m.extend_from_slice(&0u32.to_le_bytes());
+    m.extend_from_slice(&0u32.to_le_bytes());
+    m
+}
+
+/// `SET_INFO` request setting the end of `file` to `size` (`FileEndOfFileInformation`).
+pub fn set_end_of_file(head: Head, file: FileId, size: u64) -> Vec<u8> {
+    let mut m = head.bytes(0x0011, false);
+    m.extend_from_slice(&33u16.to_le_bytes());
+    m.push(1); // InfoType: file
+    m.push(0x14); // FileEndOfFileInformation
+    m.extend_from_slice(&8u32.to_le_bytes()); // BufferLength
+    m.extend_from_slice(&96u16.to_le_bytes()); // BufferOffset
+    m.extend_from_slice(&0u16.to_le_bytes());
+    m.extend_from_slice(&0u32.to_le_bytes()); // AdditionalInformation
+    push_file_id(&mut m, file);
+    m.extend_from_slice(&size.to_le_bytes());
+    m
+}
+
+/// `CLOSE` request of `file`, asking for its final attributes.
+pub fn close_request(head: Head, file: FileId) -> Vec<u8> {
+    let mut m = head.bytes(0x0006, false);
+    m.extend_from_slice(&24u16.to_le_bytes());
+    m.extend_from_slice(&1u16.to_le_bytes()); // POSTQUERY_ATTRIB
+    m.extend_from_slice(&0u32.to_le_bytes());
+    push_file_id(&mut m, file);
+    m
+}
+
+/// `CLOSE` response, with the final size when `end_of_file` is set.
+pub fn close_response(head: Head, end_of_file: Option<u64>) -> Vec<u8> {
+    let mut m = head.bytes(0x0006, true);
+    m.extend_from_slice(&60u16.to_le_bytes());
+    m.extend_from_slice(&u16::from(end_of_file.is_some()).to_le_bytes());
+    m.extend_from_slice(&0u32.to_le_bytes());
+    m.extend_from_slice(&[0u8; 32]); // times
+    let size = end_of_file.unwrap_or(0);
+    m.extend_from_slice(&size.next_multiple_of(4096).to_le_bytes());
+    m.extend_from_slice(&size.to_le_bytes());
+    m.extend_from_slice(&(if end_of_file.is_some() { 0x20u32 } else { 0 }).to_le_bytes());
+    m
+}
+
+/// Chains `messages` into one compound PDU: each one but the last padded to 8 bytes, its
+/// `NextCommand` pointing at the following one.
+pub fn compound(messages: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (i, msg) in messages.iter().enumerate() {
+        let mut msg = msg.clone();
+        if i + 1 < messages.len() {
+            msg.resize(msg.len().next_multiple_of(8), 0);
+            let next = u32::try_from(msg.len()).expect("fits");
+            msg[20..24].copy_from_slice(&next.to_le_bytes());
+        }
+        out.extend_from_slice(&msg);
+    }
+    out
+}
+
+/// An SMB3 encrypted message: transform header for `session_id` followed by `ciphertext`
+/// (opaque bytes, never decrypted).
+pub fn transform(session_id: u64, ciphertext: &[u8]) -> Vec<u8> {
+    let mut m = Vec::with_capacity(52 + ciphertext.len());
+    m.extend_from_slice(b"\xfdSMB");
+    m.extend_from_slice(&[0x5a; 16]); // Signature
+    m.extend_from_slice(&[0xa5; 16]); // Nonce
+    m.extend_from_slice(&u32::try_from(ciphertext.len()).expect("fits").to_le_bytes());
+    m.extend_from_slice(&0u16.to_le_bytes());
+    m.extend_from_slice(&1u16.to_le_bytes()); // Flags: encrypted
+    m.extend_from_slice(&session_id.to_le_bytes());
+    m.extend_from_slice(ciphertext);
+    m
+}
+
 /// Wraps an SMB message in a NetBIOS session service header (4 bytes: type 0 + 24-bit length).
 pub fn nbss(message: &[u8]) -> Vec<u8> {
     let len = u32::try_from(message.len()).expect("SMB message fits in 24 bits");

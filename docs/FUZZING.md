@@ -68,7 +68,7 @@ trié, dans `fuzz/Cargo.toml`).
 | `mqtt_sn` | sélecteur + datagrammes | bit 7 : parseur pur des messages MQTT-SN 1.2 (`netsift_dissect::mqtt_sn` : longueurs sur 1 ou 3 octets, encapsulation de forwarder, tous les types, test strict du CONNECT) ; sinon analyseur `mqtt_sn` par une table de flux, passerelle sur 1884 ou 10000 (bit 0), l'octet de trou avance l'horloge (expiration des flux et des sessions) et change le port du client |
 | `ntlmssp` | message | NTLMSSP et lignes hashcat 5500 / 5600 |
 | `pipeline` | fichier de capture | lecteur, table de flux, tous les analyseurs, traduction en lignes du store (tout sauf SQLite) |
-| `smb` | octets | SMB1 / SMB2 sur NBSS, datagrammes NetBIOS du navigateur (UDP 138) |
+| `smb` | octets | SMB1 / SMB2 sur NBSS, datagrammes NetBIOS du navigateur (UDP 138) ; les deux sens d'une connexion SMB2 (`fuzz::connection_input` : drapeau, longueur, octets) à travers l'analyseur aux bornes réduites (messages de plusieurs Kio lus en flux, suivi et recollage des fichiers), et des insertions dans le recollage d'un fichier |
 | `snmp` | datagramme | communautés SNMP v1 / v2c (`snmp-parser`) |
 | `telnet` | sélecteur + conversation | décodeur `IAC` pur et sous-négociations (`netsift_dissect::telnet`), ou analyseur `telnet` (transcription, échos, identifiants), ports 23 / 2323 |
 | `thumbs` | fichier image | `netsift_engine::thumbs::render` (PNG, JPEG, GIF, WebP, BMP, ICO, limites de décodage) |

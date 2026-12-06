@@ -26,4 +26,17 @@ defineShots({
       await page.waitForLoadState('networkidle');
     },
   },
+  'pictures-smb': {
+    path: sessionView('pictures'),
+    check: async ({ page, D }) => {
+      // The photo written to a share over SMB, in the viewer: share, SMB path and flow.
+      await page.getByPlaceholder(D.views.pictures.filters.search).fill('new-hire');
+      const grid = page.getByRole('list', { name: D.views.pictures.gridLabel });
+      await expect(grid.getByRole('button')).toHaveCount(1);
+      await grid.getByRole('button').first().click();
+      await expect(page.getByText(D.views.pictures.viewer.smbPath, { exact: true })).toBeVisible();
+      await expect(page.getByText(D.views.pictures.viewer.share, { exact: true })).toBeVisible();
+      await page.waitForLoadState('networkidle');
+    },
+  },
 });

@@ -1,4 +1,9 @@
-//! Rows and read queries of the SMB analyzer (`smb_announces`, `smb_sessions`).
+//! Rows and read queries of the SMB analyzer (`smb_announces`, `smb_sessions`, `smb_files`).
+//!
+//! `smb_files` (migration `2300_smb_files.sql`, ADR-042): one row per direction of a file read or
+//! written over SMB2/3, written once by the shard of its connection (`ON CONFLICT DO NOTHING` on
+//! `(flow_id, seq)`), so the table depends neither on the arrival order nor on the number of shards.
+//! Its complete files become objects (`source = 'smb'`) at the end-of-import step `objects`.
 
 use std::net::IpAddr;
 
@@ -216,6 +221,8 @@ pub struct SmbSessionRow {
     pub account: Option<String>,
     pub workstation: Option<String>,
     pub ntlm_phase: Option<String>,
+    /// SMB3 encrypted messages seen on the connection.
+    pub encrypted: u64,
 }
 
 netsift_store_core::write_record!(SmbSessionRow, "smb_sessions");
@@ -225,8 +232,9 @@ impl SmbSessionRow {
         conn.prepare_cached(
             "INSERT INTO smb_sessions \
              (flow_id, client_ip, client_port, server_ip, server_port, first_ts, last_ts, \
-              protocol, dialect, signing, server_guid, domain, account, workstation, ntlm_phase) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) \
+              protocol, dialect, signing, server_guid, domain, account, workstation, ntlm_phase, \
+              encrypted) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) \
              ON CONFLICT (flow_id) DO UPDATE SET \
              first_ts = min(smb_sessions.first_ts, excluded.first_ts), \
              last_ts = max(smb_sessions.last_ts, excluded.last_ts), \
@@ -238,7 +246,8 @@ impl SmbSessionRow {
              domain = coalesce(excluded.domain, smb_sessions.domain), \
              account = coalesce(excluded.account, smb_sessions.account), \
              workstation = coalesce(excluded.workstation, smb_sessions.workstation), \
-             ntlm_phase = coalesce(excluded.ntlm_phase, smb_sessions.ntlm_phase)",
+             ntlm_phase = coalesce(excluded.ntlm_phase, smb_sessions.ntlm_phase), \
+             encrypted = smb_sessions.encrypted + excluded.encrypted",
         )?
         .execute(params![
             sat(self.flow_id),
@@ -256,9 +265,115 @@ impl SmbSessionRow {
             self.account,
             self.workstation,
             self.ntlm_phase,
+            sat(self.encrypted),
         ])?;
         Ok(())
     }
+}
+
+/// One direction of a file read or written over SMB2/3, emitted by the analyzer (`smb_files`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmbFileRow {
+    pub flow_id: u64,
+    pub seq: u32,
+    pub ts: i64,
+    pub end_ts: i64,
+    pub client_ip: IpAddr,
+    pub client_port: u16,
+    pub server_ip: IpAddr,
+    pub server_port: u16,
+    pub share: Option<String>,
+    pub path: String,
+    /// `read` or `write`.
+    pub direction: &'static str,
+    pub size: Option<u64>,
+    pub bytes: u64,
+    /// `complete`, `partial`, `too_large`, `memory` or `failed`.
+    pub status: &'static str,
+    pub closed: bool,
+    pub sha256: Option<String>,
+    pub mime: Option<String>,
+}
+
+netsift_store_core::write_record!(SmbFileRow, "smb_files");
+
+impl SmbFileRow {
+    pub(crate) fn insert(&self, conn: &Connection) -> Result<()> {
+        conn.prepare_cached(
+            "INSERT INTO smb_files \
+             (flow_id, seq, ts, end_ts, client_ip, client_port, server_ip, server_port, share, \
+              path, direction, size, bytes, status, closed, sha256, mime) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) \
+             ON CONFLICT (flow_id, seq) DO NOTHING",
+        )?
+        .execute(params![
+            sat(self.flow_id),
+            self.seq,
+            self.ts,
+            self.end_ts,
+            self.client_ip.to_string(),
+            self.client_port,
+            self.server_ip.to_string(),
+            self.server_port,
+            self.share,
+            self.path,
+            self.direction,
+            self.size.map(sat),
+            sat(self.bytes),
+            self.status,
+            self.closed,
+            self.sha256,
+            self.mime,
+        ])?;
+        Ok(())
+    }
+}
+
+/// False when `smb_files` was added to the session after its import (ADR-013): the files of an
+/// older session were not extracted, its SMB view says so rather than "no file".
+pub fn files_analyzed(conn: &Connection) -> Result<bool> {
+    Ok(crate::query::count_rows(conn, "smb_files")?.is_some())
+}
+
+/// File transfers of the SMB view: files seen (one per direction), stored complete, seen in part
+/// only; connections with encrypted messages.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SmbFileCounts {
+    pub files: u64,
+    pub stored: u64,
+    pub incomplete: u64,
+    pub encrypted_sessions: u64,
+}
+
+/// [`SmbFileCounts`]: transfers whose first data (`ts`) is within `range`, and encrypted sessions
+/// overlapping it.
+pub fn file_counts(conn: &Connection, range: Option<TimeRange>) -> Result<SmbFileCounts> {
+    let point = range.map_or("", |_| " WHERE ts >= ?98 AND ts < ?99");
+    let (files, stored, incomplete): (i64, i64, i64) = query_row_ranged(
+        conn,
+        &format!(
+            "SELECT count(*), coalesce(sum(sha256 IS NOT NULL), 0), \
+                    coalesce(sum(status <> 'complete'), 0) FROM smb_files{point}"
+        ),
+        &[],
+        range,
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let a = and_overlap(range, "first_ts", "last_ts");
+    let encrypted: i64 = query_row_ranged(
+        conn,
+        &format!("SELECT count(*) FROM smb_sessions WHERE encrypted > 0{a}"),
+        &[],
+        range,
+        |r| r.get(0),
+    )?;
+    let n = |v: i64| u64::try_from(v).unwrap_or(0);
+    Ok(SmbFileCounts {
+        files: n(files),
+        stored: n(stored),
+        incomplete: n(incomplete),
+        encrypted_sessions: n(encrypted),
+    })
 }
 
 /// One SMB session with what the session knows about both ends.
@@ -279,6 +394,7 @@ pub struct SmbSessionEntry {
     pub account: Option<String>,
     pub workstation: Option<String>,
     pub ntlm_phase: Option<String>,
+    pub encrypted: u64,
     pub client: EndpointInfo,
     pub server: EndpointInfo,
 }
@@ -288,7 +404,7 @@ const SESSION_FROM: &str = "smb_sessions s \
 const SESSION_SELECT: &str = "s.flow_id, s.client_ip, s.client_port, s.server_ip, s.server_port, \
     s.first_ts, s.last_ts, s.protocol, s.dialect, s.signing, s.server_guid, s.domain, s.account, \
     s.workstation, s.ntlm_phase, hc.names, hc.category, hc.country, hv.names, hv.category, \
-    hv.country";
+    hv.country, s.encrypted";
 
 fn session_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<SmbSessionEntry> {
     let flow_id: i64 = r.get(0)?;
@@ -310,6 +426,7 @@ fn session_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<SmbSessionEntry> {
         account: r.get(12)?,
         workstation: r.get(13)?,
         ntlm_phase: r.get(14)?,
+        encrypted: u64::try_from(r.get::<_, i64>(21)?).unwrap_or(0),
         client: EndpointInfo {
             names: json_strings(r.get(15)?, 15)?,
             category: r.get(16)?,
@@ -494,6 +611,7 @@ mod tests {
             account: None,
             workstation: None,
             ntlm_phase: None,
+            encrypted: 0,
         }
     }
 
@@ -525,5 +643,62 @@ mod tests {
 
         let auth = sessions_page(&conn, true, &PageRequest::first(10), None).unwrap();
         assert_eq!(auth.items.len(), 1);
+    }
+
+    fn file(seq: u32, ts: i64, status: &'static str, sha256: Option<&str>) -> SmbFileRow {
+        SmbFileRow {
+            flow_id: 42,
+            seq,
+            ts,
+            end_ts: ts + 5,
+            client_ip: IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)),
+            client_port: 50_000,
+            server_ip: IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
+            server_port: 445,
+            share: Some("\\\\FS\\docs".to_owned()),
+            path: "a.pdf".to_owned(),
+            direction: "read",
+            size: Some(10),
+            bytes: 10,
+            status,
+            closed: true,
+            sha256: sha256.map(str::to_owned),
+            mime: sha256.map(|_| "application/pdf".to_owned()),
+        }
+    }
+
+    #[test]
+    fn files_are_written_once_and_counted() {
+        let conn = db();
+        file(0, 100, "complete", Some("ab")).insert(&conn).unwrap();
+        file(0, 100, "complete", Some("ab")).insert(&conn).unwrap();
+        file(1, 300, "partial", None).insert(&conn).unwrap();
+        SmbSessionRow {
+            encrypted: 4,
+            ..session(43)
+        }
+        .insert(&conn)
+        .unwrap();
+        SmbSessionRow {
+            encrypted: 2,
+            ..session(43)
+        }
+        .insert(&conn)
+        .unwrap();
+        session(44).insert(&conn).unwrap();
+        assert_eq!(
+            file_counts(&conn, None).unwrap(),
+            SmbFileCounts {
+                files: 2,
+                stored: 1,
+                incomplete: 1,
+                encrypted_sessions: 1,
+            }
+        );
+        let page = sessions_page(&conn, false, &PageRequest::first(10), None).unwrap();
+        assert_eq!(page.items.iter().map(|s| s.encrypted).sum::<u64>(), 6);
+        let range = TimeRange::new(200, 400).unwrap();
+        let c = file_counts(&conn, Some(range)).unwrap();
+        assert_eq!((c.files, c.stored, c.incomplete), (1, 0, 1));
     }
 }

@@ -34,4 +34,20 @@ defineShots({
       await scrollMain(page);
     },
   },
+  'documents-smb': {
+    path: sessionView('documents'),
+    check: async (ctx) => {
+      const { page, D } = ctx;
+      const list = await documentsData(ctx);
+      // The files of the SMB share, the board report expanded: share, SMB path, flow.
+      await page.getByLabel(D.views.documents.filters.source).selectOption('smb');
+      await page.getByPlaceholder(D.views.documents.filters.search).fill('q3-board');
+      await expect(list.getByRole('button')).toHaveCount(1);
+      await list.getByRole('button', { expanded: false }).first().click();
+      await expect(page.getByText(D.views.documents.detail.share, { exact: true })).toBeVisible();
+      await expect(page.getByText(D.views.documents.detail.smbPath, { exact: true })).toBeVisible();
+      await page.waitForLoadState('networkidle');
+      await scrollMain(page);
+    },
+  },
 });

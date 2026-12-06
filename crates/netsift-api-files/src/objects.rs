@@ -50,7 +50,7 @@ use ts_rs::TS;
 const TOP_HOSTS: u32 = 50;
 /// Longest accepted search or filter text.
 const MAX_QUERY_LEN: usize = 256;
-/// Origins of the objects accepted by the `source` filter (`smb`: reserved, docs/specs/documents.md).
+/// Origins of the objects accepted by the `source` filter.
 const SOURCES: [&str; 3] = ["http", "ftp", "smb"];
 /// Largest stored thumbnail served (they are at most 320 px wide, a few dozen KiB).
 const MAX_THUMB_FILE: u64 = 4 * 1024 * 1024;
@@ -115,7 +115,7 @@ pub struct ObjectStats {
     pub categories: Vec<ObjectValueCount>,
     /// Per format (`pdf`, `docx`, `exe`...), most frequent first.
     pub formats: Vec<ObjectValueCount>,
-    /// Per origin (`http`, `ftp`), most frequent first.
+    /// Per origin (`http`, `ftp`, `smb`), most frequent first.
     pub sources: Vec<ObjectValueCount>,
     /// Objects whose file name and content disagree (an executable named `.pdf`).
     pub mismatches: u64,
@@ -147,10 +147,15 @@ pub struct ObjectItem {
     pub server: Endpoint,
     pub server_port: u16,
     pub host: Option<String>,
-    /// Request target as sent (HTTP), or path of the transfer (FTP).
+    /// Request target as sent (HTTP), path of the transfer (FTP), or UNC path of the file
+    /// (`\\server\share\dir\file`, SMB; only the path relative to the share when its tree
+    /// connect was not seen).
     pub uri: Option<String>,
-    /// Protocol of the first occurrence: `http` (response body) or `ftp` (transferred file).
+    /// Protocol of the first occurrence: `http` (response body), `ftp` (transferred file) or
+    /// `smb` (file read or written over SMB2/3).
     pub source: String,
+    /// Share of an SMB file (`\\server\share`), when known.
+    pub share: Option<String>,
     /// Format read from the content (`pdf`, `docx`, `exe`, `bin`...).
     pub format: String,
     /// `image`, `document`, `archive`, `executable`, `text`, `media` or `other`.
@@ -255,9 +260,22 @@ fn url(row: &ObjectRow) -> Option<String> {
     uri.starts_with('/').then(|| format!("http://{host}{uri}"))
 }
 
+/// The share of an SMB object: the first two components of its UNC path (`\\server\share`).
+fn share(row: &ObjectRow) -> Option<String> {
+    if row.source != "smb" {
+        return None;
+    }
+    let rest = row.uri.as_deref()?.strip_prefix("\\\\")?;
+    let mut parts = rest.splitn(3, '\\');
+    let (server, share) = (parts.next()?, parts.next()?);
+    parts.next()?;
+    (!server.is_empty() && !share.is_empty()).then(|| format!("\\\\{server}\\{share}"))
+}
+
 fn item(row: ObjectRow) -> ObjectItem {
     let (format, category, mismatch) = classification(&row);
     ObjectItem {
+        share: share(&row),
         file_name: file_name(&row),
         url: url(&row),
         format,

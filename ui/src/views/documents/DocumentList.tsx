@@ -12,6 +12,7 @@ import { ExpandableList } from '../../components/ExpandableList';
 import { MiddleTruncate } from '../../components/MiddleTruncate';
 import { Timestamp } from '../../components/Timestamp';
 import { formatByteCount, formatBytes, formatCount, formatTimestamp } from '../../lib/format';
+import { cleanText } from '../pictures/format';
 import { displayName, formatLabel } from './format';
 
 /** One labelled value of the detail: label on the baseline of its value, one line height for all. */
@@ -144,6 +145,12 @@ function Row({ item: x, oneDay }: { item: ObjectItem; oneDay: boolean }) {
   );
 }
 
+/** Label of the URL or path of an object, by origin. */
+function locationLabel(source: string) {
+  if (source === 'http') return 'views.documents.detail.url' as const;
+  return source === 'smb' ? ('views.documents.detail.smbPath' as const) : ('views.documents.detail.path' as const);
+}
+
 function Detail({ sessionId, item: x, oneDay }: { sessionId: string; item: ObjectItem; oneDay: boolean }) {
   const { t } = useTranslation();
   const [error, setError] = useState<unknown>(null);
@@ -172,10 +179,15 @@ function Detail({ sessionId, item: x, oneDay }: { sessionId: string; item: Objec
             <span className="font-mono text-meta [overflow-wrap:anywhere]">{x.declared_type}</span>
           </Field>
         )}
+        {x.share !== null && (
+          <Field label={t('views.documents.detail.share')}>
+            <span className="font-mono text-meta [overflow-wrap:anywhere]">{cleanText(x.share)}</span>
+          </Field>
+        )}
         {location !== null && (
-          <Field label={t(x.source === 'http' ? 'views.documents.detail.url' : 'views.documents.detail.path')}>
+          <Field label={t(locationLabel(x.source))}>
             {/* Text only, never a link: nothing from the capture is fetched or opened. */}
-            <span className="font-mono text-meta [overflow-wrap:anywhere]">{location}</span>
+            <span className="font-mono text-meta [overflow-wrap:anywhere]">{cleanText(location)}</span>
           </Field>
         )}
         <Field label={t('views.documents.detail.client')}>

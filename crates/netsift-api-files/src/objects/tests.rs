@@ -30,12 +30,21 @@ impl Env {
     }
 
     fn with_mode(read_only: bool) -> Self {
+        Self::build(read_only, gallery)
+    }
+
+    /// API (read-only) over one session holding the documents showcase.
+    fn documents() -> Self {
+        Self::build(true, netsift_fixtures::documents::documents_showcase)
+    }
+
+    fn build(read_only: bool, scenario: fn(&mut Scenario)) -> Self {
         let tmp = tempfile::TempDir::new().unwrap();
         let data = tmp.path().join("data");
         let captures = tmp.path().join("captures");
         std::fs::create_dir_all(&captures).unwrap();
         let mut sc = Scenario::new();
-        gallery(&mut sc);
+        scenario(&mut sc);
         let path = captures.join("gallery.pcap");
         std::fs::write(&path, encode(sc.packets(), &Encoding::pcap()).unwrap()).unwrap();
         let catalog = Catalog::open(&data).unwrap();
@@ -344,6 +353,9 @@ fn file_names_are_sanitized() {
         host: Some("h.test".to_owned()),
         uri: uri.map(ToOwned::to_owned),
         source: "http".to_owned(),
+        format: None,
+        category: None,
+        mismatch: false,
         client: netsift_store_core::EndpointInfo::default(),
         server: netsift_store_core::EndpointInfo::default(),
     };
@@ -372,4 +384,193 @@ fn file_names_are_sanitized() {
         Some("http://other.test/b.png")
     );
     assert_eq!(url(&row(Some("*"), "image/png")), None);
+    // Documents: the extension of the format read from the content, `.bin` after an executable.
+    let classified = |uri: &str, mime: &str, format: &str, category: &str| ObjectRow {
+        format: Some(format.to_owned()),
+        category: Some(category.to_owned()),
+        ..row(Some(uri), mime)
+    };
+    assert_eq!(
+        file_name(&classified(
+            "/d/report.PDF",
+            "application/pdf",
+            "pdf",
+            "document"
+        )),
+        "report-0123456789ab.pdf"
+    );
+    assert_eq!(
+        file_name(&classified(
+            "/mail/invoice.pdf",
+            "application/vnd.microsoft.portable-executable",
+            "exe",
+            "executable"
+        )),
+        "invoice-0123456789ab.exe.bin"
+    );
+    assert_eq!(
+        file_name(&classified(
+            "/a/blob",
+            "application/octet-stream",
+            "bin",
+            "other"
+        )),
+        "blob-0123456789ab.bin"
+    );
+    // Not classified yet (read-only session before its steps): from the type and the name.
+    assert_eq!(
+        file_name(&row(
+            Some("/x/setup.exe"),
+            "application/vnd.microsoft.portable-executable"
+        )),
+        "setup-0123456789ab.exe.bin"
+    );
+}
+
+/// `total_estimate` of the documents filtered by `q`.
+async fn total(env: &Env, q: &str) -> u64 {
+    env.json(&format!("/objects?kind=document&{q}")).await["total_estimate"]
+        .as_u64()
+        .unwrap()
+}
+
+// ------------------------------------------------------------------------------------------
+// Documents (P5.11)
+// ------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn documents_list_stats_and_filters() {
+    use netsift_fixtures::documents::{DOCUMENT_OBJECTS, MISLEADING_OBJECTS};
+    let env = Env::documents();
+    let st = env.json("/objects/stats?kind=document").await;
+    assert_eq!(st["count"], DOCUMENT_OBJECTS);
+    assert_eq!(
+        st["occurrences"],
+        DOCUMENT_OBJECTS + 1,
+        "one report fetched twice"
+    );
+    assert_eq!(st["mismatches"], MISLEADING_OBJECTS);
+    let values = |key: &str| -> Vec<(String, u64)> {
+        st[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| {
+                (
+                    v["value"].as_str().unwrap().to_owned(),
+                    v["count"].as_u64().unwrap(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        values("sources"),
+        vec![("http".to_owned(), 15), ("ftp".to_owned(), 7)]
+    );
+    assert_eq!(
+        values("categories"),
+        vec![
+            ("document".to_owned(), 11),
+            ("executable".to_owned(), 8),
+            ("archive".to_owned(), 2),
+            ("text".to_owned(), 1),
+        ]
+    );
+    // No image among the documents, none of them in Pictures.
+    assert_eq!(env.json("/objects/stats").await["count"], 0);
+
+    let page = env.json("/objects?kind=document&limit=200").await;
+    assert_eq!(page["total_estimate"], DOCUMENT_OBJECTS);
+    let formats: std::collections::BTreeSet<&str> = items(&page)
+        .iter()
+        .map(|o| o["format"].as_str().unwrap())
+        .collect();
+    for f in [
+        "pdf", "docx", "docm", "xlsx", "pptx", "odt", "rtf", "epub", "exe", "dll", "elf", "jar",
+        "apk", "zip", "doc", "xls", "msi", "msg", "gz", "csv", "ps1",
+    ] {
+        assert!(formats.contains(f), "{f} missing: {formats:?}");
+    }
+    assert_eq!(total(&env, "category=executable").await, 8);
+    assert_eq!(total(&env, "format=docx").await, 1);
+    assert_eq!(total(&env, "source=ftp").await, 7);
+    assert_eq!(total(&env, "mismatch=true").await, 2);
+    assert_eq!(total(&env, "q=ledger").await, 1);
+    let large = total(&env, "min_size=1000").await;
+    assert!(large > 0 && large < 22, "{large}");
+    assert_eq!(total(&env, "min_size=1000&max_size=99999999").await, large);
+
+    // The misleading ones: an executable named `.pdf`, an installer named `.doc`.
+    let misleading = env.json("/objects?kind=document&mismatch=true").await;
+    let mut names: Vec<(&str, &str)> = items(&misleading)
+        .iter()
+        .map(|o| (o["uri"].as_str().unwrap(), o["file_name"].as_str().unwrap()))
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names.len(), 2);
+    assert_eq!(names[0].0, "/mail/invoice.pdf");
+    assert!(
+        names[0].1.starts_with("invoice-") && names[0].1.ends_with(".exe.bin"),
+        "{names:?}"
+    );
+    assert_eq!(names[1].0, "shared/update.doc");
+    assert!(names[1].1.ends_with(".msi.bin"), "{names:?}");
+
+    // Digest prefix.
+    let first = &items(&page)[0];
+    let sha = first["sha256"].as_str().unwrap();
+    assert_eq!(
+        env.json(&format!("/objects?kind=document&q={}", &sha[..10]))
+            .await["total_estimate"],
+        1
+    );
+}
+
+#[tokio::test]
+async fn documents_are_downloaded_never_rendered() {
+    let env = Env::documents();
+    let page = env.json("/objects?kind=document&format=pdf").await;
+    let pdf = items(&page)[0].clone();
+    assert_eq!(pdf["category"], "document");
+    assert_eq!(pdf["thumb"], "none");
+    let name = pdf["file_name"].as_str().unwrap();
+    assert_eq!(
+        name.rsplit_once('.').map(|(_, ext)| ext),
+        Some("pdf"),
+        "{name}"
+    );
+    let sha = pdf["sha256"].as_str().unwrap();
+    let (status, headers, body) = env.raw(&format!("/objects/{sha}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.starts_with(b"%PDF-"));
+    assert_eq!(headers[header::CONTENT_TYPE], "application/octet-stream");
+    assert_eq!(headers[header::CONTENT_SECURITY_POLICY], "sandbox");
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    let disposition = headers[header::CONTENT_DISPOSITION].to_str().unwrap();
+    assert!(disposition.starts_with("attachment;"), "{disposition}");
+    for rendition in ["thumb", "preview"] {
+        let (status, _, _) = env.raw(&format!("/objects/{sha}/{rendition}")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{rendition}");
+    }
+}
+
+#[tokio::test]
+async fn documents_filters_are_validated() {
+    let env = Env::documents();
+    for q in [
+        "category=bogus",
+        "source=smtp",
+        "format=d%2Fx",
+        "format=averyveryverylongformat",
+        "kind=video",
+        "mismatch=maybe",
+    ] {
+        let (status, _, body) = env.raw(&format!("/objects?kind=document&{q}")).await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "{q}: {}",
+            String::from_utf8_lossy(&body)
+        );
+    }
 }

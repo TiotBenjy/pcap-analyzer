@@ -39,6 +39,18 @@ uri: string | null,
  */
 source: string, 
 /**
+ * Format read from the content (`pdf`, `docx`, `exe`, `bin`...).
+ */
+format: string, 
+/**
+ * `image`, `document`, `archive`, `executable`, `text`, `media` or `other`.
+ */
+category: string, 
+/**
+ * The extension of the file name names a format of another category than the content.
+ */
+mismatch: boolean, 
+/**
  * `http://host/target` when it can be rebuilt (text only, never fetched).
  */
 url: string | null, 

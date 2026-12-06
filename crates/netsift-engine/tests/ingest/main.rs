@@ -10,6 +10,7 @@ mod arp;
 mod ibm_mq;
 mod mqtt;
 mod mqtt_sn;
+mod mqtt_ws;
 mod sip;
 mod smb;
 mod ssdp;

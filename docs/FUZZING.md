@@ -64,7 +64,7 @@ trié, dans `fuzz/Cargo.toml`).
 | `ldap` | conversation, port 389 | `BerStream` + `ldap-parser` (simple bind) via l'analyseur credentials |
 | `lineproto` | port + conversation | `LineFlow` : FTP, SMTP AUTH, POP3, IMAP via l'analyseur credentials ; sur le port 21, analyseur `ftp` et parseurs `netsift_dissect::ftp` |
 | `mmdb` | fichier `.mmdb` ou `.mmdb.gz` | `netsift_geo` (décodage borné, décodeur `maxminddb`, recherches) |
-| `mqtt` | sélecteur + conversation | parseur pur des paquets MQTT 3.1 / 3.1.1 / 5.0 (`netsift_dissect::mqtt`, en-tête fixe, propriétés, détection du CONNECT), ou analyseur `mqtt` (détection, découpage, alias, accusés, resynchronisation), ports 1883 / 11883 |
+| `mqtt` | sélecteur + conversation | parseur pur des paquets MQTT 3.1 / 3.1.1 / 5.0 (`netsift_dissect::mqtt`, en-tête fixe, propriétés, détection du CONNECT), ou analyseur `mqtt` (détection, découpage, alias, accusés, resynchronisation, chemin WebSocket), ports 1883 / 11883 |
 | `mqtt_sn` | sélecteur + datagrammes | bit 7 : parseur pur des messages MQTT-SN 1.2 (`netsift_dissect::mqtt_sn` : longueurs sur 1 ou 3 octets, encapsulation de forwarder, tous les types, test strict du CONNECT) ; sinon analyseur `mqtt_sn` par une table de flux, passerelle sur 1884 ou 10000 (bit 0), l'octet de trou avance l'horloge (expiration des flux et des sessions) et change le port du client |
 | `ntlmssp` | message | NTLMSSP et lignes hashcat 5500 / 5600 |
 | `pipeline` | fichier de capture | lecteur, table de flux, tous les analyseurs, traduction en lignes du store (tout sauf SQLite) |
@@ -73,6 +73,7 @@ trié, dans `fuzz/Cargo.toml`).
 | `telnet` | sélecteur + conversation | décodeur `IAC` pur et sous-négociations (`netsift_dissect::telnet`), ou analyseur `telnet` (transcription, échos, identifiants), ports 23 / 2323 |
 | `thumbs` | fichier image | `netsift_engine::thumbs::render` (PNG, JPEG, GIF, WebP, BMP, ICO, limites de décodage) |
 | `tls` | mode + octets | pur : couche record, ClientHello / ServerHello, JA3 / JA4, X.509 ; ou analyseur TLS sur une conversation |
+| `websocket` | sélecteur + conversation | bit 7 : lecteur pur WebSocket (`netsift_dissect::websocket` : têtes d'Upgrade, décodeur de trames, démasquage par morceaux, trames de contrôle, bit 0 : `permessage-deflate`) ; sinon analyseur `mqtt` sur le port 80 (MQTT sur WebSocket, ADR-044) |
 | `udp_services` | message | DHCP, NTP, Kerberos (UDP et préfixe TCP), SSDP (`ssdp::parser`), SIP et SDP (`sip`, `sdp` : datagramme et découpage TCP) |
 
 Formats d'entrée (`fuzz/src/lib.rs`, partagés avec le générateur de graines) :

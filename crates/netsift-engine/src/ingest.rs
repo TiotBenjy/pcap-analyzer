@@ -26,7 +26,7 @@ use crate::pipeline::{
     ANALYZER_PANICKED, Batch, BatchLimits, Budget, ReaderOutcome, ReaderSetup, ShardOutcome,
     ShardSetup, Shared, WriterFault, run_decoder, run_reader, run_shard,
 };
-use crate::plan::{GroupSelection, kind_name, plan_input};
+use crate::plan::{GroupSelection, InputPlan, kind_name, plan_files, plan_input};
 use crate::translate::{anomaly_row_with, chunk_rows_at, shift_anomaly_row};
 
 /// Summary of a finished import (state `ready` or `incomplete`).
@@ -86,7 +86,46 @@ pub fn ingest(
     progress: &mut dyn FnMut(&Progress),
 ) -> Result<IngestReport, EngineError> {
     let started = Instant::now();
-    let plan = plan_input(input, options.recursive)?;
+    ingest_plan(
+        catalog,
+        &plan_input(input, options.recursive)?,
+        options,
+        started,
+        cancel,
+        progress,
+    )
+}
+
+/// Same as [`ingest`], reading only `files` of the folder `root` (the other files are never
+/// opened, see [`crate::plan_files`]). The folder watch imports the closed chunks of a folder this
+/// way, without the one the capture tool is writing (ADR-041). The session source is `root`.
+pub fn ingest_files(
+    catalog: &Catalog,
+    root: &Path,
+    files: &[std::path::PathBuf],
+    options: &IngestOptions,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(&Progress),
+) -> Result<IngestReport, EngineError> {
+    let started = Instant::now();
+    ingest_plan(
+        catalog,
+        &plan_files(root, files)?,
+        options,
+        started,
+        cancel,
+        progress,
+    )
+}
+
+fn ingest_plan(
+    catalog: &Catalog,
+    plan: &InputPlan,
+    options: &IngestOptions,
+    started: Instant,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(&Progress),
+) -> Result<IngestReport, EngineError> {
     let group = plan.select(options.selection)?;
     let name = options
         .name

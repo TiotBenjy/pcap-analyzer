@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use netsift_capture::chunkset::{
-    self, ChunkGroup, GroupKind, Grouping, Inventory, InventoryOptions,
+    self, ChunkGroup, GroupKind, Grouping, Inventory, InventoryOptions, probe_file,
 };
 
 use crate::error::EngineError;
@@ -96,6 +96,34 @@ pub fn plan_input(path: &Path, recursive: bool) -> Result<InputPlan, EngineError
         ..InventoryOptions::default()
     };
     let inventory = chunkset::inventory(&root, &options).map_err(input_err)?;
+    let grouping = chunkset::group(&inventory);
+    Ok(InputPlan {
+        root,
+        inventory,
+        grouping,
+    })
+}
+
+/// Plans the given files of the folder `root` only, as if the folder held nothing else: each
+/// file is probed like an inventory does it (size, modification time, first 64 KiB, header and
+/// first packet), the others are never opened. Used by the folder watch (ADR-041), which must not
+/// read a file the capture tool may still be writing.
+pub fn plan_files(root: &Path, files: &[PathBuf]) -> Result<InputPlan, EngineError> {
+    let root = std::fs::canonicalize(root).map_err(|e| EngineError::Input {
+        path: root.to_path_buf(),
+        source: chunkset::ChunkSetError::Io {
+            path: root.to_path_buf(),
+            source: e,
+        },
+    })?;
+    let mut files = files.to_vec();
+    files.sort();
+    files.dedup();
+    let inventory = Inventory {
+        entries: files.iter().map(|f| probe_file(f)).collect(),
+        root: root.clone(),
+        ..Inventory::default()
+    };
     let grouping = chunkset::group(&inventory);
     Ok(InputPlan {
         root,

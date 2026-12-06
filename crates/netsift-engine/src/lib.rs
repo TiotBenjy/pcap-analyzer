@@ -30,17 +30,18 @@ mod pipeline;
 mod plan;
 pub mod thumbs;
 pub mod translate;
+pub mod watch;
 
-pub use append::{APPEND_FAILED_DETAIL, AppendRefusal, AppendReport, append};
+pub use append::{APPEND_FAILED_DETAIL, AppendRefusal, AppendReport, append, append_files};
 pub use error::EngineError;
 pub use export::{
     ExportError, ExportPlan, ExportProgress, ExportReport, Selection as ExportSelection,
     plan_export,
 };
-pub use ingest::{INTERRUPTED_DETAIL, IngestReport, ingest, recover_interrupted};
+pub use ingest::{INTERRUPTED_DETAIL, IngestReport, ingest, ingest_files, recover_interrupted};
 pub use options::{CancelToken, IngestOptions, MAX_SHARDS, Phase, Progress, default_shards};
 pub use pipeline::ANALYZER_PANICKED;
-pub use plan::{GroupSelection, GroupSummary, InputPlan, kind_name, plan_input};
+pub use plan::{GroupSelection, GroupSummary, InputPlan, kind_name, plan_files, plan_input};
 
 /// Crate name, used by smoke tests and diagnostics.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");

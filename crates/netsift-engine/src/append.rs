@@ -19,7 +19,7 @@
 //! chunks open a new flow (ADR-040).
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use netsift_capture::PacketSource;
@@ -38,7 +38,7 @@ use crate::error::EngineError;
 use crate::ingest::{Base, IngestReport, RunCtx, dir_size, meta_rows, set_final_state};
 use crate::options::{CancelToken, IngestOptions, Progress};
 use crate::pipeline::ReaderOutcome;
-use crate::plan::{kind_name, plan_input};
+use crate::plan::{InputPlan, kind_name, plan_files, plan_input};
 
 /// State detail of a session whose append failed: it stays browsable (`incomplete`) with what was
 /// written, since the rows it held before are intact.
@@ -377,6 +377,46 @@ pub fn append(
     cancel: &CancelToken,
     progress: &mut dyn FnMut(&Progress),
 ) -> Result<AppendReport, EngineError> {
+    append_with(
+        catalog,
+        session,
+        &|| plan_input(input, options.recursive),
+        options,
+        cancel,
+        progress,
+    )
+}
+
+/// Same as [`append`], reading only `files` of the folder `root` (the other files are never
+/// opened, see [`crate::plan_files`]): the folder watch appends the closed chunks of a folder
+/// this way (ADR-041). The source added to the session is `root`.
+pub fn append_files(
+    catalog: &Catalog,
+    session: &SessionId,
+    root: &Path,
+    files: &[PathBuf],
+    options: &IngestOptions,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(&Progress),
+) -> Result<AppendReport, EngineError> {
+    append_with(
+        catalog,
+        session,
+        &|| plan_files(root, files),
+        options,
+        cancel,
+        progress,
+    )
+}
+
+fn append_with(
+    catalog: &Catalog,
+    session: &SessionId,
+    plan: &dyn Fn() -> Result<InputPlan, EngineError>,
+    options: &IngestOptions,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(&Progress),
+) -> Result<AppendReport, EngineError> {
     let started = Instant::now();
     let refused = |r| Err(EngineError::AppendRefused(r));
     let Some(info) = catalog.get(session)? else {
@@ -387,7 +427,7 @@ pub fn append(
     if !matches!(info.state, SessionState::Ready | SessionState::Incomplete) {
         return refused(AppendRefusal::NotAppendable { state: info.state });
     }
-    let plan = plan_input(input, options.recursive)?;
+    let plan = plan()?;
     let selected = plan.select(options.selection)?;
     // Migrations and pending steps first, so the rows read are those of this build.
     let dir = catalog.session_dir(session);

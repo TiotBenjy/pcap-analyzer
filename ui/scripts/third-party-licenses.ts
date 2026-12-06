@@ -1,6 +1,7 @@
 // Third-party licenses of the shipped application: the Rust crates of the desktop binary
-// (cargo-about JSON, about.toml) and the npm packages of the UI bundle (production entries of
-// ui/package-lock.json, texts read from ui/node_modules). Writes, or checks with `--check`:
+// (cargo-about JSON, about.toml), the npm packages of the UI bundle (production entries of
+// ui/package-lock.json, texts read from ui/node_modules) and the fonts embedded in the binary
+// (`EMBEDDED_FONTS`, PDF reports). Writes, or checks with `--check`:
 //   - ui/src/views/settings/licenses/third-party-licenses.json  (Settings > About, lazy-loaded)
 //   - THIRD_PARTY_LICENSES (repository root, cited by NOTICE, shipped in every bundle)
 // Run by scripts/ct/licenses.sh (`./x.sh licenses [--check]`), never by the application: no
@@ -11,7 +12,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export type Source = 'cargo' | 'npm';
+export type Source = 'cargo' | 'npm' | 'font';
 
 export interface LicenseText {
   /** License name (crates) or file name inside the package (npm). */
@@ -40,6 +41,19 @@ export interface ThirdPartyLicenses {
 
 /** Licenses accepted for npm packages on top of about.toml (fonts, public-domain dedications). */
 export const NPM_EXTRA_LICENSES = ['0BSD', 'Unlicense', 'OFL-1.1'];
+
+/**
+ * Fonts embedded in the Rust binary (`include_bytes!`), unmodified, with the license file shipped
+ * next to them in the repository: IBM Plex for the PDF reports (ADR-046). The version is the one of
+ * the upstream release the files come from (crates/netsift-report/fonts/README.md).
+ */
+export const EMBEDDED_FONTS: readonly { name: string; version: string; license: string; file: string }[] = [
+  { name: 'IBM Plex Mono', version: '2.5.0', license: 'OFL-1.1', file: 'crates/netsift-report/fonts/OFL.txt' },
+  { name: 'IBM Plex Sans', version: '1.3.6', license: 'OFL-1.1', file: 'crates/netsift-report/fonts/OFL.txt' },
+];
+
+/** Upstream of the embedded fonts. */
+const FONT_SOURCE = 'https://github.com/IBM/plex';
 
 // --- SPDX expressions -------------------------------------------------------------------
 
@@ -215,6 +229,18 @@ export function cargoPackages(about: CargoAboutJson, accepted: readonly string[]
   });
 }
 
+/** The embedded fonts, their license text read from the repository. */
+export function fontPackages(root: string): RawPackage[] {
+  return EMBEDDED_FONTS.map((f) => ({
+    name: f.name,
+    version: f.version,
+    source: 'font' as const,
+    declared: f.license,
+    license: f.license,
+    texts: [{ title: 'SIL Open Font License 1.1', text: normalizeText(readFileSync(join(root, f.file), 'utf8')) }],
+  }));
+}
+
 interface PackageLock {
   packages: Record<string, { version?: string; license?: string; dev?: boolean; devOptional?: boolean; optional?: boolean; link?: boolean }>;
 }
@@ -335,13 +361,18 @@ export function assemble(raw: RawPackage[]): ThirdPartyLicenses {
   return { packages, texts };
 }
 
-const SOURCE_LABEL: Record<Source, string> = { cargo: 'Rust crate', npm: 'npm package' };
+const SOURCE_LABEL: Record<Source, string> = { cargo: 'Rust crate', npm: 'npm package', font: 'embedded font' };
 
 /** Where to get the source code of a package at this version (MPL-2.0 section 3.2). */
 export function sourceUrl(p: Pick<ThirdPartyPackage, 'name' | 'version' | 'source'>): string {
-  return p.source === 'cargo'
-    ? `https://crates.io/crates/${p.name}/${p.version}`
-    : `https://www.npmjs.com/package/${p.name}/v/${p.version}`;
+  switch (p.source) {
+    case 'cargo':
+      return `https://crates.io/crates/${p.name}/${p.version}`;
+    case 'npm':
+      return `https://www.npmjs.com/package/${p.name}/v/${p.version}`;
+    case 'font':
+      return FONT_SOURCE;
+  }
 }
 
 /** Packages under a license that requires telling where their source code is (file-level copyleft). */
@@ -417,6 +448,7 @@ function main(argv: string[]): number {
   const data = assemble([
     ...cargoPackages(about, accepted),
     ...npmPackages(join(ROOT, 'ui'), [...accepted, ...NPM_EXTRA_LICENSES], referenceTexts(about)),
+    ...fontPackages(ROOT),
   ]);
   const outputs: [string, string][] = [
     // Indented: a dependency change shows as a few changed lines, not one rewritten 400 KB line.
@@ -437,10 +469,10 @@ function main(argv: string[]): number {
       console.warn(`licenses: ${file} written`);
     }
   }
-  const counts = { cargo: 0, npm: 0 };
+  const counts = { cargo: 0, npm: 0, font: 0 };
   for (const p of data.packages) counts[p.source] += 1;
   console.warn(
-    `licenses: ${String(counts.cargo)} crates, ${String(counts.npm)} npm packages, ${String(data.texts.length)} texts${check && stale === 0 ? ', up to date' : ''}`,
+    `licenses: ${String(counts.cargo)} crates, ${String(counts.npm)} npm packages, ${String(counts.font)} fonts, ${String(data.texts.length)} texts${check && stale === 0 ? ', up to date' : ''}`,
   );
   return stale === 0 ? 0 : 1;
 }

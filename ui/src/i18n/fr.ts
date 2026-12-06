@@ -220,7 +220,7 @@ export const fr: Dictionary = {
       sourceCode: 'Code source',
       thirdParty: {
         label: 'Licences tierces',
-        description: 'Crates Rust et paquets npm livrés avec NetSift, avec leurs textes de licence.',
+        description: 'Crates Rust, paquets npm et polices livrés avec NetSift, avec leurs textes de licence.',
         open: 'Voir les licences',
         title: 'Licences tierces',
         hint: 'Paquets livrés avec NetSift, regroupés par licence',
@@ -231,6 +231,7 @@ export const fr: Dictionary = {
         packages_other: '{{count}} paquets',
         rust: 'Crate Rust',
         npm: 'Paquet npm',
+        font: 'Police embarquée',
         declared: 'Licence déclarée',
         showText: 'Voir la licence',
         hideText: 'Masquer la licence',

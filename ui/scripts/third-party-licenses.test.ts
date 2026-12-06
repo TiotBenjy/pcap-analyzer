@@ -9,6 +9,7 @@ import {
   assemble,
   cargoPackages,
   chooseLicenses,
+  fontPackages,
   noticesText,
   normalizeText,
   npmPackages,
@@ -230,5 +231,22 @@ describe('outputs', () => {
     }
     expect(committed.packages.some((p) => p.source === 'npm' && p.name === 'react')).toBe(true);
     expect(committed.packages.some((p) => p.source === 'cargo' && p.name === 'tauri')).toBe(true);
+    expect(committed.packages.some((p) => p.source === 'font' && p.name === 'IBM Plex Sans')).toBe(true);
+  });
+});
+
+describe('embedded fonts', () => {
+  it('lists the fonts of the binary with their license file', () => {
+    const fonts = fontPackages(ROOT);
+    expect(fonts.map((f) => f.name)).toEqual(['IBM Plex Mono', 'IBM Plex Sans']);
+    for (const f of fonts) {
+      expect(f.source).toBe('font');
+      expect(f.license).toBe('OFL-1.1');
+      expect(f.texts[0]?.text).toContain('SIL OPEN FONT LICENSE Version 1.1');
+      expect(f.texts[0]?.text).toContain('Reserved Font Name "Plex"');
+    }
+    const txt = noticesText(assemble(fonts));
+    expect(txt).toContain('IBM Plex Sans 1.3.6 (embedded font) - OFL-1.1 - [1]');
+    expect(sourceUrl(fonts[0] ?? { name: '', version: '', source: 'font' })).toBe('https://github.com/IBM/plex');
   });
 });

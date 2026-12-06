@@ -217,7 +217,7 @@ export const en = {
       sourceCode: 'Source code',
       thirdParty: {
         label: 'Third-party licenses',
-        description: 'Rust crates and npm packages shipped with NetSift, with their license texts.',
+        description: 'Rust crates, npm packages and fonts shipped with NetSift, with their license texts.',
         open: 'View licenses',
         title: 'Third-party licenses',
         hint: 'Packages shipped with NetSift, grouped by license',
@@ -228,6 +228,7 @@ export const en = {
         packages_other: '{{count}} packages',
         rust: 'Rust crate',
         npm: 'npm package',
+        font: 'Embedded font',
         declared: 'Declared license',
         showText: 'Show license',
         hideText: 'Hide license',

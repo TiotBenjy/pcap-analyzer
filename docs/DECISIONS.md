@@ -2207,7 +2207,8 @@ acceptée : la remplacer par une nouvelle qui la référence.
     choix « HTML | PDF » dans la vue Rapports.
 - Conséquences : le rendu PDF ne prend aucune décision de contenu (ADR-045) : un bloc ajouté au document doit
   être dessiné par les deux rendus. Les tests relisent chaque PDF avec `lopdf` (dev-dependency, MIT) : structure,
-  texte extrait par `ToUnicode`, absence de noms actifs. Taille ajoutée au binaire `netsift` en release et mesures
-  du rendu : `docs/perf/reports.md`. Limites : pas de police pour les écritures non latines, grecques ou
+  texte extrait par `ToUnicode`, absence de noms actifs. Le binaire `netsift` en release grossit de 2,8 Mio
+  (+11 % : 0,6 Mio de polices, 2,2 Mio de code) ; le rendu prend 30 ms pour un rapport technique de 14 pages
+  (`docs/perf/reports.md`). Limites : pas de police pour les écritures non latines, grecques ou
   cyrilliques (écrites par point de code), pas de PDF balisé (accessibilité) ni PDF/A, pas de liens dans le texte
   courant (le document neutre n'a pas de renvoi en ligne).

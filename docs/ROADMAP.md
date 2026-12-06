@@ -787,10 +787,17 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
       XML et Office à macros) ; démo et fixtures. SMB non couvert : tâche P5.25.
       Suivis : statistiques sous une plage de la moitié de la session au-delà de 300 ms (à remesurer sur machine calme) ;
       pas de cible de fuzz pour le classeur (crate `fuzz/` sans dépendance au store) ; objet classé sans blob jamais reclassé.
-- [~] **P5.25** `feat/smb-files` — Noté par P5.11 le 2026-12-06 : extraction des fichiers transférés par SMB2/3
+- [x] **P5.25** `feat/smb-files` — Noté par P5.11 le 2026-12-06 : extraction des fichiers transférés par SMB2/3
       (CREATE, READ, WRITE, CLOSE, recollage par identifiant de fichier, bornes de réassemblage et budget des objets
       ADR-016/ADR-023) vers la table `objects` (`source = 'smb'`), visibles dans Pictures et Documents. SMB1 hors périmètre
       sauf avis contraire. Après P5.11.
+      Fusionné le 2026-12-06 (972f482, ADR-042) : parseurs SMB2 (`netsift_dissect::smb2`), analyseur qui suit
+      TREE_CONNECT, CREATE, READ, WRITE, SET_INFO et CLOSE (PDU lues en flux au-delà de 64 Kio, recalage en place,
+      requêtes composées, STATUS_PENDING), recollage par fichier et par sens (dernière écriture retenue, première
+      lecture), fichier stocké seulement si `[0, taille)` est couvert, tubes nommés ignorés ; migration 2300
+      (`smb_files`, `smb_sessions.encrypted`), origine SMB dans Documents et Pictures, sessions SMB3 chiffrées signalées.
+      Bornes : 64 Mio par objet, 128 Mio partagés (capacité débitée), 4 096 fichiers ouverts. Hors périmètre : SMB1,
+      SMB 3.1.1 compressé, multicanal.
 - [~] **P5.12** `feat/hosts` — Sans référence. Fiche par hôte agrégeant tout (noms, MAC et constructeur, pays,
       flux, DNS, services, identifiants, fichiers) ; le composant `Endpoint` ouvre la fiche partout.
 

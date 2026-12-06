@@ -122,7 +122,10 @@ commence à 1) ; un flux porte le numéro de la trame de son premier paquet (ADR
   un constat n'est jamais coupé. Un titre n'est jamais seul en bas de page.
 - Graphiques en tracés vectoriels, à la largeur du texte, libellés coupés à la place disponible.
 - Sommaire du rapport technique : liens internes et numéros de page ; signets (une entrée par section).
-- Métadonnées : titre du rapport et langue seulement, aucune donnée de capture (pas même le nom de la session).
+- Métadonnées : dictionnaire d'information réduit à `/Title` (titre du rapport) et `/Creator` (`NetSift`), sans
+  `/Producer`, auteur, sujet, mots-clés ni dates ; `/Lang` dans le catalogue ; flux XMP avec les mêmes titre,
+  langue et outil créateur, plus le nombre de pages, le format, la version PDF et l'identifiant du document
+  (empreinte du contenu, donc stable pour un même rapport). Aucune donnée de capture, pas même le nom de la session.
 - Rien d'actif : ni JavaScript, ni action (sauf les liens internes du sommaire), ni pièce jointe, ni formulaire,
   ni lien externe ; contenu de capture toujours écrit comme du texte.
 
@@ -214,8 +217,11 @@ système (un navigateur), le web le télécharge en pièce jointe.
   vérifié à la main (en-tête, table des références croisées dont chaque entrée pointe sur son objet, `trailer`,
   `startxref`), texte extrait par les tables `ToUnicode` avec les sections attendues, aucun nom actif
   (`/JavaScript`, `/JS`, `/Launch`, `/OpenAction`, `/AA`, `/EmbeddedFile`, `/URI`, `/SubmitForm`, `/AcroForm`...),
-  liens du sommaire vers des destinations internes sans action, titre et langue dans les métadonnées et pas le
-  nom de la session, rendu déterministe ; textes hostiles (balises, remplacement bidirectionnel, nom très long)
+  liens du sommaire vers des destinations internes sans action, métadonnées relues (`/Info` limité à `/Title` et
+  `/Creator`, sans `/Producer` ; flux XMP décodé avec titre, langue, outil créateur, nombre de pages, sans le nom
+  de la session), rendu déterministe ; textes bornés après l'affichage des caractères invisibles (un secret de
+  4 000 caractères invisibles garde sa borne de 4 096 caractères) ; aucune panique sur un document arbitraire
+  (proptest) ; textes hostiles (balises, remplacement bidirectionnel, nom très long)
   écrits comme du texte et coupés dans la page ; identifiants masqués par défaut, imprimés avec l'option, jamais
   dans la synthèse ; mise en page (en-tête de tableau répété, ligne plus haute qu'une page coupée, constat de la
   synthèse jamais coupé, graphiques et cellules dans la page) ; couverture des polices (français, grec,

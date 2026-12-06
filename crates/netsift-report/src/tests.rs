@@ -525,6 +525,7 @@ fn hostile_capture_stays_text_in_the_pdf() {
             };
             assert_eq!(pdf.title.as_deref(), Some(title));
             assert_eq!(pdf.lang.as_deref(), Some(lang.as_str()));
+            assert!(!pdf.xmp.contains("alert(1)"), "no session name in XMP");
             assert!(text.contains(&sq(title)));
             assert!(text.contains(&sq(&i18n::page_of(lang, 1, pdf.pages))));
             assert!(!text.contains(PASSWORD), "secret printed by default");

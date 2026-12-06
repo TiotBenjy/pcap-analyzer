@@ -2200,12 +2200,18 @@ acceptée : la remplacer par une nouvelle qui la référence.
     (`chart.rs`) : un seul calcul des barres et des libellés pour les deux rendus ;
   - **rien d'actif** : ni JavaScript, ni `OpenAction`/`AA`, ni action autre que les liens internes du sommaire,
     ni pièce jointe, ni formulaire, ni lien externe ; métadonnées réduites au titre du rapport, à la langue et
-    au créateur (`NetSift`), sans le nom de la session ni aucun texte de capture ; PDF non balisé (pas
-    d'arborescence de structure) ;
+    au créateur (`NetSift`, sans `/Producer`), reprises dans le flux XMP que krilla écrit avec le nombre de pages
+    et l'identifiant du document (empreinte du contenu), sans le nom de la session ni aucun texte de capture ;
+    PDF non balisé (pas d'arborescence de structure) ;
+  - **bornes après affichage** : un caractère invisible écrit `[U+XXXX]` occupe huit caractères ; `compose`
+    recoupe chaque texte à sa borne après cette expansion (`text::visible_within`), pour les deux rendus, afin
+    qu'un secret fait de caractères invisibles ne produise pas des centaines de pages ;
   - **intégration** : option `format` (`html` par défaut, `pdf`) du job de rapport (`ReportJob.format`, fichier
     `.pdf` dans `exports/`, mêmes `.part`, annulation vérifiée aussi après le rendu), `netsift report --format`,
     choix « HTML | PDF » dans la vue Rapports.
-- Conséquences : le rendu PDF ne prend aucune décision de contenu (ADR-045) : un bloc ajouté au document doit
+- Conséquences : krilla tire `base64` 0.22 alors que nos crates utilisent la 0.23 : les deux versions sont dans
+  le binaire. `cargo deny` ne le signale pas, car la 0.23 est aussi dans l'arbre de Tauri, ignoré par `skip-tree` ;
+  à résorber quand krilla passera à la 0.23. Le rendu PDF ne prend aucune décision de contenu (ADR-045) : un bloc ajouté au document doit
   être dessiné par les deux rendus. Les tests relisent chaque PDF avec `lopdf` (dev-dependency, MIT) : structure,
   texte extrait par `ToUnicode`, absence de noms actifs. Le binaire `netsift` en release grossit de 2,8 Mio
   (+11 % : 0,6 Mio de polices, 2,2 Mio de code) ; le rendu prend 30 ms pour un rapport technique de 14 pages

@@ -15,6 +15,8 @@ pub(crate) struct Inspected {
     pub(crate) text: String,
     pub(crate) title: Option<String>,
     pub(crate) lang: Option<String>,
+    /// The XMP metadata stream, decoded.
+    pub(crate) xmp: String,
 }
 
 /// Names that make a PDF do something (scripts, actions, attachments, forms, external links).
@@ -111,6 +113,40 @@ fn info_string(doc: &lopdf::Document, key: &[u8]) -> Option<String> {
     lopdf::decode_text_string(value).ok()
 }
 
+/// The document information dictionary holds the title and the creator, nothing else (no
+/// producer, author, subject, keywords nor dates).
+fn check_info(doc: &lopdf::Document) {
+    let id = doc.trailer.get(b"Info").unwrap().as_reference().unwrap();
+    let keys: Vec<&[u8]> = doc
+        .get_dictionary(id)
+        .unwrap()
+        .iter()
+        .map(|(k, _)| k.as_slice())
+        .collect();
+    assert_eq!(keys, [b"Title".as_slice(), b"Creator".as_slice()]);
+    assert_eq!(info_string(doc, b"Creator").as_deref(), Some("NetSift"));
+}
+
+/// The XMP stream of the catalog, decompressed if needed.
+fn xmp(doc: &lopdf::Document) -> String {
+    let id = doc
+        .catalog()
+        .unwrap()
+        .get(b"Metadata")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let stream = doc.get_object(id).unwrap().as_stream().unwrap();
+    assert_eq!(
+        stream.dict.get(b"Subtype").unwrap().as_name().unwrap(),
+        b"XML"
+    );
+    let bytes = stream
+        .decompressed_content()
+        .unwrap_or_else(|_| stream.content.clone());
+    String::from_utf8(bytes).unwrap()
+}
+
 /// Checks the structure and the safety of a PDF file, and reads it back.
 pub(crate) fn inspect(bytes: &[u8]) -> Inspected {
     check_xref(bytes);
@@ -127,11 +163,40 @@ pub(crate) fn inspect(bytes: &[u8]) -> Inspected {
         .and_then(|l| lopdf::decode_text_string(l).ok());
     let pages: Vec<u32> = doc.get_pages().keys().copied().collect();
     let text = doc.extract_text(&pages).expect("text extracted");
+    check_info(&doc);
+    let xmp = xmp(&doc);
+    let title = info_string(&doc, b"Title");
+    // Same metadata in XMP: title, language, creator tool, page count, identifiers, format.
+    for expected in [
+        format!(
+            "<rdf:li xml:lang=\"x-default\">{}</rdf:li>",
+            title.clone().unwrap_or_default()
+        ),
+        format!(
+            "<dc:language><rdf:Bag><rdf:li>{}</rdf:li>",
+            lang.clone().unwrap_or_default()
+        ),
+        "<xmp:CreatorTool>NetSift</xmp:CreatorTool>".to_owned(),
+        format!("<xmpTPg:NPages>{}</xmpTPg:NPages>", pages.len()),
+        "<xmpMM:DocumentID>".to_owned(),
+    ] {
+        assert!(xmp.contains(&expected), "{expected} not in {xmp}");
+    }
+    for absent in [
+        "Producer",
+        "dc:creator",
+        "dc:description",
+        "pdf:Keywords",
+        "xmp:CreateDate",
+    ] {
+        assert!(!xmp.contains(absent), "{absent} in {xmp}");
+    }
     Inspected {
         pages: pages.len(),
         text,
-        title: info_string(&doc, b"Title"),
+        title,
         lang,
+        xmp,
     }
 }
 
@@ -255,6 +320,7 @@ fn the_file_is_valid_and_its_text_extractable() {
         !raw.contains("Session [U+202E] name"),
         "no session name in metadata"
     );
+    assert!(!pdf.xmp.contains("Session"), "no session name in XMP");
 }
 
 #[test]

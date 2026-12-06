@@ -217,7 +217,7 @@ fn state(catalog: &Catalog, id: &SessionId) -> SessionState {
 }
 
 /// Traffic of every analyzer: demo rounds (NBNS, DNS, HTTP, TLS, SMB, SNMP, FTP) and the
-/// showcases of the other views (ARP, Ethernet, SSDP, SIP, Telnet, MQTT, MQTT-SN, servers,
+/// showcases of the other views (ARP, Ethernet, SSDP, SIP, Telnet, MQTT, MQTT-SN, IBM MQ, servers,
 /// credentials, FTP transfers, images).
 fn capture() -> Vec<Packet> {
     let mut packets = first_half(7);
@@ -255,13 +255,14 @@ fn first_half(seed: u64) -> Vec<Packet> {
     sorted(sc)
 }
 
-/// The MQTT, MQTT-SN, servers (DHCP, NTP, Kerberos, LDAP), credentials and FTP showcases and
+/// The MQTT, MQTT-SN, IBM MQ, servers (DHCP, NTP, Kerberos, LDAP), credentials and FTP showcases and
 /// the image gallery: hosts, names and objects that [`first_half`] does not have.
 fn second_half(seed: u64) -> Vec<Packet> {
     let mut sc = Scenario::new().with_seed(seed);
-    let showcases: [fn(&mut Scenario); 5] = [
+    let showcases: [fn(&mut Scenario); 6] = [
         netsift_fixtures::mqtt::mqtt_showcase,
         netsift_fixtures::mqtt_sn::mqtt_sn_showcase,
+        netsift_fixtures::ibm_mq::ibm_mq_showcase,
         netsift_fixtures::servers::servers_showcase,
         netsift_fixtures::credentials::credentials_showcase,
         |sc| {
@@ -315,6 +316,7 @@ fn importing_a_then_appending_b_equals_importing_both() {
         "http_transactions",
         "mqtt_connections",
         "mqttsn_sessions",
+        "mq_connections",
         "network_hosts",
         "objects",
         "server_roles",

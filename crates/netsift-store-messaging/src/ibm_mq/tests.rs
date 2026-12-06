@@ -249,7 +249,8 @@ fn stats_and_module_counts_agree() {
         count_connections(&conn, &ConnectionFilter::default()).unwrap(),
         s.connections
     );
-    let module = ModuleRows::IbmMq.count_all(&conn).unwrap() + ModuleRows::IbmMqTls.count_all(&conn).unwrap();
+    let module = ModuleRows::IbmMq.count_all(&conn).unwrap()
+        + ModuleRows::IbmMqTls.count_all(&conn).unwrap();
     assert_eq!(module, s.connections + s.encrypted);
     // Under a range: overlap for connections, point for messages and TLS sessions.
     let r = range(10, 13);

@@ -12,8 +12,7 @@ use netsift_analyze_local::{
 };
 use netsift_analyze_messaging::{
     MessagingConfig, ibm_mq::IbmMqAnalyzer, mqtt::MqttAnalyzer, mqtt_sn::MqttSnAnalyzer,
-    sip::SipAnalyzer,
-    telnet::TelnetAnalyzer,
+    sip::SipAnalyzer, telnet::TelnetAnalyzer,
 };
 use netsift_analyze_traffic::{
     TrafficConfig, connections::ConnectionsAnalyzer, core::CoreAnalyzer,

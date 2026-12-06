@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import {
   MQTT_AUTHS,
   MQTT_LOGINS,
+  MQTT_TRANSPORTS,
   MQTT_VERSIONS,
   type MqttConnectionParams,
   type MqttLoginFilter,
@@ -16,6 +17,7 @@ import type { MqttAuth } from '../../api/types/MqttAuth';
 import type { MqttConnectionDetail } from '../../api/types/MqttConnectionDetail';
 import type { MqttConnectionInfo } from '../../api/types/MqttConnectionInfo';
 import type { MqttPacketInfo } from '../../api/types/MqttPacketInfo';
+import type { MqttTransport } from '../../api/types/MqttTransport';
 import { Badge } from '../../components/Badge';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
@@ -57,28 +59,32 @@ interface ConnectionsTabProps {
   ranged: boolean;
   filters: ConnectionFilters;
   onFilters: (f: ConnectionFilters) => void;
+  /** Some connection runs over WebSocket: the transport filter is offered. */
+  withWebSocket: boolean;
 }
 
 /** Connections: filters, list, and the detail of each connection with its transcript. */
-export function ConnectionsTab({ sessionId, enabled, oneDay, ranged, filters, onFilters }: ConnectionsTabProps) {
+export function ConnectionsTab({ sessionId, enabled, oneDay, ranged, filters, onFilters, withWebSocket }: ConnectionsTabProps) {
   const { t } = useTranslation();
   const [search, setSearch] = useState('');
   const q = useDebounced(search.trim());
   const [login, setLogin] = useState<All<MqttLoginFilter>>('all');
   const [auth, setAuth] = useState<All<MqttAuth>>('all');
   const [version, setVersion] = useState<All<MqttVersionFilter>>('all');
+  const [transport, setTransport] = useState<All<MqttTransport>>('all');
   const params = useMemo<MqttConnectionParams>(() => {
     const p: MqttConnectionParams = {};
     if (q !== '') p.q = q;
     if (login !== 'all') p.login = login;
     if (auth !== 'all') p.auth = auth;
     if (version !== 'all') p.version = version;
+    if (transport !== 'all') p.transport = transport;
     if (filters.client !== null) p.client = filters.client.key;
     if (filters.broker !== null) p.broker = { ip: filters.broker.ip, port: filters.broker.port };
     if (filters.signal !== null) p.signal = filters.signal;
     if (filters.flow !== null) p.flow = filters.flow.id;
     return p;
-  }, [q, login, auth, version, filters]);
+  }, [q, login, auth, version, transport, filters]);
   const query = useMqttConnections(sessionId, params, enabled);
   const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
   const total = query.data?.pages[0]?.total_estimate ?? null;
@@ -148,6 +154,14 @@ export function ConnectionsTab({ sessionId, enabled, oneDay, ranged, filters, on
               options={(['all', ...MQTT_VERSIONS] as const).map((v) => ({ value: v, label: t(`views.mqtt.connections.versions.${v}`) }))}
               onChange={setVersion}
             />
+            {(withWebSocket || transport !== 'all') && (
+              <Select
+                label={t('views.mqtt.connections.transportLabel')}
+                value={transport}
+                options={(['all', ...MQTT_TRANSPORTS] as const).map((v) => ({ value: v, label: t(`views.mqtt.connections.transports.${v}`) }))}
+                onChange={setTransport}
+              />
+            )}
           </div>
           <FilterChips connection={filters} onConnection={onFilters} />
         </>
@@ -218,6 +232,9 @@ function StatusBadges({ connection: c }: { connection: MqttConnectionInfo }) {
       {c.login === 'rejected' && <Badge tone="warning">{t('views.mqtt.connections.badge.rejected')}</Badge>}
       {c.login === 'rejected' && c.connack_code !== null && (
         <span className="min-w-0 text-meta break-words text-warning">{reasonLabel(t, c.connack_code, c.version)}</span>
+      )}
+      {c.transport === 'ws' && (
+        <Badge {...(c.ws_path === null ? {} : { title: c.ws_path })}>{t('views.mqtt.connections.badge.webSocket')}</Badge>
       )}
       {c.partial && <Badge>{t('views.mqtt.connections.badge.partial')}</Badge>}
       {c.packets_truncated && <Badge>{t('views.mqtt.connections.badge.truncated')}</Badge>}
@@ -298,6 +315,7 @@ function ConnectionDetail({
         <div className="flex min-w-0 flex-col gap-4">
           <ConnackSection detail={d} oneDay={oneDay} />
           <EndSection detail={d} oneDay={oneDay} />
+          {c.transport === 'ws' && <WebSocketSection detail={d} />}
         </div>
       </div>
       <Subscriptions detail={d} oneDay={oneDay} />
@@ -479,6 +497,42 @@ function EndSection({ detail: d, oneDay }: { detail: MqttConnectionDetail; oneDa
           <span className="num">{t('views.mqtt.detail.trafficValue', { client: formatBytes(d.bytes_c2s), broker: formatBytes(d.bytes_s2c) })}</span>
         </Field>
       </dl>
+    </Section>
+  );
+}
+
+/** Transport of a connection over WebSocket: Upgrade request, subprotocol, close frame. */
+function WebSocketSection({ detail: d }: { detail: MqttConnectionDetail }) {
+  const { t } = useTranslation();
+  const c = d.connection;
+  return (
+    <Section title={t('views.mqtt.detail.webSocket')}>
+      <dl className={DL}>
+        {c.ws_path !== null && (
+          <Field label={t('views.mqtt.detail.wsPath')}>
+            <span className="font-mono break-all">{c.ws_path}</span>
+          </Field>
+        )}
+        {d.ws_host !== null && (
+          <Field label={t('views.mqtt.detail.wsHost')}>
+            <span className="font-mono break-all">{d.ws_host}</span>
+          </Field>
+        )}
+        <Field label={t('views.mqtt.detail.wsSubprotocol')}>
+          {d.ws_subprotocol === null ? (
+            <span className="text-muted">{t('views.mqtt.detail.wsNoSubprotocol')}</span>
+          ) : (
+            <span className="font-mono break-all">{d.ws_subprotocol}</span>
+          )}
+        </Field>
+        {d.ws_close_code !== null && (
+          <Field label={t('views.mqtt.detail.wsClose')}>
+            <span className="num">{d.ws_close_code}</span>
+          </Field>
+        )}
+      </dl>
+      {d.ws_compressed && <p className="text-meta text-warning">{t('views.mqtt.detail.wsCompressed')}</p>}
+      {d.protocol_errors > 0 && <p className="text-meta text-muted">{t('views.mqtt.detail.wsErrors', { count: d.protocol_errors })}</p>}
     </Section>
   );
 }

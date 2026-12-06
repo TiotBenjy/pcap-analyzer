@@ -263,7 +263,19 @@ export function BrokersTab({ sessionId, enabled, oneDay, ranged, onSelect }: Tab
         accessorFn: (b) => b.broker.ip,
         header: t('views.mqtt.brokers.col.broker'),
         size: 210,
-        cell: ({ row }) => <Endpoint endpoint={row.original.broker} port={row.original.port} show="address" />,
+        cell: ({ row }) => {
+          const b = row.original;
+          if (b.transport !== 'ws') return <Endpoint endpoint={b.broker} port={b.port} show="address" />;
+          const transport = b.ws_path === null ? t('views.mqtt.brokers.webSocket') : t('views.mqtt.brokers.webSocketPath', { path: b.ws_path });
+          return (
+            <span className="flex min-w-0 flex-col">
+              <Endpoint endpoint={b.broker} port={b.port} show="address" />
+              <span data-testid="truncatable" title={transport} className="min-w-0 truncate text-meta text-muted">
+                {transport}
+              </span>
+            </span>
+          );
+        },
       },
       {
         id: 'status',

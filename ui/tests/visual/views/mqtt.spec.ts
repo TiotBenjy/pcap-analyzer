@@ -22,6 +22,8 @@ const MQTT_SECRETS = [
   'admin-guess4-fixture',
   'admin-guess5-fixture',
   'admin-guess6-fixture',
+  'web-fixture',
+  'mobile-fixture',
 ];
 
 /** MQTT connections not followed during the import (bounds never reached by the demo). */
@@ -130,6 +132,40 @@ defineShots(
       path: async (page) => emptyRangePath(page, 'mqtt'),
       check: async ({ page, D }) => {
         await expect(page.getByText(D.timeRange.emptyTitle).first()).toBeVisible();
+      },
+    },
+    'mqtt-tls': {
+      path: sessionView('mqtt', 'tab=tls'),
+      check: async (ctx) => {
+        const { page, D } = ctx;
+        await summary(ctx);
+        // The TLS sessions of MQTT (port 8883, ALPN), the first one unfolded on the detail of the
+        // TLS view.
+        const list = page.getByRole('list', { name: D.views.mqtt.tls.label });
+        await expect(list).toBeVisible();
+        await list.getByRole('button', { expanded: false }).first().click();
+        await expect(list.getByRole('button', { expanded: true })).toHaveCount(1);
+        await page.waitForLoadState('networkidle');
+        await list.evaluate((el) => {
+          el.scrollIntoView({ block: 'start' });
+        });
+      },
+    },
+    'mqtt-ws': {
+      path: sessionView('mqtt'),
+      check: async (ctx) => {
+        const { page, D } = ctx;
+        const list = await connections(ctx);
+        // Connections over WebSocket only, the first one (the browser dashboard) unfolded on its
+        // WebSocket section.
+        await page.getByLabel(D.views.mqtt.connections.transportLabel).selectOption('ws');
+        await expect(list.getByText(D.views.mqtt.connections.badge.webSocket).first()).toBeVisible();
+        await list.getByRole('button', { expanded: false }).first().click();
+        await expect(page.getByText(D.views.mqtt.detail.wsSubprotocol).first()).toBeVisible();
+        await page.waitForLoadState('networkidle');
+        await list.getByRole('button', { expanded: true }).first().evaluate((el) => {
+          el.scrollIntoView({ block: 'start' });
+        });
       },
     },
     'mqtt-topics': {

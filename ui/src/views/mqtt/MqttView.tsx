@@ -1,8 +1,9 @@
 import { Link, getRouteApi } from '@tanstack/react-router';
-import { Antenna, ArrowRight, MessageSquare, Monitor, RadioTower, Server, Waypoints } from 'lucide-react';
+import { Antenna, ArrowRight, Lock, MessageSquare, Monitor, RadioTower, Server, Waypoints } from 'lucide-react';
 import { type ReactNode, useCallback, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMqttSignals, useMqttStats } from '../../api/mqttQueries';
+import { useOverviewSummary } from '../../api/overviewQueries';
 import { useMqttSnSignals, useMqttSnStats } from '../../api/mqttSnQueries';
 import type { MqttPacketInfo } from '../../api/types/MqttPacketInfo';
 import type { MqttSignal } from '../../api/types/MqttSignal';
@@ -41,11 +42,12 @@ import {
   type SnSessionFilters,
 } from './sn/filterState';
 import { SnTab } from './sn/SnTab';
+import { TlsTab } from './TlsTab';
 import { TopicsTab } from './TopicsTab';
 
 const route = getRouteApi('/sessions/$sessionId');
 
-const TABS = ['connections', 'clients', 'brokers', 'topics', 'messages', 'sn'] as const;
+const TABS = ['connections', 'clients', 'brokers', 'topics', 'messages', 'sn', 'tls'] as const;
 type Tab = (typeof TABS)[number];
 
 /** Reads the `tab` query parameter from the hash location (`#/.../mqtt?tab=topics`). */
@@ -73,12 +75,23 @@ export default function MqttView() {
   const [snSection, setSnSection] = useState<SnSection>(initialSnSection);
   const [snSessionFilters, setSnSessionFilters] = useState<SnSessionFilters>(NO_SN_SESSION_FILTERS);
   const [snMessageFilters, setSnMessageFilters] = useState<SnMessageFilters>(NO_SN_MESSAGE_FILTERS);
-  // Without MQTT connection but with MQTT-SN sessions, the view opens on the MQTT-SN sub-tab.
+  // Without MQTT connection but with MQTT-SN sessions (or only TLS sessions of MQTT), the view
+  // opens on the MQTT-SN (or encrypted) sub-tab.
   const snData = snStats.data;
   const hasSn = snData !== undefined && snData.sessions + snData.advertise + snData.searchgw + snData.gwinfo > 0;
-  const fallback: Tab = stats.data?.connections === 0 && (snData?.sessions ?? 0) > 0 ? 'sn' : 'connections';
-  // `?tab=sn` without MQTT-SN (or an unreadable sub-tab) falls back on the default one.
-  const tab: Tab = chosen === null || (chosen === 'sn' && snStats.isFetched && !hasSn) ? fallback : chosen;
+  const encrypted = stats.data?.encrypted ?? 0;
+  const fallback: Tab =
+    stats.data?.connections === 0 && (snData?.sessions ?? 0) > 0
+      ? 'sn'
+      : stats.data?.connections === 0 && !hasSn && encrypted > 0
+        ? 'tls'
+        : 'connections';
+  // `?tab=sn` without MQTT-SN, `?tab=tls` without TLS session (or an unreadable sub-tab) falls
+  // back on the default one.
+  const tab: Tab =
+    chosen === null || (chosen === 'sn' && snStats.isFetched && !hasSn) || (chosen === 'tls' && stats.isFetched && encrypted === 0)
+      ? fallback
+      : chosen;
   const [connectionFilters, setConnectionFilters] = useState<ConnectionFilters>(NO_CONNECTION_FILTERS);
   const [messageFilters, setMessageFilters] = useState<MessageFilters>(NO_MESSAGE_FILTERS);
   const tabsRef = useRef<HTMLDivElement>(null);
@@ -134,7 +147,7 @@ export default function MqttView() {
         <Skeleton height={240} />
       </div>
     );
-  else if (s.connections === 0 && sn.sessions === 0 && sn.advertise + sn.searchgw + sn.gwinfo === 0)
+  else if (s.connections === 0 && s.encrypted === 0 && sn.sessions === 0 && sn.advertise + sn.searchgw + sn.gwinfo === 0)
     content = (
       <Card>
         <EmptyState icon={RadioTower} title={ranged ? t('timeRange.emptyTitle') : t('views.mqtt.empty')} />
@@ -145,7 +158,7 @@ export default function MqttView() {
     let panel: ReactNode;
     switch (tab) {
       case 'connections':
-        panel = <ConnectionsTab {...props} filters={connectionFilters} onFilters={setConnectionFilters} />;
+        panel = <ConnectionsTab {...props} filters={connectionFilters} onFilters={setConnectionFilters} withWebSocket={s.ws > 0} />;
         break;
       case 'clients':
         panel = (
@@ -194,6 +207,9 @@ export default function MqttView() {
           />
         );
         break;
+      case 'tls':
+        panel = <TlsTab sessionId={sessionId} enabled={viewable} oneDay={oneDay} />;
+        break;
       case 'messages':
         panel = (
           <MessagesTab
@@ -229,7 +245,9 @@ export default function MqttView() {
           <Choice
             label={t('views.mqtt.tabs.label')}
             value={tab}
-            options={TABS.filter((v) => v !== 'sn' || sn.sessions + sn.advertise + sn.searchgw + sn.gwinfo > 0).map((v) => ({
+            options={TABS.filter(
+              (v) => (v !== 'sn' || sn.sessions + sn.advertise + sn.searchgw + sn.gwinfo > 0) && (v !== 'tls' || s.encrypted > 0),
+            ).map((v) => ({
               value: v,
               label: v === 'sn' ? t('views.mqtt.sn.tabCount', { count: formatCount(sn.sessions) }) : t(`views.mqtt.tabs.${v}`),
             }))}
@@ -247,17 +265,32 @@ export default function MqttView() {
         title={t('nav.items.mqtt')}
         subtitle={session.data?.name ?? t('views.mqtt.subtitle')}
         {...(s === undefined ? {} : { count: <Badge>{formatCount(s.connections)}</Badge> })}
+        actions={<SeeIbmMq sessionId={sessionId} enabled={viewable} />}
       />
       <SessionGate session={session}>{content}</SessionGate>
     </div>
   );
 }
 
+/** Discreet link to the IBM MQ view when the session also holds IBM MQ. */
+function SeeIbmMq({ sessionId, enabled }: { sessionId: string; enabled: boolean }) {
+  const { t } = useTranslation();
+  const summary = useOverviewSummary(sessionId, enabled);
+  const mq = summary.data?.modules.find((m) => m.id === 'ibmMq');
+  if (mq === undefined || mq.count === 0) return null;
+  return (
+    <Link to="/sessions/$sessionId/ibm-mq" params={{ sessionId }} className="text-meta text-accent hover:underline" data-testid="mqtt-see-ibm-mq">
+      {t('views.mqtt.seeIbmMq')}
+    </Link>
+  );
+}
+
 function StatBand({ stats: s, sn }: { stats: MqttStats; sn: MqttSnStats }) {
   const { t } = useTranslation();
   const withSn = sn.sessions > 0;
-  // Five cards, or six with MQTT-SN: never a lone card on the last line of a wide screen.
-  const grid = withSn ? 'grid-cols-2 sm:grid-cols-3 xl:grid-cols-6' : 'grid-cols-2 sm:grid-cols-3 xl:grid-cols-5';
+  // Six cards, or seven with MQTT-SN (2 / 3 / 4 / 7 columns): never a lone card on the last
+  // line of a wide screen.
+  const grid = withSn ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-7' : 'grid-cols-2 sm:grid-cols-3 xl:grid-cols-6';
   return (
     <section aria-label={t('views.mqtt.stat.label')} data-testid="mqtt-summary" className={`grid gap-3 ${grid}`}>
       <StatCard
@@ -286,6 +319,7 @@ function StatBand({ stats: s, sn }: { stats: MqttStats; sn: MqttSnStats }) {
         value={formatCount(s.topics)}
         hint={t('views.mqtt.stat.topicsHint', { bytes: formatBytes(s.payload_bytes) })}
       />
+      <StatCard icon={Lock} label={t('views.mqtt.stat.encrypted')} value={formatCount(s.encrypted)} hint={t('views.mqtt.stat.encryptedHint')} />
       {withSn && (
         <StatCard
           icon={Antenna}

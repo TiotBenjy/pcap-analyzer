@@ -73,7 +73,8 @@ fn ibm_mq_tables_are_the_same_on_any_shard_count_and_chunking() {
     );
     assert!(want.iter().any(|l| l.ends_with(" TO.QM2")), "{want:?}");
     assert!(
-        want.iter().any(|l| l.contains("MQPUT ORDERS.BULK handle 0 put 2600 2600")),
+        want.iter()
+            .any(|l| l.contains("MQPUT ORDERS.BULK handle 0 put 2600 2600")),
         "{want:?}"
     );
     for shards in [1, 4, 7] {

@@ -237,7 +237,7 @@ fn filter(
             || p.len() > 16
             || !p
                 .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
     {
         return Err(ApiError::BadRequest("invalid protocol".to_owned()));
     }

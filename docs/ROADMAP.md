@@ -819,7 +819,7 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
 
 ### Vague 5.E — Rapports (après 5.C)
 
-- [ ] **P5.18** `feat/reports` — Deux rapports générés depuis une session (ou une plage temporelle, filtre de P5.2),
+- [~] **P5.18** `feat/reports` — Deux rapports générés depuis une session (ou une plage temporelle, filtre de P5.2),
       en `en` ou `fr`, écrits dans `<données>/exports/` par un job comme Save PCAP (progression, annulation), aussi par
       la CLI (`netsift report`) :
       **synthèse non technique** (1 à 2 pages : période, volume, ce qui a été observé, risques classés en langage

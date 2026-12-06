@@ -197,6 +197,17 @@ fn port_scan_needs_many_failed_targets() {
         )
         .unwrap();
     }
+    // Thirty targets answered with more than one packet each: not failed attempts.
+    for i in 0..30 {
+        write!(
+            sql,
+            "INSERT INTO flows (id, transport, src_ip, src_port, dst_ip, dst_port, first_ts, last_ts, \
+               packets_fwd, packets_rev, tcp_state) VALUES ({}, 6, '10.0.0.9', 40000, '10.0.0.1', {}, 5000, 5000, 2, 2, 'reset');",
+            4000 + i,
+            1 + i,
+        )
+        .unwrap();
+    }
     s.conn().execute_batch(&sql).unwrap();
     let (n, ev) = run(&s, RuleId::PortScan, ALL);
     assert_eq!(n, 1);
@@ -240,6 +251,7 @@ fn unusual_ports() {
              ('10.0.0.1', 6, 2222, 'syn_ack', 'ssh', 3, 4), \
              ('10.0.0.2', 6, 4444, 'server_data', 'http', 5, 6), \
              ('10.0.0.2', 6, 8443, 'syn_ack', 'tls', 5, 6), \
+             ('10.0.0.2', 6, 3000, 'syn_ack', 'http', 5, 6), \
              ('10.0.0.3', 6, 9999, 'syn_ack', NULL, 5, 6); \
              INSERT INTO flows (id, transport, src_ip, src_port, dst_ip, dst_port, first_ts, last_ts) VALUES \
              (42, 6, '10.0.0.9', 40000, '10.0.0.1', 2222, 3, 4);",
@@ -360,6 +372,9 @@ fn arp_conflicts_point_to_a_frame() {
     );
     // Only one binding overlaps [21, 40): no conflict in that period.
     assert_eq!(run(&s, RuleId::ArpConflict, TimeRange::new(21, 40)).0, 0);
+    // The proof is a frame of the period.
+    let (_, ev) = run(&s, RuleId::ArpConflict, TimeRange::new(15, 20));
+    assert_eq!(ev[0].frame, Some(9));
 }
 
 #[test]

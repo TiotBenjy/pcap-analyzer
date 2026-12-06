@@ -11,8 +11,8 @@
 use crate::doc::{Block, Chart, Column, Document, FindingBlock, Table};
 use crate::i18n::{self, Strings, observed, strings};
 use crate::model::{
-    Count, CredentialsData, Evidence, Finding, HostsData, Indicators, ModuleData, Report, Sources,
-    TrafficData,
+    Count, CredentialsData, Evidence, FactKey, Finding, HostsData, Indicators, ListKey, ModuleData,
+    Report, Sources, TrafficData,
 };
 use crate::options::{Lang, ReportKind, Section};
 use crate::text;
@@ -88,7 +88,10 @@ fn notices(r: &Report, s: &Strings, out: &mut Vec<Block>) {
             out.push(Block::Warning(s.empty_range.to_owned()));
         }
     }
-    out.push(Block::Note(s.times_utc.to_owned()));
+    // The summary has every time in its header, marked UTC.
+    if r.kind == ReportKind::Technical {
+        out.push(Block::Note(s.times_utc.to_owned()));
+    }
 }
 
 fn h(level: u8, text: impl Into<String>, anchor: Option<&str>) -> Block {
@@ -191,7 +194,19 @@ fn finding_block(r: &Report, f: &Finding, with_evidence: bool) -> FindingBlock {
 fn evidence_details(lang: Lang, e: &Evidence) -> String {
     e.facts
         .iter()
-        .map(|f| format!("{}{}{}", i18n::fact(lang, f.key), colon(lang), f.value))
+        .map(|f| {
+            let value = match f.key {
+                FactKey::Kind => i18n::credential_kind(lang, &f.value),
+                FactKey::Issues => f
+                    .value
+                    .split(", ")
+                    .map(|issue| i18n::cert_issue(lang, issue))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                _ => f.value.clone(),
+            };
+            format!("{}{}{value}", i18n::fact(lang, f.key), colon(lang))
+        })
         .collect::<Vec<_>>()
         .join("; ")
 }
@@ -206,9 +221,9 @@ fn evidence_table(lang: Lang, s: &Strings, f: &Finding) -> Table {
         columns: vec![
             Column::id(s.c_frame),
             Column::id(s.c_flow),
-            Column::id(s.c_time),
-            Column::mono(s.c_source),
-            Column::mono(s.c_target),
+            Column::time(s.c_time),
+            Column::address(s.c_source),
+            Column::address(s.c_target),
             Column::text(s.c_details),
         ],
         rows: f
@@ -374,25 +389,18 @@ fn findings(r: &Report, s: &Strings, out: &mut Vec<Block>) {
     }
 }
 
-/// `label, count` table; `label_of` translates labels when needed.
+/// `label, count` table with explicit headers; `label_of` translates labels when needed.
 fn count_table(
     lang: Lang,
     s: &Strings,
     caption: &str,
+    (value, count): (Column, &str),
     rows: &[Count],
     label_of: impl Fn(&str) -> String,
-    mono: bool,
 ) -> Block {
     Block::Table(Table {
         caption: Some(caption.to_owned()),
-        columns: vec![
-            if mono {
-                Column::mono(s.c_value)
-            } else {
-                Column::text(s.c_value)
-            },
-            Column::number(s.c_count),
-        ],
+        columns: vec![value, Column::number(count)],
         rows: rows
             .iter()
             .map(|c| {
@@ -409,6 +417,33 @@ fn count_table(
         empty: s.empty_table.to_owned(),
         more: None,
     })
+}
+
+/// Kind of the value column of a top list: addresses keep their port on the same line.
+fn list_value_column(key: ListKey, label: &str) -> Column {
+    match key {
+        ListKey::DnsServers
+        | ListKey::SmbServers
+        | ListKey::FtpServers
+        | ListKey::MqttBrokers
+        | ListKey::MqttSnGateways
+        | ListKey::TelnetServers
+        | ListKey::ArpSenders => Column::address(label),
+        ListKey::HttpUserAgents | ListKey::SipUserAgents | ListKey::SsdpServers => {
+            Column::text(label)
+        }
+        _ => Column::mono(label),
+    }
+}
+
+/// Value of a top list, translated where it is a code.
+fn list_label(lang: Lang, key: ListKey, value: &str) -> String {
+    match (key, value) {
+        (ListKey::DnsCodes, "timeout") => {
+            i18n::metric(lang, crate::model::MetricKey::DnsUnanswered).to_owned()
+        }
+        _ => value.to_owned(),
+    }
 }
 
 fn plain(label: &str) -> String {
@@ -475,9 +510,9 @@ fn sources(l: Lang, s: &Strings, src: &Sources, out: &mut Vec<Block>) {
         l,
         s,
         s.chunk_statuses,
+        (Column::text(s.c_status), s.c_files),
         &src.statuses,
-        plain,
-        false,
+        |x| i18n::chunk_status(l, x),
     ));
     out.push(Block::Table(Table {
         caption: Some(s.source_files.to_owned()),
@@ -501,7 +536,7 @@ fn sources(l: Lang, s: &Strings, src: &Sources, out: &mut Vec<Block>) {
                 vec![
                     f.seq.map_or_else(String::new, |n| n.to_string()),
                     f.name.clone(),
-                    format!("{} ({format})", f.status),
+                    format!("{} ({format})", i18n::chunk_status(l, &f.status)),
                     text::count(l, f.packets),
                     text::bytes(l, f.file_size),
                     span(f.first_ns, f.last_ns),
@@ -521,16 +556,16 @@ fn sources(l: Lang, s: &Strings, src: &Sources, out: &mut Vec<Block>) {
         l,
         s,
         s.anomalies_by_kind,
+        (Column::text(s.c_kind), s.c_anomalies),
         &src.anomalies,
-        plain,
-        true,
+        |x| i18n::anomaly(l, x),
     ));
     let total: u64 = src.anomalies.iter().map(|c| c.value).sum();
     out.push(Block::Table(Table {
         caption: Some(s.first_anomalies.to_owned()),
         columns: vec![
-            Column::id(s.c_time),
-            Column::mono(s.c_kind),
+            Column::time(s.c_time),
+            Column::text(s.c_kind),
             Column::mono(s.c_file),
         ],
         rows: src
@@ -539,7 +574,7 @@ fn sources(l: Lang, s: &Strings, src: &Sources, out: &mut Vec<Block>) {
             .map(|a| {
                 vec![
                     a.ts_ns.map(text::timestamp_us).unwrap_or_default(),
-                    a.kind.clone(),
+                    i18n::anomaly(l, &a.kind),
                     a.file.clone().unwrap_or_default(),
                 ]
             })
@@ -555,7 +590,7 @@ fn traffic(l: Lang, s: &Strings, d: &HostsData, out: &mut Vec<Block>) {
     out.push(Block::Table(Table {
         caption: None,
         columns: vec![
-            Column::mono(s.c_address),
+            Column::address(s.c_address),
             Column::text(s.c_name),
             Column::text(s.c_country),
             Column::text(s.c_category),
@@ -583,18 +618,25 @@ fn traffic(l: Lang, s: &Strings, d: &HostsData, out: &mut Vec<Block>) {
         l,
         s,
         s.categories,
+        (Column::text(s.c_category), s.c_hosts),
         &d.categories,
         |c| i18n::category(l, c),
-        false,
     ));
-    out.push(count_table(l, s, s.countries, &d.countries, plain, true));
+    out.push(count_table(
+        l,
+        s,
+        s.countries,
+        (Column::text(s.c_country), s.c_hosts),
+        &d.countries,
+        plain,
+    ));
 
     out.push(h(2, s.main_conversations, None));
     out.push(Block::Table(Table {
         caption: None,
         columns: vec![
-            Column::mono(s.c_client),
-            Column::mono(s.c_server),
+            Column::address(s.c_client),
+            Column::address(s.c_server),
             Column::number(s.c_bytes),
             Column::number(s.c_packets),
             Column::number(s.c_flows),
@@ -622,12 +664,12 @@ fn traffic(l: Lang, s: &Strings, d: &HostsData, out: &mut Vec<Block>) {
         columns: vec![
             Column::id(s.c_flow),
             Column::text(s.c_transport),
-            Column::mono(s.c_client),
-            Column::mono(s.c_server),
+            Column::address(s.c_client),
+            Column::address(s.c_server),
             Column::text(s.c_protocol),
             Column::number(s.c_bytes),
             Column::number(s.c_packets),
-            Column::id(s.c_start),
+            Column::time(s.c_start),
         ],
         rows: d
             .flows
@@ -654,9 +696,9 @@ fn traffic(l: Lang, s: &Strings, d: &HostsData, out: &mut Vec<Block>) {
         l,
         s,
         s.app_protocols,
+        (Column::text(s.c_protocol), s.c_flows),
         &d.app_protocols,
         |p| protocol_label(p, s),
-        false,
     ));
 
     out.push(h(2, s.servers, None));
@@ -664,7 +706,7 @@ fn traffic(l: Lang, s: &Strings, d: &HostsData, out: &mut Vec<Block>) {
         caption: None,
         columns: vec![
             Column::text(s.c_role),
-            Column::mono(s.c_address),
+            Column::address(s.c_address),
             Column::text(s.c_name),
         ],
         rows: d
@@ -686,7 +728,7 @@ fn traffic(l: Lang, s: &Strings, d: &HostsData, out: &mut Vec<Block>) {
     out.push(Block::Table(Table {
         caption: None,
         columns: vec![
-            Column::mono(s.c_address),
+            Column::address(s.c_address),
             Column::text(s.c_transport),
             Column::number(s.c_port),
             Column::text(s.c_service),
@@ -738,13 +780,14 @@ fn module(l: Lang, s: &Strings, m: &ModuleData, out: &mut Vec<Block>) {
     ));
     for list in &m.lists {
         if !list.rows.is_empty() {
+            let (value, count) = i18n::list_columns(l, list.key);
             out.push(count_table(
                 l,
                 s,
                 i18n::list(l, list.key),
+                (list_value_column(list.key, value), count),
                 &list.rows,
-                plain,
-                true,
+                |x| list_label(l, list.key, x),
             ));
         }
     }
@@ -754,7 +797,7 @@ fn indicators(l: Lang, s: &Strings, i: &Indicators, out: &mut Vec<Block>) {
     out.push(Block::Table(Table {
         caption: Some(s.public_ips.to_owned()),
         columns: vec![
-            Column::mono(s.c_address),
+            Column::address(s.c_address),
             Column::text(s.c_country),
             Column::text(s.c_name),
             Column::number(s.c_bytes),
@@ -774,14 +817,26 @@ fn indicators(l: Lang, s: &Strings, i: &Indicators, out: &mut Vec<Block>) {
         empty: s.empty_table.to_owned(),
         more: None,
     }));
-    for (caption, rows) in [
-        (s.dns_names, &i.dns_names),
-        (s.server_names, &i.server_names),
-        (s.http_hosts, &i.http_hosts),
-        (s.ja3, &i.ja3),
-        (s.ja4, &i.ja4),
+    for (caption, columns, rows) in [
+        (
+            s.dns_names,
+            (Column::mono(s.c_name), s.c_queries),
+            &i.dns_names,
+        ),
+        (
+            s.server_names,
+            (Column::mono(s.c_name), s.c_sessions),
+            &i.server_names,
+        ),
+        (
+            s.http_hosts,
+            (Column::mono(s.c_host), s.c_transactions),
+            &i.http_hosts,
+        ),
+        (s.ja3, (Column::mono(s.c_fingerprint), s.c_sessions), &i.ja3),
+        (s.ja4, (Column::mono(s.c_fingerprint), s.c_sessions), &i.ja4),
     ] {
-        out.push(count_table(l, s, caption, rows, plain, true));
+        out.push(count_table(l, s, caption, columns, rows, plain));
     }
     out.push(Block::Table(Table {
         caption: Some(s.certificates.to_owned()),
@@ -789,7 +844,7 @@ fn indicators(l: Lang, s: &Strings, i: &Indicators, out: &mut Vec<Block>) {
             Column::mono(s.c_sha256),
             Column::text(s.c_subject),
             Column::text(s.c_issuer),
-            Column::mono(s.c_expires),
+            Column::id(s.c_expires),
             Column::number(s.c_sessions),
         ],
         rows: i
@@ -857,9 +912,9 @@ fn credentials(l: Lang, s: &Strings, c: &CredentialsData, shown: bool, out: &mut
         l,
         s,
         s.c_protocol,
+        (Column::text(s.c_protocol), s.c_credentials),
         &c.by_protocol,
         str::to_uppercase,
-        false,
     ));
     out.push(Block::Table(Table {
         caption: None,
@@ -867,13 +922,13 @@ fn credentials(l: Lang, s: &Strings, c: &CredentialsData, shown: bool, out: &mut
             Column::text(s.c_protocol),
             Column::text(s.c_kind),
             Column::text(s.c_state),
-            Column::mono(s.c_client),
-            Column::mono(s.c_server),
+            Column::address(s.c_client),
+            Column::address(s.c_server),
             Column::text(s.c_user),
             Column::text(s.c_domain),
             Column::mono(s.c_secret),
             Column::id(s.c_flow),
-            Column::id(s.c_time),
+            Column::time(s.c_time),
             Column::number(s.c_seen),
         ],
         rows: c
@@ -887,7 +942,7 @@ fn credentials(l: Lang, s: &Strings, c: &CredentialsData, shown: bool, out: &mut
                 };
                 vec![
                     x.protocol.to_uppercase(),
-                    x.kind.clone(),
+                    i18n::credential_kind(l, &x.kind),
                     i18n::secret_state(l, &x.state),
                     x.client.clone().unwrap_or_default(),
                     x.server.clone().unwrap_or_default(),

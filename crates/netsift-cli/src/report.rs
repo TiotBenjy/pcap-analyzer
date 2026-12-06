@@ -56,7 +56,7 @@ impl SectionArg {
     }
 }
 
-#[derive(Debug, Args)]
+#[derive(Debug, Clone, Args)]
 pub struct ReportArgs {
     /// Data directory (catalog and sessions).
     #[arg(long, default_value = ".data")]
@@ -128,7 +128,7 @@ fn generator() -> String {
 /// Writes the report; the summary line goes to `out`.
 pub fn run(args: &ReportArgs, cancel: &CancelFlag, out: &mut dyn Write) -> Result<ExitCode> {
     let id: SessionId = args.session.parse().context("invalid session id")?;
-    let options = args.options()?;
+    let mut options = args.options()?;
     if args.output.exists() {
         bail!("{} already exists", args.output.display());
     }
@@ -145,6 +145,18 @@ pub fn run(args: &ReportArgs, cancel: &CancelFlag, out: &mut dyn Write) -> Resul
     let session = catalog
         .open_session(&id, OpenMode::ReadOnly)
         .with_context(|| format!("cannot open session {id}"))?;
+    // A range that covers the session is dropped, as by the API (ADR-030): same report.
+    let meta = |key: &str| -> Result<Option<i64>> {
+        Ok(netsift_store::query::get_meta(session.conn(), key)?.and_then(|v| v.parse().ok()))
+    };
+    if let (Some(range), Some(first), Some(last)) = (
+        options.range,
+        meta("stats.first_ts")?,
+        meta("stats.last_ts")?,
+    ) && range.covers(first, last)
+    {
+        options.range = None;
+    }
     let input = SessionInput {
         id: info.id.to_string(),
         name: info.name.clone(),
@@ -266,6 +278,19 @@ mod tests {
         assert!(html.contains("Synthèse de la capture réseau"));
         assert!(String::from_utf8(out).unwrap().contains("summary report"));
         assert!(run(&args, &CancelFlag::new(), &mut Vec::new()).is_err());
+
+        // A range that covers the session is the whole session.
+        let covering = ReportArgs {
+            output: tmp.path().join("covering.html"),
+            from_ns: Some(0),
+            to_ns: Some(i64::MAX - 1),
+            lang: LangArg::En,
+            ..args.clone()
+        };
+        run(&covering, &CancelFlag::new(), &mut Vec::new()).unwrap();
+        let html = std::fs::read_to_string(&covering.output).unwrap();
+        assert!(html.contains("(whole session)"));
+        assert!(!html.contains("covers a time range"));
 
         // A cancelled run writes nothing.
         let cancelled = CancelFlag::new();

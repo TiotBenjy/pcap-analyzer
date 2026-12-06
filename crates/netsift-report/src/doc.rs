@@ -60,55 +60,56 @@ pub struct Table {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Column {
     pub label: String,
-    pub align: Align,
-    /// Fixed-width font (addresses, hashes, numbers of frames).
-    pub mono: bool,
-    /// Never wrapped (frame and flow numbers, timestamps).
-    pub nowrap: bool,
+    pub kind: CellKind,
 }
 
+/// How the cells of a column read and wrap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Align {
-    Left,
-    Right,
+pub enum CellKind {
+    /// Prose: wraps between words (the only column of a table of proofs that wraps).
+    Text,
+    /// Fixed width, wraps anywhere (hashes, file names, banners, secrets).
+    Mono,
+    /// Fixed width, never wrapped (frame and flow numbers, identifiers).
+    Id,
+    /// Address, `ip` or `ip:port`: never wrapped, except just before `:port`.
+    Address,
+    /// Timestamp: one line on screen, date and time on two lines when printed.
+    Time,
+    /// Figure: right-aligned, never wrapped.
+    Number,
 }
 
 impl Column {
-    pub fn text(label: impl Into<String>) -> Self {
+    fn new(label: impl Into<String>, kind: CellKind) -> Self {
         Self {
             label: label.into(),
-            align: Align::Left,
-            mono: false,
-            nowrap: false,
+            kind,
         }
+    }
+
+    pub fn text(label: impl Into<String>) -> Self {
+        Self::new(label, CellKind::Text)
     }
 
     pub fn mono(label: impl Into<String>) -> Self {
-        Self {
-            label: label.into(),
-            align: Align::Left,
-            mono: true,
-            nowrap: false,
-        }
+        Self::new(label, CellKind::Mono)
     }
 
-    /// Identifier or timestamp: fixed width, never wrapped.
     pub fn id(label: impl Into<String>) -> Self {
-        Self {
-            label: label.into(),
-            align: Align::Left,
-            mono: true,
-            nowrap: true,
-        }
+        Self::new(label, CellKind::Id)
+    }
+
+    pub fn address(label: impl Into<String>) -> Self {
+        Self::new(label, CellKind::Address)
+    }
+
+    pub fn time(label: impl Into<String>) -> Self {
+        Self::new(label, CellKind::Time)
     }
 
     pub fn number(label: impl Into<String>) -> Self {
-        Self {
-            label: label.into(),
-            align: Align::Right,
-            mono: false,
-            nowrap: true,
-        }
+        Self::new(label, CellKind::Number)
     }
 }
 

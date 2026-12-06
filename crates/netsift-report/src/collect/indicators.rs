@@ -122,7 +122,7 @@ fn files(conn: &Connection, w: Window) -> Result<Vec<FileLine>> {
         let uri = label(r, 1)?;
         let path = uri.split(['?', '#']).next().unwrap_or_default();
         let name = path
-            .rsplit('/')
+            .rsplit(['/', '\\'])
             .find(|s| !s.is_empty())
             .map(crate::model::bounded);
         Ok(FileLine {

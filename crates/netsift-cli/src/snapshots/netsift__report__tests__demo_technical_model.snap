@@ -1,6 +1,6 @@
 ---
 source: crates/netsift-cli/src/report.rs
-assertion_line: 215
+assertion_line: 250
 expression: report
 ---
 {
@@ -36,11 +36,11 @@ expression: report
   ],
   "show_credentials": false,
   "volume": {
-    "packets": 23941,
-    "bytes": 12028285,
-    "flows": 1651,
-    "hosts": 75,
-    "public_hosts": 4,
+    "packets": 25479,
+    "bytes": 13894086,
+    "flows": 1663,
+    "hosts": 78,
+    "public_hosts": 5,
     "chunks": 50,
     "anomalies": 3
   },
@@ -48,8 +48,8 @@ expression: report
     "start_s": 1700000000,
     "step_s": 10,
     "bytes": [
-      3953960,
-      1475067,
+      5803880,
+      1490948,
       618682,
       352436,
       384756,
@@ -133,15 +133,19 @@ expression: report
     "protocols": [
       {
         "label": "http",
-        "value": 9408887
+        "value": 9412929
+      },
+      {
+        "label": "smb",
+        "value": 1847971
       },
       {
         "label": "tcp",
-        "value": 1386507
+        "value": 1395113
       },
       {
         "label": "tls",
-        "value": 311818
+        "value": 320624
       },
       {
         "label": "ftp",
@@ -156,12 +160,8 @@ expression: report
         "value": 93869
       },
       {
-        "label": "netbios",
-        "value": 83790
-      },
-      {
         "label": "other",
-        "value": 388317
+        "value": 468483
       }
     ]
   },
@@ -169,7 +169,7 @@ expression: report
     {
       "rule": "cleartext-credentials",
       "severity": "high",
-      "total": 54,
+      "total": 56,
       "evidence": [
         {
           "frame": null,
@@ -654,7 +654,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 7234,
+          "flow": 8772,
           "ts_ns": 1700000025172500000,
           "source": "192.168.1.10:40014",
           "target": "198.51.100.43:443",
@@ -671,7 +671,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 7250,
+          "flow": 8788,
           "ts_ns": 1700000025228500000,
           "source": "192.168.1.10:40015",
           "target": "192.168.1.20:4443",
@@ -688,7 +688,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 7264,
+          "flow": 8802,
           "ts_ns": 1700000025285500000,
           "source": "192.168.1.10:40016",
           "target": "192.168.1.20:8443",
@@ -705,7 +705,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 9502,
+          "flow": 11040,
           "ts_ns": 1700000045172500000,
           "source": "192.168.1.10:40024",
           "target": "198.51.100.43:443",
@@ -722,7 +722,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 9514,
+          "flow": 11052,
           "ts_ns": 1700000045228500000,
           "source": "192.168.1.10:40025",
           "target": "192.168.1.20:4443",
@@ -739,7 +739,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 9528,
+          "flow": 11066,
           "ts_ns": 1700000045285500000,
           "source": "192.168.1.10:40026",
           "target": "192.168.1.20:8443",
@@ -756,7 +756,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 11303,
+          "flow": 12841,
           "ts_ns": 1700000065172500000,
           "source": "192.168.1.10:40034",
           "target": "198.51.100.43:443",
@@ -797,7 +797,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 7250,
+          "flow": 8788,
           "ts_ns": 1700000025228500000,
           "source": "192.168.1.10:40015",
           "target": "192.168.1.20:4443",
@@ -814,7 +814,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 9514,
+          "flow": 11052,
           "ts_ns": 1700000045228500000,
           "source": "192.168.1.10:40025",
           "target": "192.168.1.20:4443",
@@ -831,7 +831,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 11315,
+          "flow": 12853,
           "ts_ns": 1700000065228500000,
           "source": "192.168.1.10:40035",
           "target": "192.168.1.20:4443",
@@ -848,7 +848,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 12899,
+          "flow": 14437,
           "ts_ns": 1700000085228500000,
           "source": "192.168.1.10:40045",
           "target": "192.168.1.20:4443",
@@ -865,7 +865,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 14752,
+          "flow": 16290,
           "ts_ns": 1700000105228500000,
           "source": "192.168.1.10:40055",
           "target": "192.168.1.20:4443",
@@ -882,7 +882,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 16848,
+          "flow": 18386,
           "ts_ns": 1700000725228500000,
           "source": "192.168.1.10:40065",
           "target": "192.168.1.20:4443",
@@ -899,7 +899,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 18686,
+          "flow": 20224,
           "ts_ns": 1700000745228500000,
           "source": "192.168.1.10:40075",
           "target": "192.168.1.20:4443",
@@ -919,11 +919,53 @@ expression: report
     {
       "rule": "crackable-hashes",
       "severity": "medium",
-      "total": 4,
+      "total": 6,
       "evidence": [
         {
           "frame": null,
-          "flow": 23689,
+          "flow": 3654,
+          "ts_ns": 1700000007005500000,
+          "source": "192.168.1.71:49318",
+          "target": "192.168.1.73:445",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "smb"
+            },
+            {
+              "key": "kind",
+              "value": "ntlmv2"
+            },
+            {
+              "key": "user",
+              "value": "jdoe"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 5203,
+          "ts_ns": 1700000008123000000,
+          "source": "192.168.1.72:49319",
+          "target": "192.168.1.73:445",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "smb"
+            },
+            {
+              "key": "kind",
+              "value": "ntlmv2"
+            },
+            {
+              "key": "user",
+              "value": "mlopez"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 25227,
           "ts_ns": 1700000800855000000,
           "source": "192.168.1.10:49469",
           "target": "192.168.1.20:445",
@@ -944,7 +986,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 23785,
+          "flow": 25323,
           "ts_ns": 1700000800903000000,
           "source": "192.168.1.11:49481",
           "target": "192.168.1.80:80",
@@ -965,7 +1007,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 23803,
+          "flow": 25341,
           "ts_ns": 1700000800912000000,
           "source": "192.168.1.11:49482",
           "target": "192.168.1.20:445",
@@ -986,7 +1028,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 23869,
+          "flow": 25407,
           "ts_ns": 1700000800946000000,
           "source": "192.168.1.11:49485",
           "target": "192.168.1.25:587",
@@ -1008,13 +1050,54 @@ expression: report
       ]
     },
     {
+      "rule": "mqtt-no-auth",
+      "severity": "medium",
+      "total": 2,
+      "evidence": [
+        {
+          "frame": null,
+          "flow": 5557,
+          "ts_ns": 1700000009119000000,
+          "source": "192.168.1.62:49790",
+          "target": "82.165.30.12:1883",
+          "facts": [
+            {
+              "key": "client_id",
+              "value": "legacy-gw"
+            },
+            {
+              "key": "protocol",
+              "value": "tcp"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 5674,
+          "ts_ns": 1700000010118000000,
+          "source": "192.168.1.65:49227",
+          "target": "192.168.1.40:8080",
+          "facts": [
+            {
+              "key": "client_id",
+              "value": "kiosk-3"
+            },
+            {
+              "key": "protocol",
+              "value": "ws"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "rule": "ibm-mq-system-channel",
       "severity": "medium",
       "total": 2,
       "evidence": [
         {
           "frame": null,
-          "flow": 7482,
+          "flow": 9020,
           "ts_ns": 1700000026823000000,
           "source": "192.168.1.72:50102",
           "target": "192.168.1.45:1414",
@@ -1035,7 +1118,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 7702,
+          "flow": 9240,
           "ts_ns": 1700000028923000000,
           "source": "192.168.1.70:50103",
           "target": "192.168.1.45:1414",
@@ -1063,7 +1146,7 @@ expression: report
       "evidence": [
         {
           "frame": null,
-          "flow": 3597,
+          "flow": 3645,
           "ts_ns": 1700000007240500000,
           "source": "192.168.1.91",
           "target": "198.51.100.92:80",
@@ -1088,7 +1171,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 3813,
+          "flow": 4987,
           "ts_ns": 1700000007912500000,
           "source": "192.168.1.91",
           "target": "192.168.1.93:21",
@@ -1149,7 +1232,7 @@ expression: report
       "evidence": [
         {
           "frame": null,
-          "flow": 5056,
+          "flow": 6594,
           "ts_ns": 1700000015190500000,
           "source": "203.0.113.66",
           "target": null,
@@ -1167,33 +1250,9 @@ expression: report
       ]
     },
     {
-      "rule": "mqtt-no-auth",
-      "severity": "medium",
-      "total": 1,
-      "evidence": [
-        {
-          "frame": null,
-          "flow": 4127,
-          "ts_ns": 1700000009119000000,
-          "source": "192.168.1.62:49790",
-          "target": "82.165.30.12:1883",
-          "facts": [
-            {
-              "key": "client_id",
-              "value": "legacy-gw"
-            },
-            {
-              "key": "protocol",
-              "value": "tcp"
-            }
-          ]
-        }
-      ]
-    },
-    {
       "rule": "certificate-issues",
       "severity": "low",
-      "total": 171,
+      "total": 172,
       "evidence": [
         {
           "frame": null,
@@ -1333,7 +1392,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 3580,
+          "flow": 3628,
           "ts_ns": 1700000006869000000,
           "source": "192.168.1.10:49204",
           "target": "198.51.100.43:443",
@@ -1350,7 +1409,7 @@ expression: report
         },
         {
           "frame": null,
-          "flow": 3979,
+          "flow": 5409,
           "ts_ns": 1700000008208000000,
           "source": "192.168.1.10:49212",
           "target": "198.51.100.43:443",
@@ -1370,11 +1429,11 @@ expression: report
   ],
   "observed": {
     "dns_names": 6,
-    "server_names": 18,
-    "documents": 47,
-    "document_bytes": 3165586,
-    "credentials": 65,
-    "plaintext_credentials": 54,
+    "server_names": 27,
+    "documents": 50,
+    "document_bytes": 4466814,
+    "credentials": 69,
+    "plaintext_credentials": 56,
     "modules": [
       [
         "dns",
@@ -1382,15 +1441,15 @@ expression: report
       ],
       [
         "http",
-        686
+        692
       ],
       [
         "tls",
-        213
+        217
       ],
       [
         "smb",
-        2
+        4
       ],
       [
         "ftp",
@@ -1398,11 +1457,11 @@ expression: report
       ],
       [
         "documents",
-        47
+        50
       ],
       [
         "mqtt",
-        23
+        26
       ],
       [
         "mqtt_sn",
@@ -1426,7 +1485,7 @@ expression: report
       ],
       [
         "ethernet",
-        56
+        58
       ],
       [
         "ssdp",
@@ -1437,7 +1496,7 @@ expression: report
   "sources": {
     "chunks": 50,
     "chunks_read": 50,
-    "file_bytes": 12838384,
+    "file_bytes": 14756420,
     "statuses": [
       {
         "label": "ok",
@@ -1467,8 +1526,8 @@ expression: report
         "format": "pcapng",
         "compressed": false,
         "status": "ok",
-        "packets": 3171,
-        "file_size": 3599368,
+        "packets": 4406,
+        "file_size": 5278192,
         "first_ns": 1700000004000000000,
         "last_ns": 1700000007971000000,
         "head_hash": "f1879ff0f33afc5753bf10c2f03e5d8550cb0284639a2e59d37df6ffc0b3694a"
@@ -1479,11 +1538,11 @@ expression: report
         "format": "pcapng",
         "compressed": false,
         "status": "ok",
-        "packets": 537,
-        "file_size": 171400,
+        "packets": 748,
+        "file_size": 392872,
         "first_ns": 1700000008034000000,
         "last_ns": 1700000012013500000,
-        "head_hash": "f306f9fe7be0eff41339e6d316d2f9b8d556d8f77a37c0b54a6b4b49b98fb32f"
+        "head_hash": "f1590e64ad5a4ae91a03942b2267dd5a5a017138110a87e141f9415ce87fca19"
       },
       {
         "seq": 4,
@@ -1491,11 +1550,11 @@ expression: report
         "format": "pcapng",
         "compressed": false,
         "status": "ok",
-        "packets": 653,
-        "file_size": 193912,
+        "packets": 745,
+        "file_size": 211652,
         "first_ns": 1700000012051000000,
         "last_ns": 1700000016007000000,
-        "head_hash": "af71bcc2c89330052e8db07d3d5c74c6f4955991feaf5adc4084c026480c3491"
+        "head_hash": "b82da1215d8149390a344a2d27644b71d9d9cde90e047fe6207a62508099b2a5"
       },
       {
         "seq": 5,
@@ -1782,18 +1841,18 @@ expression: report
     "categories": [
       {
         "label": "private",
-        "value": 47
+        "value": 49
       },
       {
         "label": "reserved",
         "value": 18
       },
       {
-        "label": "multicast",
-        "value": 4
+        "label": "public",
+        "value": 5
       },
       {
-        "label": "public",
+        "label": "multicast",
         "value": 4
       },
       {
@@ -1840,12 +1899,28 @@ expression: report
         "bytes_received": 4060
       },
       {
+        "ip": "192.168.1.73",
+        "name": null,
+        "country": null,
+        "category": "private",
+        "bytes_sent": 483719,
+        "bytes_received": 1360833
+      },
+      {
+        "ip": "192.168.1.71",
+        "name": null,
+        "country": null,
+        "category": "private",
+        "bytes_sent": 1361763,
+        "bytes_received": 276156
+      },
+      {
         "ip": "192.168.1.40",
         "name": null,
         "country": null,
         "category": "private",
-        "bytes_sent": 48923,
-        "bytes_received": 1104366
+        "bytes_sent": 55181,
+        "bytes_received": 1110756
       },
       {
         "ip": "192.168.1.63",
@@ -1870,22 +1945,6 @@ expression: report
         "category": "private",
         "bytes_sent": 271676,
         "bytes_received": 49971
-      },
-      {
-        "ip": "192.168.1.11",
-        "name": null,
-        "country": null,
-        "category": "private",
-        "bytes_sent": 19982,
-        "bytes_received": 233961
-      },
-      {
-        "ip": "192.168.1.21",
-        "name": null,
-        "country": null,
-        "category": "private",
-        "bytes_sent": 129349,
-        "bytes_received": 116007
       }
     ],
     "conversations": [
@@ -1901,6 +1960,13 @@ expression: report
         "server": "198.51.100.91",
         "bytes": 3273770,
         "packets": 2212,
+        "flows": 1
+      },
+      {
+        "client": "192.168.1.71",
+        "server": "192.168.1.73",
+        "bytes": 1633512,
+        "packets": 1187,
         "flows": 1
       },
       {
@@ -1925,6 +1991,13 @@ expression: report
         "flows": 1
       },
       {
+        "client": "192.168.1.72",
+        "server": "192.168.1.73",
+        "bytes": 210835,
+        "packets": 167,
+        "flows": 1
+      },
+      {
         "client": "192.168.1.10",
         "server": "192.168.1.21",
         "bytes": 181744,
@@ -1944,20 +2017,6 @@ expression: report
         "bytes": 167338,
         "packets": 496,
         "flows": 31
-      },
-      {
-        "client": "192.168.1.22",
-        "server": "203.0.113.11",
-        "bytes": 117893,
-        "packets": 1054,
-        "flows": 31
-      },
-      {
-        "client": "192.168.1.10",
-        "server": "192.168.1.1",
-        "bytes": 115328,
-        "packets": 1178,
-        "flows": 589
       }
     ],
     "flows": [
@@ -1973,7 +2032,18 @@ expression: report
         "last_ns": 1700000006664500000
       },
       {
-        "id": 5228,
+        "id": 3654,
+        "transport": "TCP",
+        "client": "192.168.1.71:49318",
+        "server": "192.168.1.73:445",
+        "app_proto": "smb",
+        "bytes": 1633512,
+        "packets": 1187,
+        "first_ns": 1700000007000000000,
+        "last_ns": 1700000007617000000
+      },
+      {
+        "id": 6766,
         "transport": "TCP",
         "client": "192.168.1.63:49799",
         "server": "192.168.1.40:11883",
@@ -1984,7 +2054,7 @@ expression: report
         "last_ns": 1700000017415500000
       },
       {
-        "id": 6609,
+        "id": 8147,
         "transport": "TCP",
         "client": "192.168.1.11:49817",
         "server": "192.168.1.70:2323",
@@ -1993,6 +2063,17 @@ expression: report
         "packets": 263,
         "first_ns": 1700000021692000000,
         "last_ns": 1700000025423000000
+      },
+      {
+        "id": 5203,
+        "transport": "TCP",
+        "client": "192.168.1.72:49319",
+        "server": "192.168.1.73:445",
+        "app_proto": "smb",
+        "bytes": 210835,
+        "packets": 167,
+        "first_ns": 1700000008117500000,
+        "last_ns": 1700000008200500000
       },
       {
         "id": 78,
@@ -2048,28 +2129,6 @@ expression: report
         "packets": 34,
         "first_ns": 1700000004122500000,
         "last_ns": 1700000004139000000
-      },
-      {
-        "id": 1167,
-        "transport": "TCP",
-        "client": "192.168.1.10:49195",
-        "server": "203.0.113.80:80",
-        "app_proto": "http",
-        "bytes": 37404,
-        "packets": 34,
-        "first_ns": 1700000005461500000,
-        "last_ns": 1700000005478000000
-      },
-      {
-        "id": 3544,
-        "transport": "TCP",
-        "client": "192.168.1.10:49203",
-        "server": "203.0.113.80:80",
-        "app_proto": "http",
-        "bytes": 37404,
-        "packets": 34,
-        "first_ns": 1700000006800500000,
-        "last_ns": 1700000006817000000
       }
     ],
     "app_protocols": [
@@ -2079,11 +2138,11 @@ expression: report
       },
       {
         "label": "http",
-        "value": 308
+        "value": 312
       },
       {
         "label": "tls",
-        "value": 203
+        "value": 206
       },
       {
         "label": "ftp",
@@ -2095,7 +2154,7 @@ expression: report
       },
       {
         "label": "",
-        "value": 81
+        "value": 84
       },
       {
         "label": "ssdp",
@@ -2167,17 +2226,17 @@ expression: report
       },
       {
         "role": "http",
+        "ip": "192.168.1.40",
+        "name": null
+      },
+      {
+        "role": "http",
         "ip": "198.51.100.32",
         "name": null
       },
       {
         "role": "http",
         "ip": "192.168.1.80",
-        "name": null
-      },
-      {
-        "role": "http",
-        "ip": "192.168.1.3",
         "name": null
       },
       {
@@ -2199,6 +2258,11 @@ expression: report
         "role": "smb",
         "ip": "192.168.1.20",
         "name": "FILESRV01"
+      },
+      {
+        "role": "smb",
+        "ip": "192.168.1.73",
+        "name": null
       }
     ],
     "open_ports": [
@@ -2363,7 +2427,7 @@ expression: report
         "banner": null
       }
     ],
-    "open_port_count": 94
+    "open_port_count": 99
   },
   "modules": [
     {
@@ -2459,11 +2523,11 @@ expression: report
       "metrics": [
         {
           "key": "http_transactions",
-          "value": 686
+          "value": 692
         },
         {
           "key": "http_hosts",
-          "value": 9
+          "value": 14
         },
         {
           "key": "http_client_errors",
@@ -2511,7 +2575,11 @@ expression: report
               "value": 7
             },
             {
-              "label": "updates.example.test",
+              "label": "chat.lan:8080",
+              "value": 2
+            },
+            {
+              "label": "192.168.1.40:9001",
               "value": 1
             }
           ]
@@ -2542,6 +2610,10 @@ expression: report
             {
               "label": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0",
               "value": 20
+            },
+            {
+              "label": "fixture-browser/1.0",
+              "value": 5
             }
           ]
         },
@@ -2550,7 +2622,7 @@ expression: report
           "rows": [
             {
               "label": "200",
-              "value": 404
+              "value": 405
             },
             {
               "label": "204",
@@ -2581,6 +2653,10 @@ expression: report
               "value": 31
             },
             {
+              "label": "101",
+              "value": 5
+            },
+            {
               "label": "401",
               "value": 2
             }
@@ -2594,11 +2670,11 @@ expression: report
       "metrics": [
         {
           "key": "tls_sessions",
-          "value": 213
+          "value": 217
         },
         {
           "key": "tls_server_names",
-          "value": 11
+          "value": 15
         },
         {
           "key": "tls_obsolete",
@@ -2610,7 +2686,7 @@ expression: report
         },
         {
           "key": "tls_certificate_issues",
-          "value": 171
+          "value": 172
         }
       ],
       "lists": [
@@ -2619,11 +2695,11 @@ expression: report
           "rows": [
             {
               "label": "TLS 1.2",
-              "value": 171
+              "value": 172
             },
             {
               "label": "TLS 1.3",
-              "value": 18
+              "value": 21
             },
             {
               "label": "0x0000",
@@ -2688,11 +2764,11 @@ expression: report
       "metrics": [
         {
           "key": "smb_sessions",
-          "value": 2
+          "value": 4
         },
         {
           "key": "smb_accounts",
-          "value": 2
+          "value": 3
         },
         {
           "key": "smb_unsigned",
@@ -2709,7 +2785,7 @@ expression: report
           "rows": [
             {
               "label": "SMB 3.1.1",
-              "value": 2
+              "value": 4
             }
           ]
         },
@@ -2718,6 +2794,10 @@ expression: report
           "rows": [
             {
               "label": "192.168.1.20",
+              "value": 2
+            },
+            {
+              "label": "192.168.1.73",
               "value": 2
             }
           ]
@@ -2824,11 +2904,11 @@ expression: report
       "metrics": [
         {
           "key": "document_objects",
-          "value": 47
+          "value": 50
         },
         {
           "key": "document_bytes",
-          "value": 3165586
+          "value": 4466814
         },
         {
           "key": "document_mismatches",
@@ -2844,19 +2924,23 @@ expression: report
               "value": 22
             },
             {
+              "label": "pdf",
+              "value": 3
+            },
+            {
+              "label": "zip",
+              "value": 3
+            },
+            {
+              "label": "docx",
+              "value": 2
+            },
+            {
               "label": "elf",
               "value": 2
             },
             {
               "label": "exe",
-              "value": 2
-            },
-            {
-              "label": "pdf",
-              "value": 2
-            },
-            {
-              "label": "zip",
               "value": 2
             },
             {
@@ -2874,10 +2958,6 @@ expression: report
             {
               "label": "doc",
               "value": 1
-            },
-            {
-              "label": "docm",
-              "value": 1
             }
           ]
         }
@@ -2889,7 +2969,7 @@ expression: report
       "metrics": [
         {
           "key": "mqtt_connections",
-          "value": 23
+          "value": 26
         },
         {
           "key": "mqtt_brokers",
@@ -2897,11 +2977,11 @@ expression: report
         },
         {
           "key": "mqtt_anonymous",
-          "value": 1
+          "value": 2
         },
         {
           "key": "mqtt_topics",
-          "value": 17
+          "value": 20
         }
       ],
       "lists": [
@@ -2913,7 +2993,15 @@ expression: report
               "value": 21
             },
             {
+              "label": "192.168.1.40:9001",
+              "value": 2
+            },
+            {
               "label": "192.168.1.40:11883",
+              "value": 1
+            },
+            {
+              "label": "192.168.1.40:8080",
               "value": 1
             },
             {
@@ -2930,12 +3018,20 @@ expression: report
               "value": 11
             },
             {
+              "label": "plant/line1/temperature",
+              "value": 10
+            },
+            {
               "label": "plant/line1/humidity",
               "value": 9
             },
             {
-              "label": "plant/line1/temperature",
-              "value": 9
+              "label": "plant/line1/note",
+              "value": 2
+            },
+            {
+              "label": "plant/line1/setpoint",
+              "value": 2
             },
             {
               "label": "$SYS/broker/clients/connected",
@@ -2955,14 +3051,6 @@ expression: report
             },
             {
               "label": "firmware/gw-7/version",
-              "value": 1
-            },
-            {
-              "label": "plant/line1/alarm",
-              "value": 1
-            },
-            {
-              "label": "plant/line1/note",
               "value": 1
             }
           ]
@@ -3242,7 +3330,7 @@ expression: report
       "metrics": [
         {
           "key": "ethernet_macs",
-          "value": 56
+          "value": 58
         },
         {
           "key": "ethernet_vendors",
@@ -3341,6 +3429,12 @@ expression: report
   ],
   "indicators": {
     "public_ips": [
+      {
+        "ip": "52.214.80.17",
+        "country": null,
+        "name": null,
+        "bytes": 8806
+      },
       {
         "ip": "91.198.174.12",
         "country": null,
@@ -3468,18 +3562,22 @@ expression: report
         "value": 7
       },
       {
-        "label": "updates.example.test",
+        "label": "chat.lan:8080",
+        "value": 2
+      },
+      {
+        "label": "192.168.1.40:9001",
         "value": 1
       }
     ],
     "ja3": [
       {
         "label": "c0011c90372353269993bf46e40562eb",
-        "value": 155
+        "value": 156
       },
       {
         "label": "c3b36fb53dc4dfc8c007ea36ff350480",
-        "value": 32
+        "value": 34
       },
       {
         "label": "3e9b550027d9baf64729f990f298353d",
@@ -3495,7 +3593,7 @@ expression: report
       },
       {
         "label": "bb41a76b8a0e50193806e5fbe187e6ed",
-        "value": 2
+        "value": 3
       }
     ],
     "ja4": [
@@ -3505,7 +3603,7 @@ expression: report
       },
       {
         "label": "t13d0809h2_e84746f5673c_3a1aba1cf808",
-        "value": 32
+        "value": 33
       },
       {
         "label": "t10d030600_4c8807af48f0_bb157cc35868",
@@ -3525,7 +3623,15 @@ expression: report
       },
       {
         "label": "t13d080800_e84746f5673c_3a1aba1cf808",
-        "value": 2
+        "value": 3
+      },
+      {
+        "label": "t12d1207mt_d34a8e72043a_bb157cc35868",
+        "value": 1
+      },
+      {
+        "label": "t13d0809xa_e84746f5673c_3a1aba1cf808",
+        "value": 1
       }
     ],
     "certificates": [
@@ -3563,6 +3669,13 @@ expression: report
         "issuer": "intranet.example.test",
         "not_after_ns": 1988150400000000000,
         "sessions": 8
+      },
+      {
+        "sha256": "17ba76c15bab4f2c24a3facfcae8c038d8f8ebcd6ff8af2468788dba7dafda7a",
+        "subject": "mqtt.cloud.example",
+        "issuer": "mqtt.cloud.example",
+        "not_after_ns": 1988150400000000000,
+        "sessions": 1
       }
     ],
     "files": [
@@ -3571,6 +3684,12 @@ expression: report
         "name": "dataset-2026-q4.zip",
         "format": "zip",
         "size": 3145864
+      },
+      {
+        "sha256": "8e5456b3efdd2274295850c8c70be59361d7356aa335db0b0423857896ff8357",
+        "name": "projects-2026-12.zip",
+        "format": "zip",
+        "size": 1300265
       },
       {
         "sha256": "6d3bea157c81703933f865b89ea383d201eb59eb75af1cfcffbf2fbc9049ed38",
@@ -3619,19 +3738,13 @@ expression: report
         "name": "helper.dll",
         "format": "dll",
         "size": 1024
-      },
-      {
-        "sha256": "f9fde1332e27ad772f0c4646cdfbecae2b4cad92b3dcb7d00cba1ba31314cbe0",
-        "name": "download",
-        "format": "docm",
-        "size": 773
       }
     ]
   },
   "credentials": {
-    "total": 65,
-    "plaintext": 54,
-    "recoverable": 4,
+    "total": 69,
+    "plaintext": 56,
+    "recoverable": 6,
     "by_protocol": [
       {
         "label": "ftp",
@@ -3643,7 +3756,7 @@ expression: report
       },
       {
         "label": "mqtt",
-        "value": 11
+        "value": 13
       },
       {
         "label": "telnet",
@@ -3654,15 +3767,15 @@ expression: report
         "value": 6
       },
       {
+        "label": "smb",
+        "value": 4
+      },
+      {
         "label": "smtp",
         "value": 3
       },
       {
         "label": "sip",
-        "value": 2
-      },
-      {
-        "label": "smb",
         "value": 2
       },
       {
@@ -3858,6 +3971,20 @@ expression: report
         "seen": 1
       },
       {
+        "protocol": "mqtt",
+        "kind": "mqtt",
+        "state": "plaintext",
+        "client": "192.168.1.64:49225",
+        "server": "192.168.1.40:9001",
+        "username": "dashboard",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 2186,
+        "first_ns": 1700000006003500000,
+        "seen": 1
+      },
+      {
         "protocol": "ibm-mq",
         "kind": "ibm-mq",
         "state": "plaintext",
@@ -3881,7 +4008,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 3640,
+        "flow": 3794,
         "first_ns": 1700000007064500000,
         "seen": 4
       },
@@ -3895,8 +4022,22 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 3813,
+        "flow": 4987,
         "first_ns": 1700000007587500000,
+        "seen": 1
+      },
+      {
+        "protocol": "mqtt",
+        "kind": "mqtt",
+        "state": "plaintext",
+        "client": "192.168.1.65:49226",
+        "server": "192.168.1.40:9001",
+        "username": "mobile",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 5175,
+        "first_ns": 1700000008107500000,
         "seen": 1
       },
       {
@@ -3909,7 +4050,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 4258,
+        "flow": 5704,
         "first_ns": 1700000010521500000,
         "seen": 1
       },
@@ -3923,7 +4064,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 4385,
+        "flow": 5831,
         "first_ns": 1700000011127500000,
         "seen": 1
       },
@@ -3937,7 +4078,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 4225,
+        "flow": 5655,
         "first_ns": 1700000012556500000,
         "seen": 1
       },
@@ -3951,7 +4092,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 4586,
+        "flow": 6068,
         "first_ns": 1700000013183500000,
         "seen": 1
       },
@@ -3965,7 +4106,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 4615,
+        "flow": 6097,
         "first_ns": 1700000013488500000,
         "seen": 1
       },
@@ -3979,7 +4120,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 4798,
+        "flow": 6280,
         "first_ns": 1700000013793500000,
         "seen": 1
       },
@@ -3993,7 +4134,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 4812,
+        "flow": 6294,
         "first_ns": 1700000014098500000,
         "seen": 1
       },
@@ -4007,7 +4148,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 4828,
+        "flow": 6366,
         "first_ns": 1700000014403500000,
         "seen": 1
       },
@@ -4021,7 +4162,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 4840,
+        "flow": 6378,
         "first_ns": 1700000014656500000,
         "seen": 1
       },
@@ -4035,7 +4176,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 4863,
+        "flow": 6401,
         "first_ns": 1700000014708500000,
         "seen": 1
       },
@@ -4049,7 +4190,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 4901,
+        "flow": 6439,
         "first_ns": 1700000014823500000,
         "seen": 4
       },
@@ -4063,7 +4204,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 5016,
+        "flow": 6554,
         "first_ns": 1700000015013500000,
         "seen": 1
       },
@@ -4077,7 +4218,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 4225,
+        "flow": 5655,
         "first_ns": 1700000015471500000,
         "seen": 1
       },
@@ -4091,7 +4232,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 6299,
+        "flow": 7837,
         "first_ns": 1700000019685500000,
         "seen": 1
       },
@@ -4105,7 +4246,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 6793,
+        "flow": 8331,
         "first_ns": 1700000023516500000,
         "seen": 1
       },
@@ -4119,7 +4260,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 6609,
+        "flow": 8147,
         "first_ns": 1700000023758500000,
         "seen": 1
       },
@@ -4133,7 +4274,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 6813,
+        "flow": 8351,
         "first_ns": 1700000023784500000,
         "seen": 1
       },
@@ -4147,7 +4288,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 6833,
+        "flow": 8371,
         "first_ns": 1700000023842500000,
         "seen": 4
       },
@@ -4161,7 +4302,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 6879,
+        "flow": 8417,
         "first_ns": 1700000024052500000,
         "seen": 1
       },
@@ -4175,7 +4316,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 6958,
+        "flow": 8496,
         "first_ns": 1700000024320500000,
         "seen": 1
       },
@@ -4189,7 +4330,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 7005,
+        "flow": 8543,
         "first_ns": 1700000024588500000,
         "seen": 1
       },
@@ -4203,7 +4344,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 7482,
+        "flow": 9020,
         "first_ns": 1700000026856500000,
         "seen": 1
       },
@@ -4217,7 +4358,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 7577,
+        "flow": 9115,
         "first_ns": 1700000029854000000,
         "seen": 1
       },
@@ -4231,7 +4372,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 8171,
+        "flow": 9709,
         "first_ns": 1700000032861500000,
         "seen": 4
       },
@@ -4245,7 +4386,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 7577,
+        "flow": 9115,
         "first_ns": 1700000033283000000,
         "seen": 1
       },
@@ -4259,7 +4400,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 7577,
+        "flow": 9115,
         "first_ns": 1700000036712000000,
         "seen": 1
       },
@@ -4273,7 +4414,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 9111,
+        "flow": 10649,
         "first_ns": 1700000041880500000,
         "seen": 4
       },
@@ -4287,7 +4428,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 8842,
+        "flow": 10380,
         "first_ns": 1700000041913000000,
         "seen": 1
       },
@@ -4301,7 +4442,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 10023,
+        "flow": 11561,
         "first_ns": 1700000050899500000,
         "seen": 4
       },
@@ -4315,7 +4456,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 11998,
+        "flow": 13536,
         "first_ns": 1700000075445000000,
         "seen": 2
       },
@@ -4329,7 +4470,7 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 15126,
+        "flow": 16664,
         "first_ns": 1700000111782000000,
         "seen": 2
       },
@@ -4343,36 +4484,8 @@ expression: report
         "domain": null,
         "has_secret": true,
         "secret": null,
-        "flow": 23765,
+        "flow": 25303,
         "first_ns": 1700000800889000000,
-        "seen": 1
-      },
-      {
-        "protocol": "http",
-        "kind": "http-basic",
-        "state": "plaintext",
-        "client": "192.168.1.11:49480",
-        "server": "192.168.1.3:3128",
-        "username": "proxyuser",
-        "domain": null,
-        "has_secret": true,
-        "secret": null,
-        "flow": 23775,
-        "first_ns": 1700000800894000000,
-        "seen": 1
-      },
-      {
-        "protocol": "smtp",
-        "kind": "mail",
-        "state": "plaintext",
-        "client": "192.168.1.10:49483",
-        "server": "192.168.1.25:587",
-        "username": "alice@example.test",
-        "domain": null,
-        "has_secret": true,
-        "secret": null,
-        "flow": 23821,
-        "first_ns": 1700000800920000000,
         "seen": 1
       }
     ]

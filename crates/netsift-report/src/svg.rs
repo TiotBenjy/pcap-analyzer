@@ -1,6 +1,7 @@
 //! Charts drawn as inline SVG, generated in Rust: no script, no external resource, presentation
 //! attributes only (no `style` attribute, which the CSP of the report forbids). Labels are escaped
-//! and cut so that they never overlap the bars or each other.
+//! and cut so that they never overlap the bars or each other. Charts are drawn at their natural
+//! size (640 px wide): text keeps its size, the style sheet only shrinks a chart wider than the page.
 
 use std::fmt::Write as _;
 
@@ -21,7 +22,13 @@ pub fn bars(title: &str, rows: &[(String, u64, String)]) -> String {
     let row_h = 24u32;
     let top = 4u32;
     let height = top + row_h * u32::try_from(rows.len()).unwrap_or(0).max(1) + 4;
-    let label_w = 170u32;
+    // As wide as the longest label (about 7 px a character at 12 px), between 48 and 170 px.
+    let longest = rows
+        .iter()
+        .map(|r| r.0.chars().count().min(BAR_LABEL_CHARS))
+        .max()
+        .unwrap_or(0);
+    let label_w = (u32::try_from(longest).unwrap_or(0) * 7 + 14).clamp(48, 170);
     let value_w = 150u32;
     let bar_x = label_w;
     let bar_max = WIDTH - label_w - value_w - 8;
@@ -30,7 +37,7 @@ pub fn bars(title: &str, rows: &[(String, u64, String)]) -> String {
     let _ = write!(
         out,
         "<svg class=\"chart\" role=\"img\" aria-label=\"{t}\" viewBox=\"0 0 {WIDTH} {height}\" \
-         width=\"100%\" preserveAspectRatio=\"xMinYMin meet\">\
+         width=\"{WIDTH}\" height=\"{height}\" preserveAspectRatio=\"xMinYMin meet\">\
          <title>{t}</title>",
         t = escape(title)
     );
@@ -58,8 +65,8 @@ pub fn bars(title: &str, rows: &[(String, u64, String)]) -> String {
 
 /// Values over time: one bar per bucket, the highest value and both ends of the axis labelled.
 pub fn series(title: &str, values: &[u64], max_label: &str, start: &str, end: &str) -> String {
-    let height = 200u32;
-    let (left, right, top, bottom) = (8u32, WIDTH - 8, 22u32, 168u32);
+    let height = 150u32;
+    let (left, right, top, bottom) = (8u32, WIDTH - 8, 22u32, 120u32);
     let plot_w = right - left;
     let plot_h = bottom - top;
     let max = values.iter().copied().max().unwrap_or(0).max(1);
@@ -68,7 +75,7 @@ pub fn series(title: &str, values: &[u64], max_label: &str, start: &str, end: &s
     let _ = write!(
         out,
         "<svg class=\"chart\" role=\"img\" aria-label=\"{t}\" viewBox=\"0 0 {WIDTH} {height}\" \
-         width=\"100%\" preserveAspectRatio=\"xMinYMin meet\">\
+         width=\"{WIDTH}\" height=\"{height}\" preserveAspectRatio=\"xMinYMin meet\">\
          <title>{t}</title>\
          <line x1=\"{left}\" y1=\"{top}\" x2=\"{right}\" y2=\"{top}\" stroke=\"{GRID}\"/>\
          <line x1=\"{left}\" y1=\"{bottom}\" x2=\"{right}\" y2=\"{bottom}\" stroke=\"{MUTED}\"/>\
@@ -93,8 +100,8 @@ pub fn series(title: &str, values: &[u64], max_label: &str, start: &str, end: &s
     }
     let _ = write!(
         out,
-        "<text x=\"{left}\" y=\"186\" font-size=\"11\" fill=\"{MUTED}\">{s}</text>\
-         <text x=\"{right}\" y=\"186\" font-size=\"11\" text-anchor=\"end\" fill=\"{MUTED}\">{e}</text>\
+        "<text x=\"{left}\" y=\"138\" font-size=\"11\" fill=\"{MUTED}\">{s}</text>\
+         <text x=\"{right}\" y=\"138\" font-size=\"11\" text-anchor=\"end\" fill=\"{MUTED}\">{e}</text>\
          </svg>",
         s = escape(start),
         e = escape(end),
@@ -138,8 +145,8 @@ mod tests {
     fn series_scales_to_the_maximum() {
         let svg = series("t", &[0, 50, 100], "100 B", "start", "end");
         assert_eq!(svg.matches("<rect").count(), 2);
-        assert!(svg.contains("height=\"146\""), "{svg}");
-        assert!(svg.contains("height=\"73\""), "{svg}");
+        assert!(svg.contains("height=\"98\""), "{svg}");
+        assert!(svg.contains("height=\"49\""), "{svg}");
         assert_eq!(scale(5, 0, 10), 10);
         assert_eq!(scale(u64::MAX, u64::MAX, 10), 10);
     }

@@ -9,7 +9,7 @@
 
 use crate::model::{FactKey, ListKey, MetricKey, Module, RuleId, Severity};
 use crate::options::{Lang, Section};
-use crate::rules::{SCAN_MAX_PACKETS, SCAN_MIN_TARGETS};
+use crate::rules::{SCAN_MAX_REPLIES, SCAN_MAX_SENT, SCAN_MIN_TARGETS};
 
 const fn tr(lang: Lang, en: &'static str, fr: &'static str) -> &'static str {
     match lang {
@@ -139,6 +139,14 @@ pub struct Strings {
     pub c_severity: &'static str,
     pub c_condition: &'static str,
     pub c_seq: &'static str,
+    pub c_files: &'static str,
+    pub c_hosts: &'static str,
+    pub c_anomalies: &'static str,
+    pub c_credentials: &'static str,
+    pub c_queries: &'static str,
+    pub c_host: &'static str,
+    pub c_transactions: &'static str,
+    pub c_fingerprint: &'static str,
     // Values.
     pub unknown: &'static str,
     pub secret_hidden: &'static str,
@@ -271,7 +279,15 @@ pub const EN: Strings = Strings {
     c_severity: "Severity",
     c_condition: "Condition",
     c_seq: "No.",
-    unknown: "unknown",
+    c_files: "Files",
+    c_hosts: "Hosts",
+    c_anomalies: "Anomalies",
+    c_credentials: "Credentials",
+    c_queries: "Queries",
+    c_host: "Host",
+    c_transactions: "Transactions",
+    c_fingerprint: "Fingerprint",
+    unknown: "Unknown",
     secret_hidden: "hidden",
     secret_none: "none",
     yes: "yes",
@@ -402,7 +418,15 @@ pub const FR: Strings = Strings {
     c_severity: "Gravité",
     c_condition: "Condition",
     c_seq: "N°",
-    unknown: "inconnu",
+    c_files: "Fichiers",
+    c_hosts: "Hôtes",
+    c_anomalies: "Anomalies",
+    c_credentials: "Identifiants",
+    c_queries: "Requêtes",
+    c_host: "Hôte",
+    c_transactions: "Transactions",
+    c_fingerprint: "Empreinte",
+    unknown: "Inconnu",
     secret_hidden: "masqué",
     secret_none: "aucun",
     yes: "oui",
@@ -762,10 +786,10 @@ pub fn rule_logic(lang: Lang, id: RuleId) -> String {
         .to_owned(),
         RuleId::PortScan => match lang {
             Lang::En => format!(
-                "Source of at least {SCAN_MIN_TARGETS} failed TCP attempts (SYN unanswered or reset, at most {SCAN_MAX_PACKETS} packets) to distinct pairs of host and port."
+                "Source of at least {SCAN_MIN_TARGETS} failed TCP attempts to distinct pairs of host and port. Failed attempt: TCP flow left in state syn_sent or reset, with at most {SCAN_MAX_SENT} packets from the source and {SCAN_MAX_REPLIES} from the target (SYN unanswered, refused, or half-open probe), no data exchanged."
             ),
             Lang::Fr => format!(
-                "Source d'au moins {SCAN_MIN_TARGETS} tentatives TCP échouées (SYN sans réponse ou refusé, {SCAN_MAX_PACKETS} paquets au plus) vers des couples hôte et port distincts."
+                "Source d'au moins {SCAN_MIN_TARGETS} tentatives TCP échouées vers des couples hôte et port distincts. Tentative échouée\u{a0}: flux TCP resté à l'état syn_sent ou reset, avec au plus {SCAN_MAX_SENT} paquets de la source et {SCAN_MAX_REPLIES} de la cible (SYN sans réponse, refusé, ou sonde semi-ouverte), sans données échangées."
             ),
         },
         RuleId::SipScanner => tr(
@@ -776,8 +800,8 @@ pub fn rule_logic(lang: Lang, id: RuleId) -> String {
         .to_owned(),
         RuleId::UnusualPort => tr(
             lang,
-            "Open port whose service was recognized by its content (SSH, HTTP, FTP, SMTP, POP3, IMAP, VNC, SMB, RTSP) on a port other than its standard ones; TLS is not judged.",
-            "Port ouvert dont le service a été reconnu par son contenu (SSH, HTTP, FTP, SMTP, POP3, IMAP, VNC, SMB, RTSP) sur un autre port que ses ports standard ; TLS n'est pas jugé.",
+            "Open port whose service was recognized by its content (SSH, HTTP, FTP, SMTP, POP3, IMAP, VNC, SMB, RTSP) on a port other than its standard or common ones (HTTP also on 81, 631, 3000, 5000, 5985, 8000-8888, 9000, 9001, 9090, 9200...); TLS is not judged.",
+            "Port ouvert dont le service a été reconnu par son contenu (SSH, HTTP, FTP, SMTP, POP3, IMAP, VNC, SMB, RTSP) sur un autre port que ses ports standard ou courants (HTTP aussi sur 81, 631, 3000, 5000, 5985, 8000-8888, 9000, 9001, 9090, 9200…) ; TLS n'est pas jugé.",
         )
         .to_owned(),
         RuleId::MqttNoAuth => tr(
@@ -908,7 +932,11 @@ pub fn metric(lang: Lang, k: MetricKey) -> &'static str {
         MetricKey::DocumentMismatches => tr(lang, "Misleading names", "Noms trompeurs"),
         MetricKey::MqttConnections => tr(lang, "Connections", "Connexions"),
         MetricKey::MqttBrokers => "Brokers",
-        MetricKey::MqttAnonymous => tr(lang, "Without credentials", "Sans identifiant"),
+        MetricKey::MqttAnonymous => tr(
+            lang,
+            "Accepted without credentials",
+            "Acceptées sans identifiant",
+        ),
         MetricKey::MqttTopics => tr(lang, "Topics", "Sujets"),
         MetricKey::MqttSnSessions => tr(lang, "Sessions", "Sessions"),
         MetricKey::MqttSnGateways => tr(lang, "Gateways", "Passerelles"),
@@ -981,12 +1009,156 @@ pub fn category(lang: Lang, c: &str) -> String {
 /// Credential secret state label.
 pub fn secret_state(lang: Lang, s: &str) -> String {
     match s {
-        "plaintext" => tr(lang, "in clear", "en clair"),
-        "recoverable" => tr(lang, "recoverable", "récupérable"),
-        "metadata-only" => tr(lang, "metadata only", "métadonnées seules"),
+        "plaintext" => tr(lang, "Password in clear", "Mot de passe en clair"),
+        "recoverable" => tr(
+            lang,
+            "Hash crackable offline",
+            "Empreinte cassable hors ligne",
+        ),
+        "metadata-only" => tr(lang, "No secret captured", "Aucun secret capturé"),
         other => return other.to_owned(),
     }
     .to_owned()
+}
+
+/// Credential kind label (the names of the Credentials view), the code itself when unknown.
+pub fn credential_kind(lang: Lang, kind: &str) -> String {
+    match kind {
+        "ntlmv1" => "NetNTLMv1",
+        "ntlmv2" => "NetNTLMv2",
+        "ntlm" => "NTLM",
+        "http-basic" => tr(lang, "Basic authentication", "Authentification Basic"),
+        "http-form" => tr(lang, "Login form", "Formulaire de connexion"),
+        "ftp" => "USER / PASS",
+        "mail" => tr(lang, "Mail login", "Connexion mail"),
+        "ldap" => tr(lang, "Simple bind", "Bind simple"),
+        "snmp" => tr(lang, "Community string", "Communauté"),
+        "mqtt" => tr(lang, "CONNECT login", "Connexion CONNECT"),
+        "sip-digest" => tr(lang, "SIP Digest", "Digest SIP"),
+        "telnet" => tr(lang, "Login prompt", "Invite de connexion"),
+        "ibm-mq" => tr(lang, "User ID data", "Données d'identification"),
+        "ibm-mq-csp" => tr(
+            lang,
+            "MQCSP security parameters",
+            "Paramètres de sécurité MQCSP",
+        ),
+        other => return other.to_owned(),
+    }
+    .to_owned()
+}
+
+/// Certificate problem (`rules::cert_issues` tokens).
+pub fn cert_issue(lang: Lang, issue: &str) -> String {
+    match issue {
+        "expired" => tr(lang, "expired", "expiré"),
+        "not-yet-valid" => tr(lang, "not yet valid", "pas encore valide"),
+        "self-signed" => tr(lang, "self-signed", "auto-signé"),
+        "weak-key" => tr(lang, "short key", "clé courte"),
+        other => return other.to_owned(),
+    }
+    .to_owned()
+}
+
+/// Status of a source file (`chunks.status`).
+pub fn chunk_status(lang: Lang, status: &str) -> String {
+    match status {
+        "ok" => tr(lang, "Read", "Lu"),
+        "truncated" => tr(lang, "Truncated", "Tronqué"),
+        "duplicate" => tr(lang, "Duplicate", "Doublon"),
+        "ignored" => tr(lang, "Ignored", "Ignoré"),
+        other => return other.to_owned(),
+    }
+    .to_owned()
+}
+
+/// Anomaly label (the names of the Sources view), the code itself when unknown.
+pub fn anomaly(lang: Lang, code: &str) -> String {
+    match code {
+        "missing_sequence" => tr(lang, "Missing files", "Fichiers manquants"),
+        "sequence_reused" => tr(
+            lang,
+            "Sequence number reused",
+            "Numéro de séquence réutilisé",
+        ),
+        "time_gap" => tr(lang, "Time gap", "Trou temporel"),
+        "overlap" => tr(lang, "Overlapping chunks", "Chunks qui se chevauchent"),
+        "duplicate" => tr(lang, "Duplicate chunk", "Chunk en double"),
+        "linktype_change" => tr(lang, "Link type change", "Changement de type de lien"),
+        "snaplen_change" => tr(
+            lang,
+            "Snapshot length change",
+            "Changement de longueur de capture",
+        ),
+        "empty_chunk" => tr(lang, "Empty file", "Fichier vide"),
+        "unreadable_chunk" => tr(lang, "Unreadable file", "Fichier illisible"),
+        "truncated_tail" => tr(lang, "Truncated last packet", "Dernier paquet tronqué"),
+        "timestamp_backwards" => tr(
+            lang,
+            "Timestamps going backwards",
+            "Horodatages qui reculent",
+        ),
+        "unknown_block" => tr(lang, "Unknown pcapng block", "Bloc pcapng inconnu"),
+        "skipped_record" => tr(lang, "Skipped record", "Enregistrement ignoré"),
+        "read_error" => tr(lang, "Read error", "Erreur de lecture"),
+        "merge_fanout_limit" => tr(
+            lang,
+            "Too many overlapping chunks",
+            "Trop de chunks qui se chevauchent",
+        ),
+        "out_of_order" => tr(lang, "Packets out of order", "Paquets dans le désordre"),
+        "limit_reached" => tr(lang, "Anomaly list capped", "Liste d'anomalies plafonnée"),
+        "analyzer_panicked" => tr(
+            lang,
+            "Analyzer stopped on an error",
+            "Analyseur arrêté sur une erreur",
+        ),
+        other => return other.to_owned(),
+    }
+    .to_owned()
+}
+
+/// Headers of the two columns of a top list of a protocol section: value, count.
+pub fn list_columns(lang: Lang, k: ListKey) -> (&'static str, &'static str) {
+    let s = strings(lang);
+    let messages = tr(lang, "Messages", "Messages");
+    let connections = tr(lang, "Connections", "Connexions");
+    let server = s.c_server;
+    match k {
+        ListKey::DnsNames => (s.c_name, s.c_queries),
+        ListKey::DnsServers => (server, s.c_queries),
+        ListKey::DnsCodes => (tr(lang, "Response code", "Code de réponse"), messages),
+        ListKey::HttpHosts => (s.c_host, s.c_transactions),
+        ListKey::HttpUserAgents => (
+            tr(lang, "User agent", "Agent utilisateur"),
+            s.c_transactions,
+        ),
+        ListKey::HttpStatus => (s.c_status, s.c_transactions),
+        ListKey::TlsVersions => ("Version", s.c_sessions),
+        ListKey::TlsServerNames => (s.c_name, s.c_sessions),
+        ListKey::SmbDialects => (tr(lang, "Dialect", "Dialecte"), s.c_sessions),
+        ListKey::SmbServers | ListKey::FtpServers | ListKey::TelnetServers => {
+            (server, s.c_sessions)
+        }
+        ListKey::FtpFiles => (s.c_file, tr(lang, "Transfers", "Transferts")),
+        ListKey::DocumentFormats => (s.c_format, "Documents"),
+        ListKey::MqttBrokers => ("Broker", connections),
+        ListKey::MqttTopics => (tr(lang, "Topic", "Sujet"), messages),
+        ListKey::MqttSnGateways => (tr(lang, "Gateway", "Passerelle"), s.c_sessions),
+        ListKey::IbmMqChannels => (tr(lang, "Channel", "Canal"), connections),
+        ListKey::IbmMqQueueManagers => (
+            tr(lang, "Queue manager", "Gestionnaire de files"),
+            connections,
+        ),
+        ListKey::SipUserAgents | ListKey::SsdpServers => {
+            (tr(lang, "Software", "Logiciel"), messages)
+        }
+        ListKey::SipMethods => (tr(lang, "Method", "Méthode"), messages),
+        ListKey::ArpSenders => (s.c_address, messages),
+        ListKey::EthernetVendors => (
+            tr(lang, "Vendor", "Constructeur"),
+            tr(lang, "MAC addresses", "Adresses MAC"),
+        ),
+    }
 }
 
 /// Sentences of the "What was observed" part of the summary.

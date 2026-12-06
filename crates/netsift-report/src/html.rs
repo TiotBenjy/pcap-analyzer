@@ -8,12 +8,12 @@ use std::fmt::Write as _;
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
-use crate::doc::{Align, Block, Chart, Document, FindingBlock, Table};
+use crate::doc::{Block, CellKind, Chart, Document, FindingBlock, Table};
 use crate::model::Severity;
 
 /// Style sheet of every report (no `url()`, no `@import`, no web font: system fonts only).
 const CSS: &str = r#"
-:root{--fg:#18181b;--muted:#52525b;--faint:#71717a;--line:#e4e4e7;--bg:#fff;--subtle:#f4f4f5;--accent:#2563eb;--high:#dc2626;--medium:#d97706;--low:#2563eb}
+:root{--fg:#18181b;--muted:#52525b;--faint:#71717a;--line:#e4e4e7;--bg:#fff;--subtle:#f4f4f5;--accent:#2563eb;--high:#dc2626;--medium:#d97706;--low:#52525b}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
@@ -56,6 +56,7 @@ svg.chart{display:block;max-width:100%;height:auto}
 .finding.low{border-left-color:var(--low)}
 .finding.compact{padding:6px 12px;margin:6px 0}
 .finding.compact p{margin:2px 0}
+.finding.compact{break-inside:avoid}
 .finding-head{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline}
 .finding-title{font-size:15px;font-weight:600}
 .badge{font-size:12px;font-weight:600;border:1px solid currentColor;border-radius:4px;padding:0 6px}
@@ -68,14 +69,22 @@ svg.chart{display:block;max-width:100%;height:auto}
 footer{margin-top:40px;padding-top:8px;border-top:1px solid var(--line);color:var(--faint);font-size:12px}
 @page{size:A4;margin:14mm 12mm}
 @media print{
-body{font-size:9.5pt}
-.stats{grid-template-columns:repeat(6,1fr);gap:4px;margin:6px 0}
+body{font-size:9pt;line-height:1.4}
+p{margin:4px 0}
+li{margin:1px 0}
+dl.meta{font-size:8.5pt}
+.doc-subtitle{margin-bottom:8px}
+figure{margin:6px 0}
+.finding.compact{padding:3px 10px;margin:4px 0}
+.finding.compact .finding-title{font-size:10pt}
+footer{margin-top:10px;padding-top:4px;font-size:8pt}
+.stats{grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;margin:6px 0}
+td.time{white-space:normal;font-size:7.5pt}
 .stat{padding:4px 8px}
 .stat .value{font-size:12pt}
-svg.chart{max-height:42mm}
 section.s1{margin-top:16px}
 h2.h1{font-size:13pt}
-.page{max-width:none;padding:0}
+.page{max-width:none;padding:0 2px}
 .table-wrap{overflow:visible}
 table{font-size:8.5pt}
 thead{display:table-header-group}
@@ -292,6 +301,31 @@ fn finding_html(out: &mut String, f: &FindingBlock) {
     out.push_str("</article>\n");
 }
 
+/// Class attribute of the cells of a column.
+fn cell_class(kind: CellKind) -> &'static str {
+    match kind {
+        CellKind::Text => "",
+        CellKind::Mono => " class=\"mono\"",
+        CellKind::Id => " class=\"mono nowrap\"",
+        CellKind::Address => " class=\"mono nowrap addr\"",
+        CellKind::Time => " class=\"mono nowrap time\"",
+        CellKind::Number => " class=\"num\"",
+    }
+}
+
+/// An address escaped, a line break allowed only before its port (`10.0.0.1<wbr>:443`,
+/// `[2001:db8::1]<wbr>:443`); a bare IPv6 address stays in one piece.
+fn address(s: &str) -> String {
+    if let Some((host, port)) = s.rsplit_once(':')
+        && !port.is_empty()
+        && port.bytes().all(|b| b.is_ascii_digit())
+        && (!host.contains(':') || host.ends_with(']'))
+    {
+        return format!("{}<wbr>:{}", escape(host), escape(port));
+    }
+    escape(s)
+}
+
 fn table_html(out: &mut String, t: &Table) {
     if t.rows.is_empty() {
         if let Some(c) = &t.caption {
@@ -305,19 +339,9 @@ fn table_html(out: &mut String, t: &Table) {
         let _ = write!(out, "<caption>{}</caption>", escape(c));
     }
     out.push_str("<thead><tr>");
-    let classes: Vec<&str> = t
-        .columns
-        .iter()
-        .map(|c| match (c.align, c.mono, c.nowrap) {
-            (Align::Right, _, _) => " class=\"num\"",
-            (Align::Left, true, true) => " class=\"mono nowrap\"",
-            (Align::Left, true, false) => " class=\"mono\"",
-            (Align::Left, false, true) => " class=\"nowrap\"",
-            (Align::Left, false, false) => "",
-        })
-        .collect();
+    let classes: Vec<&str> = t.columns.iter().map(|c| cell_class(c.kind)).collect();
     for c in &t.columns {
-        let th_class = if c.align == Align::Right {
+        let th_class = if c.kind == CellKind::Number {
             " class=\"num\""
         } else {
             ""
@@ -329,7 +353,11 @@ fn table_html(out: &mut String, t: &Table) {
         out.push_str("<tr>");
         for (i, cell) in row.iter().enumerate() {
             let class = classes.get(i).copied().unwrap_or("");
-            let _ = write!(out, "<td{class}>{}</td>", escape(cell));
+            let text = match t.columns.get(i).map(|c| c.kind) {
+                Some(CellKind::Address) => address(cell),
+                _ => escape(cell),
+            };
+            let _ = write!(out, "<td{class}>{text}</td>");
         }
         out.push_str("</tr>");
     }
@@ -351,6 +379,15 @@ mod tests {
         );
         assert_eq!(escape("</style>"), "&lt;/style&gt;");
         assert_eq!(anchor("web\" onclick=\"x"), "webonclickx");
+    }
+
+    #[test]
+    fn addresses_break_only_before_their_port() {
+        assert_eq!(address("10.0.0.1:443"), "10.0.0.1<wbr>:443");
+        assert_eq!(address("[2001:db8::1]:443"), "[2001:db8::1]<wbr>:443");
+        assert_eq!(address("2001:db8::1"), "2001:db8::1");
+        assert_eq!(address("10.0.0.1"), "10.0.0.1");
+        assert_eq!(address("<b>:80"), "&lt;b&gt;<wbr>:80");
     }
 
     #[test]

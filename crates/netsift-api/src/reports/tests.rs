@@ -24,6 +24,7 @@ struct Env {
     _tmp: tempfile::TempDir,
     data: PathBuf,
     app: Router,
+    state: std::sync::Arc<crate::ServerState>,
 }
 
 impl Env {
@@ -57,11 +58,12 @@ impl Env {
             max_imports: DEFAULT_MAX_IMPORTS,
             geoip_fallback_path: None,
         };
-        let (app, _) = build(config, IngestOptions::default());
+        let (app, state) = build(config, IngestOptions::default());
         Self {
             _tmp: tmp,
             data,
             app,
+            state,
         }
     }
 
@@ -337,6 +339,47 @@ async fn a_read_only_server_refuses_reports() {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list, json!([]));
+}
+
+#[tokio::test]
+async fn a_third_report_waits_for_the_others() {
+    let env = Env::new(false);
+    let session = env.session();
+    // Two reports running (their slots held by the test).
+    let _a = super::Running::new(&env.state, &netsift_report::CancelFlag::new()).unwrap();
+    let _b = super::Running::new(&env.state, &netsift_report::CancelFlag::new()).unwrap();
+    let (status, body) = env
+        .call(
+            "POST",
+            &format!("/api/v1/sessions/{session}/reports"),
+            &json!({ "kind": "summary", "lang": "en" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["type"], "urn:netsift:problem:too-many-reports");
+}
+
+#[tokio::test]
+async fn the_server_stop_cancels_reports() {
+    let env = Env::new(false);
+    let session = env.session();
+    env.state.begin_shutdown();
+    let (status, job) = env
+        .call(
+            "POST",
+            &format!("/api/v1/sessions/{session}/reports"),
+            &json!({ "kind": "technical", "lang": "en" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let job = env.wait(job["id"].as_str().unwrap()).await;
+    assert_eq!(job["state"], "cancelled", "{job}");
+    assert!(job["path"].is_null());
+    assert!(
+        env.state
+            .wait_imports(std::time::Duration::from_secs(5))
+            .await
+    );
 }
 
 #[test]

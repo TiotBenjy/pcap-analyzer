@@ -31,7 +31,7 @@ Crate `netsift-report` (lecture seule du store, aucune autre dépendance interne
 entier. Volume : séries temporelles de la plage (`traffic_totals_in`), flux et hôtes actifs. Sur la
 session entière, les tables repliées en fin d'import servent (`host_traffic`, `conversations`) ; sous
 plage, les flux qui chevauchent sont sommés par SQLite. Fichiers sources et anomalies : toujours ceux de
-la session (le rapport le dit). Une plage qui couvre la session est abandonnée (même règle que les vues).
+la session (le rapport le dit). Une plage qui couvre la session est abandonnée (même règle que les vues, par l'API comme par la CLI).
 
 ### Sections
 
@@ -59,8 +59,8 @@ observé » si son compteur principal est nul. La synthèse lit en plus quelques
 ### Règles de risque
 
 Chaque règle a un identifiant stable, une gravité fixe, une requête de comptage (tous les éléments) et
-une requête de preuves (les 10 premiers) ; sa condition exacte est écrite dans l'annexe. Une règle dont la
-table n'a pas été analysée est sautée.
+une requête de preuves (les 10 premiers) ; sa condition exacte est écrite dans l'annexe. Une règle est sautée
+quand aucune de ses tables n'a été analysée (`cleartext-remote-access` lit Telnet et FTP : l'une suffit).
 
 | Identifiant | Gravité | Condition | Preuve |
 |---|---|---|---|
@@ -70,14 +70,14 @@ table n'a pas été analysée est sautée.
 | `obsolete-tls` | moyenne | version négociée < TLS 1.2 | flux, nom du serveur, version |
 | `weak-cipher` | moyenne | suite négociée marquée faible | flux, suite |
 | `certificate-issues` | faible | certificat expiré, pas encore valide, auto-signé ou clé courte | flux, problèmes |
-| `port-scan` | élevée | source d'au moins 25 tentatives TCP échouées (SYN sans réponse ou refusé, ≤ 4 paquets) vers des couples hôte-port distincts | premier flux, tentatives, hôtes, ports |
+| `port-scan` | élevée | source d'au moins 25 tentatives TCP échouées vers des couples hôte-port distincts ; tentative échouée : flux TCP resté `syn_sent` ou `reset`, au plus 3 paquets de la source et 1 de la cible (SYN sans réponse, refusé, ou sonde semi-ouverte), sans données | premier flux, tentatives, hôtes, ports |
 | `sip-scanner` | moyenne | message SIP d'un outil de balayage (`scanner`), par source et outil | premier flux, outil, messages |
-| `unusual-port` | faible | service reconnu par son contenu (SSH, HTTP, FTP, SMTP, POP3, IMAP, VNC, SMB, RTSP) hors de ses ports standard ; TLS non jugé | premier flux vers le port, service |
+| `unusual-port` | faible | service reconnu par son contenu (SSH, HTTP, FTP, SMTP, POP3, IMAP, VNC, SMB, RTSP) hors de ses ports standard ou courants (HTTP aussi sur 81, 631, 3000, 5000, 5985, 8000 à 8888, 9000, 9001, 9090, 9200...) ; TLS non jugé | premier flux vers le port, service |
 | `mqtt-no-auth` | moyenne | connexion MQTT acceptée sans aucune authentification | flux, identifiant client |
 | `ibm-mq-system-channel` | moyenne | connexion IBM MQ sur un canal `SYSTEM.*` non rejetée | flux, canal, gestionnaire, utilisateur |
 | `misleading-document` | moyenne | document dont extension et contenu divergent (ADR-039) | flux, fichier, format réel, type déclaré |
 | `smb1` | moyenne | session SMB1 | flux, dialecte |
-| `arp-conflict` | moyenne | adresse IPv4 liée à plusieurs MAC sur la période | trame du premier message ARP, MAC |
+| `arp-conflict` | moyenne | adresse IPv4 liée à plusieurs MAC sur la période | trame du premier message ARP de l'adresse dans la période, MAC |
 
 Les numéros de trame sont ceux de l'application (à partir de 0 dans l'ordre de lecture ; Wireshark
 commence à 1) ; un flux porte le numéro de la trame de son premier paquet (ADR-022). Le rapport le dit.
@@ -90,10 +90,16 @@ commence à 1) ; un flux porte le numéro de la trame de son premier paquet (ADR
   directives à `'none'`, `base-uri` et `form-action` fermés ; `referrer` à `no-referrer`.
 - Aucun script, aucune image externe, aucun `url()`, aucun `@import`, aucun attribut `style` (interdit
   par la CSP), seuls liens : ancres internes (`#sources`).
-- Tout texte échappé (`& < > " '`) ; caractères invisibles (contrôles, remplacements bidirectionnels,
-  largeur nulle) écrits `[U+XXXX]` : un nom `facture‮fdp.exe` ne s'affiche pas `facture exe.pdf`.
+- Tout texte échappé (`& < > " '`) ; caractères invisibles (contrôles, marques et remplacements
+  bidirectionnels, largeur nulle, trait d'union conditionnel, caractères de balise, sélecteurs de variante,
+  remplissages hangul) écrits `[U+XXXX]` : un nom `facture‮fdp.exe` ne s'affiche pas `facture exe.pdf`.
 - Graphiques en SVG intégré, générés en Rust (attributs de présentation, libellés échappés et coupés).
-- Impression : `@page` A4, tailles en points, en-têtes de tableaux répétés, pas de coupure dans une ligne.
+- Tableaux : adresses sur une ligne (coupure permise seulement avant `:port`), numéros de trame et de flux
+  sur une ligne, seule la colonne des détails passe à la ligne ; en-têtes explicites (« Type / Anomalies »,
+  « Nom / Requêtes »...) ; codes traduits (anomalies, états des fichiers, types d'identifiants, problèmes de
+  certificats). Secrets imprimés avec l'option : jusqu'à 4 096 caractères (une ligne NetNTLMv2 entière).
+- Impression : `@page` A4, tailles en points, en-têtes de tableaux répétés, pas de coupure dans une ligne
+  ni dans un constat de la synthèse, heure sur deux lignes ; la synthèse tient en deux pages sur la démo.
 
 ### API
 
@@ -127,14 +133,17 @@ Vue « Rapports » (`/sessions/<id>/reports`), groupe `session` de la barre lat�
 carte parmi les modules de l'Overview :
 
 - carte « Nouveau rapport » : rapport (Synthèse / Technique, avec une phrase qui décrit chacun), langue
-  (celle de l'interface par défaut), période (plage active ou session entière, quand une plage est
-  active ; la période affichée), sections (technique seulement, cases, Toutes / Aucune, au moins une),
+  (celle de l'interface par défaut), étendue (« Toute la session | Plage horaire », mêmes libellés et même
+  ordre que Save PCAP, plage active par défaut ; la période affichée avec le fuseau), sections (technique seulement, cases, Toutes / Aucune, au moins une),
   interrupteur « Afficher les identifiants » (désactivé par défaut, avertissement quand il est activé),
   bouton « Générer » (désactivé en lecture seule, avec la raison) ;
-- carte « Rapports de cette session » : un élément par rapport (titre, heure de lancement, étiquettes
+- libellés à gauche à partir de 640 px, au-dessus en dessous ;
+- carte « Rapports de cette session » : un élément par rapport (titre, date de lancement avec le fuseau,
+  étiquettes
   « Plage horaire » et « Identifiants affichés »), état : étape *n* sur *N* et Annuler, réussite
-  (constats, taille, nom du fichier, « Ouvrir le rapport » et « Ouvrir le dossier » en desktop par le
-  plugin opener limité à `exports/`, « Télécharger » en web), échec traduit, annulé ;
+  (constats, taille, nom du fichier tronqué au milieu avec infobulle et bouton de copie, « Ouvrir le rapport » et « Ouvrir le dossier » en desktop par le
+  plugin opener limité à `exports/`, « Télécharger » en web), échec en une phrase traduite (le détail de
+  l'API, non traduit, reste dans le journal du serveur), annulé ; erreur de chargement de la liste dédiée ;
 - 1 colonne sous 1024 px, 2 au-delà.
 
 Le rapport n'est **jamais** rendu dans la webview : le desktop l'ouvre avec l'application par défaut du

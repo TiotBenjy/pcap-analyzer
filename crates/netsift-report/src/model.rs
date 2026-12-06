@@ -25,6 +25,8 @@ pub const MAX_CREDENTIALS: usize = 50;
 pub const SERIES_POINTS: u32 = 120;
 /// Longest text kept from the capture, in characters (longer values end with an ellipsis).
 pub const MAX_TEXT: usize = 160;
+/// Longest secret printed with `show_credentials`, in characters: a whole `NetNTLMv2` line fits.
+pub const MAX_SECRET: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Report {

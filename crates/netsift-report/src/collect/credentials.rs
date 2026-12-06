@@ -45,7 +45,12 @@ pub fn read(conn: &Connection, w: Window, show_secrets: bool) -> Result<Credenti
             username: text(r, 7)?,
             domain: text(r, 8)?,
             has_secret: r.get::<_, i64>(9)? != 0,
-            secret: if show_secrets { text(r, 10)? } else { None },
+            secret: if show_secrets {
+                let s = label(r, 10)?;
+                (!s.is_empty()).then(|| crate::model::bounded_to(&s, crate::model::MAX_SECRET))
+            } else {
+                None
+            },
             flow: r.get::<_, Option<i64>>(11)?.map(unsigned),
             first_ns: r.get(12)?,
             seen: unsigned(r.get(13)?),

@@ -148,7 +148,18 @@ fn invisible(c: char) -> bool {
     (c.is_control() && c != '\t')
         || matches!(
             c,
-            '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}'
+            '\u{00ad}' // soft hyphen
+            | '\u{034f}' // combining grapheme joiner
+            | '\u{061c}' // Arabic letter mark
+            | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}' // Hangul fillers
+            | '\u{180e}' // Mongolian vowel separator
+            | '\u{200b}'..='\u{200f}' // zero width characters, LRM, RLM
+            | '\u{202a}'..='\u{202e}' // bidirectional embeddings and overrides
+            | '\u{2060}'..='\u{2069}' // word joiner, invisible operators, isolates
+            | '\u{fe00}'..='\u{fe0f}' // variation selectors
+            | '\u{feff}' // byte order mark
+            | '\u{e0000}'..='\u{e007f}' // tag characters
+            | '\u{e0100}'..='\u{e01ef}' // variation selectors supplement
         )
 }
 
@@ -224,5 +235,19 @@ mod tests {
         assert_eq!(visible("a\u{0}b\nc"), "a[U+0000]b[U+000A]c");
         assert_eq!(visible("tab\tok"), "tab\tok");
         assert_eq!(visible("zero\u{200b}width"), "zero[U+200B]width");
+        for c in [
+            '\u{061c}',
+            '\u{180e}',
+            '\u{00ad}',
+            '\u{034f}',
+            '\u{e0041}',
+            '\u{fe0f}',
+            '\u{e0100}',
+        ] {
+            assert_eq!(
+                visible(&format!("a{c}b")),
+                format!("a[U+{:04X}]b", u32::from(c))
+            );
+        }
     }
 }

@@ -16,16 +16,20 @@ use crate::model::{Evidence, Fact, FactKey, Finding, MAX_EVIDENCE, RuleId, Sever
 
 /// Failed TCP attempts to distinct `(host, port)` pairs from one source that make a scan.
 pub const SCAN_MIN_TARGETS: u64 = 25;
-/// Packets of a failed attempt at most (SYN, retransmissions, RST).
-pub const SCAN_MAX_PACKETS: u64 = 4;
+/// Packets sent by the source in a failed attempt at most: the SYN and its retransmissions, or a
+/// SYN and the RST of a half-open probe.
+pub const SCAN_MAX_SENT: u64 = 3;
+/// Packets sent back by the target at most: none, one RST, or one SYN-ACK left unanswered.
+pub const SCAN_MAX_REPLIES: u64 = 1;
 
 type Eval = fn(&Connection, Window) -> Result<(u64, Vec<Evidence>)>;
 
 pub struct Rule {
     pub id: RuleId,
     pub severity: Severity,
-    /// Table whose analyzer must have run.
-    pub table: &'static str,
+    /// Tables read by the rule: it runs when the analyzer of at least one of them ran (a table
+    /// created after the import is empty and counts nothing).
+    pub tables: &'static [&'static str],
     eval: Eval,
 }
 
@@ -34,85 +38,85 @@ pub static RULES: &[Rule] = &[
     Rule {
         id: RuleId::CleartextCredentials,
         severity: Severity::High,
-        table: "credentials",
+        tables: &["credentials"],
         eval: cleartext_credentials,
     },
     Rule {
         id: RuleId::CrackableHashes,
         severity: Severity::Medium,
-        table: "credentials",
+        tables: &["credentials"],
         eval: crackable_hashes,
     },
     Rule {
         id: RuleId::CleartextRemoteAccess,
         severity: Severity::Medium,
-        table: "telnet_sessions",
+        tables: &["telnet_sessions", "ftp_sessions"],
         eval: cleartext_remote_access,
     },
     Rule {
         id: RuleId::ObsoleteTls,
         severity: Severity::Medium,
-        table: "tls_sessions",
+        tables: &["tls_sessions"],
         eval: obsolete_tls,
     },
     Rule {
         id: RuleId::WeakCipher,
         severity: Severity::Medium,
-        table: "tls_sessions",
+        tables: &["tls_sessions"],
         eval: weak_cipher,
     },
     Rule {
         id: RuleId::CertificateIssues,
         severity: Severity::Low,
-        table: "tls_sessions",
+        tables: &["tls_sessions"],
         eval: certificate_issues,
     },
     Rule {
         id: RuleId::PortScan,
         severity: Severity::High,
-        table: "flows",
+        tables: &["flows"],
         eval: port_scan,
     },
     Rule {
         id: RuleId::SipScanner,
         severity: Severity::Medium,
-        table: "sip_messages",
+        tables: &["sip_messages"],
         eval: sip_scanner,
     },
     Rule {
         id: RuleId::UnusualPort,
         severity: Severity::Low,
-        table: "open_ports",
+        tables: &["open_ports"],
         eval: unusual_port,
     },
     Rule {
         id: RuleId::MqttNoAuth,
         severity: Severity::Medium,
-        table: "mqtt_connections",
+        tables: &["mqtt_connections"],
         eval: mqtt_no_auth,
     },
     Rule {
         id: RuleId::IbmMqSystemChannel,
         severity: Severity::Medium,
-        table: "mq_connections",
+        tables: &["mq_connections"],
         eval: ibm_mq_system_channel,
     },
     Rule {
         id: RuleId::MisleadingDocument,
         severity: Severity::Medium,
-        table: "documents",
+        tables: &["documents"],
         eval: misleading_document,
     },
     Rule {
         id: RuleId::Smb1,
         severity: Severity::Medium,
-        table: "smb_sessions",
+        tables: &["smb_sessions"],
         eval: smb1,
     },
     Rule {
         id: RuleId::ArpConflict,
         severity: Severity::Medium,
-        table: "arp_bindings",
+        tables: &["arp_bindings"],
         eval: arp_conflict,
     },
 ];
@@ -121,7 +125,11 @@ pub static RULES: &[Rule] = &[
 pub fn evaluate(conn: &Connection, w: Window) -> Result<Vec<Finding>> {
     let mut out = Vec::new();
     for rule in RULES {
-        if !table_analyzed(conn, rule.table)? {
+        let mut analyzed = false;
+        for table in rule.tables {
+            analyzed |= table_analyzed(conn, table)?;
+        }
+        if !analyzed {
             continue;
         }
         let (total, evidence) = (rule.eval)(conn, w)?;
@@ -357,8 +365,9 @@ fn certificate_issues(conn: &Connection, w: Window) -> Result<(u64, Vec<Evidence
 // ---------------------------------------------------------------------------------------------
 // Scans and exposed services
 
-/// Sources of at least [`SCAN_MIN_TARGETS`] failed TCP attempts (SYN unanswered or reset, at most
-/// [`SCAN_MAX_PACKETS`] packets) to distinct `(host, port)` pairs.
+/// Sources of at least [`SCAN_MIN_TARGETS`] failed TCP attempts to distinct `(host, port)` pairs. A
+/// failed attempt: a TCP flow left in state `syn_sent` or `reset` with at most [`SCAN_MAX_SENT`]
+/// packets from the source and [`SCAN_MAX_REPLIES`] from the target, so no data was exchanged.
 ///
 /// One scan of the flows, read in table order (`NOT INDEXED`: grouping through the index of the
 /// source address costs one table lookup per flow, 30 times slower on 850 000 flows); every source
@@ -368,7 +377,7 @@ fn port_scan(conn: &Connection, w: Window) -> Result<(u64, Vec<Evidence>)> {
         "SELECT src_ip, count(*), count(DISTINCT dst_ip), count(DISTINCT dst_port), \
                 min(first_ts), min(id) \
          FROM flows NOT INDEXED WHERE transport = 6 AND tcp_state IN ('syn_sent', 'reset') \
-           AND packets_fwd + packets_rev <= {SCAN_MAX_PACKETS} \
+           AND packets_fwd <= {SCAN_MAX_SENT} AND packets_rev <= {SCAN_MAX_REPLIES} \
            AND first_ts < ?2 AND last_ts >= ?1 \
          GROUP BY src_ip HAVING count(DISTINCT dst_ip || ' ' || dst_port) >= {SCAN_MIN_TARGETS}"
     );
@@ -427,14 +436,15 @@ fn sip_scanner(conn: &Connection, w: Window) -> Result<(u64, Vec<Evidence>)> {
 /// Standard ports of the services recognized by their content (`open_ports.detected`); TLS runs
 /// on too many ports to be judged.
 const STANDARD_PORTS: &str = "(detected = 'tls' \
-     OR (detected = 'ssh' AND port = 22) \
-     OR (detected = 'ftp' AND port IN (21, 990)) \
+     OR (detected = 'ssh' AND port IN (22, 830)) \
+     OR (detected = 'ftp' AND port IN (21, 990, 2121)) \
      OR (detected = 'smtp' AND port IN (25, 465, 587, 2525)) \
      OR (detected = 'pop3' AND port IN (110, 995)) \
      OR (detected = 'imap' AND port IN (143, 993)) \
      OR (detected = 'vnc' AND port BETWEEN 5900 AND 5909) \
      OR (detected = 'smb' AND port IN (139, 445)) \
-     OR (detected = 'http' AND port IN (80, 591, 3128, 8000, 8008, 8080, 8081, 8888)) \
+     OR (detected = 'http' AND port IN (80, 81, 591, 631, 2375, 3000, 3128, 5000, 5601, 5985, 8000, \
+                                        8001, 8008, 8080, 8081, 8083, 8088, 8180, 8888, 9000, 9001, 9090, 9200)) \
      OR (detected = 'rtsp' AND port IN (554, 8554)))";
 
 /// A service recognized by its content on a port that is not its standard one.
@@ -623,7 +633,8 @@ fn arp_conflict(conn: &Connection, w: Window) -> Result<(u64, Vec<Evidence>)> {
         conn,
         &format!(
             "SELECT g.ip, g.macs, g.first, \
-                    (SELECT min(m.frame) FROM arp_messages m WHERE m.sender_ip = g.ip) \
+                    (SELECT min(m.frame) FROM arp_messages m WHERE m.sender_ip = g.ip \
+                     AND m.ts >= ?1 AND m.ts < ?2) \
              FROM ({grouped}) g ORDER BY g.first, g.ip"
         ),
         w,

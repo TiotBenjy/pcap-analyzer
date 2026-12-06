@@ -129,6 +129,7 @@ fn assert_safe(html: &str) {
         "span",
         "b",
         "footer",
+        "wbr",
     ];
     let lower = html.to_lowercase();
     for tag in lower.split('<').skip(1) {

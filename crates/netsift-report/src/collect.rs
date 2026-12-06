@@ -62,8 +62,9 @@ impl Window {
 /// session they are always true and are removed from the text before it is prepared: left in,
 /// they lead SQLite to scan a table through a time index (one lookup per row) instead of reading
 /// it in order, several times slower on millions of flows.
-const PERIOD_TERMS: [&str; 3] = [
+const PERIOD_TERMS: [&str; 4] = [
     "s.ts >= ?1 AND s.ts < ?2",
+    "m.ts >= ?1 AND m.ts < ?2",
     "first_ts < ?2 AND last_ts >= ?1",
     "ts >= ?1 AND ts < ?2",
 ];

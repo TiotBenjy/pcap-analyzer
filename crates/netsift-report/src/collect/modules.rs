@@ -261,7 +261,7 @@ pub static SPECS: &[Spec] = &[
             ),
             (
                 MetricKey::MqttAnonymous,
-                "SELECT count(*) FROM mqtt_connections WHERE auth = 'none' \
+                "SELECT count(*) FROM mqtt_connections WHERE auth = 'none' AND login = 'accepted' \
                  AND first_ts < ?2 AND last_ts >= ?1",
             ),
             (
@@ -273,7 +273,8 @@ pub static SPECS: &[Spec] = &[
         lists: &[
             (
                 ListKey::MqttBrokers,
-                "SELECT server_ip || ':' || server_port, count(*) FROM mqtt_connections \
+                "SELECT CASE WHEN instr(server_ip, ':') > 0 THEN '[' || server_ip || ']' ELSE server_ip END \
+                 || ':' || server_port, count(*) FROM mqtt_connections \
                  WHERE first_ts < ?2 AND last_ts >= ?1 GROUP BY 1",
             ),
             (
@@ -299,7 +300,8 @@ pub static SPECS: &[Spec] = &[
         ],
         lists: &[(
             ListKey::MqttSnGateways,
-            "SELECT gateway_ip || ':' || gateway_port, count(*) FROM mqttsn_sessions \
+            "SELECT CASE WHEN instr(gateway_ip, ':') > 0 THEN '[' || gateway_ip || ']' ELSE gateway_ip END \
+             || ':' || gateway_port, count(*) FROM mqttsn_sessions \
              WHERE first_ts < ?2 AND last_ts >= ?1 GROUP BY 1",
         )],
     },

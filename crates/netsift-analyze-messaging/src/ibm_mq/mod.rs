@@ -3,8 +3,8 @@
 //!
 //! - **Detection**: on port 1414 (either side) the first data of each side must start with a
 //!   valid transmission segment header and two segments must follow each other (or the client's
-//!   first segment is a strict initial data); a connection whose first segment is not an initial
-//!   data is `partial`. On any other port only a strict initial data as the first data of the
+//!   first segment is a strict initial data, or one valid segment fills the probe); a connection
+//!   whose first segment is not an initial data is `partial`. On any other port only a strict initial data as the first data of the
 //!   client ([`netsift_dissect::ibm_mq::starts_initial_data`]); the decision is final.
 //! - [`conn`]: the connection engine: framing of the segments (bounded buffers, skip past the
 //!   decoded prefix, resynchronization), conversations, request / reply pairing, object handles,
@@ -631,7 +631,13 @@ impl Probe {
             return decided;
         }
         if self.segments >= PROBE_SEGMENTS || full {
-            Decision::Ignore
+            // A first segment larger than the probe (a big message of a connection picked up in
+            // the middle): its valid header is enough on port 1414.
+            if from_client.saturating_add(from_server) >= 1 {
+                decided
+            } else {
+                Decision::Ignore
+            }
         } else {
             Decision::Wait
         }

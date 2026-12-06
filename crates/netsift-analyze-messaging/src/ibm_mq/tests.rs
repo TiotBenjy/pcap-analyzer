@@ -521,3 +521,27 @@ fn mutated_streams_never_panic() {
         let _ = run(&mut analyzer, &packets);
     }
 }
+
+/// A connection of port 1414 picked up on a segment larger than the probe (an MQPUT of 6 000
+/// bytes) is recognized by its valid header, without a second segment.
+#[test]
+fn large_first_segment_on_port() {
+    let mut sc = Scenario::new();
+    let order = Order::Little;
+    let cs = Charset::Ascii;
+    let mut s = sc.tcp_open(mq_hosts::app(), mq_hosts::qm1(), &TcpOptions::new(fx::PORT));
+    let md = MdSpec::datagram("appuser", fx::MQAT_JAVA, "bulk", 1);
+    let text = vec![b'x'; 6_000];
+    let mut body = fx::wire::api_header(order, 0, 0, 0, 1);
+    body.extend(md.encode(order, cs));
+    body.extend(fx::wire::pmo(order, 2, 8, 0, cs));
+    body.extend(order.u32(6_000));
+    body.extend_from_slice(&text);
+    s.client_send(&Tsh::new(order, seg::PUT).conversation(1, 9).encode(&body));
+    s.close();
+    let out = records(&sc);
+    assert_eq!(out.conns.len(), 1);
+    assert!(out.conns[0].partial);
+    assert_eq!(out.ops[0].msg_len, Some(6_000));
+    assert_eq!(out.ops[0].object_source, Some(ObjectSource::Unresolved));
+}

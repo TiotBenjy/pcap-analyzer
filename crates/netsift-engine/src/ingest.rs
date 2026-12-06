@@ -106,6 +106,7 @@ pub fn ingest(
         started,
         base: Base::default(),
         append: None,
+        begun: std::cell::Cell::new(false),
     };
     match ctx.run(progress) {
         Ok(mut report) => {
@@ -163,6 +164,19 @@ pub fn recover_interrupted(catalog: &Catalog) -> Result<Vec<SessionId>, EngineEr
     for info in catalog.list()? {
         if info.state == SessionState::Importing {
             catalog.set_state(&info.id, SessionState::Incomplete, Some(INTERRUPTED_DETAIL))?;
+            // An append stopped by the crash: its steps run again at the next opening (ADR-040).
+            // Its session has the current schema (the append migrated it).
+            let appending = catalog
+                .open_session(&info.id, OpenMode::ReadOnly)
+                .and_then(|s| netsift_store::append::is_running(s.conn()))
+                .unwrap_or(false);
+            if appending
+                && let Err(e) = catalog
+                    .open_session(&info.id, OpenMode::ReadWrite)
+                    .and_then(|s| netsift_store::append::end(s.conn()))
+            {
+                tracing::warn!(session = %info.id, "cannot clear an interrupted append: {e}");
+            }
             recovered.push(info.id);
         }
     }
@@ -289,6 +303,8 @@ pub(crate) struct RunCtx<'a> {
     pub base: Base,
     /// Set for an append: what the session already holds.
     pub append: Option<&'a Extension>,
+    /// Set once the session was first written (for an append: `append::begin` committed).
+    pub begun: std::cell::Cell<bool>,
 }
 
 /// What the threads produced.
@@ -420,6 +436,7 @@ impl RunCtx<'_> {
             let readable = self.group.active().next().is_some();
             netsift_store::append::begin(session.conn(), readable)?;
         }
+        self.begun.set(true);
         StoreWriter::spawn(session, self.options.writer)
     }
 

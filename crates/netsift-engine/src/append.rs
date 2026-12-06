@@ -30,7 +30,8 @@ use netsift_capture::chunkset::{
 use netsift_store::append::{Tail, read_tail};
 use netsift_store::finalize::SESSION_FINALIZERS;
 use netsift_store::{
-    Catalog, ChunkRow, ChunkStatus, MetaRow, Session, SessionId, SessionInfo, SessionState, Upgrade,
+    Catalog, ChunkRow, ChunkStatus, MetaRow, OpenMode, Session, SessionId, SessionInfo,
+    SessionState, Upgrade,
 };
 
 use crate::error::EngineError;
@@ -362,9 +363,11 @@ fn static_findings(tail: &Tail, group: &ChunkGroup, base: u32) -> Vec<Anomaly> {
 ///
 /// Refusals ([`EngineError::AppendRefused`]) and input errors are returned before the session is
 /// touched. Then the session is `importing` until the end of the run, which leaves it `ready`
-/// (`incomplete` if it was, or if the run is cancelled through `cancel`). A run that fails after it
-/// started leaves the session `incomplete` with [`APPEND_FAILED_DETAIL`] (its earlier rows are
-/// intact) and returns [`EngineError::ImportFailed`]. `progress` is called as by [`crate::ingest`];
+/// (`incomplete` if it was, or if the run is cancelled through `cancel`). A run that fails before
+/// its first write gives the catalog entry back as it was; one that fails later leaves the session
+/// `incomplete` with [`APPEND_FAILED_DETAIL`] (its earlier rows are intact). Both return
+/// [`EngineError::ImportFailed`]. Refusals and input errors leave the data untouched, but the
+/// opening that reads the session first applies its pending migrations and steps (ADR-013). `progress` is called as by [`crate::ingest`];
 /// chunk numbers and counts are those of the new chunks.
 pub fn append(
     catalog: &Catalog,
@@ -388,6 +391,12 @@ pub fn append(
     let selected = plan.select(options.selection)?;
     // Migrations and pending steps first, so the rows read are those of this build.
     let dir = catalog.session_dir(session);
+    let db = dir.join(netsift_store::session::SESSION_DB);
+    if !db.is_file() {
+        return Err(EngineError::Store(
+            netsift_store::StoreError::SessionFilesMissing { path: db },
+        ));
+    }
     let tail = {
         let opened = Session::open_finished(&dir, Upgrade::Apply, SESSION_FINALIZERS)?;
         read_tail(opened.conn())?
@@ -403,10 +412,13 @@ pub fn append(
         chunk: tail.next_chunk,
         frame: tail.next_frame,
     };
-    let Some(before) = catalog.begin_append(session, &plan.root)? else {
+    // Only if the entry is still the one read before `read_tail`: another append that started or
+    // ended meanwhile changed what the session holds.
+    if !catalog.begin_append(&info, &plan.root)? {
         let state = catalog.get(session)?.map_or(info.state, |i| i.state);
         return refused(AppendRefusal::NotAppendable { state });
-    };
+    }
+    let before = info;
     let recovered = tail.recovered;
     let extension = Extension {
         static_findings: static_findings(&tail, &group, base.chunk),
@@ -428,9 +440,10 @@ pub fn append(
         started,
         base,
         append: Some(&extension),
+        begun: std::cell::Cell::new(false),
     };
     let result = ctx.run(progress);
-    finish(catalog, &before, &group, result).map(|mut report| {
+    finish(catalog, &before, &group, result, ctx.begun.get()).map(|mut report| {
         report.name.clone_from(&before.name);
         AppendReport {
             report,
@@ -450,8 +463,17 @@ fn finish(
     before: &SessionInfo,
     group: &ChunkGroup,
     result: Result<IngestReport, String>,
+    begun: bool,
 ) -> Result<IngestReport, EngineError> {
     let session = &before.id;
+    // The writer is done (steps run): openings may run pending steps again (ADR-040).
+    if begun
+        && let Err(e) = catalog
+            .open_session(session, OpenMode::ReadWrite)
+            .and_then(|s| netsift_store::append::end(s.conn()))
+    {
+        tracing::warn!(session = %session, "cannot mark the append as ended: {e}");
+    }
     let source_bytes = before.source_bytes.saturating_add(group.total_bytes());
     let record_sizes = || {
         let size = dir_size(&catalog.session_dir(session));
@@ -464,6 +486,16 @@ fn finish(
             set_final_state(catalog, session, report.state, None)?;
             record_sizes();
             Ok(report)
+        }
+        Err(reason) if !begun => {
+            // Nothing was written: the session is as it was.
+            if let Err(e) = catalog.restore(before) {
+                tracing::error!(session = %session, "cannot restore the session entry: {e}");
+            }
+            Err(EngineError::ImportFailed {
+                session: session.clone(),
+                reason,
+            })
         }
         Err(reason) => {
             // The rows of the session before the append are intact: it stays browsable.

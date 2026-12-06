@@ -216,14 +216,22 @@ fn state(catalog: &Catalog, id: &SessionId) -> SessionState {
 /// showcases of the other views (ARP, Ethernet, SSDP, SIP, Telnet, MQTT, servers, credentials,
 /// FTP transfers, images).
 fn capture() -> Vec<Packet> {
-    let mut sc = Scenario::new().with_seed(7);
+    let mut packets = first_half(7);
+    let span = packets.last().unwrap().ts_ns - packets[0].ts_ns;
+    packets.extend(shifted(second_half(7), span + SEC));
+    packets
+}
+
+/// Demo rounds and the ARP, Ethernet, SSDP, SIP and Telnet showcases.
+fn first_half(seed: u64) -> Vec<Packet> {
+    let mut sc = Scenario::new().with_seed(seed);
     for round in 0..2 {
         if round > 0 {
             sc.advance(SEC);
         }
         Kind::Demo.append_to(&mut sc);
     }
-    let showcases: [fn(&mut Scenario); 9] = [
+    let showcases: [fn(&mut Scenario); 5] = [
         |sc| {
             netsift_fixtures::arp::arp_showcase(sc);
         },
@@ -235,6 +243,19 @@ fn capture() -> Vec<Packet> {
             netsift_fixtures::sip::sip_showcase(sc);
         },
         netsift_fixtures::telnet::telnet_showcase,
+    ];
+    for show in showcases {
+        sc.advance(SEC);
+        show(&mut sc);
+    }
+    sorted(sc)
+}
+
+/// The MQTT, servers (DHCP, NTP, Kerberos, LDAP), credentials and FTP showcases and the image
+/// gallery: hosts, names and objects that [`first_half`] does not have.
+fn second_half(seed: u64) -> Vec<Packet> {
+    let mut sc = Scenario::new().with_seed(seed);
+    let showcases: [fn(&mut Scenario); 4] = [
         netsift_fixtures::mqtt::mqtt_showcase,
         netsift_fixtures::servers::servers_showcase,
         netsift_fixtures::credentials::credentials_showcase,
@@ -243,11 +264,14 @@ fn capture() -> Vec<Packet> {
         },
     ];
     for show in showcases {
-        sc.advance(SEC);
         show(&mut sc);
+        sc.advance(SEC);
     }
-    sc.advance(SEC);
     netsift_fixtures::images::gallery(&mut sc);
+    sorted(sc)
+}
+
+fn sorted(sc: Scenario) -> Vec<Packet> {
     let mut packets = sc.into_packets();
     packets.sort_by_key(|p| p.ts_ns);
     packets
@@ -768,6 +792,7 @@ fn an_append_stopped_by_a_crash_is_recovered_from_the_rows() {
         netsift_engine::recover_interrupted(&catalog).unwrap(),
         vec![id.clone()]
     );
+    assert_eq!(meta(&catalog, id, "import.append_running"), None);
 
     let later = tmp.path().join("b.pcapng");
     netsift_fixtures::write_file(&later, &b, &netsift_fixtures::Encoding::pcapng()).unwrap();
@@ -810,4 +835,121 @@ fn findings_at_the_junction_are_those_of_a_single_import() {
     assert_eq!(added.report.anomalies, 2);
     let actual = dump(&catalog, &first.session);
     assert!(actual == expected, "{}", diff(&expected, &actual));
+}
+
+#[test]
+fn chunks_bringing_new_hosts_names_and_objects_equal_a_single_import() {
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+    // B has hosts, DNS and DHCP names, credentials and extracted objects that A has not.
+    let a = first_half(3);
+    let span = a.last().unwrap().ts_ns - a[0].ts_ns;
+    let b = shifted(second_half(5), span + 600 * SEC);
+    let all: Vec<Packet> = a.iter().chain(&b).cloned().collect();
+    let full = tmp.path().join("full");
+    let files = chunks(&full, &all, vec![a.len()]);
+    let reference = import(&catalog, &full, 3);
+    let expected = dump(&catalog, &reference.session);
+    for table in [
+        "dhcp_messages",
+        "objects",
+        "credentials",
+        "mqtt_connections",
+    ] {
+        assert!(!expected[table].is_empty(), "{table} is empty");
+    }
+
+    let first_part = tmp.path().join("first");
+    let second_part = tmp.path().join("second");
+    copy(&files[..1], &first_part);
+    copy(&files[1..], &second_part);
+    let first = import(&catalog, &first_part, 3);
+    let id = &first.session;
+    let before = dump(&catalog, id);
+    assert_eq!(before["dhcp_messages"], Vec::<String>::new());
+    for table in ["hosts", "objects", "credentials", "dns_messages"] {
+        assert!(before[table].len() < expected[table].len(), "{table}");
+    }
+    add(&catalog, id, &second_part, 3);
+    let actual = dump(&catalog, id);
+    assert!(actual == expected, "{}", diff(&expected, &actual));
+}
+
+/// Source wrapper that opens the session like a view would, once, while the append reads.
+struct OpenDuring {
+    inner: Box<dyn PacketSource>,
+    opened: Arc<std::sync::Mutex<Option<(PathBuf, bool)>>>,
+}
+
+impl PacketSource for OpenDuring {
+    fn info(&self) -> &CaptureInfo {
+        self.inner.info()
+    }
+
+    fn next_packet(&mut self) -> Result<Option<RawPacket>, CaptureError> {
+        let mut opened = self.opened.lock().unwrap();
+        if let Some((dir, false)) = opened.clone() {
+            // The steps are pending: an opening must not run them before the writer ends.
+            let session = Session::open_finished(
+                &dir,
+                netsift_store::Upgrade::Apply,
+                netsift_store::finalize::SESSION_FINALIZERS,
+            )
+            .unwrap();
+            assert!(!netsift_store::finalize::finalizers_complete(session.conn()).unwrap());
+            *opened = Some((dir, true));
+        }
+        drop(opened);
+        self.inner.next_packet()
+    }
+
+    fn bytes_read(&self) -> u64 {
+        self.inner.bytes_read()
+    }
+
+    fn warnings(&self) -> &[ReadWarning] {
+        self.inner.warnings()
+    }
+}
+
+#[test]
+fn a_session_opened_during_an_append_keeps_its_steps_for_the_writer() {
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+    let (a, b) = two_captures();
+    let all: Vec<Packet> = a.iter().chain(&b).cloned().collect();
+    let full = tmp.path().join("full");
+    let files = chunks(&full, &all, vec![a.len()]);
+    let reference = import(&catalog, &full, 2);
+    let expected = dump(&catalog, &reference.session);
+
+    let first_part = tmp.path().join("first");
+    let second_part = tmp.path().join("second");
+    copy(&files[..1], &first_part);
+    copy(&files[1..], &second_part);
+    let first = import(&catalog, &first_part, 2);
+    let id = &first.session;
+    let opened = Arc::new(std::sync::Mutex::new(Some((
+        catalog.session_dir(id),
+        false,
+    ))));
+    let opener: Arc<Opener> = {
+        let opened = Arc::clone(&opened);
+        Arc::new(move |path: &Path| {
+            Ok(Box::new(OpenDuring {
+                inner: reader::open(path)?,
+                opened: Arc::clone(&opened),
+            }) as Box<dyn PacketSource>)
+        })
+    };
+    let opts = IngestOptions {
+        opener: Some(opener),
+        ..options(2)
+    };
+    add_with(&catalog, id, &second_part, &opts);
+    assert_eq!(opened.lock().unwrap().as_ref().map(|o| o.1), Some(true));
+    // The steps ran over the whole session, once the writer was done.
+    let actual = dump(&catalog, id);
+    assert!(actual == expected, "{}", diff(&expected, &actual));
+    assert_eq!(meta(&catalog, id, "import.append_running"), None);
 }

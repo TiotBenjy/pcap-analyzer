@@ -296,6 +296,11 @@ impl Drop for Running {
 fn input_error(e: &EngineError) -> ApiError {
     match e {
         EngineError::AppendRefused(r) => refused(r),
+        // Deleted between the checks of the route and the import thread.
+        EngineError::Store(
+            netsift_store::StoreError::SessionNotFound(_)
+            | netsift_store::StoreError::SessionFilesMissing { .. },
+        ) => ApiError::NotFound,
         EngineError::Store(inner) => {
             tracing::error!("store error before import: {inner}");
             ApiError::Internal
@@ -1034,6 +1039,33 @@ mod tests {
                 .as_ref()
                 .map(|p| p.warnings_found),
             Some(45 * 12 + 4 + 50)
+        );
+    }
+
+    #[test]
+    fn a_session_deleted_before_the_append_thread_is_not_found() {
+        use netsift_store::StoreError;
+        for e in [
+            StoreError::SessionNotFound("x".to_owned()),
+            StoreError::SessionFilesMissing {
+                path: PathBuf::from("/data/sessions/x/session.db"),
+            },
+        ] {
+            assert!(matches!(
+                input_error(&EngineError::Store(e)),
+                ApiError::NotFound
+            ));
+        }
+        let refusal = input_error(&EngineError::AppendRefused(AppendRefusal::Overlap {
+            name: "b.pcap".to_owned(),
+        }));
+        assert_eq!(refusal.status(), 409);
+        assert_eq!(
+            refusal.problem(),
+            (
+                "urn:netsift:problem:append-overlap".to_owned(),
+                Some("b.pcap".to_owned())
+            )
         );
     }
 

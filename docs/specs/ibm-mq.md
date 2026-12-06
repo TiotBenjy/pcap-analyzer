@@ -559,6 +559,9 @@ ou « SNI absent », version TLS, JA4 (tronqué, copie), certificat (CN, badges)
     `java`, `nonstop`, `openvms`), traduite par l'UI ;
   - `mq_channel` est calculé par `TlsSession::mq_channel()` (analyseur TLS) et écrit par la traduction du
     moteur ;
+  - bandeau de chiffres sur 6 colonnes à partir de `2xl` (1536 px) et non de `xl` : à 1280 px, six cartes
+    tronquent les libellés français ; tableaux à 1280 px sans les colonnes secondaires (clients et dernière
+    activité des gestionnaires, applications des files) ;
   - renvoi croisé : le lien « Voir aussi MQTT » est dans l'en-tête de l'onglet IBM MQ ; le lien inverse dans
     l'onglet MQTT n'est pas fait ici (fichier modifié par `feat/mqtt-sn`, suivi après fusion).
 - Mesures : `docs/perf/ibm-mq.md`. Décision de provenance des formats : ADR-037.

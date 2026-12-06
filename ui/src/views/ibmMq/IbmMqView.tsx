@@ -254,7 +254,7 @@ function StatBand({ stats: s }: { stats: IbmMqStats }) {
     <section
       aria-label={t('views.ibmMq.stat.label')}
       data-testid="ibm-mq-summary"
-      className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6"
+      className="grid grid-cols-2 gap-3 sm:grid-cols-3 2xl:grid-cols-6"
     >
       <StatCard
         icon={Waypoints}

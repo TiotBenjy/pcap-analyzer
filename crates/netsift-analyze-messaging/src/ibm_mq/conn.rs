@@ -225,6 +225,8 @@ pub(crate) struct Conn {
     conn_qmgr: Option<String>,
     /// Application type of the first message descriptor (platform hint).
     md_appl_type: Option<i32>,
+    /// Application name of the first message descriptor (objects of a connection without MQCONN).
+    md_appl_name: Option<String>,
     /// A segment was processed (the first one decides `partial`).
     started: bool,
     calls_seen: bool,
@@ -380,6 +382,7 @@ impl Conn {
             seq: 0,
             conn_qmgr: None,
             md_appl_type: None,
+            md_appl_name: None,
             started: false,
             calls_seen: false,
             transmit_seen: false,
@@ -923,6 +926,9 @@ impl Conn {
         if self.md_appl_type.is_none() && md.put_appl_type > 0 {
             self.md_appl_type = Some(md.put_appl_type);
         }
+        if self.md_appl_name.is_none() {
+            self.md_appl_name = non_empty(&md.put_appl_name);
+        }
     }
 
     /// Message data of `op`; returns the bytes still to come in later segments.
@@ -1425,6 +1431,11 @@ impl Conn {
         self.charged = 0;
         self.send_credentials(out);
         let flow_id = self.row.flow_id;
+        let appl_name = self
+            .row
+            .appl_name
+            .clone()
+            .or_else(|| self.md_appl_name.clone());
         let objects = std::mem::take(&mut self.objects);
         let other = std::mem::take(&mut self.other_objects);
         let rows = objects
@@ -1436,6 +1447,7 @@ impl Conn {
                 object_name: name,
                 object_qmgr: qmgr,
                 object_type: a.otype,
+                appl_name: appl_name.clone(),
                 opens: a.opens,
                 puts: a.puts,
                 gets: a.gets,

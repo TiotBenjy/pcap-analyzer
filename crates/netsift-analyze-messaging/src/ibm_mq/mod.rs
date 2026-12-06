@@ -362,6 +362,9 @@ pub struct MqObjectStat {
     pub object_name: String,
     pub object_qmgr: String,
     pub object_type: Option<i32>,
+    /// Application of the connection (MQCONN), else of the first message descriptor: the
+    /// applications of a queue are read without joining the connections.
+    pub appl_name: Option<String>,
     pub opens: u64,
     pub puts: u64,
     pub gets: u64,

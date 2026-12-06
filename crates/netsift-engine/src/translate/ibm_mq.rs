@@ -131,6 +131,7 @@ fn object_row(o: MqObjectStat) -> MqObjectRow {
         object_qmgr: o.object_qmgr,
         object_name: o.object_name,
         object_type: o.object_type,
+        appl_name: o.appl_name,
         opens: o.opens,
         puts: o.puts,
         gets: o.gets,

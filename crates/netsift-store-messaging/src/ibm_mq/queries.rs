@@ -888,9 +888,9 @@ fn qmgr_group(range: Option<TimeRange>) -> &'static str {
     }
 }
 
-/// One page of queue managers, by connections (descending) then key: the counters of every
-/// group first (in the order of `mq_connections_qmgr` over the whole session), then the distinct
-/// values (versions, channels, clients) of the groups of the page only.
+/// One page of queue managers, by connections (descending) then key: one pass over the
+/// connections, in the order of `mq_connections_qmgr` over the whole session (no sort of the
+/// rows), on the span index under a range.
 #[allow(clippy::items_after_statements)] // The row type next to its query.
 pub fn queue_managers_page(
     conn: &Connection,
@@ -912,7 +912,10 @@ pub fn queue_managers_page(
         ""
     };
     let sql = format!(
-        "SELECT {QMGR_KEY} AS qkey, c.server_ip, c.server_port, {QMGR}, count(*), \
+        "SELECT {QMGR_KEY} AS qkey, c.server_ip, c.server_port, {QMGR}, \
+         json_group_array(DISTINCT c.server_version) FILTER (WHERE c.server_version IS NOT NULL), \
+         json_group_array(DISTINCT c.channel) FILTER (WHERE c.channel IS NOT NULL), \
+         count(DISTINCT c.channel), count(DISTINCT c.client_ip), count(*), \
          coalesce(sum(c.login = 'rejected'), 0), sum(c.puts + c.gets), min(c.first_ts), \
          max(c.last_ts) FROM mq_connections c{} GROUP BY {}{having} \
          ORDER BY count(*) DESC, qkey LIMIT ?",
@@ -927,7 +930,21 @@ pub fn queue_managers_page(
         all.push(key);
     }
     all.push(&fetch);
-    type Raw = (String, String, u16, String, i64, i64, i64, i64, i64);
+    type Raw = (
+        String,
+        String,
+        u16,
+        String,
+        Option<String>,
+        Option<String>,
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+    );
     let raws: Vec<Raw> = conn
         .prepare(&sql)?
         .query_map(all.as_slice(), |r| {
@@ -941,34 +958,33 @@ pub fn queue_managers_page(
                 r.get(6)?,
                 r.get(7)?,
                 r.get(8)?,
+                r.get(9)?,
+                r.get(10)?,
+                r.get(11)?,
+                r.get(12)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let more = raws.len() > take;
-    // Distinct values of one group, through the equality prefix of `mq_connections_qmgr`.
-    let mut distinct = conn.prepare(&format!(
-        "SELECT json_group_array(DISTINCT c.server_version) FILTER (WHERE c.server_version IS NOT NULL), \
-         json_group_array(DISTINCT c.channel) FILTER (WHERE c.channel IS NOT NULL), \
-         count(DISTINCT c.channel), count(DISTINCT c.client_ip) FROM mq_connections c \
-         WHERE c.server_ip = ? AND c.server_port = ? AND {QMGR} = ?{}",
-        c.sql().map_or_else(String::new, |w| format!(" AND {w}"))
-    ))?;
     let mut items = Vec::new();
     let mut last = None;
-    for (key, server, port, qmgr, n, rejected, messages, first, last_ts) in
-        raws.into_iter().take(take)
-    {
-        let mut params: Vec<&dyn ToSql> = vec![&server, &port, &qmgr];
-        params.extend(c.params());
-        let (versions, channels, channel_count, clients): (
-            Option<String>,
-            Option<String>,
-            i64,
-            i64,
-        ) = distinct.query_row(params.as_slice(), |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-        })?;
+    for raw in raws.into_iter().take(take) {
+        let (
+            key,
+            server,
+            port,
+            qmgr,
+            versions,
+            channels,
+            channel_count,
+            clients,
+            n,
+            rejected,
+            messages,
+            first,
+            last_ts,
+        ) = raw;
         let mut versions: Vec<String> = json_strings(versions, 0)?;
         versions.sort();
         let mut channels: Vec<String> = json_strings(channels, 0)?;
@@ -1074,9 +1090,10 @@ pub struct QueueEntry {
     pub last_ts: i64,
 }
 
-/// Aggregates of a queue page, over the rows `o` (joined to their connection `x`).
+/// Aggregates of a queue page over the rows `o` (the application of each connection is stored
+/// with its rows: no join).
 const QUEUE_TOTALS: &str = "o.object_qmgr, o.object_name, max(o.object_type), count(*), \
-    json_group_array(DISTINCT x.appl_name) FILTER (WHERE x.appl_name IS NOT NULL), \
+    json_group_array(DISTINCT o.appl_name) FILTER (WHERE o.appl_name IS NOT NULL), \
     sum(o.opens), sum(o.puts), sum(o.gets), sum(o.put_bytes), sum(o.get_bytes), sum(o.failures), \
     group_concat(o.formats, ','), min(o.first_ts), max(o.last_ts)";
 
@@ -1116,10 +1133,9 @@ fn queue_entry(r: &Row<'_>) -> rusqlite::Result<QueueEntry> {
     })
 }
 
-/// One page of queues, by queue manager then name. Under a range, the rows of the connections
-/// of the range are aggregated (cost of the rows of the range). Over the whole session, the keys
-/// of the page come first, in the order of the index `mq_objects_name`, then the totals of these
-/// keys only (cost of the rows of the keys of the page).
+/// One page of queues, by queue manager then name. Over the whole session the groups come in the
+/// order of the index `mq_objects_name` and the page stops after its last key (cost of the rows
+/// of the keys of the page); under a range, the rows of the connections of the range first.
 pub fn queues_page(
     conn: &Connection,
     filter: &QueueFilter,
@@ -1138,49 +1154,16 @@ pub fn queues_page(
     let limit = request.effective_limit();
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let fetch = i64::from(limit) + 1;
-    let mut items: Vec<QueueEntry> = if filter.range.is_some() {
-        let mut all: Vec<&dyn ToSql> = c.params();
-        all.push(&fetch);
-        conn.prepare(&format!(
-            "SELECT {QUEUE_TOTALS} FROM mq_objects o \
-             LEFT JOIN mq_connections x ON x.flow_id = o.flow_id{} \
+    let mut all: Vec<&dyn ToSql> = c.params();
+    all.push(&fetch);
+    let mut items = conn
+        .prepare(&format!(
+            "SELECT {QUEUE_TOTALS} FROM mq_objects o{} \
              GROUP BY o.object_qmgr, o.object_name ORDER BY o.object_qmgr, o.object_name LIMIT ?",
             where_sql(&c)
         ))?
         .query_map(all.as_slice(), queue_entry)?
-        .collect::<rusqlite::Result<Vec<_>>>()?
-    } else {
-        let mut all: Vec<&dyn ToSql> = c.params();
-        all.push(&fetch);
-        let keys: Vec<(String, String)> = conn
-            .prepare(&format!(
-                "SELECT o.object_qmgr, o.object_name FROM mq_objects o{} \
-                 GROUP BY o.object_qmgr, o.object_name ORDER BY o.object_qmgr, o.object_name \
-                 LIMIT ?",
-                where_sql(&c)
-            ))?
-            .query_map(all.as_slice(), |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        if keys.is_empty() {
-            Vec::new()
-        } else {
-            // One index lookup per key; the keys already passed the name filters.
-            let values = vec!["(?, ?)"; keys.len()].join(", ");
-            let mut params: Vec<&dyn ToSql> = Vec::with_capacity(keys.len() * 2);
-            for (q, n) in &keys {
-                params.push(q);
-                params.push(n);
-            }
-            conn.prepare(&format!(
-                "SELECT {QUEUE_TOTALS} FROM (VALUES {values}) k JOIN mq_objects o \
-                 ON o.object_qmgr = k.column1 AND o.object_name = k.column2 \
-                 LEFT JOIN mq_connections x ON x.flow_id = o.flow_id \
-                 GROUP BY o.object_qmgr, o.object_name ORDER BY o.object_qmgr, o.object_name"
-            ))?
-            .query_map(params.as_slice(), queue_entry)?
-            .collect::<rusqlite::Result<Vec<_>>>()?
-        }
-    };
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     let more = items.len() > take;
     items.truncate(take);
     let next_cursor = match (more, items.last()) {
@@ -1385,9 +1368,18 @@ pub struct StatsRow {
 /// Counters for the view.
 pub fn stats(conn: &Connection, range: Option<TimeRange>) -> Result<StatsRow> {
     let c = range_conditions(range);
+    // Under a range, one pass over the connections of the range (distinct values included);
+    // over the whole session, the distinct values are counted through their own indexes.
+    let distinct = if range.is_some() {
+        format!(
+            "count(DISTINCT {QMGR_KEY}), count(DISTINCT c.channel), count(DISTINCT c.client_ip)"
+        )
+    } else {
+        "0, 0, 0".to_owned()
+    };
     let sql = format!(
         "SELECT count(*), coalesce(sum(c.kind = 'client'), 0), \
-         coalesce(sum(c.kind = 'message'), 0), 0, 0, 0, \
+         coalesce(sum(c.kind = 'message'), 0), {distinct}, \
          coalesce(sum(c.login = 'accepted'), 0), coalesce(sum(c.login = 'rejected'), 0), \
          coalesce(sum(c.login IS NULL AND c.appl_type IS NOT NULL), 0) \
          FROM mq_connections c{}",
@@ -1408,19 +1400,20 @@ pub fn stats(conn: &Connection, range: Option<TimeRange>) -> Result<StatsRow> {
             ..StatsRow::default()
         })
     })?;
-    // Distinct channels and clients alone: through their index over the whole session.
-    let w = where_sql(&c);
-    s.channels = count(
-        conn,
-        &format!("SELECT count(DISTINCT c.channel) FROM mq_connections c{w}"),
-        &c,
-    )?;
-    s.clients = count(
-        conn,
-        &format!("SELECT count(DISTINCT c.client_ip) FROM mq_connections c{w}"),
-        &c,
-    )?;
-    s.queue_managers = count_queue_managers(conn, &GroupFilter { q: None, range })?;
+    if range.is_none() {
+        let none = Conditions::new();
+        s.channels = count(
+            conn,
+            "SELECT count(DISTINCT c.channel) FROM mq_connections c",
+            &none,
+        )?;
+        s.clients = count(
+            conn,
+            "SELECT count(DISTINCT c.client_ip) FROM mq_connections c",
+            &none,
+        )?;
+        s.queue_managers = count_queue_managers(conn, &GroupFilter::default())?;
+    }
     s.queues = count_queues(
         conn,
         &QueueFilter {

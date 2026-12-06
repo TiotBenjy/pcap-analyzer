@@ -75,13 +75,13 @@ interface ColumnSets {
 
 const QMGR_COLUMNS: ColumnSets = {
   narrow: ['qmgr', 'endpoint', 'connections', 'rejected', 'messages'],
-  mid: ['qmgr', 'endpoint', 'channels', 'clients', 'connections', 'rejected', 'messages', 'last'],
+  mid: ['qmgr', 'endpoint', 'channels', 'connections', 'rejected', 'messages'],
   all: ['qmgr', 'endpoint', 'versions', 'channels', 'clients', 'connections', 'rejected', 'messages', 'first', 'last'],
 };
 
 const QUEUE_COLUMNS: ColumnSets = {
   narrow: ['queue', 'qmgr', 'puts', 'gets', 'bytes'],
-  mid: ['queue', 'qmgr', 'type', 'applications', 'puts', 'gets', 'bytes', 'last'],
+  mid: ['queue', 'qmgr', 'type', 'puts', 'gets', 'bytes', 'last'],
   all: ['queue', 'qmgr', 'type', 'applications', 'puts', 'gets', 'bytes', 'formats', 'last'],
 };
 

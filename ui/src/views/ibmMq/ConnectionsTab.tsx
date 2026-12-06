@@ -445,14 +445,14 @@ function Objects({ detail: d }: { detail: MqConnectionDetail }) {
             {o.name === null ? <span className="text-muted italic">{t('views.ibmMq.detail.object.other')}</span> : <Mono>{o.name}</Mono>}
             {o.qmgr !== '' && <Mono muted>{o.qmgr}</Mono>}
             {o.object_type !== null && <span className="text-muted">{objectTypeLabel(t, o.object_type)}</span>}
-            <span className={o.failures > 0 ? 'num text-warning' : 'num text-muted'}>
+            <span className="num text-muted">
               {t('views.ibmMq.detail.object.activityValue', {
                 put: formatCount(o.puts),
                 got: formatCount(o.gets),
                 bytes: formatByteCount(o.put_bytes + o.get_bytes),
-                failures: formatCount(o.failures),
               })}
             </span>
+            {o.failures > 0 && <span className="num text-warning">{t('views.ibmMq.detail.object.failures', { count: o.failures })}</span>}
           </li>
         ))}
       </ul>

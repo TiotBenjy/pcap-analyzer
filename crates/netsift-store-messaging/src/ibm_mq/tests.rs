@@ -135,6 +135,7 @@ fn object(flow_id: i64, name: &str, first: i64, last: i64) -> MqObjectRow {
         object_qmgr: "QM1".to_owned(),
         object_name: name.to_owned(),
         object_type: Some(1),
+        appl_name: Some("orders".to_owned()),
         opens: 1,
         puts: 1,
         gets: 0,

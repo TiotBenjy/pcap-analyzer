@@ -153,6 +153,7 @@ pub struct MqObjectRow {
     pub object_qmgr: String,
     pub object_name: String,
     pub object_type: Option<i32>,
+    pub appl_name: Option<String>,
     pub opens: u64,
     pub puts: u64,
     pub gets: u64,
@@ -224,9 +225,10 @@ impl IbmMqRow {
             Self::Operation(o) => insert_operation(conn, o),
             Self::Object(o) => {
                 conn.prepare_cached(
-                    "INSERT INTO mq_objects (flow_id, object_qmgr, object_name, object_type, opens, \
-                     puts, gets, put_bytes, get_bytes, failures, first_ts, last_ts, formats) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
+                    "INSERT INTO mq_objects (flow_id, object_qmgr, object_name, object_type, \
+                     appl_name, opens, puts, gets, put_bytes, get_bytes, failures, first_ts, \
+                     last_ts, formats) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) \
                      ON CONFLICT DO NOTHING",
                 )?
                 .execute(params![
@@ -234,6 +236,7 @@ impl IbmMqRow {
                     o.object_qmgr,
                     o.object_name,
                     o.object_type,
+                    o.appl_name,
                     sat(o.opens),
                     sat(o.puts),
                     sat(o.gets),

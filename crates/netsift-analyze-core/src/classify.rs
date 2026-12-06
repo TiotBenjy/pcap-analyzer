@@ -64,7 +64,7 @@ pub enum AppProto {
 
 impl AppProto {
     /// Every label, in declaration order.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: &[Self] = &[
         Self::Dhcp,
         Self::Dns,
         Self::Ftp,
@@ -129,7 +129,7 @@ impl AppProto {
 
     /// Parses a stored label.
     pub fn from_label(label: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|p| p.as_str() == label)
+        Self::ALL.iter().copied().find(|p| p.as_str() == label)
     }
 
     /// True for the fallbacks (`tcp`, `udp`, `icmp`, `ip`, `non_ip`).
@@ -254,7 +254,7 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), labels.len());
-        for p in AppProto::ALL {
+        for &p in AppProto::ALL {
             assert_eq!(AppProto::from_label(p.as_str()), Some(p));
             assert!(
                 p.as_str()

@@ -36,6 +36,7 @@ netsift-engine = { path = "crates/netsift-engine" }
 netsift-fixtures = { path = "crates/netsift-fixtures" }
 netsift-flow = { path = "crates/netsift-flow" }
 netsift-geo = { path = "crates/netsift-geo" }
+netsift-report = { path = "crates/netsift-report" }
 netsift-store = { path = "crates/netsift-store" }
 netsift-store-core = { path = "crates/netsift-store-core" }
 netsift-store-files = { path = "crates/netsift-store-files" }

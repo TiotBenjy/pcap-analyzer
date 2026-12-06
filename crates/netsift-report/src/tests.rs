@@ -1,0 +1,493 @@
+//! End-to-end tests of the reports: a synthetic capture imported by the engine, and hand-written
+//! rows with hostile texts in every field a report prints.
+
+use std::path::Path;
+
+use netsift_engine::{CancelToken, IngestOptions, ingest};
+use netsift_fixtures::scenario::{DnsExchange, FtpLogin, HttpGet, Scenario};
+use netsift_fixtures::scenarios::hosts;
+use netsift_fixtures::writer::{Encoding, encode};
+use netsift_store::{Catalog, OpenMode, Session, TimeRange};
+
+use super::*;
+
+const PASSWORD: &str = "s3cret-fixture-pw";
+const HOSTILE: &str = "<script>alert(1)</script>";
+
+fn generator() -> &'static str {
+    "NetSift test"
+}
+
+fn input(id: &str) -> SessionInput {
+    SessionInput {
+        id: id.to_owned(),
+        name: format!("capture {HOSTILE}"),
+        state: "ready".to_owned(),
+        sources: vec!["/captures/a/<style>evil.pcap".into()],
+    }
+}
+
+/// Imports a synthetic capture with hostile names and a plain-text FTP login.
+fn imported(dir: &Path) -> (Catalog, netsift_store::SessionId) {
+    let mut sc = Scenario::new();
+    sc.dns(
+        hosts::workstation(),
+        hosts::router(),
+        &DnsExchange::a("x<script>alert(1)</script>.evil.test", [203, 0, 113, 80]),
+    );
+    sc.http_get(
+        hosts::workstation(),
+        hosts::web_server(),
+        &HttpGet {
+            host: "</style><script>alert(2)</script>.test".to_owned(),
+            path: "/<img/src=x/onerror=alert(3)>".to_owned(),
+            user_agent: "Mozilla <script>alert(4)</script> \u{202e}fdp.exe".to_owned(),
+            ..HttpGet::default()
+        },
+    );
+    sc.ftp_login(
+        hosts::workstation(),
+        hosts::ftp_server(),
+        &FtpLogin {
+            user: "<b>bob</b>".to_owned(),
+            password: PASSWORD.to_owned(),
+            ..FtpLogin::default()
+        },
+    );
+    let pcap = dir.join("hostile.pcap");
+    std::fs::write(
+        &pcap,
+        encode(&sc.into_packets(), &Encoding::pcap()).unwrap(),
+    )
+    .unwrap();
+    let catalog = Catalog::open(dir.join("data")).unwrap();
+    let report = ingest(
+        &catalog,
+        &pcap,
+        &IngestOptions::default(),
+        &CancelToken::new(),
+        &mut |_| {},
+    )
+    .unwrap();
+    (catalog, report.session)
+}
+
+fn generate(conn: &Connection, options: &ReportOptions) -> (Report, String) {
+    let report = build(
+        conn,
+        &input("01TEST"),
+        options,
+        generator(),
+        &CancelFlag::new(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let html = render_html(&report);
+    (report, html)
+}
+
+/// Markup a report must never contain. Every `<` of a text is escaped, so each `<` of the file
+/// opens a tag written by the renderer: the tags are checked one by one.
+fn assert_safe(html: &str) {
+    let allowed = [
+        "!doctype",
+        "html",
+        "head",
+        "meta",
+        "title",
+        "style",
+        "body",
+        "div",
+        "header",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "p",
+        "dl",
+        "dt",
+        "dd",
+        "main",
+        "section",
+        "ul",
+        "li",
+        "a",
+        "table",
+        "caption",
+        "thead",
+        "tbody",
+        "tr",
+        "th",
+        "td",
+        "figure",
+        "figcaption",
+        "svg",
+        "text",
+        "rect",
+        "line",
+        "article",
+        "span",
+        "b",
+        "footer",
+    ];
+    let lower = html.to_lowercase();
+    for tag in lower.split('<').skip(1) {
+        let tag = tag.split('>').next().unwrap_or_default();
+        let name = tag
+            .trim_start_matches('/')
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .next()
+            .unwrap_or_default();
+        assert!(allowed.contains(&name), "unexpected tag <{tag}>");
+        assert!(!tag.contains("style="), "inline style: <{tag}>");
+        assert!(!tag.contains("src="), "resource: <{tag}>");
+        assert!(
+            !tag.contains("http://") && !tag.contains("https://"),
+            "URL: <{tag}>"
+        );
+        assert!(
+            !tag.split_whitespace().any(|a| a.starts_with("on")),
+            "event handler: <{tag}>"
+        );
+        if let Some(href) = tag.split("href=\"").nth(1) {
+            assert!(href.starts_with('#'), "external link: <{tag}>");
+        }
+        if name == "meta" {
+            assert!(!tag.contains("refresh"), "redirect: <{tag}>");
+        }
+    }
+    // Only the renderer's bold label, never one from the capture.
+    assert_eq!(
+        lower.matches("<b>").count(),
+        lower.matches("<p class=\"rec\">").count()
+    );
+    assert_eq!(lower.matches("<style>").count(), 1, "one style sheet");
+    assert_eq!(
+        lower.matches("</style>").count(),
+        1,
+        "the style sheet is never closed early"
+    );
+    let css = lower
+        .split("<style>")
+        .nth(1)
+        .unwrap()
+        .split("</style>")
+        .next()
+        .unwrap();
+    assert!(
+        !css.contains("url(") && !css.contains("@import"),
+        "no resource loaded by CSS"
+    );
+    // The CSP comes first in the head, before anything that could load.
+    let csp = lower
+        .find("<meta http-equiv=\"content-security-policy\" content=\"default-src &#39;none&#39;; style-src &#39;sha256-")
+        .expect("CSP meta");
+    assert!(csp < lower.find("<title>").unwrap());
+    assert!(csp < lower.find("<style>").unwrap());
+}
+
+#[test]
+fn hostile_capture_is_escaped_in_every_report() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (catalog, id) = imported(tmp.path());
+    let session = catalog.open_session(&id, OpenMode::ReadOnly).unwrap();
+    for kind in [ReportKind::Summary, ReportKind::Technical] {
+        for lang in [Lang::En, Lang::Fr] {
+            let (report, html) = generate(session.conn(), &ReportOptions::new(kind, lang));
+            assert_safe(&html);
+            assert!(!html.contains(PASSWORD), "secret printed by default");
+            assert!(html.contains("capture &lt;script&gt;alert(1)&lt;/script&gt;"));
+            assert!(html.contains(&format!("<html lang=\"{}\">", lang.as_str())));
+            if kind == ReportKind::Technical {
+                assert!(
+                    html.contains("x&lt;script&gt;alert(1)&lt;/script&gt;.evil.test"),
+                    "DNS name"
+                );
+                assert!(
+                    html.contains("&lt;/style&gt;&lt;script&gt;alert(2)"),
+                    "HTTP host"
+                );
+                assert!(
+                    html.contains("[U+202E]fdp.exe"),
+                    "bidi override shown, not applied"
+                );
+                assert!(html.contains("&lt;b&gt;bob&lt;/b&gt;"), "FTP user");
+                assert!(html.contains("&lt;style&gt;evil.pcap"), "source file name");
+                let creds = report.credentials.as_ref().unwrap();
+                assert!(
+                    creds
+                        .items
+                        .iter()
+                        .any(|c| c.has_secret && c.secret.is_none())
+                );
+            }
+            // The plain-text FTP login is a finding of both reports.
+            assert!(
+                report
+                    .findings
+                    .iter()
+                    .any(|f| f.rule == model::RuleId::CleartextCredentials)
+            );
+        }
+    }
+}
+
+#[test]
+fn credentials_are_masked_unless_asked() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (catalog, id) = imported(tmp.path());
+    let session = catalog.open_session(&id, OpenMode::ReadOnly).unwrap();
+    let base = ReportOptions::new(ReportKind::Technical, Lang::En);
+    let (masked, html) = generate(session.conn(), &base);
+    assert!(!html.contains(PASSWORD));
+    assert!(!format!("{masked:?}").contains(PASSWORD), "never even read");
+    assert!(html.contains(strings_en().secret_hidden));
+    assert!(html.contains(strings_en().credentials_hidden));
+
+    let shown = ReportOptions {
+        show_credentials: true,
+        ..base
+    };
+    let (_, html) = generate(session.conn(), &shown);
+    assert!(html.contains(PASSWORD));
+    assert!(html.contains(strings_en().credentials_shown));
+    // The summary never prints a secret, whatever the option.
+    let summary = ReportOptions {
+        show_credentials: true,
+        ..ReportOptions::new(ReportKind::Summary, Lang::En)
+    };
+    let (_, html) = generate(session.conn(), &summary);
+    assert!(!html.contains(PASSWORD));
+}
+
+fn strings_en() -> &'static i18n::Strings {
+    i18n::strings(Lang::En)
+}
+
+/// A session written by hand: hostile texts in the columns that only SQL can fill easily.
+fn handmade() -> (tempfile::TempDir, Session) {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let s = Session::open(tmp.path().join("s"), OpenMode::ReadWrite).unwrap();
+    let h = HOSTILE;
+    s.conn()
+        .execute_batch(&format!(
+            "INSERT INTO chunks (id, seq, path, format, status, packets, bytes, file_size, first_ts, last_ts, head_hash) \
+             VALUES (0, 1, '/x/{h}.pcapng', 'pcapng', 'ok', 10, 1000, 2000, 1000, 9000, '{h}'); \
+             INSERT INTO anomalies (kind, chunk_id, ts) VALUES ('time_gap', 0, 5000); \
+             INSERT INTO hosts (ip, names, country, category, first_ts, last_ts) VALUES \
+               ('10.0.0.1', '[\"{h}\"]', NULL, 'private', 1000, 9000), \
+               ('203.0.113.7', '[\"</style>\"]', 'FR', 'public', 1000, 2000); \
+             INSERT INTO host_traffic (ip, bytes_sent, bytes_received) VALUES ('10.0.0.1', 500, 70), ('203.0.113.7', 70, 500); \
+             INSERT INTO flows (id, transport, src_ip, src_port, dst_ip, dst_port, first_ts, last_ts, bytes_fwd, bytes_rev, \
+               packets_fwd, packets_rev, app_proto, tcp_state) VALUES \
+               (3, 6, '10.0.0.1', 40000, '203.0.113.7', 443, 1000, 2000, 500, 70, 4, 3, 'tls', 'closed'), \
+               (8, 17, '10.0.0.1', 5353, '10.0.0.2', 53, 8000, 8500, 60, 0, 1, 0, '{h}', NULL); \
+             INSERT INTO conversations (src_ip, dst_ip, first_ts, last_ts, bytes_fwd, bytes_rev, packets_fwd, packets_rev, flows) \
+               VALUES ('10.0.0.1', '203.0.113.7', 1000, 2000, 500, 70, 4, 3, 1); \
+             INSERT INTO timeseries (bucket_s, proto, bytes, packets) VALUES (0, 'tls', 570, 7), (0, '{h}', 60, 1); \
+             INSERT INTO tls_sessions (id, ts, client_ip, client_port, server_ip, server_port, sni, version, ja3_hash, ja4, \
+               outcome, cert_status, leaf_sha256) VALUES (3, 1500, '10.0.0.1', 40000, '203.0.113.7', 443, '{h}', 769, '{h}', \
+               't13d', 'complete', 'present', 'ab'); \
+             INSERT INTO tls_certificates (sha256, sha1, size, subject_cn, issuer_cn) VALUES ('ab', 'cd', 10, '{h}', '</style>'); \
+             INSERT INTO dns_messages (ts, transport, proto, client_ip, client_port, server_ip, server_port, txid, opcode, qname, \
+               qtype, has_query, has_response) VALUES (8100, 17, 'dns', '10.0.0.1', 5353, '10.0.0.2', 53, 1, 'QUERY', '{h}', 'A', 1, 0); \
+             INSERT INTO objects (sha256, size, mime, occurrences, first_ts, last_ts, flow_id, seq, client_ip, server_ip, \
+               server_port, uri, format, category, mismatch, declared_type) VALUES ('ee', 10, 'application/x-dosexec', 1, 1600, \
+               1600, 3, 0, '10.0.0.1', '203.0.113.7', 443, '/{h}/invoice\u{202e}fdp.exe', 'exe', 'executable', 1, '{h}'); \
+             INSERT INTO credentials (fingerprint, protocol, kind, secret_state, flow_id, client_ip, server_ip, username, \
+               domain, secret, first_ts, last_ts) VALUES ('f', 'http', 'http-basic', 'plaintext', 3, '10.0.0.1', \
+               '203.0.113.7', '{h}', '</style>', 'TopSecret-{h}', 1700, 1700); \
+             INSERT INTO meta (key, value) VALUES ('stats.first_ts', '1000'), ('stats.last_ts', '9000'), ('stats.packets', '8');"
+        ))
+        .unwrap();
+    (tmp, s)
+}
+
+#[test]
+fn handmade_hostile_rows_are_escaped() {
+    let (_t, s) = handmade();
+    for lang in [Lang::En, Lang::Fr] {
+        for show in [false, true] {
+            let options = ReportOptions {
+                show_credentials: show,
+                ..ReportOptions::new(ReportKind::Technical, lang)
+            };
+            let (report, html) = generate(s.conn(), &options);
+            assert_safe(&html);
+            assert!(html.contains("invoice[U+202E]fdp.exe"));
+            assert_eq!(html.contains("TopSecret-"), show);
+            assert!(
+                report
+                    .findings
+                    .iter()
+                    .any(|f| f.rule == model::RuleId::MisleadingDocument)
+            );
+            assert!(
+                report
+                    .findings
+                    .iter()
+                    .any(|f| f.rule == model::RuleId::ObsoleteTls)
+            );
+        }
+    }
+}
+
+#[test]
+fn the_range_filters_records_and_folded_items() {
+    let (_t, s) = handmade();
+    let whole = ReportOptions::new(ReportKind::Technical, Lang::En);
+    let (all, _) = generate(s.conn(), &whole);
+    assert_eq!(all.volume.flows, 2);
+    assert_eq!(all.volume.hosts, 2);
+    let dns = |r: &Report| {
+        r.modules
+            .iter()
+            .find(|m| m.module == model::Module::Dns)
+            .map(model::ModuleData::main_count)
+    };
+    assert_eq!(dns(&all), Some(1));
+
+    // [7000, 9001): the DNS query and the UDP flow, not the TLS session nor its flow.
+    let late = ReportOptions {
+        range: TimeRange::new(7000, 9001),
+        ..whole.clone()
+    };
+    let (r, html) = generate(s.conn(), &late);
+    assert_eq!(r.volume.flows, 1);
+    assert_eq!(r.volume.hosts, 1, "the public host ended at 2000");
+    assert_eq!(dns(&r), Some(1));
+    assert!(
+        r.findings
+            .iter()
+            .all(|f| f.rule != model::RuleId::ObsoleteTls)
+    );
+    assert!(
+        r.findings
+            .iter()
+            .all(|f| f.rule != model::RuleId::CleartextCredentials)
+    );
+    let hosts = r.hosts.as_ref().unwrap();
+    assert_eq!(hosts.flows.len(), 1);
+    assert_eq!(hosts.flows[0].id, 8);
+    assert_eq!(
+        hosts.conversations.len(),
+        1,
+        "summed from the flows in the range"
+    );
+    assert!(html.contains(strings_en().range_note));
+    // Source files and anomalies stay those of the session.
+    assert_eq!(r.sources.as_ref().unwrap().chunks, 1);
+    assert_eq!(r.volume.anomalies, 1);
+
+    // A range outside the session: empty but valid.
+    let outside = ReportOptions {
+        range: TimeRange::new(100_000, 200_000),
+        ..whole
+    };
+    let (r, html) = generate(s.conn(), &outside);
+    assert_eq!(r.volume.flows, 0);
+    assert_eq!(r.findings, []);
+    assert!(html.contains(strings_en().empty_range));
+}
+
+#[test]
+fn sections_select_the_parts_read() {
+    let (_t, s) = handmade();
+    let options = ReportOptions::new(ReportKind::Technical, Lang::Fr)
+        .with_sections([Section::Web, Section::Findings]);
+    let (r, html) = generate(s.conn(), &options);
+    assert_eq!(r.sections, [Section::Findings, Section::Web]);
+    assert!(r.sources.is_none() && r.hosts.is_none() && r.credentials.is_none());
+    assert!(r.modules.iter().all(|m| m.module.section() == Section::Web));
+    assert_eq!(r.modules.len(), 3);
+    assert!(html.contains("id=\"web\""));
+    assert!(!html.contains("id=\"sources\""));
+
+    let summary = ReportOptions::new(ReportKind::Summary, Lang::En);
+    let (r, _) = generate(s.conn(), &summary);
+    assert!(r.modules.is_empty() && r.hosts.is_none());
+    assert_ne!(r.findings, []);
+    assert!(
+        r.observed
+            .modules
+            .iter()
+            .any(|(m, _)| *m == model::Module::Tls)
+    );
+}
+
+#[test]
+fn progress_reaches_the_total_and_cancellation_stops() {
+    let (_t, s) = handmade();
+    let options = ReportOptions::new(ReportKind::Technical, Lang::En);
+    let mut seen = Vec::new();
+    build(
+        s.conn(),
+        &input("x"),
+        &options,
+        generator(),
+        &CancelFlag::new(),
+        &mut |p| seen.push(p),
+    )
+    .unwrap();
+    let last = seen.last().unwrap();
+    assert_eq!(last.done, last.total);
+    assert!(seen.windows(2).all(|w| w[0].done < w[1].done));
+
+    // Cancelled during the build: the next step stops it.
+    let cancel = CancelFlag::new();
+    let flag = cancel.clone();
+    let result = build(
+        s.conn(),
+        &input("x"),
+        &options,
+        generator(),
+        &cancel,
+        &mut |p| {
+            if p.done == 2 {
+                flag.cancel();
+            }
+        },
+    );
+    assert!(matches!(result, Err(ReportError::Cancelled)), "{result:?}");
+
+    // The connection is still usable after an interrupted build.
+    let n: i64 = s
+        .conn()
+        .query_row("SELECT count(*) FROM flows", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 2);
+}
+
+#[test]
+fn files_are_written_once_and_partial_files_removed() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dest = tmp.path().join("r.html");
+    assert_eq!(write_file("abc", &dest).unwrap(), 3);
+    assert_eq!(std::fs::read_to_string(&dest).unwrap(), "abc");
+    assert!(matches!(
+        write_file("x", &dest),
+        Err(ReportError::DestinationExists(_))
+    ));
+    assert_eq!(std::fs::read_to_string(&dest).unwrap(), "abc");
+    assert!(!part_path(&dest).exists());
+
+    for name in ["a.html.part", "b.html", "c.pcapng.part"] {
+        std::fs::write(tmp.path().join(name), "").unwrap();
+    }
+    assert_eq!(remove_orphan_parts(tmp.path()), 1);
+    assert!(tmp.path().join("c.pcapng.part").exists());
+    assert_eq!(remove_orphan_parts(&tmp.path().join("missing")), 0);
+}
+
+#[test]
+fn reports_are_reproducible() {
+    let (_t, s) = handmade();
+    let options = ReportOptions {
+        generated_at_ns: 1_794_146_592_000_000_000,
+        ..ReportOptions::new(ReportKind::Summary, Lang::Fr)
+    };
+    let (_, a) = generate(s.conn(), &options);
+    let (_, b) = generate(s.conn(), &options);
+    assert_eq!(a, b);
+    assert!(a.contains("2026-11-08 14:03:12 UTC"));
+}

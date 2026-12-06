@@ -3143,6 +3143,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "netsift-report"
+version = "0.2.0"
+dependencies = [
+ "base64 0.23.1",
+ "insta",
+ "netsift-engine",
+ "netsift-fixtures",
+ "netsift-store",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "netsift-store"
 version = "0.2.0"
 dependencies = [

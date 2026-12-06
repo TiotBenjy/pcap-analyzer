@@ -77,19 +77,19 @@ pub struct Texts {
 const EN: Texts = Texts {
     startup_title: "NetSift cannot start",
     startup_intro: "The local analysis service could not be started.",
-    close_title: "Import in progress",
-    close_body: "An import is running. If you quit now, it stops and the session is kept as incomplete.",
+    close_title: "Import or folder watch in progress",
+    close_body: "An import or a folder watch is running. If you quit now, it stops: an interrupted import keeps its session as incomplete, and a folder watch is not restarted at the next launch.",
     close_quit: "Quit",
-    close_keep: "Keep importing",
+    close_keep: "Keep running",
 };
 
 const FR: Texts = Texts {
     startup_title: "NetSift ne peut pas démarrer",
     startup_intro: "Le service d'analyse local n'a pas pu démarrer.",
-    close_title: "Import en cours",
-    close_body: "Un import est en cours. Si vous quittez maintenant, il s'arrête et la session est conservée comme incomplète.",
+    close_title: "Import ou surveillance en cours",
+    close_body: "Un import ou une surveillance de dossier est en cours. Si vous quittez maintenant, il s'arrête : un import interrompu laisse sa session incomplète, et une surveillance n'est pas relancée au prochain démarrage.",
     close_quit: "Quitter",
-    close_keep: "Continuer l'import",
+    close_keep: "Continuer",
 };
 
 pub fn texts(lang: Language) -> &'static Texts {

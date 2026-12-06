@@ -81,6 +81,7 @@ pub(crate) fn summary(state: &ServerState, info: &SessionInfo) -> SessionSummary
         packets: live.map_or(stats.packets, |p| p.packets),
         chunk_count: stats.chunks,
         anomaly_count: stats.anomalies,
+        watch: state.watches.info(&info.id),
     }
 }
 
@@ -179,6 +180,9 @@ async fn delete(
 ) -> Result<StatusCode, ApiError> {
     let id = parse_id(&id)?;
     blocking(&state, move |s| {
+        // Its watch first, so that it cannot start an append on the session being deleted.
+        // An append that runs keeps the session `importing`: refused below.
+        s.watches.stop_and_wait(&id, crate::watches::STOP_WAIT);
         // `importing` in the catalog means a live import: interrupted ones are recovered as
         // `incomplete` at startup. It may run in another process (CLI), outside the registry.
         let running = s.imports.is_running(&id) || info(s, &id)?.state == StoreState::Importing;
@@ -188,6 +192,7 @@ async fn delete(
             ));
         }
         s.with_catalog(|c| Ok(c.delete(&id)?))?;
+        s.watches.forget(&id);
         s.imports.forget(&id);
         Ok(StatusCode::NO_CONTENT)
     })

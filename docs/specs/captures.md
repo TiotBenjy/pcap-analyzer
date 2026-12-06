@@ -25,7 +25,15 @@ suivre l'import et vérifier la continuité des chunks.
   déjà présents sont ignorés ; progression par le même flux SSE que l'import. Refus en 409
   `urn:netsift:problem:append-<code>` (`detail` : nom du fichier concerné) : `not-appendable`, `nothing-new`,
   `modified`, `earlier`, `overlap`, `linktype`. Pendant l'ajout, la session est `importing`.
-- `DELETE /api/v1/sessions/{id}` (supprime la base et les blobs, jamais les captures sources).
+- `POST /api/v1/sessions/{id}/watch { path, interval_s?, settle_s? }` -> `WatchInfo` (202) : surveille un
+  dossier pour une session `ready` ou `incomplete` et y ajoute ses nouveaux chunks fermés (ADR-041) ;
+  `DELETE /api/v1/sessions/{id}/watch` (204) l'arrête après l'ajout en cours. `POST /api/v1/sessions/import`
+  accepte `watch { interval_s?, settle_s? }` : il n'importe que les chunks fermés du dossier puis démarre la
+  surveillance. L'état est dans `SessionSummary.watch` (`active`, dernier passage, ajouts, chunks ajoutés,
+  fichiers en attente, fichier en cours d'écriture, erreur `{ code, file }`) ; les ajouts publient leur
+  progression sur le flux SSE de la session. Refusé par un serveur `--read-only`.
+- `DELETE /api/v1/sessions/{id}` (supprime la base et les blobs, jamais les captures sources ; arrête la
+  surveillance de la session).
 - `GET /api/v1/sessions/{id}/chunks`, `GET /api/v1/sessions/{id}/anomalies`.
 
 ## Mise en page
@@ -46,11 +54,22 @@ suivre l'import et vérifier la continuité des chunks.
      en cours (« Finalisation : construction des index ») et le pourcentage devient « Étape n sur N ».
      L'utilisateur peut fermer l'assistant, l'import continue (indicateur dans l'en-tête, « Finalisation n/N »
      pendant les étapes).
+   - surveillance (ADR-041) : pour un dossier d'un seul jeu, sans sous-dossiers, l'étape 2 (import ou ajout)
+     propose « Surveiller le dossier » et l'intervalle entre deux ajouts (30 s, 1, 5 ou 15 min, 1 min par
+     défaut) ; la note rappelle que le fichier le plus récent n'est lu qu'à l'apparition du suivant et que la
+     session est indisponible pendant un ajout ; le bouton devient « Lancer la surveillance ». Depuis une
+     session, l'assistant se ferme une fois la surveillance lancée ; depuis un import, il suit l'import.
    - ajout de chunks (« Ajouter des chunks à <session> ») : même assistant ; l'étape 1 propose dossier ou fichier,
      l'étape 2 n'a pas de nom de session mais rappelle la règle (chunks déjà présents ignorés, nouveaux chunks
      après la fin de la session, flux en cours à la jonction scindés en deux flux) ; un refus est expliqué dans
      l'étape 2 (« <fichier> commence avant la fin de la session. ») ; l'étape 3 est la progression de l'import.
-4. Détail de session (onglet « Sources » accessible depuis l'Overview) : frise de couverture des chunks
+4. Carte « Surveillance de dossiers », au-dessus du tableau, s'il y a une surveillance : une ligne par
+   session surveillée (nom, badge « Surveillance active », « Ajout en cours », « Arrêtée sur une erreur »,
+   dossier, erreur, dernier passage, chunks ajoutés, fichiers en attente, fichier en cours d'écriture),
+   bouton « Arrêter » (ou « Effacer » une fois arrêtée). Une icône discrète précède le nom de la session
+   surveillée dans le tableau et les cartes. La liste est rafraîchie toutes les 3 s tant qu'une surveillance
+   est active.
+5. Détail de session (onglet « Sources » accessible depuis l'Overview) : frise de couverture des chunks
    (un segment par chunk, trous en hachures, chevauchements en surbrillance), tableau des chunks, anomalies.
 
 Responsive : sous 768 px, le tableau des sessions passe en cartes ; la frise reste lisible (défilement horizontal interne).
@@ -64,3 +83,6 @@ Responsive : sous 768 px, le tableau des sessions passe en cartes ; la frise res
 - Supprimer une session ne touche pas aux fichiers sources (test).
 - Importer A puis ajouter B donne la même session qu'importer A+B (ADR-040, test d'équivalence) ; un ajout
   refusé ne modifie pas la session.
+- Surveiller un dossier qui grandit donne la session de l'import unique (ADR-041, une fois le dernier chunk
+  ajouté) ; le fichier en cours d'écriture n'est jamais lu ; les fichiers arrivés pendant un ajout sont
+  ajoutés ensemble ; un dossier disparu ou un chunk refusé arrête la surveillance avec l'erreur visible.

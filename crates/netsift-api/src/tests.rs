@@ -274,6 +274,8 @@ fn contract_routes() -> Vec<(&'static str, String)> {
         ("POST", "/api/v1/sessions/import".to_owned()),
         ("POST", format!("/api/v1/sessions/{id}/cancel")),
         ("POST", format!("/api/v1/sessions/{id}/append")),
+        ("POST", format!("/api/v1/sessions/{id}/watch")),
+        ("DELETE", format!("/api/v1/sessions/{id}/watch")),
         ("GET", format!("/api/v1/sessions/{id}/events")),
         ("GET", format!("/api/v1/sessions/{id}/chunks")),
         ("GET", format!("/api/v1/sessions/{id}/anomalies")),
@@ -356,7 +358,7 @@ async fn unknown_sessions_and_paths_are_404() {
         if !uri.contains(UNKNOWN_ID) {
             continue;
         }
-        let body = if uri.ends_with("/append") {
+        let body = if uri.ends_with("/append") || uri.ends_with("/watch") {
             json!({ "path": "/x" })
         } else {
             json!({ "name": "n" })
@@ -1351,4 +1353,227 @@ async fn total_chunks(env: &Env, id: &str) -> u64 {
         .call("GET", &format!("/api/v1/sessions/{id}"), &Value::Null)
         .await;
     summary["chunk_count"].as_u64().unwrap()
+}
+
+/// Polls the summary of a session until `done` holds (60 s at most).
+async fn wait_summary(env: &Env, id: &str, done: impl Fn(&Value) -> bool) -> Value {
+    let uri = format!("/api/v1/sessions/{id}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let (status, summary) = env.call("GET", &uri, &Value::Null).await;
+        assert_eq!(status, StatusCode::OK);
+        if done(&summary) {
+            return summary;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "condition never met: {summary}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Copies `files` into `dir` one by one, each modified after the previous one.
+fn copy_in_order(files: &[PathBuf], dir: &Path, first_s: u64) {
+    std::fs::create_dir_all(dir).unwrap();
+    for (i, f) in files.iter().enumerate() {
+        let to = dir.join(f.file_name().unwrap());
+        std::fs::copy(f, &to).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&to)
+            .unwrap()
+            .set_modified(
+                std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + first_s + i as u64),
+            )
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn import_and_watch_a_folder_end_to_end() {
+    let env = Env::writable();
+    let staging = env.tmp.path().join("staging");
+    let files = write_chunks(&staging, "cap", 6);
+    assert!(files.len() >= 5);
+    let run = env.captures().join("live");
+    copy_in_order(&files[..3], &run, 0);
+
+    // The import reads the closed chunks only: the newest file is left to the watch.
+    let (status, json) = env
+        .call(
+            "POST",
+            "/api/v1/sessions/import",
+            &json!({ "path": run.to_str().unwrap(), "watch": { "interval_s": 5 } }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{json}");
+    let id = json["session_id"].as_str().unwrap().to_owned();
+    let (name, _) = env.events(&id).await.pop().unwrap();
+    assert_eq!(name, "done");
+    let summary = wait_summary(&env, &id, |s| s["watch"]["last_pass_us"].is_i64()).await;
+    assert_eq!(summary["chunk_count"], 2);
+    let watch = &summary["watch"];
+    assert_eq!(watch["active"], true);
+    assert_eq!(watch["path"], run.to_str().unwrap());
+    assert_eq!(watch["interval_s"], 5);
+    assert_eq!(watch["error"], Value::Null);
+    assert_eq!(
+        watch["open_file"],
+        files[2].file_name().unwrap().to_str().unwrap()
+    );
+
+    // New chunks: every closed one is appended (the one already stable first, the others once
+    // unchanged between two listings), the newest stays out.
+    copy_in_order(&files[3..], &run, 10);
+    let summary = wait_summary(&env, &id, |s| {
+        s["chunk_count"] == files.len() - 1
+            && s["state"] == "ready"
+            && !s["watch"]["appending"].as_bool().unwrap()
+    })
+    .await;
+    assert!(summary["watch"]["appends"].as_u64().unwrap() >= 1);
+    assert_eq!(summary["chunk_count"], files.len() - 1);
+    assert_eq!(summary["watch"]["chunks_added"], files.len() - 3);
+    assert_eq!(summary["watch"]["pending"], 0);
+    // The append published its events on the stream of the session.
+    let (name, last) = env.events(&id).await.pop().unwrap();
+    assert_eq!(name, "done");
+    assert_eq!(last["state"], "ready");
+
+    // A second watch of the session is refused; stopping forgets the watch.
+    let watch_uri = format!("/api/v1/sessions/{id}/watch");
+    let (status, json) = env
+        .call(
+            "POST",
+            &watch_uri,
+            &json!({ "path": run.to_str().unwrap() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    let (status, _) = env.call("DELETE", &watch_uri, &Value::Null).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let summary = wait_summary(&env, &id, |_| true).await;
+    assert!(summary.get("watch").is_none(), "{summary}");
+    let (status, _) = env.call("DELETE", &watch_uri, &Value::Null).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    // Watching again, then the folder disappears: the watch stops with the error, the session
+    // is intact.
+    // Until the previous thread ends (at most one sleep slice), a new watch is refused.
+    let body = json!({ "path": run.to_str().unwrap(), "interval_s": 5, "settle_s": 1 });
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let json = loop {
+        let (status, json) = env.call("POST", &watch_uri, &body).await;
+        if status == StatusCode::ACCEPTED {
+            break json;
+        }
+        assert_eq!(status, StatusCode::CONFLICT, "{json}");
+        assert!(
+            json["detail"].as_str().unwrap().contains("stopping"),
+            "{json}"
+        );
+        assert!(std::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!(json["active"], true);
+    assert_eq!(json["settle_s"], 1);
+    wait_summary(&env, &id, |s| s["watch"]["last_pass_us"].is_i64()).await;
+    std::fs::remove_dir_all(&run).unwrap();
+    let summary = wait_summary(&env, &id, |s| s["watch"]["active"] == false).await;
+    assert_eq!(summary["watch"]["error"]["code"], "folder-unavailable");
+    assert_eq!(summary["watch"]["error"]["file"], Value::Null);
+    assert_eq!(summary["state"], "ready");
+    assert_eq!(summary["chunk_count"], files.len() - 1);
+
+    // Deleting the session forgets its watch.
+    let (status, _) = env
+        .call("DELETE", &format!("/api/v1/sessions/{id}"), &Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(env.state.watches.info(&id.parse().unwrap()).is_none());
+}
+
+#[tokio::test]
+async fn watch_requests_are_checked() {
+    let env = Env::writable();
+    let run = env.captures().join("run");
+    let files = write_chunks(&run, "cap", 4);
+    let id = env.import(&run).await;
+    env.events(&id).await;
+    let watch_uri = format!("/api/v1/sessions/{id}/watch");
+    let path = run.to_str().unwrap();
+    for (body, expected) in [
+        (
+            json!({ "path": path, "interval_s": 4 }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({ "path": path, "settle_s": 3601 }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({ "path": files[0].to_str().unwrap() }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (json!({ "path": "/etc" }), StatusCode::FORBIDDEN),
+    ] {
+        let (status, json) = env.call("POST", &watch_uri, &body).await;
+        assert_eq!(status, expected, "{body} {json}");
+    }
+    // Sessions being imported or failed take no chunks.
+    for state in [
+        netsift_store::SessionState::Importing,
+        netsift_store::SessionState::Failed,
+    ] {
+        let busy = catalog_session(&env, state, None);
+        let (status, json) = env
+            .call(
+                "POST",
+                &format!("/api/v1/sessions/{busy}/watch"),
+                &json!({ "path": path }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{state}");
+        assert_eq!(json["type"], "urn:netsift:problem:append-not-appendable");
+    }
+    // An import that starts a watch needs a folder with a closed chunk, without subfolders or
+    // groups.
+    let lone = env.captures().join("lone");
+    copy_into(&files[..1], &lone);
+    for body in [
+        json!({ "path": lone.to_str().unwrap(), "watch": {} }),
+        json!({ "path": path, "watch": {}, "recursive": true }),
+        json!({ "path": path, "watch": {}, "group_ids": [0] }),
+        json!({ "path": files[0].to_str().unwrap(), "watch": {} }),
+        json!({ "path": path, "watch": { "interval_s": 0 } }),
+    ] {
+        let (status, json) = env.call("POST", "/api/v1/sessions/import", &body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body} {json}");
+    }
+
+    // Server shutdown stops the watches.
+    let (status, _) = env.call("POST", &watch_uri, &json!({ "path": path })).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    wait_summary(&env, &id, |s| s["watch"]["last_pass_us"].is_i64()).await;
+    assert_eq!(env.state.watches.running_count(), 1);
+    env.state.begin_shutdown();
+    assert!(env.state.wait_imports(Duration::from_secs(10)).await);
+    let info = env.state.watches.info(&id.parse().unwrap()).unwrap();
+    assert!(!info.active);
+    assert_eq!(info.error, None);
+    assert_eq!(env.state.watches.running_count(), 0);
+
+    // No watch starts once the server stops; one asked by an import says why.
+    let other = catalog_session(&env, netsift_store::SessionState::Ready, None);
+    let other: netsift_store::SessionId = other.parse().unwrap();
+    crate::watches::spawn_after_import(
+        &env.state,
+        &other,
+        run.clone(),
+        crate::watches::settings(netsift_api_core::contract::WatchOptions::default()).unwrap(),
+    );
+    let info = env.state.watches.info(&other).unwrap();
+    assert!(!info.active);
+    assert_eq!(info.error.unwrap().code, "start-failed");
 }

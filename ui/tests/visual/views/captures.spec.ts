@@ -3,6 +3,7 @@ import { mockImportProgress } from '../support/anomalyMocks';
 import { APPEND_SESSION, mockAppend } from '../support/appendMocks';
 import { expectGeoipNotice, mockGeoipNotice } from '../support/geoip';
 import { defineShots, demoSessionId, filled, NO_SESSION } from '../support/shots';
+import { mockWatches } from '../support/watchMocks';
 
 defineShots({
   captures: {
@@ -33,6 +34,30 @@ defineShots({
       const dialog = page.getByRole('dialog', { name: D.views.import.titleProgress });
       await expect(dialog.getByText(D.views.import.done, { exact: true })).toBeVisible();
       await expect(dialog.getByRole('region', { name: D.views.import.warnings }).getByRole('listitem')).toHaveCount(6);
+    },
+  },
+  'captures-watch': {
+    path: '/captures',
+    mock: mockWatches,
+    check: async ({ page, D }) => {
+      // Folder watches: one active, one stopped on a refused chunk.
+      const panel = page.getByRole('list', { name: D.views.captures.watch.title });
+      await expect(panel.getByTestId('watch-row')).toHaveCount(2);
+      await expect(panel.getByText(D.views.captures.watch.state.active, { exact: true })).toBeVisible();
+      await expect(panel.getByRole('status')).toBeVisible();
+    },
+  },
+  'watch-folder': {
+    path: '/captures',
+    mock: mockAppend,
+    check: async ({ page, D }) => {
+      // Watch the folder of a ready session: option checked in the review step.
+      await page.getByRole('button', { name: filled(D.views.captures.addChunks, { name: APPEND_SESSION }) }).click();
+      const dialog = page.getByRole('dialog', { name: filled(D.views.import.titleAppend, { name: APPEND_SESSION }) });
+      await dialog.getByRole('button', { name: D.views.import.selectFolder }).click();
+      await expect(dialog.getByTestId('scan-group')).toHaveCount(1);
+      await dialog.getByRole('checkbox', { name: D.views.import.watch }).check();
+      await expect(dialog.getByRole('button', { name: D.views.import.startWatch, exact: true })).toBeVisible();
     },
   },
   'append-chunks': {

@@ -1793,3 +1793,132 @@ acceptée : la remplacer par une nouvelle qui la référence.
     (fichier manquant, trou), les flux coupés, le compteur MQTT, une ouverture de la session pendant l'ajout,
     les refus, l'annulation, l'échec et le plantage ; tests du store (`append`, index différés, catalogue), de l'API, de la CLI et de
     l'assistant ; comparaison du catalogue périmée (`begin_append_refuses_an_entry_changed_since_it_was_read`).
+
+## ADR-041 — Surveillance d'un dossier de chunks en cours d'écriture
+
+- Contexte : P5.14. Une capture en cours (dumpcap `-b`, tcpdump `-C` / `-G`) doit pouvoir être analysée au fil
+  de l'eau. L'ajout de chunks (ADR-040) sait étendre une session, mais refuse un chunk déjà lu qui a changé
+  depuis (`modified`) et rejoue toutes les étapes de fin d'import sur toute la session à chaque ajout. Il faut
+  donc ne lire un fichier qu'une fois fermé par l'outil de capture, regrouper les nouveaux fichiers, et
+  démarrer, arrêter et signaler proprement la surveillance.
+- Décision :
+  - **sondage, pas de notification système** : chaque passage liste le dossier (`read_dir` et métadonnées :
+    nom, taille, date de modification ; jamais le contenu), toutes les 5 s (`DEFAULT_POLL`, au plus
+    l'intervalle). Une crate de notification (`notify` : inotify, FSEvents, ReadDirectoryChangesW) ne voit pas
+    de façon fiable les partages réseau (SMB, NFS) où arrivent souvent les captures, ne dit pas quand un
+    fichier est fermé (le critère ci-dessous reste nécessaire) et ajoute des threads et du code par système ;
+    un listing toutes les 5 s coûte quelques millisecondes pour des milliers de fichiers. Non récursif ;
+    fichiers cachés ignorés (nom commençant par `.` : fichiers temporaires des outils de copie et de
+    synchronisation) ; borné à 100 000 entrées parcourues, fichiers cachés et sous-dossiers compris (au-delà,
+    arrêt `too-many-files`). Jusqu'à 2 listings en échec de suite sont tolérés (partage réseau un instant
+    injoignable) ; au 3e, arrêt `folder-unavailable` ;
+  - **un fichier n'est lu qu'une fois fermé** : parmi les fichiers nommés comme des captures (`.pcap`,
+    `.pcapng`, `.cap`, `.dmp`, numérotés par tcpdump `-C` comme `cap.pcap12`, numéro seul, sans extension,
+    éventuellement suffixés `.gz`, `.zst` ou `.lz4`), **deux** sont tenus pour ouverts : le plus récent par
+    date de modification et le dernier dans l'ordre naturel des noms (`cap.pcap10` après `cap.pcap9`,
+    `_00012_` après `_00011_`). Ils ne sont ni ouverts ni sondés tant que d'autres fichiers n'ont pas pris
+    leur place. Le seul critère de date ne suffit pas : un fichier étranger plus récent (journal,
+    `Thumbs.db`, `desktop.ini`), une date dans le futur, un recul d'horloge (N+1 daté avant N), un second
+    outil ou une compression après rotation (`-z gzip`, dont le `.gz` est plus récent que le fichier en
+    cours) feraient lire tronqué le chunk en cours d'écriture, refusé ensuite (`modified`). De plus, un
+    fichier n'est jamais lu si sa taille ou sa date ont changé depuis le listing précédent : un fichier
+    n'est donc lu qu'au deuxième passage qui le voit identique (avant un import qui démarre la surveillance :
+    deux listings à 1 s d'intervalle). dumpcap et tcpdump ferment le fichier N avant de créer N+1, sur tous
+    les systèmes ; sous Windows, la taille et la date d'un fichier ouvert lues dans le répertoire peuvent
+    être en retard, d'où le critère du nom. Seuls les nouveaux fichiers fermés sont inventoriés :
+    `netsift_engine::plan_files` sonde une liste de fichiers et non le dossier entier, `ingest_files` et
+    `append_files` importent ou ajoutent à partir d'elle. Option `settle_s` (0 par défaut, 3 600 au plus) : un
+    fichier fermé doit en plus garder la même taille et la même date pendant ce délai (dossier rempli par une
+    copie ou une synchronisation qui n'écrit pas dans un fichier caché) ;
+  - **nouveaux fichiers** : ceux que la session ne contient pas tels quels (même chemin, taille et date que
+    sa ligne `chunks`) et qui n'ont pas déjà été donnés à un ajout. L'ajout reçoit les nouveaux fichiers fermés
+    et le dernier chunk de la session encore présent, qu'il ignore (déjà lu) mais qui permet de reconnaître un
+    jeu tcpdump `-C`, qui demande deux fichiers, avec son numéro de séquence ; si cet ensemble forme deux jeux,
+    l'ajout est refait sans lui. Une copie d'un chunk déjà lu ou un fichier qui n'est pas une capture
+    (`nothing-new`, aucune capture) est noté et n'est plus proposé, sans erreur ; une copie compressée d'un
+    chunk de la session (même dossier, même nom suffixé `.gz`, `.zst` ou `.lz4` : tcpdump `-z`) n'est jamais
+    proposée, ce qui évite un refus `overlap` quand l'outil compresse après la rotation ;
+  - **regroupement** : un ajout prend tous les nouveaux fichiers fermés, et ne commence jamais moins de
+    `interval_s` après la fin du précédent : les fichiers arrivés pendant un ajout ou pendant ce délai sont
+    lus ensemble par le suivant. Le premier ajout d'une surveillance n'attend pas. Valeur par défaut :
+    **60 s** (5 s à 24 h). Un ajout rejoue toutes les étapes de fin d'import et les index secondaires (environ
+    44 s sur la session du banc de 5 Go, ADR-023, ADR-040) et rend la session `importing` (ses vues répondent
+    409) : avec 60 s entre deux ajouts, une grosse session reste consultable plus de la moitié du temps, une
+    petite presque tout le temps ; une rotation rapide (`-b filesize` sur un lien chargé, plusieurs fichiers
+    par minute) donne un ajout par minute et non un par fichier ; une rotation usuelle (`-b duration:60` à
+    `300`) n'est retardée que d'une minute au plus. Chaque jonction entre deux ajouts scinde les flux en
+    cours (ADR-040) : un intervalle plus long en scinde moins ;
+  - **import et surveillance** : importer un dossier pendant la capture lirait le fichier ouvert, ensuite
+    refusé (`modified`) par la surveillance. `POST /sessions/import` accepte donc `watch { interval_s?,
+    settle_s? }` : l'import ne lit que les chunks fermés (`ingest_files`), puis la surveillance démarre sur la
+    nouvelle session si elle est `ready`. Il faut un dossier d'un seul jeu, sans `recursive` ni `group_ids`, et
+    au moins un chunk fermé (sinon 400 : attendre que l'outil commence son deuxième fichier). Sur une session
+    existante : `POST /sessions/{id}/watch { path, interval_s?, settle_s? }` (202, session `ready` ou
+    `incomplete`, sinon 409 `append-not-appendable` ; 409 si une surveillance de la session tourne déjà ;
+    400 hors bornes ou si le chemin n'est pas un dossier), `DELETE /sessions/{id}/watch` (204, idempotent) ;
+  - **état et progression** : `SessionSummary.watch` (absent sans surveillance) : dossier, `active`,
+    intervalle, délai de stabilité, début, dernier passage, fin du dernier ajout, nombre d'ajouts, chunks lus,
+    fichiers en attente, fichier en cours d'écriture, ajout en cours, erreur `{ code, file }` (un nom, jamais
+    un chemin ; le détail va au journal). Un ajout de la surveillance compte comme un import : il prend une
+    place de `max_imports` (sinon reporté au passage suivant), apparaît dans `ServerMonitor::running_imports`
+    (confirmation à la fermeture du desktop) et publie sa progression sur le flux SSE de la session, comme
+    `POST .../append` ;
+  - **arrêt et erreurs** : `DELETE` arrête la surveillance après l'ajout en cours ; elle disparaît de l'état de
+    la session aussitôt, mais son thread compte encore (`MAX_WATCHES`, nouvelle surveillance de la session
+    refusée en 409) jusqu'à sa fin ; `POST .../cancel` annule
+    l'ajout en cours (la session garde ce qu'il a lu, `incomplete`, ADR-040) et arrête la surveillance
+    (`cancelled`). Une erreur arrête la surveillance, sans pause ni reprise automatique, et reste visible
+    jusqu'à ce que l'utilisateur relance ou efface : `folder-unavailable` (dossier supprimé, déplacé, démonté,
+    illisible), `too-many-files`, `multiple-groups` (deux outils écrivent le dossier : le critère du fichier le
+    plus récent ne vaut que pour un seul), `append-<refus>` (`overlap`, `earlier`, `modified`, `linktype`,
+    `not-appendable` : la session n'est pas touchée, refus avant écriture), `append-failed` (disque plein,
+    erreur d'E/S ou de base : la session reste `incomplete` avec ce qui a été écrit, ADR-040), `session-gone`.
+    Seule exception : une session `importing` (ajout manuel ou de la CLI en cours) est réessayée au passage
+    suivant. Supprimer la session arrête sa surveillance et attend la fin de son thread (10 s au plus) avant
+    de supprimer, pour qu'aucun ajout ne commence sur une session supprimée ; si un ajout tourne, la session
+    est `importing` et la suppression est refusée. Si la surveillance demandée par un import ne peut pas
+    démarrer (trop de surveillances, arrêt du serveur), l'import reste fait et l'état de la session porte
+    l'erreur `start-failed` ;
+  - **vie du thread** : un thread par surveillance (`netsift-watch`, 16 au plus), endormi entre deux passages.
+    L'arrêt du serveur (`begin_shutdown`) arrête les surveillances et annule leur ajout ; aucune ne démarre
+    ensuite (contrôle sous le verrou du registre) ; `wait_imports` attend leurs threads dans `IMPORT_GRACE`,
+    donc dans le `STOP_LIMIT` du desktop (ADR-012). Le desktop demande confirmation avant de quitter tant
+    qu'une surveillance tourne, même au repos (`ServerMonitor::running_watches`), puisqu'elle ne sera pas
+    relancée ;
+  - **pas de persistance** : une surveillance vit en mémoire et ne redémarre pas au lancement suivant (ni
+    l'API, ni le desktop, ni la CLI). Elle ajoute des données sans action de l'utilisateur et le dossier a pu
+    changer entre deux lancements (capture arrêtée, autre capture) : la relancer reste un choix explicite ;
+  - **horloge** : l'horloge murale ne sert qu'à planifier les passages et à dater l'état ; elle est injectée
+    (`WatchClock`, `SystemClock` en production) pour que les tests n'attendent pas. L'analyse ne connaît que
+    le temps des paquets ;
+  - **CLI** : `netsift watch <dossier> --out <données> [--session <id> | --name <nom>] [--interval 60]
+    [--settle 0] [--shards N]` ; sans `--session`, les chunks fermés du dossier sont d'abord importés dans
+    une nouvelle session ; Ctrl-C arrête la surveillance et annule l'ajout en cours ; code 1 sur erreur ;
+  - **UI** : case « Surveiller le dossier » à l'étape 2 de l'assistant, pour l'import d'un dossier comme pour
+    l'ajout de chunks (dossier d'un seul jeu, sans sous-dossiers), avec l'intervalle (30 s, 1, 5 ou 15 min) ;
+    carte « Surveillance de dossiers » dans la vue Captures (état, dossier, dernier passage, chunks ajoutés,
+    fichiers en attente, fichier en cours d'écriture, erreur, Arrêter ou Effacer) et icône discrète devant le
+    nom de la session surveillée ; liste rafraîchie toutes les 3 s tant qu'une surveillance est active.
+- Conséquences :
+  - le dernier chunk d'une capture terminée reste le dernier par nom et n'est jamais lu par la surveillance :
+    une fois la capture arrêtée, l'utilisateur l'ajoute par « Ajouter des chunks » (ADR-040) ; de même, un
+    fichier daté dans le futur ou un chunk fermé plus récent que le suivant (recul d'horloge) attend qu'un
+    fichier plus récent apparaisse ;
+  - l'étape 2 de l'assistant inventorie le dossier (`/sessions/import/scan`), donc lit l'en-tête et le premier
+    paquet du fichier en cours d'écriture, sans rien enregistrer : seul l'import puis la surveillance
+    n'y touchent pas ;
+  - un anneau qui réutilise ses noms (tcpdump `-C` avec `-W`) réécrit des chunks déjà lus : refus `modified` ;
+    l'anneau de dumpcap (`-b files:N`) supprime les anciens fichiers et en crée de nouveaux, il est pris en
+    charge (les chunks supprimés restent dans la session, mais Save PCAP ne peut plus les relire) ;
+  - chaque ajout coûte au moins la phase `finalizing` de toute la session (suivi de P5.13) : l'intervalle le
+    borne, il ne le supprime pas. Les bornes partagées d'un import (budget des objets) repartent à zéro à
+    chaque ajout (ADR-040) ;
+  - tests : `netsift-engine/tests/watch.rs` (horloge simulée, fichiers écrits par des événements datés) : un
+    dossier qui grandit donne la session de l'import unique, table par table, une fois le dernier chunk
+    ajouté ; le fichier en cours d'écriture n'est lu qu'à l'apparition du suivant, en entier ; fichiers arrivés
+    pendant un ajout ou pendant l'intervalle regroupés ; délai de stabilité ; copies et fichiers qui ne sont
+    pas des captures ; fichier non capture plus récent, fichier daté dans le futur, N+1 daté avant N, copie
+    compressée d'un chunk de la session ; arrêt, annulation, dossier disparu, session supprimée, refus `overlap` sans
+    modification de la session. Tests unitaires du listing, de l'ordre naturel et des codes ; tests de l'API
+    (import puis surveillance de bout en bout, refus, bornes, arrêt du serveur, lecture seule), de la CLI et
+    de la vue Captures.

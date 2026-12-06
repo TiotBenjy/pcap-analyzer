@@ -7,6 +7,7 @@ mod bench;
 mod demo;
 mod export;
 mod ingest;
+mod watch;
 
 use std::io::IsTerminal;
 use std::net::SocketAddr;
@@ -37,6 +38,8 @@ enum Command {
     /// Export data of a session (`pcap`: packets to a pcapng file).
     #[command(subcommand)]
     Export(export::ExportCommand),
+    /// Watch a folder of chunks and append its new closed chunks to a session (ADR-041).
+    Watch(watch::WatchArgs),
     /// Serve the HTTP API (used by `./x.sh dev`, screenshots, and for debugging with curl).
     Serve(ServeArgs),
     /// Generate synthetic demo captures and import them (screenshots, previews).
@@ -205,6 +208,13 @@ fn main() -> Result<ExitCode> {
             export::run(&command, &signal_token(&runtime), &mut std::io::stdout())
         }
         Command::Serve(args) => runtime.block_on(serve(args)).map(|()| ExitCode::SUCCESS),
+        Command::Watch(args) => watch::run(
+            &args,
+            &signal_token(&runtime),
+            &netsift_engine::watch::SystemClock::default(),
+            &mut std::io::stderr(),
+            &mut std::io::stdout(),
+        ),
         #[cfg(feature = "demo")]
         Command::DemoSession(args) => {
             demo::run(&args, &mut std::io::stdout()).map(|()| ExitCode::SUCCESS)

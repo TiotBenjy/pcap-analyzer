@@ -418,4 +418,73 @@ describe('Import wizard', () => {
     expect(m.streamImportEvents).toHaveBeenCalledWith('S9', expect.any(Function), expect.any(AbortSignal));
     expect(m.startImport).not.toHaveBeenCalled();
   });
+  it('watches the folder of a session or of a new import (ADR-041)', async () => {
+    const one = twoGroupScan();
+    m.scanImport.mockResolvedValue({ ...one, groups: one.groups.slice(0, 1) });
+    m.listSessions.mockResolvedValue(page([session({ id: 'S9', name: 'office-uplink' })]));
+    m.startWatch.mockRejectedValueOnce(new ApiError(409, 'urn:netsift:problem:conflict', 'already watched'));
+    const user = setupUser();
+    renderApp('/captures');
+
+    // From the session: the watch adds the chunks itself, no import progress.
+    await user.click(await screen.findByRole('button', { name: 'Add chunks to office-uplink' }));
+    let dialog = await screen.findByRole('dialog', { name: 'Add chunks to office-uplink' });
+    await user.click(await within(dialog).findByRole('button', { name: /office/ }));
+    await within(dialog).findByText('ring_00001_20261108.pcapng');
+    await user.click(within(dialog).getByRole('button', { name: 'Select this folder' }));
+    dialog = await screen.findByRole('dialog', { name: 'Add chunks to office-uplink' });
+    await within(dialog).findAllByTestId('scan-group');
+    await user.click(within(dialog).getByRole('checkbox', { name: /Watch the folder/ }));
+    expect(within(dialog).getByText(/newest file is read once/)).toBeInTheDocument();
+    await user.selectOptions(within(dialog).getByLabelText('Add new chunks at most'), '300');
+    await user.click(within(dialog).getByRole('button', { name: 'Start watching' }));
+    expect(await within(dialog).findByText(/The watch could not start/)).toBeInTheDocument();
+    m.startWatch.mockResolvedValueOnce({
+      path: '/captures/office',
+      active: true,
+      interval_s: 300,
+      settle_s: 0,
+      started_us: 0,
+      last_pass_us: null,
+      last_append_us: null,
+      appends: 0,
+      chunks_added: 0,
+      pending: 0,
+      open_file: null,
+      appending: false,
+      error: null,
+    });
+    await user.click(within(dialog).getByRole('button', { name: 'Start watching' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(m.startWatch).toHaveBeenLastCalledWith('S9', { path: '/captures/office', interval_s: 300, settle_s: null });
+    expect(m.appendChunks).not.toHaveBeenCalled();
+
+    // A new import that starts a watch: no group ids, the watch settings.
+    mockStream();
+    await user.click((await screen.findAllByRole('button', { name: 'Import folder' }))[0] as HTMLElement);
+    dialog = await screen.findByRole('dialog', { name: 'Import a folder' });
+    await user.click(await within(dialog).findByRole('button', { name: /office/ }));
+    await within(dialog).findByText('ring_00001_20261108.pcapng');
+    await user.click(within(dialog).getByRole('button', { name: 'Select this folder' }));
+    dialog = await screen.findByRole('dialog', { name: 'Import a folder' });
+    await within(dialog).findAllByTestId('scan-group');
+    await user.click(within(dialog).getByRole('checkbox', { name: /Watch the folder/ }));
+    expect(within(dialog).getByText(/Closed chunks are imported now/)).toBeInTheDocument();
+    // Subfolders cannot be watched.
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Include subfolders' }));
+    expect(within(dialog).queryByRole('checkbox', { name: /Watch the folder/ })).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Include subfolders' }));
+    await within(dialog).findAllByTestId('scan-group');
+    await user.click(within(dialog).getByRole('button', { name: 'Start watching' }));
+    await screen.findByRole('dialog', { name: 'Import progress' });
+    expect(m.startImport).toHaveBeenCalledWith({
+      path: '/captures/office',
+      group_ids: [],
+      name: 'office',
+      recursive: false,
+      watch: { interval_s: 60, settle_s: null },
+    });
+  });
 });

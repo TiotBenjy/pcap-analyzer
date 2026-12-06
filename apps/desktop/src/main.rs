@@ -112,7 +112,7 @@ fn on_close_requested(window: &tauri::Window, api: &tauri::CloseRequestApi) {
     let Some(desktop) = window.try_state::<Desktop>() else {
         return;
     };
-    match desktop.close.request(desktop.api.running_imports()) {
+    match desktop.close.request(desktop.api.busy()) {
         CloseDecision::Close => {}
         CloseDecision::Wait => api.prevent_close(),
         CloseDecision::Ask => {
@@ -131,7 +131,7 @@ fn on_exit_requested(app: &AppHandle, api: &ExitRequestApi) {
     if app.get_webview_window(MAIN_WINDOW).is_none() {
         return;
     }
-    match desktop.close.request(desktop.api.running_imports()) {
+    match desktop.close.request(desktop.api.busy()) {
         CloseDecision::Close => {}
         CloseDecision::Wait => api.prevent_exit(),
         CloseDecision::Ask => {

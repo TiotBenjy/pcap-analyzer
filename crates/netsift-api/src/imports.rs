@@ -29,9 +29,10 @@ use netsift_api_core::contract::{
 use netsift_api_core::extract::ApiJson;
 use netsift_api_core::session::{Stats, info, parse_id, session_dir};
 use netsift_api_core::{ApiError, blocking, convert, fs};
+use netsift_engine::watch::{WatchSettings, folder_files};
 use netsift_engine::{
     AppendRefusal, CancelToken, EngineError, GroupSelection, IngestOptions, InputPlan, Phase,
-    Progress, append, ingest, kind_name, plan_input,
+    Progress, append, ingest, ingest_files, kind_name, plan_files, plan_input,
 };
 use netsift_store::catalog::MAX_NAME_LEN;
 use netsift_store::{AnomalyRow, Catalog, SessionId, SessionState as StoreState};
@@ -62,6 +63,11 @@ const MAX_FINISHED: usize = 32;
 /// Anomalies listed per group, and skipped files listed, by a scan.
 const MAX_SCAN_ANOMALIES: usize = 100;
 const MAX_SCAN_SKIPPED: usize = 1_000;
+/// Delay between the two listings that tell the closed chunks of an import that starts a watch:
+/// a file that changed between them is left to the watch (ADR-041).
+const CLOSED_PAUSE: Duration = Duration::from_secs(1);
+/// Files listed at most by the watch of an import (`netsift_capture::chunkset::DEFAULT_MAX_FILES`).
+const DEFAULT_MAX_FILES: usize = 100_000;
 /// Smallest capture file (`netsift_capture::chunkset::MIN_CAPTURE_LEN`).
 const MIN_CAPTURE_LEN: u64 = 12;
 /// Walk error reason of special files (`netsift_capture` inventory).
@@ -111,7 +117,7 @@ impl ImportHandle {
     /// [`MAX_WARNINGS`] over an import, [`MAX_WARNINGS_PER_KIND`] per code and chunk, and the
     /// first warning of each code even once repeats filled the list; the full list is in the
     /// `anomalies` table). The progress counts every anomaly found.
-    fn publish(&self, progress: Option<ImportProgress>, anomalies: &[AnomalyRow]) {
+    pub(crate) fn publish(&self, progress: Option<ImportProgress>, anomalies: &[AnomalyRow]) {
         let mut log = lock(&self.log);
         let found = u64::try_from(anomalies.len()).unwrap_or(u64::MAX);
         log.found = log.found.saturating_add(found);
@@ -155,7 +161,7 @@ impl ImportHandle {
         });
     }
 
-    fn finish(&self, last: ImportEvent) {
+    pub(crate) fn finish(&self, last: ImportEvent) {
         self.status.send_modify(|s| s.last = Some(last));
     }
 
@@ -173,7 +179,7 @@ pub(crate) struct Registry {
     active: watch::Sender<usize>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -210,7 +216,7 @@ impl Registry {
         lock(&self.imports).remove(id.as_str());
     }
 
-    fn register(&self, id: &SessionId, cancel: CancelToken) -> Arc<ImportHandle> {
+    pub(crate) fn register(&self, id: &SessionId, cancel: CancelToken) -> Arc<ImportHandle> {
         let handle = Arc::new(ImportHandle {
             cancel,
             status: watch::Sender::new(Status::default()),
@@ -252,14 +258,14 @@ impl Registry {
 }
 
 /// Counts a live import thread; removed when dropped (thread end, or a failed spawn).
-struct Running {
+pub(crate) struct Running {
     state: Arc<ServerState>,
     key: u64,
 }
 
 impl Running {
     /// Counts a new import, or refuses it when `max_imports` are already running.
-    fn new(state: &Arc<ServerState>, cancel: &CancelToken) -> Result<Self, ApiError> {
+    pub(crate) fn new(state: &Arc<ServerState>, cancel: &CancelToken) -> Result<Self, ApiError> {
         let registry = &state.imports;
         let key = registry.next_order.fetch_add(1, Ordering::Relaxed);
         {
@@ -310,7 +316,7 @@ fn input_error(e: &EngineError) -> ApiError {
 }
 
 /// Problem of a refused append: its code, and the file concerned (a name, never a path).
-fn refused(r: &AppendRefusal) -> ApiError {
+pub(crate) fn refused(r: &AppendRefusal) -> ApiError {
     ApiError::AppendRefused {
         code: r.code(),
         detail: r.chunk().map(str::to_owned),
@@ -477,6 +483,11 @@ struct Job {
     options: IngestOptions,
     /// Session to append to (`None`: a new session).
     append_to: Option<SessionId>,
+    /// Files of `root` to read (`None`: the whole input). An import that starts a watch reads the
+    /// closed chunks only (ADR-041).
+    files: Option<Vec<PathBuf>>,
+    /// Watch started on the new session once imported (ADR-041).
+    watch: Option<WatchSettings>,
 }
 
 async fn start(
@@ -490,11 +501,23 @@ async fn start(
         // Answered before the inventory; checked again atomically when the thread starts.
         return Err(ApiError::TooManyImports);
     }
-    let name = session_name(req.name)?;
+    let name = session_name(req.name.clone())?;
+    let watch = req.watch.map(crate::watches::settings).transpose()?;
     // Input errors (path, groups) are answered before any session exists.
     let job = blocking(&state, move |s| {
         let root = fs::resolve_input(s, &req.path)?;
-        let plan = plan_input(&root, req.recursive).map_err(|e| input_error(&e))?;
+        let (plan, files) = if watch.is_some() {
+            let files = closed_chunks(&root, &req)?;
+            (
+                plan_files(&root, &files).map_err(|e| input_error(&e))?,
+                Some(files),
+            )
+        } else {
+            (
+                plan_input(&root, req.recursive).map_err(|e| input_error(&e))?,
+                None,
+            )
+        };
         let selection = selection(&req.group_ids, plan.grouping.groups.len())?;
         plan.select(selection).map_err(|e| input_error(&e))?;
         let mut options = s.ingest_template.clone();
@@ -507,11 +530,36 @@ async fn start(
             root: plan.root,
             options,
             append_to: None,
+            files,
+            watch,
         })
     })
     .await?;
     let session_id = spawn_import(&state, job).await?;
     Ok((StatusCode::ACCEPTED, Json(ImportResponse { session_id })))
+}
+
+/// Closed chunks of the folder of an import that starts a watch (ADR-041): every file but the
+/// newest, which the capture tool may still be writing and is left to the watch.
+fn closed_chunks(root: &std::path::Path, req: &ImportRequest) -> Result<Vec<PathBuf>, ApiError> {
+    if !root.is_dir() {
+        return Err(ApiError::BadRequest(
+            "watching needs a folder of chunks".to_owned(),
+        ));
+    }
+    if req.recursive || !req.group_ids.is_empty() {
+        return Err(ApiError::BadRequest(
+            "watching a folder takes neither recursive nor group_ids".to_owned(),
+        ));
+    }
+    let files = folder_files(root, DEFAULT_MAX_FILES, CLOSED_PAUSE)
+        .map_err(|e| ApiError::BadRequest(format!("the folder cannot be watched: {e}")))?;
+    if files.closed.is_empty() {
+        return Err(ApiError::BadRequest(
+            "no closed chunk in the folder yet: the newest file is left to the watch".to_owned(),
+        ));
+    }
+    Ok(files.closed_paths())
 }
 
 /// `POST /sessions/{id}/append`: reads new chunks into a `ready` or `incomplete` session
@@ -548,6 +596,8 @@ async fn start_append(
             root: plan.root,
             options,
             append_to: Some(id),
+            files: None,
+            watch: None,
         })
     })
     .await?;
@@ -564,8 +614,10 @@ async fn spawn_import(state: &Arc<ServerState>, job: Job) -> Result<String, ApiE
     std::thread::Builder::new()
         .name("netsift-import".to_owned())
         .spawn(move || {
-            let _running = running;
+            let running = running;
             run_import(&thread_state, &job, &cancel, tx);
+            // The slot is free before the watch takes over (its appends take one too).
+            drop(running);
         })
         .map_err(|e| {
             tracing::error!("cannot start an import thread: {e}");
@@ -589,7 +641,7 @@ fn attach(
     handle
 }
 
-fn progress_dto(p: &Progress) -> Option<ImportProgress> {
+pub(crate) fn progress_dto(p: &Progress) -> Option<ImportProgress> {
     let phase = match p.phase {
         Phase::Reading => "reading",
         Phase::Finishing => "finishing",
@@ -616,7 +668,7 @@ fn progress_dto(p: &Progress) -> Option<ImportProgress> {
     })
 }
 
-fn run_import(state: &ServerState, job: &Job, cancel: &CancelToken, reply: Reply) {
+fn run_import(state: &Arc<ServerState>, job: &Job, cancel: &CancelToken, reply: Reply) {
     let catalog = match Catalog::open(&state.config.data_dir) {
         Ok(c) => c,
         Err(e) => {
@@ -632,9 +684,17 @@ fn run_import(state: &ServerState, job: &Job, cancel: &CancelToken, reply: Reply
         let h = handle.get_or_insert_with(|| attach(state, &p.session, cancel, &mut reply));
         h.publish(progress_dto(p), &p.new_anomalies);
     };
-    let result = match &job.append_to {
-        None => ingest(&catalog, &job.root, &job.options, cancel, &mut on_progress),
-        Some(id) => append(
+    let result = match (&job.append_to, &job.files) {
+        (None, Some(files)) => ingest_files(
+            &catalog,
+            &job.root,
+            files,
+            &job.options,
+            cancel,
+            &mut on_progress,
+        ),
+        (None, None) => ingest(&catalog, &job.root, &job.options, cancel, &mut on_progress),
+        (Some(id), _) => append(
             &catalog,
             id,
             &job.root,
@@ -646,6 +706,18 @@ fn run_import(state: &ServerState, job: &Job, cancel: &CancelToken, reply: Reply
     };
     match result {
         Ok(report) => {
+            // The watch starts before the final event: a client that sees `done` sees the watch
+            // (or why it could not start).
+            if let Some(settings) = job.watch
+                && report.state == StoreState::Ready
+            {
+                crate::watches::spawn_after_import(
+                    state,
+                    &report.session,
+                    job.root.clone(),
+                    settings,
+                );
+            }
             let h = handle.unwrap_or_else(|| attach(state, &report.session, cancel, &mut reply));
             h.finish(ImportEvent::Done {
                 state: convert::state(report.state),

@@ -108,6 +108,18 @@ export const en = {
       appendNote:
         'Chunks already in the session are skipped. New chunks must start after the end of the session; flows in progress at the junction are split into two flows.',
       appendError: 'Chunks could not be added: {{message}}',
+      watch: 'Watch the folder: add new chunks as the capture tool closes them',
+      watchNote:
+        'Closed chunks are imported now. The newest file is read once the capture tool starts the next one; new chunks are added together, at most once per interval. The session is unavailable while chunks are added.',
+      watchNoteAppend:
+        'New closed chunks are added now, then as they appear, together and at most once per interval. The newest file is read once the capture tool starts the next one. The session is unavailable while chunks are added.',
+      watchInterval: 'Add new chunks at most',
+      everySeconds_one: 'Every {{count}} second',
+      everySeconds_other: 'Every {{count}} seconds',
+      everyMinutes_one: 'Every minute',
+      everyMinutes_other: 'Every {{count}} minutes',
+      startWatch: 'Start watching',
+      watchError: 'The watch could not start: {{message}}',
       appendRefused: {
         'not-appendable': 'Only a ready or incomplete session takes new chunks.',
         'nothing-new': 'Every chunk of this selection is already in the session.',

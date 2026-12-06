@@ -48,6 +48,63 @@ describe('Captures view', () => {
     expect(screen.getByRole('button', { name: 'Import folder' })).toBeEnabled();
   });
 
+  it('shows the folder watches with their state and stops them', async () => {
+    const watch = {
+      path: '/captures/office',
+      active: true,
+      interval_s: 60,
+      settle_s: 0,
+      started_us: 1_700_000_000_000_000,
+      last_pass_us: 1_700_000_100_000_000,
+      last_append_us: null,
+      appends: 1,
+      chunks_added: 3,
+      pending: 2,
+      open_file: 'ring_00012_20261110120000.pcapng',
+      appending: false,
+      error: null,
+    };
+    m.listSessions.mockResolvedValue(
+      page([
+        session({ watch }),
+        session({
+          id: 'S2',
+          name: 'dmz-tap',
+          watch: { ...watch, path: '/captures/dmz', active: false, error: { code: 'append-overlap', file: 'dmz_9.pcap' } },
+        }),
+      ]),
+    );
+    m.stopWatch.mockResolvedValue(undefined);
+    renderApp('/captures');
+    const panel = await screen.findByRole('list', { name: 'Folder watches' });
+    const rows = within(panel).getAllByTestId('watch-row');
+    expect(rows).toHaveLength(2);
+    const [active, failed] = rows as [HTMLElement, HTMLElement];
+    expect(within(active).getByText('Watching')).toBeInTheDocument();
+    expect(within(active).getByText('/captures/office')).toBeInTheDocument();
+    expect(within(active).getByText('3 chunks added')).toBeInTheDocument();
+    expect(within(active).getByText('2 new files waiting')).toBeInTheDocument();
+    expect(within(active).getByText(/ring_00012_20261110120000\.pcapng/)).toBeInTheDocument();
+    expect(within(failed).getByText('Stopped on an error')).toBeInTheDocument();
+    expect(within(failed).getByRole('status')).toHaveTextContent('dmz_9.pcap starts before the end of the session.');
+    // The table marks the watched session.
+    const table = screen.getByRole('table', { name: 'Sessions' });
+    expect(within(table).getAllByRole('img', { name: 'Folder watch active' })).toHaveLength(1);
+
+    await user.click(within(active).getByRole('button', { name: 'Stop watching the folder of office-uplink' }));
+    await waitFor(() => {
+      expect(m.stopWatch).toHaveBeenCalledWith('01JC0FFEE0000000000000000A');
+    });
+    expect(within(failed).getByRole('button', { name: 'Dismiss the stopped watch of dmz-tap' })).toBeEnabled();
+  });
+
+  it('shows no watch panel without watches', async () => {
+    m.listSessions.mockResolvedValue(page([session()]));
+    renderApp('/captures');
+    await screen.findByRole('table', { name: 'Sessions' });
+    expect(screen.queryByRole('list', { name: 'Folder watches' })).not.toBeInTheDocument();
+  });
+
   it('switches to stacked cards below 768 px', async () => {
     setViewportWide(false);
     m.listSessions.mockResolvedValue(page([session()]));

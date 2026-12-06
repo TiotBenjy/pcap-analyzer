@@ -17,6 +17,8 @@ import type { RenameRequest } from './types/RenameRequest';
 import type { ScanRequest } from './types/ScanRequest';
 import type { ScanResponse } from './types/ScanResponse';
 import type { SessionSummary } from './types/SessionSummary';
+import type { WatchInfo } from './types/WatchInfo';
+import type { WatchRequest } from './types/WatchRequest';
 
 export interface PageParams {
   limit?: number;
@@ -69,6 +71,19 @@ export function startImport(req: ImportRequest): Promise<ImportResponse> {
  */
 export function appendChunks(id: string, req: AppendRequest): Promise<ImportResponse> {
   return apiSend('POST', `${sessionPath(id)}/append`, req);
+}
+
+/**
+ * Watches a folder for a ready or incomplete session (ADR-041): its new closed chunks are added
+ * as they appear. Refusals are 409 (`append-not-appendable`, a watch already running).
+ */
+export function startWatch(id: string, req: WatchRequest): Promise<WatchInfo> {
+  return apiSend('POST', `${sessionPath(id)}/watch`, req);
+}
+
+/** Stops the folder watch of a session (after the append that runs) and forgets its state. */
+export function stopWatch(id: string): Promise<void> {
+  return apiSendEmpty('DELETE', `${sessionPath(id)}/watch`);
 }
 
 export function cancelImport(id: string): Promise<void> {

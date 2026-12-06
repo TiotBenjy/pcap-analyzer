@@ -5,10 +5,10 @@ import { useTranslation } from 'react-i18next';
 import { useServerInfo } from '../../../api/queries';
 import { sessionKeys } from '../../../api/sessionQueries';
 import { ApiError } from '../../../api/client';
-import { appendChunks, scanImport, startImport } from '../../../api/sessions';
+import { appendChunks, scanImport, startImport, startWatch } from '../../../api/sessions';
 import type { ScanGroup } from '../../../api/types/ScanGroup';
 import type { ScanResponse } from '../../../api/types/ScanResponse';
-import { type AppendTarget, type PickKind, trackImport } from '../../../app/importTracker';
+import { type AppendTarget, closeImportWizard, type PickKind, trackImport } from '../../../app/importTracker';
 import { Badge } from '../../../components/Badge';
 import { Button } from '../../../components/Button';
 import { ErrorNote } from '../../../components/ErrorNote';
@@ -17,6 +17,7 @@ import { describeError } from '../../../lib/errors';
 import { Skeleton } from '../../../components/Skeleton';
 import { baseName, colon, formatBytes, formatTimestamp, sameLocalDay } from '../../../lib/format';
 import { anomalyDetail, anomalyLabel, anomalyWhere } from '../anomalies';
+import { WatchIntervalSelect, DEFAULT_WATCH_INTERVAL_S } from './WatchIntervalSelect';
 import { WizardDialog } from './WizardDialog';
 
 const SKIP_REASONS = new Set(['empty', 'too_short', 'unrecognized', 'unreadable', 'not_regular'] as const);
@@ -66,6 +67,9 @@ export function ReviewStep({ kind, path, appendTo = null, onBack }: ReviewStepPr
   const radioName = useId();
   const [name, setName] = useState(() => baseName(path));
   const nameId = useId();
+  // Folder watch (ADR-041): one chunk set, read without subfolders.
+  const [watch, setWatch] = useState(false);
+  const [interval, setWatchInterval] = useState(DEFAULT_WATCH_INTERVAL_S);
 
   const scan = useQuery({
     queryKey: ['import', 'scan', path, recursive],
@@ -76,21 +80,36 @@ export function ReviewStep({ kind, path, appendTo = null, onBack }: ReviewStepPr
   });
   const selected = scan.data === undefined ? [] : groupIds(scan.data, choice);
   const effectiveChoice: GroupChoice | undefined = choice ?? scan.data?.groups[0]?.id;
+  const canWatch = kind === 'folder' && !recursive && scan.data?.groups.length === 1;
+  const watching = watch && canWatch;
 
   const start = useMutation({
-    mutationFn: () =>
-      appendTo === null
-        ? startImport({
-            path,
-            group_ids: selected,
-            name: name.trim() === '' ? null : name.trim(),
-            recursive,
-          })
-        : appendChunks(appendTo.sessionId, { path, group_ids: selected, recursive }),
+    mutationFn: async () => {
+      const settings = { interval_s: interval, settle_s: null };
+      if (appendTo !== null) {
+        if (watching) {
+          // The watch adds the new closed chunks itself, at its first pass.
+          await startWatch(appendTo.sessionId, { path, ...settings });
+          return null;
+        }
+        return appendChunks(appendTo.sessionId, { path, group_ids: selected, recursive });
+      }
+      return startImport({
+        path,
+        group_ids: watching ? [] : selected,
+        name: name.trim() === '' ? null : name.trim(),
+        recursive,
+        ...(watching ? { watch: settings } : {}),
+      });
+    },
     onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: sessionKeys.all });
+      if (res === null) {
+        closeImportWizard();
+        return;
+      }
       const label = appendTo?.name ?? (name.trim() === '' ? baseName(path) : name.trim());
       trackImport(res.session_id, label);
-      void qc.invalidateQueries({ queryKey: sessionKeys.all });
     },
   });
   const refusal = appendRefusal(start.error);
@@ -112,9 +131,11 @@ export function ReviewStep({ kind, path, appendTo = null, onBack }: ReviewStepPr
           >
             {start.isPending
               ? t('views.import.starting')
-              : appendTo === null
-                ? t('views.import.start')
-                : t('views.import.startAppend')}
+              : watching
+                ? t('views.import.startWatch')
+                : appendTo === null
+                  ? t('views.import.start')
+                  : t('views.import.startAppend')}
           </Button>
         </>
       }
@@ -209,6 +230,29 @@ export function ReviewStep({ kind, path, appendTo = null, onBack }: ReviewStepPr
                 </ul>
               </details>
             )}
+            {canWatch && (
+              <div className="flex min-w-0 flex-col gap-2 rounded-md border border-line p-3">
+                <label className="inline-flex min-w-0 items-start gap-2 text-body">
+                  <input
+                    type="checkbox"
+                    className="mt-1 shrink-0"
+                    checked={watch}
+                    onChange={(e) => {
+                      setWatch(e.target.checked);
+                    }}
+                  />
+                  <span className="min-w-0 font-medium">{t('views.import.watch')}</span>
+                </label>
+                {watch && (
+                  <>
+                    <p className="min-w-0 text-meta text-muted">
+                      {appendTo === null ? t('views.import.watchNote') : t('views.import.watchNoteAppend')}
+                    </p>
+                    <WatchIntervalSelect value={interval} onChange={setWatchInterval} />
+                  </>
+                )}
+              </div>
+            )}
             {appendTo === null ? (
               <div className="flex min-w-0 flex-col gap-1.5">
                 <label htmlFor={nameId} className="text-meta font-medium text-muted">
@@ -225,7 +269,7 @@ export function ReviewStep({ kind, path, appendTo = null, onBack }: ReviewStepPr
                 />
               </div>
             ) : (
-              <p className="text-body text-muted">{t('views.import.appendNote')}</p>
+              !watching && <p className="text-body text-muted">{t('views.import.appendNote')}</p>
             )}
           </>
         )}
@@ -234,7 +278,14 @@ export function ReviewStep({ kind, path, appendTo = null, onBack }: ReviewStepPr
             <ErrorNote
               error={start.error}
               format={(message) =>
-                t(appendTo === null ? 'views.import.startError' : 'views.import.appendError', { message })
+                t(
+                  watching
+                    ? 'views.import.watchError'
+                    : appendTo === null
+                      ? 'views.import.startError'
+                      : 'views.import.appendError',
+                  { message },
+                )
               }
             />
           ) : (

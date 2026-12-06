@@ -110,6 +110,18 @@ export const fr: Dictionary = {
       appendNote:
         'Les chunks déjà présents dans la session sont ignorés. Les nouveaux chunks doivent commencer après la fin de la session\u00a0; les flux en cours à la jonction sont scindés en deux flux.',
       appendError: "Les chunks n'ont pas pu être ajoutés\u00a0: {{message}}",
+      watch: "Surveiller le dossier\u00a0: ajouter les nouveaux chunks dès que l'outil de capture les ferme",
+      watchNote:
+        "Les chunks fermés sont importés maintenant. Le fichier le plus récent est lu quand l'outil de capture commence le suivant\u00a0; les nouveaux chunks sont ajoutés ensemble, au plus une fois par intervalle. La session est indisponible pendant un ajout.",
+      watchNoteAppend:
+        "Les nouveaux chunks fermés sont ajoutés maintenant, puis au fil de l'eau, ensemble et au plus une fois par intervalle. Le fichier le plus récent est lu quand l'outil de capture commence le suivant. La session est indisponible pendant un ajout.",
+      watchInterval: 'Ajouter les nouveaux chunks au plus',
+      everySeconds_one: 'Toutes les {{count}} seconde',
+      everySeconds_other: 'Toutes les {{count}} secondes',
+      everyMinutes_one: 'Toutes les minutes',
+      everyMinutes_other: 'Toutes les {{count}} minutes',
+      startWatch: 'Lancer la surveillance',
+      watchError: "La surveillance n'a pas pu démarrer\u00a0: {{message}}",
       appendRefused: {
         'not-appendable': 'Seule une session prête ou incomplète accepte de nouveaux chunks.',
         'nothing-new': 'Tous les chunks de cette sélection sont déjà dans la session.',

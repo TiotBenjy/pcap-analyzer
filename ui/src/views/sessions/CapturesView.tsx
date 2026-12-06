@@ -26,6 +26,7 @@ import { formatBytes, formatCount, formatPeriod, formatSpan, timeZoneLabel } fro
 import { LG_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
 import { DeleteDialog, RenameDialog } from './SessionDialogs';
 import { SessionStateBadge } from './SessionStateBadge';
+import { WatchMarker, WatchPanel } from './WatchPanel';
 
 /** Below this width the table drops its Duration column (still in the period tooltip). */
 const XXL_QUERY = '(min-width: 1536px)';
@@ -123,6 +124,7 @@ export default function CapturesView() {
         {...(sessions.data === undefined ? {} : { count: <Badge>{formatCount(sessions.data.length)}</Badge> })}
         actions={importButtons}
       />
+      {sessions.data !== undefined && <WatchPanel sessions={sessions.data} readOnly={readOnly} />}
       {readOnly && (
         <p data-testid="read-only-note" className="-mt-2 flex min-w-0 items-start gap-1.5 text-meta text-muted">
           <Lock aria-hidden size={14} strokeWidth={1.75} className="mt-px shrink-0" />
@@ -183,8 +185,11 @@ function SessionTable({ sessions, readOnly, onRename, onDelete }: ListProps) {
         header: t('views.captures.col.name'),
         size: 160,
         cell: ({ row }) => (
-          <span data-testid="truncatable" title={row.original.name} className="block truncate font-medium">
-            {row.original.name}
+          <span className="flex min-w-0 items-center gap-1.5">
+            <WatchMarker session={row.original} />
+            <span data-testid="truncatable" title={row.original.name} className="block min-w-0 truncate font-medium">
+              {row.original.name}
+            </span>
           </span>
         ),
       },
@@ -284,6 +289,7 @@ function SessionCards({ sessions, readOnly, onRename, onDelete }: ListProps) {
       {sessions.map((s) => (
         <li key={s.id} className="flex min-w-0 flex-col gap-2 p-3">
           <div className="flex min-w-0 items-center gap-2">
+            <WatchMarker session={s} />
             <button
               type="button"
               onClick={() => {

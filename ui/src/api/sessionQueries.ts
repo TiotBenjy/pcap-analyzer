@@ -1,6 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { PageParams } from './sessions';
-import { deleteSession, getSession, listAnomalies, listChunks, listSessions, renameSession } from './sessions';
+import {
+  deleteSession,
+  getSession,
+  listAnomalies,
+  listChunks,
+  listSessions,
+  renameSession,
+  stopWatch,
+} from './sessions';
 import type { Page } from './types/Page';
 import type { SessionSummary } from './types/SessionSummary';
 
@@ -43,12 +51,17 @@ export async function fetchAll<T>(
 /** Refresh period of the session data while an import is running. */
 const LIVE_REFRESH_MS = 3000;
 
+/** True while the session changes on its own: import running, or folder watch active (ADR-041). */
+export function isLive(s: SessionSummary): boolean {
+  return s.state === 'importing' || s.watch?.active === true;
+}
+
 export function useSessions() {
   return useQuery({
     queryKey: sessionKeys.list(),
     queryFn: async ({ signal }) => (await fetchAll((p) => listSessions(p, signal), 5000)).items,
-    // Keep the list fresh while an import runs (state, packets and sizes change).
-    refetchInterval: (q) => (q.state.data?.some((s) => s.state === 'importing') === true ? LIVE_REFRESH_MS : false),
+    // Keep the list fresh while an import or a folder watch runs (state, packets, sizes change).
+    refetchInterval: (q) => (q.state.data?.some(isLive) === true ? LIVE_REFRESH_MS : false),
   });
 }
 
@@ -87,6 +100,17 @@ export function useRenameSession() {
       qc.setQueryData<SessionSummary[]>(sessionKeys.list(), (old) =>
         old?.map((s) => (s.id === updated.id ? updated : s)),
       );
+    },
+  });
+}
+
+/** Stops (or dismisses, once stopped on an error) the folder watch of a session. */
+export function useStopWatch() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => stopWatch(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: sessionKeys.all });
     },
   });
 }

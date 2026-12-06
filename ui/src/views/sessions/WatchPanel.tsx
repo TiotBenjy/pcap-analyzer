@@ -1,0 +1,147 @@
+import { Eye, TriangleAlert } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { useStopWatch } from '../../api/sessionQueries';
+import type { SessionSummary } from '../../api/types/SessionSummary';
+import type { WatchInfo } from '../../api/types/WatchInfo';
+import { Badge, type BadgeTone } from '../../components/Badge';
+import { Button } from '../../components/Button';
+import { Card } from '../../components/Card';
+import { ErrorNote } from '../../components/ErrorNote';
+import { formatCount, formatTimestamp } from '../../lib/format';
+
+/** Codes of `WatchProblem` with a message of their own (ADR-041). */
+const PROBLEMS = new Set([
+  'folder-unavailable',
+  'too-many-files',
+  'multiple-groups',
+  'cancelled',
+  'append-failed',
+  'session-gone',
+  'append-not-appendable',
+  'append-modified',
+  'append-earlier',
+  'append-overlap',
+  'append-linktype',
+] as const);
+type Problem = typeof PROBLEMS extends Set<infer S> ? S : never;
+const isProblem = (code: string): code is Problem => (PROBLEMS as Set<string>).has(code);
+
+type WatchState = 'appending' | 'active' | 'failed' | 'stopped';
+
+function watchState(w: WatchInfo): WatchState {
+  if (w.active) return w.appending ? 'appending' : 'active';
+  return w.error === null ? 'stopped' : 'failed';
+}
+
+const TONES: Record<WatchState, BadgeTone> = {
+  appending: 'accent',
+  active: 'accent',
+  failed: 'warning',
+  stopped: 'neutral',
+};
+
+/** Discreet marker of an active folder watch, next to the session name. */
+export function WatchMarker({ session }: { session: SessionSummary }) {
+  const { t } = useTranslation();
+  if (session.watch?.active !== true) return null;
+  const label = t('views.captures.watch.indicator');
+  return (
+    <span role="img" aria-label={label} title={label} className="inline-flex shrink-0 text-accent">
+      <Eye aria-hidden size={14} strokeWidth={1.75} />
+    </span>
+  );
+}
+
+/** Folder watches of the sessions (ADR-041): state, folder, last check, error, stop. */
+export function WatchPanel({ sessions, readOnly }: { sessions: readonly SessionSummary[]; readOnly: boolean }) {
+  const { t } = useTranslation();
+  const watched = sessions.filter((s) => s.watch !== undefined);
+  if (watched.length === 0) return null;
+  return (
+    <Card title={t('views.captures.watch.title')}>
+      <ul aria-label={t('views.captures.watch.title')} className="flex flex-col divide-y divide-line">
+        {watched.map((s) =>
+          s.watch === undefined ? null : <WatchRow key={s.id} session={s} watch={s.watch} readOnly={readOnly} />,
+        )}
+      </ul>
+    </Card>
+  );
+}
+
+function WatchRow({ session, watch, readOnly }: { session: SessionSummary; watch: WatchInfo; readOnly: boolean }) {
+  const { t } = useTranslation();
+  const stop = useStopWatch();
+  const state = watchState(watch);
+  const name = session.name;
+  const details: string[] = [];
+  if (watch.last_pass_us !== null) {
+    details.push(t('views.captures.watch.lastPass', { time: formatTimestamp(watch.last_pass_us) }));
+  }
+  details.push(t('views.captures.watch.added', { count: watch.chunks_added, n: formatCount(watch.chunks_added) }));
+  if (watch.active && watch.pending > 0) {
+    details.push(t('views.captures.watch.pending', { count: watch.pending, n: formatCount(watch.pending) }));
+  }
+  const problem = watch.error;
+  const problemText =
+    problem === null
+      ? null
+      : isProblem(problem.code)
+        ? t(`views.captures.watch.error.${problem.code}`, { name: problem.file ?? '' })
+        : t('views.captures.watch.error.other', { code: problem.code });
+  const action = watch.active ? t('views.captures.watch.stop', { name }) : t('views.captures.watch.dismiss', { name });
+
+  return (
+    <li data-testid="watch-row" className="flex min-w-0 flex-col gap-2 py-2.5 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:gap-4">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <div className="flex min-w-0 items-center gap-2">
+          {state === 'failed' ? (
+            <TriangleAlert aria-hidden size={16} strokeWidth={1.75} className="shrink-0 text-warning" />
+          ) : (
+            <Eye aria-hidden size={16} strokeWidth={1.75} className={state === 'stopped' ? 'shrink-0 text-muted' : 'shrink-0 text-accent'} />
+          )}
+          <span data-testid="truncatable" title={name} className="min-w-0 truncate font-medium">
+            {name}
+          </span>
+          <Badge tone={TONES[state]}>{t(`views.captures.watch.state.${state}`)}</Badge>
+        </div>
+        <span data-testid="truncatable" title={watch.path} className="block min-w-0 truncate font-mono text-meta text-muted">
+          {watch.path}
+        </span>
+        {problemText !== null && (
+          <p role="status" className="min-w-0 text-meta text-warning [overflow-wrap:anywhere]">
+            {problemText}
+          </p>
+        )}
+        <div className="num flex min-w-0 flex-wrap gap-x-4 gap-y-0.5 text-meta text-muted">
+          {details.map((d) => (
+            <span key={d}>{d}</span>
+          ))}
+        </div>
+        {watch.active && watch.open_file !== null && (
+          <span
+            data-testid="truncatable"
+            title={watch.open_file}
+            className="block min-w-0 truncate text-meta text-muted"
+          >
+            {t('views.captures.watch.openFile', { name: watch.open_file })}
+          </span>
+        )}
+        {stop.isError && (
+          <ErrorNote error={stop.error} format={(message) => t('views.captures.watch.stopError', { message })} />
+        )}
+      </div>
+      <div className="flex shrink-0 justify-end">
+        <Button
+          disabled={readOnly || stop.isPending}
+          aria-label={action}
+          title={readOnly ? t('views.captures.readOnly') : action}
+          onClick={() => {
+            stop.mutate(session.id);
+          }}
+        >
+          {watch.active ? t('views.captures.watch.stopLabel') : t('views.captures.watch.dismissLabel')}
+        </Button>
+      </div>
+    </li>
+  );
+}

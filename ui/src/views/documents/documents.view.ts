@@ -10,5 +10,7 @@ export const view: ViewManifest = {
   icon: FileText,
   group: 'more',
   order: 160,
-  enabled: false,
+  enabled: true,
+  timeRange: true,
+  load: () => import('./DocumentsView'),
 };

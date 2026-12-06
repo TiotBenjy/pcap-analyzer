@@ -40,6 +40,9 @@ function picture(overrides: Partial<ObjectItem> = {}): ObjectItem {
     host: 'images.example.test',
     uri: '/gallery/harbour.jpg',
     source: 'http',
+    format: 'jpeg',
+    category: 'image',
+    mismatch: false,
     url: 'http://images.example.test/gallery/harbour.jpg',
     file_name: 'harbour-abababababab.jpg',
     ...overrides,
@@ -86,6 +89,10 @@ function stats(overrides: Partial<ObjectStats> = {}): ObjectStats {
       { host: 'images.example.test', count: 2 },
       { host: 'cdn.example.test', count: 2 },
     ],
+    categories: [{ value: 'image', count: 4 }],
+    formats: [],
+    sources: [{ value: 'http', count: 4 }],
+    mismatches: 0,
     ...overrides,
   };
 }

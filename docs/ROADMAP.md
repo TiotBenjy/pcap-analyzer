@@ -857,9 +857,102 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
       `POST /sessions/{id}/reports` (2 simultanés, annulation avec `sqlite3_interrupt`, refus en lecture seule),
       `netsift report`, vue « Rapports ». 5 s et 16 Mio pour le rapport technique d'une session de 5 Go. Suivis : le
       rapport n'expose pas encore les fichiers SMB ni MQTT chiffré ; aide de l'étendue qui répète « Toute la session ».
-- [~] **P5.19** `feat/reports-pdf` — PDF natif des deux rapports, généré côté Rust depuis le même modèle que P5.18
+- [x] **P5.19** `feat/reports-pdf` — PDF natif des deux rapports, généré côté Rust depuis le même modèle que P5.18
       (crate pure Rust à licence permissive à choisir et justifier dans un ADR : polices embarquées, tableaux,
       graphiques vectoriels, taille du binaire). Après P5.18.
+      Fusionné le 2026-12-06 (8553136, ADR-046), publié dans v0.4.0 : krilla sans ses fonctions par défaut, polices
+      IBM Plex Sans et Mono embarquées (SIL OFL 1.1, environ 590 Kio, listées dans les licences tierces), texte glyphe
+      par glyphe (caractère absent des polices écrit `[U+XXXX]`), mise en page A4 propre au PDF (tableaux sur plusieurs
+      pages, en-têtes répétés, sommaire et « Page n sur N ») ; choix HTML ou PDF dans la vue Rapports et `netsift report`.
+      Rendu PDF 5 à 32 ms en plus de la collecte, 26 à 85 Kio (`docs/perf/reports.md`).
 
 Ordre suggéré : 5.0, puis 5.A (+ P5.7), puis 5.B (FTP, Telnet, WiFi, MQTT, puis MQTT-SN et IBM MQ), puis 5.C,
 puis 5.E (rapports), puis P5.13 et P5.14.
+
+---
+
+## Phase 6 — Suivis et consolidation
+
+Découpage validé par l'utilisateur le 2026-12-09, à partir de l'inventaire des « Suivis » des phases 0 à 5 (environ
+150 notes de revue). Aucune nouvelle vue : robustesse, outillage, performance, compléments des onglets existants et
+finition de l'UI. Au plus 4 agents en parallèle (2 pour la vague 6.B, dont les mesures se gênent).
+Release 0.5.0 après 6.A et 6.C ; 6.B et 6.D peuvent sortir dans une 0.5.x.
+
+Constats vérifiés dans le code le 2026-12-09 (encore ouverts) : `./x.sh check` ne bloque pas sur un avis de sécurité
+(`cargo deny check || true`) alors que la CI bloque ; rapports sans fichiers SMB ni MQTT chiffré ; brokers MQTT absents
+de Servers et Open Ports ; `exports/` jamais purgé ; pas de traitement commun des caractères bidi et invisibles dans
+l'UI (seuls SSDP, `SecretValue` et quelques vues) ; `x.ps1` sans `clean` ; pas de test de collision des vues et des
+clés i18n. Déjà réglés : entrée WiFi retirée de la barre latérale, `[bans]` de reqwest dans `deny.toml`, filtre d'hôte
+de Credentials, phase `finalizing` de la progression.
+
+À faire par l'utilisateur (aucun agent ne le peut) : les 11 vérifications manuelles d'ADR-012 sur un bundle installé,
+plus le téléchargement DER/PEM de TLS, « Ouvrir le dossier » des exports et le téléchargement d'une mise à jour sur
+les trois systèmes ; lire les conditions de l'IEEE RA (P5.4) ; clore l'alerte Dependabot `glib` comme risque
+tolérable (GTK3 de Tauri, vague 3.A). Hors périmètre sauf demande : identifiants Kerberos (hashcat 7500/18200).
+
+### Vague 6.0 — Tri (séquentiel, avant les autres vagues)
+
+- [ ] **P6.0** `docs/followups-triage` — Vérifier dans le code chaque suivi des phases 0 à 5 (sections « Suivis »,
+      « Suivis de revue », « Limites », « À vérifier ») : réglé -> retiré ; ouvert -> rattaché à une tâche de la
+      phase 6 (ajouté à sa description) ou listé dans un reliquat « non planifié » en fin de phase, avec sa source
+      (tâche et date). Les blocs « Suivis » des phases 0 à 5 sont ensuite remplacés par un renvoi vers la phase 6, les
+      descriptions de tâches fusionnées restent intactes. Documentation seulement, aucun code. Livrable relu par
+      l'orchestrateur avant de lancer 6.A.
+
+### Vague 6.A — Robustesse et outillage (parallèle, après 6.0)
+
+- [ ] **P6.1** `fix/invisible-chars` — Caractères bidi (U+202A-202E, U+2066-2069, U+200E/F), de largeur nulle et de
+      contrôle dans tout texte venu d'une capture (HTTP, DNS, SSDP, SIP, TLS, FTP, Telnet, MQTT, IBM MQ, SMB) :
+      composant ou fonction commune d'affichage côté UI qui les rend visibles (`[U+XXXX]` ou marque discrète) et
+      empêche un nom ou une URL de s'afficher autrement que sa valeur, sur le modèle de `netsift-report/src/text.rs`
+      (ADR-045) ; copie de la valeur brute inchangée. Recensement des vues, tests UI, captures `shots` des vues
+      touchées.
+- [ ] **P6.2** `chore/gate-parity` — `./x.sh check` échoue sur un avis de sécurité comme la CI (licences et avis) et
+      rafraîchit l'index pour voir les crates retirées ; `scripts/ct/*.sh` dans la liste shellcheck de la CI ; `clean`
+      (et `.origin`) dans `x.ps1` ; test de collision dans `ui/src/views/registry.test.ts` (vue nommée comme une clé
+      i18n hors vue, type d'identifiant déclaré par deux protocoles) ; `scripts/ct/shots.sh` qui affiche l'erreur de
+      compilation au lieu de « Vue inconnue ».
+- [ ] **P6.3** `feat/exports-housekeeping` — Liste et suppression des fichiers de `<données>/exports/` depuis l'UI
+      (PCAP et rapports), purge des fichiers d'un job annulé ou en échec ; confirmation de fermeture du desktop pendant
+      un export ou un rapport ; nettoyage des `.part` orphelins (téléchargements GeoIP et mises à jour) ;
+      `settings.json` lu champ par champ (un champ mal typé ne remet plus tout à défaut) et fichier temporaire à nom
+      unique.
+- [ ] **P6.4** `test/fuzz-gaps` — Cible de fuzz du classement des documents (P5.11, sans dépendre du store depuis
+      `fuzz/` : extraire la partie pure) ; fuzz de l'appariement contrôle/données FTP et des budgets (P5.8) ; campagne
+      longue `capture` pour les `panic!` internes de ruzstd (P5.7), résultats dans `docs/FUZZING.md`.
+
+### Vague 6.B — Performance (2 en parallèle au plus, après 6.A)
+
+Préalable (orchestrateur) : `./x.sh bench` sur machine au repos, liste à jour des requêtes au-delà de 300 ms dans
+`docs/PERFORMANCE.md` ; les tâches ci-dessous sont ajustées à cette mesure.
+
+- [ ] **P6.5** `perf/messaging-ranges` — Sous une plage de la moitié de la session : `/mqtt/stats` (environ 720 ms) et
+      racine de l'arbre des topics (environ 640 ms) par la base des plages (P5.2b) ; passerelles MQTT-SN (206-396 ms) ;
+      gestionnaires (260-480 ms) et files (410 ms) d'IBM MQ ; `/sip/stats` linéaire (agrégats précalculés).
+- [ ] **P6.6** `perf/files-traffic` — Statistiques `/objects` et Documents sous large plage ; `/dns/servers` sous plage
+      (1,39 s à 6 jours mesurée en P5.2b, à remesurer) ; SSDP (`/ssdp/devices` en N+1, `/stats` sous réflexion) ;
+      inondation de MAC aléatoires dans Ethernet (`count(DISTINCT)`, `q LIKE`) ; statistiques des sessions FTP.
+- [ ] **P6.7** `perf/incremental-append` — Un ajout de chunks (ADR-040) ne rejoue plus toutes les étapes de fin
+      d'import sur toute la session : étapes incrémentales quand c'est possible, budget des objets qui ne repart plus
+      de zéro ; équivalence « A puis B » / « A+B » conservée table par table. Après P6.5 et P6.6.
+
+### Vague 6.C — Compléments fonctionnels (parallèle, après 6.A)
+
+- [ ] **P6.8** `feat/report-coverage` — Rapports (ADR-045, ADR-046) : fichiers SMB (P5.25), MQTT chiffré (P5.15b),
+      MQTT-SN et IBM MQ, avec règles de risque testées si besoin ; aide de l'étendue qui répète « Toute la session ».
+- [ ] **P6.9** `feat/servers-brokers` — Brokers MQTT et gestionnaires IBM MQ dans Servers (rôle et preuves, ADR-017) et
+      Open Ports ; serveur DHCP pirate signalé (incohérence option 54 / adresse source, P3.8).
+- [ ] **P6.10** `feat/watch-rotation` — Surveillance de dossier (ADR-041) : noms réutilisés (`tcpdump -C -W`),
+      compression après rotation, action « Terminer la surveillance » qui ajoute les derniers chunks fermés.
+- [ ] **P6.11** `feat/protocol-detection` — Détection hors port connu de FTP et SIP (heuristique stricte, comme MQTT) ;
+      STARTTLS (SMTP, IMAP, POP3, FTP) vu comme passage en TLS dans la session et l'onglet TLS.
+
+### Vague 6.D — Finition de l'UI (après 6.A, relue par `ui-reviewer`)
+
+- [ ] **P6.12** `fix/ui-mobile` — Défauts à 375 et 768 px relevés par les revues : défilements imbriqués, tableaux
+      faits main (DNS, Open Ports, Servers, SMB, Credentials) en mode cartes de `DataTable`, frise des chunks lisible et
+      trou d'un fichier manquant visible, détails qui défilent dans la liste (SSDP, SIP), placeholders et badges coupés.
+- [ ] **P6.13** `fix/ui-consistency` — Une seule forme de la mention « Session entière » (y compris Credentials et
+      Open Ports) ; pastille de `Badge` visible sur une rangée dépliée ; couleurs distinctes SMB/NetBIOS et DNS/DHCP ;
+      voile des dialogues visible en sombre ; « Captures » hors de l'intitulé « Session » de la barre latérale ;
+      alignement des cartes de Paramètres ; libellé de `StatCard` tronqué avec infobulle. Après P6.12.

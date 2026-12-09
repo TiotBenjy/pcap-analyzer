@@ -624,18 +624,17 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       recherche `q` linéaire en volume de texte (FTS si besoin) ; option « déplié au départ » d'`ExpandableList` ;
       session tronquée longue à parcourir dans la liste de 640 px ; pastille de `Badge` invisible sur une rangée
       dépliée (`bg-subtle`, composant commun, aussi FTP et SIP) ; écrans plein écran non rejoués.
-- [~] **P5.10** `feat/wifi` — **Reprise le 2026-12-09** à la demande de l'utilisateur. Abandonnée le 2026-12-02
-      parce que l'agent (modèle Opus) était arrêté par un garde-fou trop sensible sur la partie handshakes WPA /
-      hc22000 ; l'utilisateur confirme qu'un agent sous modèle **Sonnet**, cadré par une spec écrite par
-      l'orchestrateur, implémente la fonctionnalité sans ce faux positif. Analyse forensique **hors ligne**
-      strictement : lit ce qui est déjà dans la capture, n'ajoute aucune capacité offensive (ni capture live, ni
-      injection, ni désauthentification, ni cassage) ; l'export hc22000 est un reformatage des octets du handshake
-      présents dans la capture, de même nature que l'export NTLM -> hashcat 5500/5600 déjà livré. Spec écrite :
-      `docs/specs/wifi.md`. Découpage en deux phases comme MQTT-SN / IBM MQ : phase 1 dissection (corps des trames de
-      gestion, EAPOL/802.1X, formateur hc22000) + fixtures + fuzz ; phase 2 analyseur + store + API + vue à 5
-      sous-onglets + démo + équivalence. Références `private/wifi-1-handshakes.png` à `wifi-5-probe-requests.png`,
-      OUI de P5.4, décodage 802.11/radiotap existant (`netsift_dissect::wifi`). Entrée désactivée de la barre
-      latérale à activer.
+- [~] **P5.10** `feat/wifi` — **Reprise le 2026-12-09, périmètre réduit**. Abandonnée le 2026-12-02 (garde-fou
+      Opus sur la partie handshakes WPA / hc22000) ; reprise tentée avec un agent **Sonnet** le 2026-12-09, mais les
+      garde-fous « cyber » de Sonnet 5.5 l'ont aussi arrêtée (`[cyber]`, AUP) — ces garde-fous jugent le contenu, pas
+      la formulation, et couvrent la conversation de l'orchestrateur. **Décision utilisateur du 2026-12-09** : on
+      implémente seulement les **4 sous-onglets d'inventaire 802.11** (Access Points, Broadcast, Client To Client,
+      Probe Requests) ; le sous-onglet **WPA Handshakes et l'export hc22000 sont retirés du périmètre** (ni EAPOL, ni
+      nonce, ni MIC, ni PMKID, ni export de clé). Même nature que les onglets ARP/Ethernet/SSDP. Spec réécrite :
+      `docs/specs/wifi.md`. Dissection : seulement le corps des trames de gestion (SSID, canal, chiffrement annoncé).
+      Références `private/wifi-2`..`wifi-5-*.png`, OUI de P5.4, décodage 802.11/radiotap existant
+      (`netsift_dissect::wifi`). Entrée désactivée de la barre latérale à activer. Note : si le Cyber Verification
+      Program / Defense Access est obtenu plus tard, le sous-onglet handshakes pourra être ajouté (suivi hors P5.10).
 - [x] **P5.15a** `feat/mqtt` — Sans référence ; spec `specs/mqtt.md` validée le 2026-11-23 avec les recommandations
       de ses questions ouvertes (extrait de 512 octets, 10 000 paquets stockés par connexion, broker public d'après la
       catégorie d'adresse, seuil de 5 refus, `mqtt` pour TCP 1883). MQTT 3.1, 3.1.1 et 5.0 sur TCP (1883 et détection

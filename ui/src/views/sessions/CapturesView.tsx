@@ -298,10 +298,10 @@ function SessionCards({ sessions, readOnly, onRename, onDelete }: ListProps) {
                 open(s);
               }}
               data-testid="truncatable"
-              title={s.name}
+              title={visibleText(s.name)}
               className="min-w-0 flex-1 truncate text-left font-medium hover:text-accent"
             >
-              {s.name}
+              <CaptureText value={s.name} />
             </button>
             <SessionStateBadge state={s.state} detail={s.state_detail} />
           </div>

@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from './Button';
 import { cn } from '../lib/cn';
+import { visibleText } from '../lib/visibleText';
 import { NoHostLink } from './NoHostLink';
 
 /** Lists longer than this (or with more pages to load) are virtualized. */
@@ -24,7 +25,7 @@ interface ExpandableListProps<T> {
   renderRow: (item: T) => ReactNode;
   /** Content shown under an expanded row. */
   renderDetail: (item: T) => ReactNode;
-  /** Accessible label of the expand button of a row. */
+  /** Accessible label of the expand button of a row (raw text of the capture: shown by `visibleText`). */
   rowLabel: (item: T) => string;
   hasMore: boolean;
   loadingMore: boolean;
@@ -98,7 +99,7 @@ export function ExpandableList<T>({
           type="button"
           aria-expanded={expanded}
           aria-controls={expanded ? detailId : undefined}
-          aria-label={rowLabel(item)}
+          aria-label={visibleText(rowLabel(item))}
           onClick={() => {
             toggle(key);
           }}

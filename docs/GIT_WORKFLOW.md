@@ -24,11 +24,13 @@ scripts/wt.sh list                        # worktrees, branche, avance/retard su
 scripts/wt.sh sync <branche>              # rebase de la branche sur main (dans son worktree)
 scripts/wt.sh check <branche>             # ./x.sh check dans le worktree
 scripts/wt.sh push <branche>              # git push -u origin <branche> (si un remote existe)
-scripts/wt.sh merge <branche> [--push] [--cleanup] [--no-check]
+scripts/wt.sh merge <branche> [--push] [--cleanup] [--no-check] [--shots]
                                           # sync + check + merge --no-ff dans main
                                           # --push : pousse main, et la branche (sans --cleanup)
                                           # --cleanup : supprime worktree + branche + target de
                                           #   build (avec --push : aussi la branche distante)
+                                          # --shots : ./x.sh shots all all après le gate, avant
+                                          #   la fusion (un échec l'arrête)
 scripts/wt.sh rm <branche> [--delete-branch]  # supprime le worktree et son target de build
 ```
 
@@ -37,6 +39,34 @@ du cache, silencieuse s'il n'y a rien à supprimer (`NETSIFT_NO_AUTO_CLEAN=1` la
 de ce nettoyage n'est qu'un avertissement : il ne fait jamais échouer la commande ni la fusion.
 
 `merge` est sérialisé par un verrou (`.git/wt-merge.lock`) : deux fusions ne peuvent pas se croiser.
+
+`merge` ne lance pas les captures par défaut (décision P6.2, 2026-12-10) : elles ajoutent 10 à 15 min à
+chaque fusion, alors que la plupart des branches ne touchent ni l'UI ni la démo. Pour une branche qui les
+touche, `--shots` lance `./x.sh shots all all` sur la branche rebasée, après le gate et avant la fusion ;
+c'est l'équivalent, au moment de la fusion, de la règle « Remote et CI » ci-dessous.
+
+## Gate local (`./x.sh check`)
+
+Un seul script, `scripts/ct/check.sh`, lancé dans le conteneur par `./x.sh check` et `./x.ps1 check` :
+les vérifications de la CI (`ci.yml`), dans l'ordre, arrêt à la première erreur.
+
+- `cargo deny check` bloque comme le job `deny` de la CI (avis de sécurité, crates retirées, licences,
+  `[bans]`, sources), par `scripts/ct/deny.sh`, que la CI lance aussi. Avant la vérification, le script
+  rafraîchit l'index crates.io du cache (`cargo update --dry-run`, sans écrire `Cargo.lock`) : cargo-deny
+  lit les crates retirées dans ce cache sans le revalider, et une crate retirée depuis le dernier
+  rafraîchissement passerait en local alors que la CI, partie d'un cache vide, échoue.
+  Un avis ou une crate retirée se traite comme en CI : mise à jour (`./x.sh cargo update -p <crate>`), sinon
+  `ignore` justifié dans `deny.toml`. Hors ligne, le gate **échoue** avec une explication plutôt que de
+  passer sur une base d'avis périmée (un gate vert doit vouloir dire que la CI passe) ;
+  `NETSIFT_DENY_OFFLINE=1 ./x.sh check` vérifie alors sur les caches locaux, avec un avertissement qui donne
+  la date de la base d'avis : à relancer en ligne avant de fusionner.
+- Chaque étape UI (installation, eslint, tsc, Vitest) est bornée à 10 min (`timeout`, qui arrête aussi
+  les workers de Vitest) : un blocage échoue avec un message au lieu de tenir le gate indéfiniment.
+  Sur une machine très chargée : `NETSIFT_UI_TIMEOUT=<secondes>`. Le job `ui` de la CI est borné à 20 min.
+- Ni le gate ni la CI ne lancent les captures (`shots`) : voir `merge --shots` et « Remote et CI ».
+- La CI passe `shellcheck` sur `x.sh`, `docker/entrypoint.sh` et tous les scripts de `scripts/` ; le gate
+  non (shellcheck n'est pas dans l'image) : `shellcheck -x <script>` sur l'hôte avant de pousser un script.
+  Les actions tierces de `ci.yml` et `release.yml` sont épinglées par SHA (version en commentaire).
 
 ## Déroulé d'une vague parallèle (orchestrateur = session principale)
 
@@ -130,8 +160,8 @@ utilisation) : `wt.sh rm` / `merge --cleanup` suppriment le target du worktree r
 - La CI ne lance pas les captures visuelles (trop longues, décision de l'utilisateur du 2026-12-06), et
   le gate `./x.sh check` non plus. Avant de pousser `main` (`wt.sh merge --push`) une branche qui touche
   l'UI, la démo (`crates/netsift-cli/src/demo/`) ou les fixtures qu'elle utilise, lancer
-  `./x.sh -C <worktree> shots all all` sur la branche rebasée : la démo est partagée par les captures de
-  toutes les vues, une branche peut donc casser celles d'une autre vue.
+  `./x.sh -C <worktree> shots all all` sur la branche rebasée (ou fusionner avec `--shots`) : la démo est
+  partagée par les captures de toutes les vues, une branche peut donc casser celles d'une autre vue.
 
 ## Publier une version
 

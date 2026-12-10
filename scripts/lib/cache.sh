@@ -49,6 +49,8 @@ cache_read_row() {
 #   - not a slug (tools/, ...)                -> keep  unmanaged
 #   - a cargo lock is held (build running)    -> keep  in-use
 #   - mode all                                -> delete all
+#   - .origin path not absolute on this host  -> keep  foreign  (written by x.ps1 on Windows, which
+#                                                shares the volume of Docker Desktop with WSL)
 #   - .origin path exists on the host         -> keep  origin-exists
 #   - .origin path is gone                    -> delete origin-gone
 #   - no .origin, slug of a live checkout     -> keep  live-worktree
@@ -65,6 +67,8 @@ cache_select() {
       printf 'keep\t%s\tin-use\n' "$name"
     elif [[ "$mode" == "all" ]]; then
       printf 'delete\t%s\tall\n' "$name"
+    elif [[ -n "$origin" && "$origin" != /* ]]; then
+      printf 'keep\t%s\tforeign\n' "$name"
     elif [[ -n "$origin" && -e "$origin" ]]; then
       printf 'keep\t%s\torigin-exists\n' "$name"
     elif [[ -n "$origin" ]]; then

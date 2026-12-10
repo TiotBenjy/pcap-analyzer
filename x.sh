@@ -3,10 +3,12 @@
 # Aucune toolchain n'est requise sur l'hôte : tout s'exécute dans l'image docker/Dockerfile.
 #
 #   ./x.sh image                 construit (ou reconstruit) l'image
-#   ./x.sh check                 fmt + clippy + tests Rust + lint/tests UI (gate CI local)
+#   ./x.sh check                 fmt + clippy + cargo deny + tests Rust + lint/tests UI (gate CI
+#                                local, scripts/ct/check.sh)
 #   ./x.sh test [args]           cargo nextest run [args]
 #   ./x.sh cargo <args>          cargo arbitraire
-#   ./x.sh clippy | fmt | fmt-check | deny
+#   ./x.sh clippy | fmt | fmt-check
+#   ./x.sh deny [checks]         cargo deny check, comme la CI (index rafraîchi, scripts/ct/deny.sh)
 #   ./x.sh npm <args>            npm dans ui/
 #   ./x.sh ui <args>             raccourci : npm run <args> dans ui/
 #   ./x.sh dev                   backend + Vite (http://localhost:${NETSIFT_UI_PORT:-5173})
@@ -30,7 +32,9 @@
 #   ./x.sh -C <dir> <sous-cmd>   exécuter la sous-commande avec <dir> comme racine (worktree)
 #
 # Variables : ENGINE=docker|podman (sinon auto), NETSIFT_UI_PORT, NETSIFT_API_PORT,
-#             NO_SCCACHE=1 (désactive sccache), REBUILD=1 (force image).
+#             NO_SCCACHE=1 (désactive sccache), REBUILD=1 (force image),
+#             NETSIFT_DENY_OFFLINE=1 (check, deny : cargo deny sur les caches locaux, hors ligne),
+#             NETSIFT_UI_TIMEOUT=<s> (check : durée maximale de chaque étape UI, 600 par défaut).
 set -euo pipefail
 
 # --- Résolution de la racine (support de -C <dir>) ---------------------------------
@@ -189,6 +193,7 @@ reason_label() {
     recent) echo "récent, sans marqueur" ;;
     in-use) echo "build en cours" ;;
     unmanaged) echo "non géré" ;;
+    foreign) echo "autre système" ;;
     *) echo "$1" ;;
   esac
 }
@@ -374,56 +379,14 @@ case "$CMD" in
   clippy)      run_in -- "cargo clippy --workspace --all-targets --all-features -- -D warnings $*" ;;
   fmt)         run_in -- "cargo fmt --all $*" ;;
   fmt-check)   run_in -- "cargo fmt --all --check" ;;
-  deny)        run_in -- "cargo deny check $*" ;;
+  deny)        run_in -e NETSIFT_DENY_OFFLINE -- "bash scripts/ct/deny.sh $*" ;;
 
   npm)         run_in -- "cd ui && npm $*" ;;
   ui)          run_in -- "cd ui && npm run $*" ;;
 
   check)
-    # Gate identique à la CI. S'arrête à la première erreur.
-    # Une commande par ligne : sous `set -e`, l'échec d'une commande au milieu d'une chaîne `a && b`
-    # n'arrête pas le script (seule la dernière de la chaîne compte), d'où l'absence de `&&` ici.
-    # shellcheck disable=SC2016 # script exécuté par bash dans le conteneur, pas développé ici
-    run_in_q -- '
-      set -e
-      echo "== version =="
-      bash scripts/check-version.sh >/dev/null
-      bash scripts/tests/check-version.sh
-      bash scripts/tests/release.sh
-      if [ -f scripts/tests/cache.sh ]; then bash scripts/tests/cache.sh; fi
-      echo "== rustfmt =="
-      cargo fmt --all --check
-      echo "== clippy =="
-      cargo clippy --workspace --all-targets --all-features -- -D warnings
-      echo "== cargo-deny =="
-      cargo deny check || true   # avertit sans bloquer au début du projet
-      echo "== tests Rust =="
-      cargo nextest run --workspace
-      # fuzz/ est hors workspace (nightly pour fuzzer) : format, typage de toutes ses cibles et tests
-      # de sa bibliothèque sur la stable : un changement des API des crates ne le casse pas en silence.
-      echo "== fuzz/ =="
-      cargo fmt --manifest-path fuzz/Cargo.toml --check
-      cargo check -q --locked --manifest-path fuzz/Cargo.toml --all-targets
-      cargo test -q --locked --manifest-path fuzz/Cargo.toml --lib
-      echo "== bindings TS =="
-      cargo test -q --workspace --lib export_bindings >/dev/null
-      # worktree : .git hors du montage, pas de diff possible
-      if git rev-parse --git-dir >/dev/null 2>&1 && ! git diff --quiet -- ui/src/api/types; then
-        echo "ATTENTION : bindings TS regeneres, a committer (ui/src/api/types)"
-      fi
-      if [ -d ui ] && [ -f ui/package.json ]; then
-        echo "== UI : install =="
-        (cd ui && { npm ci || npm install; })
-        echo "== UI : typecheck/lint =="
-        (cd ui && npm run -s lint)
-        (cd ui && npm run -s typecheck)
-        echo "== UI : tests unitaires =="
-        (cd ui && npm run -s test -- --run)
-        echo "== licences tierces =="
-        bash scripts/ct/licenses.sh --check
-      fi
-      echo "OK"
-    ' ;;
+    # Gate identique à la CI (scripts/ct/check.sh, partagé avec x.ps1). S'arrête à la première erreur.
+    run_in_q -e NETSIFT_DENY_OFFLINE -e NETSIFT_UI_TIMEOUT -- "bash scripts/ct/check.sh" ;;
 
   dev)
     up="$(ui_port)"; ap="$(api_port)"

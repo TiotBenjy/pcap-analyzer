@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Tests for the build cache hygiene: slug formula (x.sh, scripts/lib/cache.sh), orphan
 # selection, the container-side script on a fake volume, `./x.sh clean` end to end (local mode,
-# NETSIFT_CACHE_ROOT), and the hooks of scripts/wt.sh (stub x.sh in a throwaway repository).
-# No toolchain and no container needed: bash, git, flock, coreutils.
+# NETSIFT_CACHE_ROOT), the origin marker and `clean` of x.ps1 (the latter with pwsh only), and the
+# hooks and options of scripts/wt.sh (stub x.sh in a throwaway repository).
+# No toolchain and no container needed: bash, git, flock, coreutils (and pwsh if present).
 #
 #   bash scripts/tests/cache.sh
 set -euo pipefail
@@ -83,6 +84,12 @@ check "all: 6 deletions" test "$(grep -c '^delete' <<<"$out")" -eq 6
 out="$(cache_select orphans "$now" 7200 "" <<<"$S_LIVE			0	$((now - 99999))")"
 check "empty live list" has_line "$out" "delete	$S_LIVE	unknown"
 
+# A target last used by x.ps1 on Windows (same Docker Desktop volume as WSL): not judged here.
+out="$(cache_select orphans "$now" 7200 "" <<<"aaaaaaaaaaad	C:\\Users\\u\\netsift	x	0	$((now - 99999))")"
+check "foreign origin kept" has_line "$out" "keep	aaaaaaaaaaad	foreign"
+out="$(cache_select all "$now" 7200 "" <<<"aaaaaaaaaaad	C:\\Users\\u\\netsift	x	0	$((now - 99999))")"
+check "all: foreign origin deleted" has_line "$out" "delete	aaaaaaaaaaad	all"
+
 wt_gone="$TMP/wt-gone"
 s_gone="$(cache_slug "$wt_gone")"
 listing="$(printf '%s\n' \
@@ -118,6 +125,24 @@ check "marker: keeps a failing status" test "$rc" -eq 1
 out="$(CARGO_TARGET_DIR=/proc/netsift-denied/t bash -c "${CACHE_ORIGIN_MARK}echo ran" 2>&1)"; rc=$?
 check "marker: unwritable target never fails" test "$rc" -eq 0
 check "marker: unwritable target is silent" test "$out" = "ran"
+
+# x.ps1 writes the same marker with its own snippet (no double quote, for Windows PowerShell 5.1).
+ps1_mark="$(sed -n "s/^\\\$OriginMark = '\\(.*\\)'\\r\\{0,1\\}\$/\\1/p" "$ROOT/x.ps1" | sed "s/''/'/g")"
+check "x.ps1 marker: found" test -n "$ps1_mark"
+check "x.ps1 marker: no double quote" not contains "$ps1_mark" '"'
+rm -rf "$mark"
+out="$(CARGO_TARGET_DIR="$mark" NETSIFT_ORIGIN='C:\Users\u\a dir' bash -c "${ps1_mark}echo ran")"; rc=$?
+check "x.ps1 marker: command runs" test "$out" = "ran"
+check "x.ps1 marker: exit status of the command" test "$rc" -eq 0
+check "x.ps1 marker: path" test "$(sed -n 's/^path=//p' "$mark/.origin")" = 'C:\Users\u\a dir'
+check "x.ps1 marker: last_used" grep -Eq '^last_used=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$' "$mark/.origin"
+check "x.ps1 marker: two lines, as x.sh" test "$(wc -l < "$mark/.origin")" -eq 2
+check "x.ps1 marker: no temporary file left" test "$(find "$mark" -maxdepth 1 -name '.origin.*' | wc -l)" -eq 0
+CARGO_TARGET_DIR="$mark" bash -c "${ps1_mark}false"; rc=$?
+check "x.ps1 marker: keeps a failing status" test "$rc" -eq 1
+out="$(CARGO_TARGET_DIR=/proc/netsift-denied/t NETSIFT_ORIGIN=/x bash -c "${ps1_mark}echo ran" 2>&1)"; rc=$?
+check "x.ps1 marker: unwritable target never fails" test "$rc" -eq 0
+check "x.ps1 marker: unwritable target is silent" test "$out" = "ran"
 
 # --- Fake volume -----------------------------------------------------------------------
 # mk_target <name> [origin path] [age]: a target with a profile dir, a lock file and a payload.
@@ -296,6 +321,66 @@ out="$(xclean --bogus)"; rc=$?
 check "clean: unknown option fails" test "$rc" -ne 0
 release_lock
 
+# --- ./x.ps1 clean (local mode, PowerShell 7 when available: CI runners, not the container) -----
+if command -v pwsh >/dev/null 2>&1; then
+  pclean() { NETSIFT_CACHE_ROOT="$VOL" pwsh -NoProfile -NonInteractive -File "$ROOT/x.ps1" clean "$@" 2>&1; }
+  mk_volume
+  hold_lock
+  mk_target aaaaaaaaaaad 'C:\Users\u\netsift' "3 hours ago"
+  mkdir -p "$VOL/target/.trash-$S_OLD-1-2"
+  out="$(pclean --dry-run)"; rc=$?
+  check "x.ps1 clean dry-run: ok" test "$rc" -eq 0
+  check "x.ps1 clean dry-run: trash reported" contains "$out" ".trash-$S_OLD-1-2"
+  check "x.ps1 clean dry-run: trash kept" test -d "$VOL/target/.trash-$S_OLD-1-2"
+  check "x.ps1 clean dry-run: lists orphan" contains "$out" "$S_GONE"
+  check "x.ps1 clean dry-run: reason" contains "$out" "chemin disparu"
+  check "x.ps1 clean dry-run: keeps the orphan" test -d "$VOL/target/$S_GONE"
+  check "x.ps1 clean dry-run: report" contains "$out" "sccache"
+  check "x.ps1 clean dry-run: freeable" contains "$out" "Liberable : "
+
+  out="$(pclean)"; rc=$?
+  check "x.ps1 clean: ok" test "$rc" -eq 0
+  check "x.ps1 clean: trash purged" test ! -e "$VOL/target/.trash-$S_OLD-1-2"
+  check "x.ps1 clean: orphan deleted" test ! -e "$VOL/target/$S_GONE"
+  check "x.ps1 clean: unknown deleted" test ! -e "$VOL/target/$S_OLD"
+  check "x.ps1 clean: deletion reported" contains "$out" "target $S_GONE supprime"
+  check "x.ps1 clean: origin exists kept" test -d "$VOL/target/$S_EXIST"
+  check "x.ps1 clean: recent kept" test -d "$VOL/target/$S_RECENT"
+  check "x.ps1 clean: locked kept" test -d "$VOL/target/$S_LOCKED"
+  check "x.ps1 clean: foreign origin kept" test -d "$VOL/target/aaaaaaaaaaad"
+  check "x.ps1 clean: live root kept (x.sh slug)" test -d "$VOL/target/$(cache_slug "$ROOT")"
+  check "x.ps1 clean: target/tools kept" test -d "$VOL/target/tools/release"
+  check "x.ps1 clean: freed reported" contains "$out" "KiB"
+
+  out="$(pclean --all </dev/null)"; rc=$?
+  check "x.ps1 clean --all without tty nor --yes: refused" test "$rc" -eq 2
+  check "x.ps1 clean --all without tty nor --yes: message" contains "$out" "--yes"
+  check "x.ps1 clean --all without tty nor --yes: nothing deleted" test -d "$VOL/target/$S_EXIST"
+  out="$(pclean --all --yes </dev/null)"; rc=$?
+  check "x.ps1 clean --all: ok" test "$rc" -eq 0
+  check "x.ps1 clean --all: live deleted" test ! -e "$VOL/target/$S_EXIST"
+  check "x.ps1 clean --all: locked kept" test -d "$VOL/target/$S_LOCKED"
+  check "x.ps1 clean --all: tools kept" test -d "$VOL/target/tools/release"
+  check "x.ps1 clean --all: sccache kept" test -f "$VOL/sccache/blob"
+
+  if [[ "$(id -u)" != 0 ]]; then
+    mk_target aaaaaaaaaaac "$TMP/gone" "3 hours ago"
+    mkdir -p "$VOL/target/aaaaaaaaaaac/debug/locked"
+    touch "$VOL/target/aaaaaaaaaaac/debug/locked/f"
+    chmod 000 "$VOL/target/aaaaaaaaaaac/debug/locked"
+    out="$(pclean)"; rc=$?
+    check "x.ps1 clean: failed deletion exits non-zero" test "$rc" -ne 0
+    check "x.ps1 clean: failed deletion reported" contains "$out" "non supprime"
+    chmod -R u+rwx "$VOL/target"
+  fi
+
+  out="$(pclean --bogus)"; rc=$?
+  check "x.ps1 clean: unknown option fails" test "$rc" -eq 2
+  release_lock
+else
+  echo "cache tests: pwsh absent, ./x.ps1 clean not tested here (it is on the CI runners)"
+fi
+
 # --- scripts/wt.sh hooks (stub x.sh) ---------------------------------------------------
 REPO="$TMP/repo"
 mkdir -p "$REPO/scripts/lib"
@@ -305,6 +390,7 @@ cat > "$REPO/x.sh" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >> "$(dirname "$0")/.git/x-calls"
 [[ -n "${STUB_FAIL:-}" ]] && exit 1
+[[ -n "${STUB_FAIL_ON:-}" && " $* " == *" $STUB_FAIL_ON "* ]] && exit 1
 exit 0
 EOF
 chmod +x "$REPO/x.sh"
@@ -344,6 +430,28 @@ bash "$REPO/scripts/wt.sh" merge chore/demo2 --cleanup --no-check >/dev/null 2>&
 check "wt merge --cleanup: ok" test "$rc" -eq 0
 check "wt merge --cleanup: worktree target" has_line "$(calls)" "clean --worktree $REPO/.worktrees/chore/demo2"
 check "wt merge --cleanup: auto clean last" test "$(calls | tail -n 1)" = "clean --auto"
+
+# merge --shots: captures of every view after the gate, before the merge; a failure stops it.
+bash "$REPO/scripts/wt.sh" new chore/demo3 >/dev/null 2>&1
+git_q -C "$REPO/.worktrees/chore/demo3" commit --allow-empty -m change3
+rm -f "$REPO/.git/x-calls"
+STUB_FAIL_ON=shots bash "$REPO/scripts/wt.sh" merge chore/demo3 --shots >/dev/null 2>&1; rc=$?
+check "wt merge --shots: failure stops the merge" test "$rc" -ne 0
+check "wt merge --shots: not merged" not git -C "$REPO" merge-base --is-ancestor chore/demo3 main
+check "wt merge --shots: gate then shots" test "$(calls | grep -v '^clean' | tr '\n' '|')" = \
+  "-C $REPO/.worktrees/chore/demo3 check|-C $REPO/.worktrees/chore/demo3 shots all all|"
+rm -f "$REPO/.git/x-calls"
+bash "$REPO/scripts/wt.sh" merge chore/demo3 --no-check --shots >/dev/null 2>&1; rc=$?
+check "wt merge --shots: ok" test "$rc" -eq 0
+check "wt merge --shots: merged" git -C "$REPO" merge-base --is-ancestor chore/demo3 main
+check "wt merge --shots: shots called" has_line "$(calls)" "-C $REPO/.worktrees/chore/demo3 shots all all"
+rm -f "$REPO/.git/x-calls"
+git_q -C "$REPO/.worktrees/chore/demo3" commit --allow-empty -m change4
+bash "$REPO/scripts/wt.sh" merge chore/demo3 --no-check >/dev/null 2>&1
+check "wt merge: no shots by default" not contains "$(calls)" "shots"
+out="$(bash "$REPO/scripts/wt.sh" merge chore/demo3 --shot 2>&1)"; rc=$?
+check "wt merge: unknown option refused" test "$rc" -ne 0
+check "wt merge: unknown option named" contains "$out" "--shot"
 
 echo "cache tests: $pass passed, $failures failed"
 [[ "$failures" -eq 0 ]]

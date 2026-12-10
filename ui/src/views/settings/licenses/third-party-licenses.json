@@ -3388,7 +3388,7 @@
   },
   {
    "name": "serde",
-   "version": "1.0.229",
+   "version": "1.0.230",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -3398,7 +3398,7 @@
   },
   {
    "name": "serde_core",
-   "version": "1.0.229",
+   "version": "1.0.230",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -3408,7 +3408,7 @@
   },
   {
    "name": "serde_derive",
-   "version": "1.0.229",
+   "version": "1.0.230",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -3428,7 +3428,7 @@
   },
   {
    "name": "serde_json",
-   "version": "1.0.154",
+   "version": "1.0.157",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",

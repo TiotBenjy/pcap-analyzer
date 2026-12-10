@@ -50,7 +50,11 @@ Quand un implementer signale avoir fini :
 `scripts/wt.sh merge` prend un verrou : n'enchaîne pas deux fusions en parallèle.
 ```
 scripts/wt.sh merge feat/dns --cleanup        # sync(rebase) + check + merge --no-ff
+scripts/wt.sh merge feat/dns --cleanup --shots  # idem + ./x.sh shots all all avant la fusion
 ```
+`--shots` (environ 10 à 15 min de plus) : pour une branche qui touche l'UI, la démo
+(`crates/netsift-cli/src/demo/`) ou les fixtures qu'elle utilise ; pas par défaut, pour ne pas allonger
+chaque fusion. Un échec des captures arrête la fusion.
 En cas de conflit au rebase, résous-le dans le worktree (`.worktrees/<branche>`), relance le check,
 puis refais `merge`. Sur un point d'assemblage (`ui/src/views/registry.ts`, `showcases!` de
 `netsift-cli/src/demo/mod.rs`, `mod` de `netsift-engine/tests/ingest/main.rs`, `protocols!` de
@@ -70,7 +74,8 @@ plus structurante.
 
 ## 6. Pousser et clôturer
 - La CI ne lance pas les captures visuelles : avant un `--push` qui touche l'UI ou la démo, lancer
-  `./x.sh -C <worktree> shots all all` sur la branche rebasée (toutes les vues, pas seulement les siennes).
+  `./x.sh -C <worktree> shots all all` sur la branche rebasée (toutes les vues, pas seulement les siennes),
+  ou fusionner avec `--shots`, qui le fait.
 - Si un remote existe : `scripts/wt.sh merge <dernière> --push`, ou `scripts/wt.sh push <branche>` au fil de l'eau
   (déclenche la CI). Pas de `gh` : l'utilisateur regarde l'onglet Actions de GitHub.
 - Quand toute la vague est `[x]`, résume à l'utilisateur ce qui a été fusionné et propose de montrer le

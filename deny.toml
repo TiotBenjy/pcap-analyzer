@@ -1,5 +1,6 @@
 # cargo-deny : licences permissives uniquement, pas d'avis de sécurité non traités.
-# Durci progressivement (au début du projet, `./x.sh check` n'échoue pas sur deny ; la CI, si).
+# Bloquant dans la CI et dans `./x.sh check`, par le même script (scripts/ct/deny.sh). Un avis se traite
+# par une mise à jour ; à défaut, une entrée de `ignore` avec l'identifiant et sa justification.
 
 [advisories]
 version = 2

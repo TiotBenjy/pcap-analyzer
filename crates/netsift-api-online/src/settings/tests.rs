@@ -562,3 +562,33 @@ fn ids_and_keys_are_restricted() {
         assert!(!valid_key(key), "{key}");
     }
 }
+
+#[test]
+fn every_online_setting_is_read_from_the_file() {
+    // The fields read one by one by `read_online` must be all those `OnlineSettings` writes: a
+    // field added later and forgotten there would always be read as its default.
+    let serde_json::Value::Object(fields) =
+        serde_json::to_value(OnlineSettings::default()).unwrap()
+    else {
+        panic!("online settings serialize to an object");
+    };
+    assert!(!fields.is_empty());
+    for (key, value) in &fields {
+        assert_eq!(
+            value,
+            &serde_json::Value::Bool(false),
+            "{key}: off by default"
+        );
+        let read = super::read_online(&serde_json::json!({ key.as_str(): true }));
+        let serde_json::Value::Object(read) = serde_json::to_value(read).unwrap() else {
+            panic!("online settings serialize to an object");
+        };
+        for (other, value) in &read {
+            assert_eq!(
+                value,
+                &serde_json::Value::Bool(other == key),
+                "{key} read as {other}"
+            );
+        }
+    }
+}

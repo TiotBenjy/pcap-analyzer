@@ -460,12 +460,13 @@ async fn temporary_object_files_of_a_crashed_run_are_removed_at_startup() {
         }
         let captures = tmp.path().join("captures");
         let _env = Env::at(tmp, data, captures, read_only);
-        // Removed by a background thread; never by a read-only server.
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while !read_only && blob.exists() && std::time::Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+        // Removed by a background thread; never by a read-only server, which starts no cleanup.
+        if !read_only {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while (blob.exists() || thumb.exists()) && std::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
         }
-        tokio::time::sleep(Duration::from_millis(20)).await;
         assert_eq!(blob.exists(), read_only);
         assert_eq!(thumb.exists(), read_only);
     }

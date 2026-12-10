@@ -1,4 +1,5 @@
 import type { Dictionary } from './en';
+import { captureTextFr } from './captureText';
 import { exportsFr } from './exports';
 import { geoipPromptFr } from './geoipPrompt';
 import { macAddressFr } from './macAddress';
@@ -286,6 +287,7 @@ export const fr: Dictionary = {
     online: onlineFr,
     updates: updatesFr,
   } satisfies Omit<Dictionary['views'], keyof ViewTexts['views']>),
+  captureText: captureTextFr,
   macAddress: macAddressFr,
   timeRange: timeRangeFr,
   common: {

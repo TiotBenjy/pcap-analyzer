@@ -19,6 +19,8 @@ import { useDebounced } from '../../lib/useDebounced';
 import { MD_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
 import { LoadMore } from '../connections/LoadMore';
 import { ClientId } from './ConnectionsTab';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 interface ListQuery<T> {
   data: { pages: Page<T>[] } | undefined;
@@ -154,8 +156,8 @@ export function ClientsTab({ sessionId, enabled, oneDay, ranged, onSelect }: Tab
         cell: ({ row }) => {
           const users = row.original.usernames.join(', ');
           return (
-            <span data-testid="truncatable" title={users} className="block min-w-0 truncate font-mono">
-              {users}
+            <span data-testid="truncatable" title={visibleText(users)} className="block min-w-0 truncate font-mono">
+              <CaptureText value={users} />
             </span>
           );
         },
@@ -270,8 +272,8 @@ export function BrokersTab({ sessionId, enabled, oneDay, ranged, onSelect }: Tab
           return (
             <span className="flex min-w-0 flex-col">
               <Endpoint endpoint={b.broker} port={b.port} show="address" />
-              <span data-testid="truncatable" title={transport} className="min-w-0 truncate text-meta text-muted">
-                {transport}
+              <span data-testid="truncatable" title={visibleText(transport)} className="min-w-0 truncate text-meta text-muted">
+                <CaptureText value={transport} />
               </span>
             </span>
           );
@@ -299,8 +301,8 @@ export function BrokersTab({ sessionId, enabled, oneDay, ranged, onSelect }: Tab
         cell: ({ row }) => {
           const s = row.original.software ?? '';
           return (
-            <span data-testid="truncatable" title={s} className="block min-w-0 truncate">
-              {s}
+            <span data-testid="truncatable" title={visibleText(s)} className="block min-w-0 truncate">
+              <CaptureText value={s} />
             </span>
           );
         },

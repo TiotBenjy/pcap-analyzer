@@ -35,6 +35,8 @@ import { FilterChip } from '../../components/FilterChip';
 import { useDebounced } from '../../lib/useDebounced';
 import { useViewableSession } from '../http/state';
 import { deviceKey, shortType } from './format';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -419,14 +421,14 @@ function DeviceRow({ device: d, oneDay, ranged }: { device: SsdpDeviceInfo; oneD
   const count = t('views.ssdp.devices.messages', { count: d.message_count });
   return (
     <span className={`flex min-w-0 flex-col gap-1 ${DEVICE_GRID}`}>
-      <span data-testid="truncatable" title={d.device_type === '' ? d.uuid : d.device_type} className="block min-w-0 truncate font-medium">
-        {name}
+      <span data-testid="truncatable" title={visibleText(d.device_type === '' ? d.uuid : d.device_type)} className="block min-w-0 truncate font-medium">
+        <CaptureText value={name} />
       </span>
       <span className="min-w-0">
         <Endpoint endpoint={d.address} show="address" className="text-meta" />
       </span>
-      <span data-testid="truncatable" title={d.server} className="block min-w-0 truncate text-meta text-muted">
-        {d.server === '' ? '-' : d.server}
+      <span data-testid="truncatable" title={visibleText(d.server)} className="block min-w-0 truncate text-meta text-muted">
+        {d.server === '' ? '-' : <CaptureText value={d.server} />}
       </span>
       {/* Narrow screens: the count on its own line, so that the device name keeps the width. */}
       <span className="num text-meta text-muted md:hidden">{ranged ? t('timeRange.wholeSessionColumn', { label: count }) : count}</span>
@@ -460,15 +462,17 @@ function DeviceDetail({
       <dl className="flex min-w-0 flex-col gap-2">
         <Field label={t('views.ssdp.devices.uuid')}>
           <span className="flex min-w-0 items-center gap-1">
-            <span data-testid="truncatable" title={d.uuid} className="min-w-0 truncate font-mono text-meta">
-              {d.uuid}
+            <span data-testid="truncatable" title={visibleText(d.uuid)} className="min-w-0 truncate font-mono text-meta">
+              <CaptureText value={d.uuid} />
             </span>
             <CopyButton value={d.uuid} name={t('views.ssdp.devices.uuid')} />
           </span>
         </Field>
         {d.device_type !== '' && (
           <Field label={t('views.ssdp.devices.type')}>
-            <span className="block font-mono text-meta break-all">{d.device_type}</span>
+            <span className="block font-mono text-meta break-all">
+              <CaptureText value={d.device_type} />
+            </span>
           </Field>
         )}
         <Field label={t('views.ssdp.devices.col.address')}>
@@ -481,7 +485,9 @@ function DeviceDetail({
         )}
         {d.server !== '' && (
           <Field label={t('views.ssdp.devices.software')}>
-            <span className="block text-meta break-words">{d.server}</span>
+            <span className="block text-meta break-words">
+              <CaptureText value={d.server} />
+            </span>
           </Field>
         )}
         <Field label={t('views.ssdp.devices.firstSeen')}>
@@ -505,7 +511,9 @@ function DeviceDetail({
               {d.targets.map((x) => (
                 <li key={x} className="max-w-full min-w-0">
                   <Badge title={x} className="max-w-full min-w-0 overflow-hidden font-mono">
-                    <span className="truncate">{x}</span>
+                    <span className="truncate">
+                      <CaptureText value={x} />
+                    </span>
                   </Badge>
                 </li>
               ))}
@@ -532,8 +540,8 @@ function Location({ value }: { value: string }) {
   return (
     <span className="flex min-w-0 flex-col gap-0.5">
       <span className="flex min-w-0 items-center gap-1">
-        <span data-testid="truncatable" title={value} className="min-w-0 truncate font-mono text-meta">
-          {value}
+        <span data-testid="truncatable" title={visibleText(value)} className="min-w-0 truncate font-mono text-meta">
+          <CaptureText value={value} />
         </span>
         <CopyButton value={value} name={t('views.ssdp.devices.location')} />
       </span>
@@ -611,7 +619,9 @@ function KindBadge({ message: m }: { message: SsdpMessageInfo }) {
   const tone = m.kind === 'invalid' ? 'warning' : m.nts === 'byebye' ? 'neutral' : 'accent';
   return (
     <Badge tone={tone} className="max-w-full min-w-0 overflow-hidden">
-      <span className="truncate">{kindLabel(t, m)}</span>
+      <span className="truncate">
+        <CaptureText value={kindLabel(t, m)} />
+      </span>
     </Badge>
   );
 }
@@ -651,8 +661,8 @@ function MessageRow({ message: m, oneDay }: { message: SsdpMessageInfo; oneDay: 
       <span className="hidden min-w-0 xl:block">
         <Endpoint endpoint={m.destination} port={m.dst_port} show="address" className="text-meta" />
       </span>
-      <span data-testid="truncatable" title={target} className="block min-w-0 truncate font-mono text-meta">
-        {target}
+      <span data-testid="truncatable" title={visibleText(target)} className="block min-w-0 truncate font-mono text-meta">
+        <CaptureText value={target} />
       </span>
     </span>
   );
@@ -677,7 +687,7 @@ function MessageDetail({ message: m }: { message: SsdpMessageInfo }) {
         data-testid="ssdp-raw"
         className="max-h-80 max-w-full min-w-0 overflow-auto rounded-md border border-line bg-surface p-3 font-mono text-meta whitespace-pre"
       >
-        {m.raw}
+        <CaptureText multiline value={m.raw} />
       </pre>
       {m.location !== null && (
         <dl>

@@ -27,6 +27,8 @@ import { isViewable } from '../connections/session';
 import { SessionGate } from '../connections/SessionGate';
 import { Timestamp } from '../../components/Timestamp';
 import { WholeSessionLine } from '../../components/WholeSession';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -365,8 +367,8 @@ function ServerTable({ role, labels, byAddress }: ServerListProps) {
 function Example({ evidence }: { evidence: ServerEvidence }) {
   if (evidence.example === null) return <span className="text-faint">-</span>;
   return (
-    <span data-testid="truncatable" title={evidence.example} className="block truncate font-mono text-meta">
-      {evidence.example}
+    <span data-testid="truncatable" title={visibleText(evidence.example)} className="block truncate font-mono text-meta">
+      <CaptureText value={evidence.example} />
     </span>
   );
 }

@@ -26,6 +26,8 @@ import type { SectionProps } from './sections';
 import { PeersSection } from './PeersSection';
 import { ServicesSection } from './ServicesSection';
 import { WebSection } from './WebSection';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /**
  * Page of one host (docs/specs/hosts.md): identity and activity over the full width, then the other
@@ -127,8 +129,8 @@ export function HostPage({ sessionId, ip }: { sessionId: string; ip: string }) {
       <div className="flex min-w-0 flex-col gap-2">
         {back}
         <header className="flex min-w-0 flex-col gap-1.5">
-          <h1 data-testid="truncatable" title={title} className="truncate text-page font-semibold">
-            {title}
+          <h1 data-testid="truncatable" title={visibleText(title)} className="truncate text-page font-semibold">
+            <CaptureText value={title} />
           </h1>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <span className="min-w-0 font-mono text-muted [overflow-wrap:anywhere]">{ip}</span>

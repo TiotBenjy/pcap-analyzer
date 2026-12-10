@@ -28,6 +28,7 @@ import { QueueManagersTab, QueuesTab } from './GroupTabs';
 import { MessagesTab } from './MessagesTab';
 import { Choice } from './parts';
 import { TlsTab } from './TlsTab';
+import { CaptureText } from '../../components/CaptureText';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -303,9 +304,9 @@ function ItemText({ item }: { item: MqSignalItem }) {
       <span className="min-w-0 max-w-full">
         <Endpoint endpoint={item.server} port={item.server_port} show="address" className="text-meta" />
       </span>
-      {item.qmgr !== '' && <span className="min-w-0 font-mono break-all">{item.qmgr}</span>}
-      {item.channel !== null && <span className="min-w-0 font-mono break-all text-muted">{item.channel}</span>}
-      {item.user !== null && <span className="min-w-0 font-mono break-all">{item.user}</span>}
+      {item.qmgr !== '' && <span className="min-w-0 font-mono break-all"><CaptureText value={item.qmgr} /></span>}
+      {item.channel !== null && <span className="min-w-0 font-mono break-all text-muted"><CaptureText value={item.channel} /></span>}
+      {item.user !== null && <span className="min-w-0 font-mono break-all"><CaptureText value={item.user} /></span>}
       <span className="num text-muted">{formatCount(item.connections)}</span>
     </span>
   );

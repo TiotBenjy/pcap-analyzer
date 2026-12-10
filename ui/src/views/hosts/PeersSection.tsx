@@ -7,6 +7,8 @@ import { formatBytes, labelled } from '../../lib/format';
 import { RECEIVED_COLOR, SENT_COLOR } from './hostChart';
 import { HostSection } from './HostSection';
 import { hostLabel, type SectionProps } from './sections';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /** Section « Pairs »: the peers with the most bytes, both directions in each bar. */
 export function PeersSection({ sessionId, ip, host, enabled, folded, onToggle }: SectionProps) {
@@ -55,8 +57,8 @@ export function PeersSection({ sessionId, ip, host, enabled, folded, onToggle }:
                 <span className="flex min-w-0 flex-1 flex-col">
                   <Endpoint endpoint={p.endpoint} />
                   {protocols !== '' && (
-                    <span data-testid="truncatable" title={protocols} className="truncate text-meta text-muted">
-                      {protocols}
+                    <span data-testid="truncatable" title={visibleText(protocols)} className="truncate text-meta text-muted">
+                      <CaptureText value={protocols} />
                     </span>
                   )}
                 </span>

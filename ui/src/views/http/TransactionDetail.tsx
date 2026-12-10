@@ -12,6 +12,8 @@ import { cn } from '../../lib/cn';
 import { formatBytes, formatCount, formatDuration } from '../../lib/format';
 import { HeaderTable } from './HeaderTable';
 import { Timestamp } from '../../components/Timestamp';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 const TABS = ['request', 'response', 'body', 'flow'] as const;
 type Tab = (typeof TABS)[number];
@@ -104,21 +106,21 @@ function BodyFacts({ message, sensitive }: { message: HttpMessageInfo; sensitive
         <Fact label={t('views.http.detail.state')}>
           <Badge tone={STATE_TONES[state] ?? 'neutral'}>{t(`views.http.bodyState.${state}`)}</Badge>
         </Fact>
-        <Fact label={t('views.http.detail.encoding')}>{message.content_encoding ?? '-'}</Fact>
-        <Fact label={t('views.http.detail.declaredType')}>{message.content_type ?? '-'}</Fact>
-        <Fact label={t('views.http.detail.sniffedType')}>{message.mime_magic ?? '-'}</Fact>
+        <Fact label={t('views.http.detail.encoding')}>{message.content_encoding === null ? '-' : <CaptureText value={message.content_encoding} />}</Fact>
+        <Fact label={t('views.http.detail.declaredType')}>{message.content_type === null ? '-' : <CaptureText value={message.content_type} />}</Fact>
+        <Fact label={t('views.http.detail.sniffedType')}>{message.mime_magic === null ? '-' : <CaptureText value={message.mime_magic} />}</Fact>
       </dl>
       {message.sha256 !== null && (
         <Fact label={t('views.http.detail.sha256')}>
-          <span data-testid="truncatable" title={message.sha256} className="block truncate font-mono text-meta">
-            {message.sha256}
+          <span data-testid="truncatable" title={visibleText(message.sha256)} className="block truncate font-mono text-meta">
+            <CaptureText value={message.sha256} />
           </span>
         </Fact>
       )}
       {message.preview !== null &&
         (revealed ? (
           <pre className="max-h-64 overflow-auto rounded-md border border-line bg-surface p-2 font-mono text-meta whitespace-pre-wrap [overflow-wrap:anywhere]">
-            {message.preview}
+            <CaptureText multiline value={message.preview} />
           </pre>
         ) : (
           <div className="flex flex-wrap items-center gap-2 text-muted">
@@ -155,7 +157,7 @@ function DetailBody({ d, tab }: { d: HttpTransactionDetail; tab: Tab }) {
     return (
       <div className="flex flex-col gap-2">
         <p className="font-mono text-meta [overflow-wrap:anywhere]">
-          {s.method} {s.uri} {s.version}
+          <CaptureText value={[s.method, s.uri, s.version].map((x) => x ?? '').join(' ')} />
         </p>
         <HeaderTable headers={d.request.headers} label={t('views.http.detail.requestHeaders')} />
       </div>
@@ -166,7 +168,7 @@ function DetailBody({ d, tab }: { d: HttpTransactionDetail; tab: Tab }) {
     return (
       <div className="flex flex-col gap-2">
         <p className="font-mono text-meta [overflow-wrap:anywhere]">
-          {s.version} {s.status} {s.reason}
+          <CaptureText value={[s.version, s.status, s.reason].map((x) => x ?? '').join(' ')} />
         </p>
         <HeaderTable headers={d.response.headers} label={t('views.http.detail.responseHeaders')} />
       </div>

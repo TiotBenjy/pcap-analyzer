@@ -3,6 +3,7 @@ import type { FtpLine } from '../../api/types/FtpLine';
 import { SecretValue } from '../../components/SecretValue';
 import { cn } from '../../lib/cn';
 import { isErrorCode } from './format';
+import { CaptureText } from '../../components/CaptureText';
 
 /**
  * Transcript of a control session: one line per command or reply, verbs in bold, arguments in the
@@ -32,18 +33,18 @@ function Line({ line: l }: { line: FtpLine }) {
   const { t } = useTranslation();
   if (l.kind === 'note') {
     const note = l.text === 'tls' || l.text === 'gap' ? t(`views.ftp.detail.note.${l.text}`) : l.text;
-    return <span className="font-sans text-muted italic">{note}</span>;
+    return <span className="font-sans text-muted italic"><CaptureText value={note} /></span>;
   }
   const cut = l.truncated && <span className="font-sans text-faint italic"> ({t('views.ftp.detail.lineCut')})</span>;
   if (l.kind === 'command') {
     return (
       <span>
-        {l.head !== null && <span className="font-semibold text-fg">{l.head}</span>}
+        {l.head !== null && <span className="font-semibold text-fg"><CaptureText value={l.head} /></span>}
         {l.head !== null && l.text !== '' && ' '}
         {l.secret ? (
           <SecretValue value={l.text} label={t('views.ftp.detail.password')} inline className="indent-0" />
         ) : (
-          <span className={l.head === null ? 'text-fg' : 'text-accent'}>{l.text}</span>
+          <span className={l.head === null ? 'text-fg' : 'text-accent'}><CaptureText value={l.text} /></span>
         )}
         {cut}
       </span>
@@ -51,9 +52,9 @@ function Line({ line: l }: { line: FtpLine }) {
   }
   return (
     <span>
-      {l.head !== null && <span className={cn(isErrorCode(l.head) ? 'text-danger' : 'text-muted')}>{l.head}</span>}
+      {l.head !== null && <span className={cn(isErrorCode(l.head) ? 'text-danger' : 'text-muted')}><CaptureText value={l.head} /></span>}
       {l.head !== null && !l.head.endsWith('-') && l.text !== '' && ' '}
-      <span className="text-fg">{l.text}</span>
+      <span className="text-fg"><CaptureText value={l.text} /></span>
       {cut}
     </span>
   );

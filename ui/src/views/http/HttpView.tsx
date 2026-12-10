@@ -29,6 +29,8 @@ import { useDebounced } from '../../lib/useDebounced';
 import { FilterChip } from '../../components/FilterChip';
 import { TransactionDetail } from './TransactionDetail';
 import { Timestamp } from '../../components/Timestamp';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -306,10 +308,10 @@ function Row({ tx, oneDay }: { tx: HttpTransactionSummary; oneDay: boolean }) {
       </span>
       <span
         data-testid="truncatable"
-        title={tx.content_type ?? ''}
+        title={visibleText(tx.content_type ?? '')}
         className="hidden min-w-0 truncate text-meta text-muted xl:block"
       >
-        {tx.content_type ?? '-'}
+        {tx.content_type === null ? '-' : <CaptureText value={tx.content_type} />}
       </span>
     </span>
   );

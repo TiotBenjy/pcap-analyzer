@@ -16,6 +16,8 @@ import { formatBytes, formatCount } from '../../lib/format';
 import { hostPath } from '../hosts/hostPath';
 import { cleanLabel, type NodeLabels, neighborsOf, nodeText } from './graphModel';
 import { Timestamp } from '../../components/Timestamp';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /** Neighbors listed for a group node (host nodes get theirs from the API). */
 const GROUP_NEIGHBORS = 10;
@@ -245,8 +247,8 @@ function GroupDetail({ data, node, labels, resolveNames, onExpand }: GroupDetail
     <>
       <div className="flex min-w-0 items-center gap-1.5">
         {node.country !== null && <Flag country={node.country} />}
-        <span data-testid="truncatable" title={title} className="min-w-0 truncate text-body font-medium">
-          {title}
+        <span data-testid="truncatable" title={visibleText(title)} className="min-w-0 truncate text-body font-medium">
+          <CaptureText value={title} />
         </span>
       </div>
       <p className="text-muted">{t(`views.network.kinds.${node.kind}`)}</p>
@@ -289,8 +291,8 @@ function GroupDetail({ data, node, labels, resolveNames, onExpand }: GroupDetail
                   {n.node.endpoint !== null ? (
                     <Endpoint endpoint={n.node.endpoint} show={resolveNames ? 'name' : 'address'} className="min-w-0" />
                   ) : (
-                    <span data-testid="truncatable" title={text} className="min-w-0 truncate">
-                      {text}
+                    <span data-testid="truncatable" title={visibleText(text)} className="min-w-0 truncate">
+                      <CaptureText value={text} />
                     </span>
                   )}
                   <span className="num shrink-0 text-muted">{formatBytes(n.edge.bytes, lang)}</span>

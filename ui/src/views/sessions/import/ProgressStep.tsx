@@ -21,6 +21,8 @@ import { colon, formatCount, formatDuration, formatPercent, formatRate } from '.
 import { anomalyLabel, anomalyWhere, groupAnomalies } from '../anomalies';
 import { SessionStateBadge } from '../SessionStateBadge';
 import { WizardDialog } from './WizardDialog';
+import { CaptureText } from '../../../components/CaptureText';
+import { visibleText } from '../../../lib/visibleText';
 
 /** Step 3: live progress of the tracked import, then its outcome. */
 export function ProgressStep({ imp }: { imp: TrackedImport }) {
@@ -101,16 +103,16 @@ export function ProgressStep({ imp }: { imp: TrackedImport }) {
   return (
     <WizardDialog step={3} kind="folder" footer={footer}>
       <div className="flex min-w-0 flex-col gap-4">
-        <p data-testid="truncatable" title={imp.name} className="truncate font-medium">
-          {imp.name}
+        <p data-testid="truncatable" title={visibleText(imp.name)} className="truncate font-medium">
+          <CaptureText value={imp.name} />
         </p>
 
         <Outcome imp={imp} />
 
         <div className="flex min-w-0 flex-col gap-1.5">
           <div className="flex min-w-0 items-center justify-between gap-2 text-meta text-muted">
-            <span data-testid="truncatable" title={label} className="min-w-0 truncate">
-              {label}
+            <span data-testid="truncatable" title={visibleText(label)} className="min-w-0 truncate">
+              <CaptureText value={label} />
             </span>
             <span className="num shrink-0">{percent}</span>
           </div>
@@ -125,8 +127,8 @@ export function ProgressStep({ imp }: { imp: TrackedImport }) {
             <div className="h-full rounded-full bg-accent" style={{ width: `${fraction * 100}%` }} />
           </div>
           {p !== null && p.chunk_name !== '' && !finalizing && (
-            <span data-testid="truncatable" title={p.chunk_name} className="truncate font-mono text-meta text-muted">
-              {p.chunk_name}
+            <span data-testid="truncatable" title={visibleText(p.chunk_name)} className="truncate font-mono text-meta text-muted">
+              <CaptureText value={p.chunk_name} />
             </span>
           )}
         </div>

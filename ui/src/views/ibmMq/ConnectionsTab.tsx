@@ -36,6 +36,8 @@ import { cspLabel, objectTypeLabel, platformLabel, reasonText } from './labels';
 import { messageSize, missingBytes } from './format';
 import { MessageInfo } from './MessageInfo';
 import { DL, Field, ListLoading, Mono, Pair, Section, Select, ShowAll } from './parts';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /** Column layout of the connection rows (wide screens), shared by the header and the rows. */
 // Fixed widths for the figures: every row gets the same columns, whatever its content.
@@ -189,8 +191,8 @@ function Channel({ name }: { name: string | null }) {
   const { t } = useTranslation();
   const text = name ?? t('views.ibmMq.connections.noChannel');
   return (
-    <span data-testid="truncatable" title={text} className={`min-w-0 truncate ${name === null ? 'text-muted italic' : 'font-mono'}`}>
-      {text}
+    <span data-testid="truncatable" title={visibleText(text)} className={`min-w-0 truncate ${name === null ? 'text-muted italic' : 'font-mono'}`}>
+      <CaptureText value={text} />
     </span>
   );
 }
@@ -204,7 +206,7 @@ function StatusBadges({ connection: c }: { connection: MqConnectionInfo }) {
       {c.login === 'accepted' && <Badge tone="success">{t('views.ibmMq.connections.badge.accepted')}</Badge>}
       {c.login === 'rejected' && <Badge tone="warning">{t('views.ibmMq.connections.badge.rejected')}</Badge>}
       {c.login === 'rejected' && c.conn_rc !== null && (
-        <span className="min-w-0 font-mono text-meta break-all text-warning">{c.conn_rc_name ?? String(c.conn_rc)}</span>
+        <span className="min-w-0 font-mono text-meta break-all text-warning"><CaptureText value={c.conn_rc_name ?? String(c.conn_rc)} /></span>
       )}
       {c.partial && <Badge>{t('views.ibmMq.connections.badge.partial')}</Badge>}
       {c.by_initial_data && <Badge>{t('views.ibmMq.connections.badge.initialData')}</Badge>}
@@ -229,8 +231,8 @@ function ConnectionRow({ connection: c, oneDay, ranged }: { connection: MqConnec
           <StatusBadges connection={c} />
         </span>
         {identity.length > 0 && (
-          <span data-testid="truncatable" title={identity.join(', ')} className="min-w-0 truncate text-meta text-muted">
-            {identity.join(', ')}
+          <span data-testid="truncatable" title={visibleText(identity.join(', '))} className="min-w-0 truncate text-meta text-muted">
+            <CaptureText value={identity.join(', ')} />
           </span>
         )}
       </span>
@@ -342,7 +344,7 @@ function Negotiation({ detail: d }: { detail: MqConnectionDetail }) {
         )}
         {d.negotiation_error !== null && (
           <Field label={t('views.ibmMq.detail.negotiationError')}>
-            <span className="font-mono text-warning">{d.negotiation_error}</span>
+            <span className="font-mono text-warning"><CaptureText value={d.negotiation_error} /></span>
           </Field>
         )}
         <Field label={t('views.ibmMq.detail.traffic')}>
@@ -401,7 +403,7 @@ function Identity({ sessionId, detail: d }: { sessionId: string; detail: MqConne
         )}
         {c.appl_name !== null && (
           <Field label={t('views.ibmMq.detail.application')}>
-            {c.appl_name}
+            <CaptureText value={c.appl_name} />
             {d.appl_type_name !== null && <span className="text-muted">{` (${d.appl_type_name})`}</span>}
           </Field>
         )}
@@ -416,7 +418,7 @@ function Identity({ sessionId, detail: d }: { sessionId: string; detail: MqConne
           {c.conn_rc === null ? (
             <span className="text-muted">{t('views.ibmMq.detail.noConn')}</span>
           ) : (
-            <span className={c.login === 'rejected' ? 'font-mono text-danger' : 'font-mono'}>{reasonText(c.conn_rc, c.conn_rc_name)}</span>
+            <span className={c.login === 'rejected' ? 'font-mono text-danger' : 'font-mono'}><CaptureText value={reasonText(c.conn_rc, c.conn_rc_name)} /></span>
           )}
         </Field>
         {d.conversations > 1 && (
@@ -496,7 +498,7 @@ function OperationLine({ op, start, conversations }: { op: MqOperationInfo; star
       {object !== null && (
         <>
           {' '}
-          <span className={op.object_name === null ? 'text-muted' : 'text-accent'}>{object}</span>
+          <span className={op.object_name === null ? 'text-muted' : 'text-accent'}><CaptureText value={object} /></span>
         </>
       )}
       {op.rc !== null && op.rc !== 0 && (

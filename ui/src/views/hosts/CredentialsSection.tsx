@@ -9,6 +9,8 @@ import { formatCount } from '../../lib/format';
 import { HostSection, SectionError } from './HostSection';
 import { ViewLink } from './parts';
 import { hostLabel, type SectionProps } from './sections';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /** Badge tones of the secret states, as in the Credentials view: clear text in amber. */
 const STATE_TONES: Record<string, BadgeTone> = { plaintext: 'warning' };
@@ -52,10 +54,10 @@ export function CredentialsSection({ sessionId, ip, host, enabled, folded, onTog
                   <span className="text-muted">{t('views.hosts.credentials.identity')}</span>
                   <span
                     data-testid="truncatable"
-                    title={c.username ?? t('views.hosts.credentials.unavailable')}
+                    title={visibleText(c.username ?? t('views.hosts.credentials.unavailable'))}
                     className={c.username === null ? 'min-w-0 truncate text-faint' : 'min-w-0 truncate font-mono'}
                   >
-                    {c.username ?? t('views.hosts.credentials.unavailable')}
+                    <CaptureText value={c.username ?? t('views.hosts.credentials.unavailable')} />
                   </span>
                 </span>
                 {other !== null && (

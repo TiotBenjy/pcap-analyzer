@@ -6,6 +6,7 @@ import { SegmentedControl } from '../../components/SegmentedControl';
 import { formatByteCount } from '../../lib/format';
 import { useMediaQuery } from '../../lib/useMediaQuery';
 import { propLabel } from './labels';
+import { CaptureText } from '../../components/CaptureText';
 
 export const SELECT_CLASS = 'h-8 w-full min-w-0 rounded-md border border-line bg-surface px-2 text-body sm:w-auto sm:max-w-60';
 
@@ -112,7 +113,9 @@ export function Properties({ props }: { props: readonly MqttProperty[] }) {
       {props.map((p, i) => (
         <div key={i} className="contents">
           <dt className="min-w-0 text-muted">{propLabel(t, p.name)}</dt>
-          <dd className="min-w-0 font-mono break-all">{p.value}</dd>
+          <dd className="min-w-0 font-mono break-all">
+            <CaptureText value={p.value} />
+          </dd>
         </div>
       ))}
     </dl>
@@ -187,7 +190,9 @@ export function PayloadView({
         )}
         <span className="num text-meta text-muted">{size}</span>
         {contentType !== undefined && contentType !== null && (
-          <span className="min-w-0 text-meta break-all text-muted">{`${t('views.mqtt.payload.contentType')} ${contentType}`}</span>
+          <span className="min-w-0 text-meta break-all text-muted">
+            <CaptureText value={`${t('views.mqtt.payload.contentType')} ${contentType}`} />
+          </span>
         )}
         {format !== undefined && format !== null && (
           <span className="text-meta text-muted">
@@ -199,7 +204,7 @@ export function PayloadView({
         data-testid="mqtt-payload"
         className="max-w-[100ch] min-w-0 rounded-md border border-line bg-surface p-2 font-mono text-meta leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]"
       >
-        {shown}
+        <CaptureText multiline value={shown} />
       </pre>
     </div>
   );

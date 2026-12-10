@@ -3,6 +3,7 @@ import type { MqMessageInfo } from '../../api/types/MqMessageInfo';
 import { missingBytes } from './format';
 import { msgTypeLabel, persistenceLabel } from './labels';
 import { DL, ExcerptView, Field, Mono } from './parts';
+import { CaptureText } from '../../components/CaptureText';
 
 /** Hexadecimal identifier, or nothing when every byte is zero (`MQMI_NONE`, `MQCI_NONE`). */
 function identifier(hex: string | null): string | null {
@@ -43,7 +44,7 @@ export function MessageInfo({ message: m }: { message: MqMessageInfo }) {
         )}
         {m.put_appl_name !== null && (
           <Field label={t('views.ibmMq.message.application')}>
-            {m.put_appl_name}
+            <CaptureText value={m.put_appl_name} />
             {m.put_appl_type_name !== null && <span className="text-muted">{` (${m.put_appl_type_name})`}</span>}
           </Field>
         )}

@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import type { HttpHeaderLine } from '../../api/types/HttpHeaderLine';
 import { SecretValue } from '../../components/SecretValue';
 import { highlightParts, isSensitiveHeader } from './format';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /** Values longer than this are folded, with "Show all". */
 export const FOLD_CHARS = 240;
@@ -13,10 +15,12 @@ function Highlighted({ text, term }: { text: string; term: string }) {
       {highlightParts(text, term).map((p, i) =>
         p.match ? (
           <mark key={i} className="rounded-sm bg-accent-soft text-fg">
-            {p.text}
+            <CaptureText value={p.text} />
           </mark>
         ) : (
-          <span key={i}>{p.text}</span>
+          <span key={i}>
+            <CaptureText value={p.text} />
+          </span>
         ),
       )}
     </>
@@ -76,7 +80,7 @@ export function HeaderTable({ headers, label, highlight = '' }: HeaderTableProps
         {headers.map((h, i) => (
           <tr key={`${i}-${h.name}`} className="border-b border-line align-top last:border-b-0">
             <th scope="row" className="py-1 pr-3 text-left font-normal text-muted">
-              <span data-testid="truncatable" title={h.name} className="block truncate">
+              <span data-testid="truncatable" title={visibleText(h.name)} className="block truncate">
                 <Highlighted text={h.name} term={highlight} />
               </span>
             </th>

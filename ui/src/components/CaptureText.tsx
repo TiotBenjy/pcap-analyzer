@@ -49,7 +49,7 @@ export function InvisibleMark({ code, count = 1 }: { code: number; count?: numbe
       role="img"
       className="mx-px rounded-sm border border-line px-0.5 font-mono text-[0.85em] font-normal text-muted not-italic select-none"
     >
-      {count > 1 ? `${cp} ×${formatCount(count)}` : cp}
+      {count > 1 ? `${cp} \u00d7${formatCount(count)}` : cp}
     </span>
   );
 }

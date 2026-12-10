@@ -27,6 +27,8 @@ import { LG_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
 import { DeleteDialog, RenameDialog } from './SessionDialogs';
 import { SessionStateBadge } from './SessionStateBadge';
 import { WatchMarker, WatchPanel } from './WatchPanel';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /** Below this width the table drops its Duration column (still in the period tooltip). */
 const XXL_QUERY = '(min-width: 1536px)';
@@ -187,8 +189,8 @@ function SessionTable({ sessions, readOnly, onRename, onDelete }: ListProps) {
         cell: ({ row }) => (
           <span className="flex min-w-0 items-center gap-1.5">
             <WatchMarker session={row.original} />
-            <span data-testid="truncatable" title={row.original.name} className="block min-w-0 truncate font-medium">
-              {row.original.name}
+            <span data-testid="truncatable" title={visibleText(row.original.name)} className="block min-w-0 truncate font-medium">
+              <CaptureText value={row.original.name} />
             </span>
           </span>
         ),

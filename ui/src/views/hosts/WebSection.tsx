@@ -8,6 +8,8 @@ import { formatCount } from '../../lib/format';
 import { HostSection, SectionError } from './HostSection';
 import { Block, ViewLink } from './parts';
 import { hostLabel, type SectionProps } from './sections';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 function Ranking({ title, list, none }: { title: string; list: readonly HostNamedCount[]; none: string }) {
   return (
@@ -75,8 +77,8 @@ export function WebSection({ sessionId, ip, host, enabled, folded, onToggle }: S
               {data.resolved.map((r) => (
                 <li key={`${r.proto} ${r.name}`} className="flex min-w-0 items-center gap-2">
                   <Badge className="shrink-0 uppercase">{r.proto}</Badge>
-                  <span data-testid="truncatable" title={r.name} className="min-w-0 flex-1 truncate">
-                    {r.name}
+                  <span data-testid="truncatable" title={visibleText(r.name)} className="min-w-0 flex-1 truncate">
+                    <CaptureText value={r.name} />
                   </span>
                   <span className="num shrink-0 text-meta text-muted">{formatCount(r.count)}</span>
                 </li>

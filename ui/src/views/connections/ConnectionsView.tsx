@@ -37,6 +37,8 @@ import { isViewable } from './session';
 import { SessionGate } from './SessionGate';
 import { useDebounced } from '../../lib/useDebounced';
 import { Timestamp } from '../../components/Timestamp';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -151,8 +153,8 @@ function CountryList({ side, label }: { side: CountrySide; label: string }) {
         <dl className="flex flex-col gap-1 border-t border-line pt-2 text-meta">
           {groups.map((g) => (
             <div key={g.key} className="flex min-w-0 items-center justify-between gap-2">
-              <dt className="min-w-0 truncate text-muted" data-testid="truncatable" title={g.label}>
-                {g.label}
+              <dt className="min-w-0 truncate text-muted" data-testid="truncatable" title={visibleText(g.label)}>
+                <CaptureText value={g.label} />
               </dt>
               <dd className="num shrink-0">
                 {formatBytes(g.group.bytes)}{' '}
@@ -391,8 +393,8 @@ function ConversationsCard({ sessionId, enabled }: { sessionId: string; enabled:
         cell: ({ row }) => {
           const text = row.original.protocols.join(', ');
           return (
-            <span data-testid="truncatable" title={text} className="block truncate">
-              {text}
+            <span data-testid="truncatable" title={visibleText(text)} className="block truncate">
+              <CaptureText value={text} />
             </span>
           );
         },

@@ -25,6 +25,8 @@ import { formatByteCount, formatBytes, formatCount, formatTimestamp } from '../.
 import { useDebounced } from '../../lib/useDebounced';
 import { baseName, transferStatus } from './format';
 import { Field, ListLoading } from './parts';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /** Column layout of the transfer rows (wide screens). */
 const TRANSFER_GRID =
@@ -230,8 +232,8 @@ function TransferRow({ transfer: x, oneDay, compact }: { transfer: FtpTransferIn
           <DirectionBadge transfer={x} />
         </span>
       </span>
-      <span data-testid="truncatable" title={path} className={cn('block min-w-0 truncate font-mono text-meta', x.path === null && 'text-muted')}>
-        {path}
+      <span data-testid="truncatable" title={visibleText(path)} className={cn('block min-w-0 truncate font-mono text-meta', x.path === null && 'text-muted')}>
+        <CaptureText value={path} />
       </span>
       {/* Narrow screens: size and status share a line. */}
       <span className="flex min-w-0 items-center justify-between gap-2 md:contents">
@@ -263,7 +265,7 @@ function TransferDetail({ sessionId, transfer: x }: { sessionId: string; transfe
       <dl className="flex min-w-0 flex-col gap-2">
         <Field label={t('views.ftp.transfers.command')}>
           <span className="block font-mono text-meta [overflow-wrap:anywhere]">
-            <span className="font-semibold">{x.command}</span>
+            <span className="font-semibold"><CaptureText value={x.command} /></span>
             {x.path !== null && <span className="text-accent">{` ${x.path}`}</span>}
           </span>
         </Field>
@@ -271,7 +273,7 @@ function TransferDetail({ sessionId, transfer: x }: { sessionId: string; transfe
           {x.status === null ? (
             <span className="text-meta text-muted">{t('views.ftp.transfers.status.noReply')}</span>
           ) : (
-            <span className="block font-mono text-meta [overflow-wrap:anywhere]">{`${x.status} ${x.status_text ?? ''}`}</span>
+            <span className="block font-mono text-meta [overflow-wrap:anywhere]"><CaptureText value={`${x.status} ${x.status_text ?? ''}`} /></span>
           )}
         </Field>
         <Field label={t('views.ftp.transfers.mode')}>
@@ -298,12 +300,12 @@ function TransferDetail({ sessionId, transfer: x }: { sessionId: string; transfe
         {x.sha256 !== null && (
           <>
             <Field label={t('views.ftp.transfers.type')}>
-              <span className="font-mono text-meta">{x.mime ?? '-'}</span>
+              <span className="font-mono text-meta"><CaptureText value={x.mime ?? '-'} /></span>
             </Field>
             <Field label={t('views.ftp.transfers.sha256')}>
               <span className="flex min-w-0 items-center gap-1">
-                <span data-testid="truncatable" title={x.sha256} className="min-w-0 truncate font-mono text-meta">
-                  {x.sha256}
+                <span data-testid="truncatable" title={visibleText(x.sha256)} className="min-w-0 truncate font-mono text-meta">
+                  <CaptureText value={x.sha256} />
                 </span>
                 <CopyButton value={x.sha256} name={t('views.ftp.transfers.sha256')} />
               </span>
@@ -324,7 +326,7 @@ function TransferDetail({ sessionId, transfer: x }: { sessionId: string; transfe
             data-testid="ftp-listing"
             className="max-h-64 max-w-full min-w-0 overflow-auto rounded-md border border-line bg-subtle p-3 font-mono text-meta whitespace-pre"
           >
-            {x.listing}
+            <CaptureText multiline value={x.listing} />
           </pre>
         </div>
       )}

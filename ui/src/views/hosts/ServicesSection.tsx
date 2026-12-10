@@ -7,6 +7,8 @@ import { formatCount, labelled } from '../../lib/format';
 import { HostSection, SectionError } from './HostSection';
 import { Block, ViewLink } from './parts';
 import { hostLabel, type SectionProps } from './sections';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 function Labels({ list, none }: { list: readonly string[]; none: string }) {
   if (list.length === 0) return <p className="text-faint">{none}</p>;
@@ -58,8 +60,8 @@ export function ServicesSection({ sessionId, ip, host, enabled, folded, onToggle
                         {ranged && <span className="text-faint">{t('timeRange.wholeSession')}</span>}
                       </span>
                       {p.banner !== null && (
-                        <span data-testid="truncatable" title={p.banner} className="truncate font-mono text-meta text-muted">
-                          {p.banner}
+                        <span data-testid="truncatable" title={visibleText(p.banner)} className="truncate font-mono text-meta text-muted">
+                          <CaptureText value={p.banner} />
                         </span>
                       )}
                     </li>

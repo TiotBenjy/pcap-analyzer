@@ -44,6 +44,8 @@ import {
 } from './tlsCharts';
 import { isWeakness, suiteLabel, versionLabel, versionTone } from './tlsFormat';
 import { Timestamp } from '../../components/Timestamp';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -462,8 +464,8 @@ function useSessionColumns(oneDay: boolean, wide: boolean): ColumnDef<TlsSession
         cell: ({ row }) => {
           const sni = row.original.sni ?? '';
           return (
-            <span data-testid="truncatable" title={sni} className="block truncate">
-              {sni}
+            <span data-testid="truncatable" title={visibleText(sni)} className="block truncate">
+              <CaptureText value={sni} />
             </span>
           );
         },
@@ -498,8 +500,8 @@ function useSessionColumns(oneDay: boolean, wide: boolean): ColumnDef<TlsSession
           const alpn = row.original.alpn ?? row.original.alpn_offered.join(', ');
           const offered = row.original.alpn === null && alpn !== '';
           return (
-            <span data-testid="truncatable" title={alpn} className={offered ? 'block truncate text-faint' : 'block truncate'}>
-              {alpn}
+            <span data-testid="truncatable" title={visibleText(alpn)} className={offered ? 'block truncate text-faint' : 'block truncate'}>
+              <CaptureText value={alpn} />
             </span>
           );
         },
@@ -557,8 +559,8 @@ function CertificateCell({ item }: { item: TlsSessionItem }) {
   const cn = item.leaf_subject_cn ?? item.leaf_sha256?.slice(0, 12) ?? '';
   return (
     <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-      <span data-testid="truncatable" title={cn} className="min-w-0 truncate">
-        {cn}
+      <span data-testid="truncatable" title={visibleText(cn)} className="min-w-0 truncate">
+        <CaptureText value={cn} />
       </span>
       <IssueBadges issues={item.cert_issues} max={1} />
     </span>

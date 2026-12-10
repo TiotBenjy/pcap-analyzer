@@ -11,6 +11,8 @@ import { endpointTitle } from '../../components/endpointText';
 import { formatCount } from '../../lib/format';
 import { type ChartFormat, countBars, DONUT_CENTER_Y, DONUT_MAX, donutOption, METHOD_COLORS, PART_HEIGHT } from './charts';
 import { displayTarget, statusTone } from './format';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /** Methods chart: donut up to five groups, horizontal bars beyond; total in the donut. */
 export function MethodsChart({
@@ -84,8 +86,8 @@ export function StatusBadge({ status }: { status: number | null }) {
 export function TargetText({ tx }: { tx: HttpTransactionSummary }) {
   const target = displayTarget(tx);
   return (
-    <span data-testid="truncatable" title={target} className="block min-w-0 truncate font-mono text-meta">
-      {target === '' ? '-' : target}
+    <span data-testid="truncatable" title={visibleText(target)} className="block min-w-0 truncate font-mono text-meta">
+      {target === '' ? '-' : <CaptureText value={target} />}
     </span>
   );
 }
@@ -98,8 +100,8 @@ export function ServerCell({ tx }: { tx: HttpTransactionSummary }) {
   const host = tx.host !== null && tx.host !== '' && tx.host !== tx.server.ip ? tx.host : null;
   if (host === null) return <Endpoint endpoint={tx.server} port={tx.server_port} show="address" className="text-meta" />;
   return (
-    <span data-testid="truncatable" title={`${host} ${endpointTitle(tx.server, tx.server_port)}`} className="block min-w-0 truncate">
-      {host}
+    <span data-testid="truncatable" title={visibleText(`${host} ${endpointTitle(tx.server, tx.server_port)}`)} className="block min-w-0 truncate">
+      <CaptureText value={host} />
     </span>
   );
 }

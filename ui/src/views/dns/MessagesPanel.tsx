@@ -12,6 +12,8 @@ import { Skeleton } from '../../components/Skeleton';
 import { formatCount, formatLatency } from '../../lib/format';
 import { answerText, rcodeLabel, rcodeTone, suffixLabel } from './dnsFormat';
 import { Timestamp } from '../../components/Timestamp';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /** Answers listed per transaction before "n more". */
 const ANSWERS_SHOWN = 3;
@@ -184,12 +186,12 @@ function QueryName({ message: m }: { message: DnsMessage }) {
   const full = [name, suffix, opcode].filter((s) => s !== null).join(' ');
   return (
     <span className="flex min-w-0 items-center gap-1.5">
-      <span data-testid="truncatable" title={full} className="min-w-0 truncate font-mono">
-        {name}
+      <span data-testid="truncatable" title={visibleText(full)} className="min-w-0 truncate font-mono">
+        <CaptureText value={name} />
       </span>
       {suffix !== null && (
-        <span data-testid="truncatable" title={suffix} className="max-w-[45%] shrink-0 truncate text-meta text-muted">
-          {suffix}
+        <span data-testid="truncatable" title={visibleText(suffix)} className="max-w-[45%] shrink-0 truncate text-meta text-muted">
+          <CaptureText value={suffix} />
         </span>
       )}
       {opcode !== null && <Badge>{opcode}</Badge>}
@@ -203,12 +205,12 @@ function Result({ message: m }: { message: DnsMessage }) {
   const responder = m.responder_ip === null ? null : t('views.dns.messages.responder', { ip: m.responder_ip });
   return (
     <span className="flex min-w-0 flex-col items-start">
-      <Badge tone={rcodeTone(m.rcode)} title={label}>
-        {label}
+      <Badge tone={rcodeTone(m.rcode)} title={visibleText(label)}>
+        <CaptureText value={label} />
       </Badge>
       {responder !== null && (
-        <span data-testid="truncatable" title={responder} className="max-w-full truncate text-meta text-muted">
-          {responder}
+        <span data-testid="truncatable" title={visibleText(responder)} className="max-w-full truncate text-meta text-muted">
+          <CaptureText value={responder} />
         </span>
       )}
     </span>
@@ -226,13 +228,13 @@ function Answers({ message: m }: { message: DnsMessage }) {
       {shown.map((a, i) => {
         const text = answerText(a);
         return (
-          <span key={`${i}-${text}`} data-testid="truncatable" title={text} className="truncate font-mono">
-            {text}
+          <span key={`${i}-${text}`} data-testid="truncatable" title={visibleText(text)} className="truncate font-mono">
+            <CaptureText value={text} />
           </span>
         );
       })}
       {rest > 0 && (
-        <span data-testid="truncatable" title={all} className="truncate text-meta text-muted">
+        <span data-testid="truncatable" title={visibleText(all, { multiline: true })} className="truncate text-meta text-muted">
           {t('views.dns.messages.moreAnswers', { count: rest })}
         </span>
       )}

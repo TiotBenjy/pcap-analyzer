@@ -14,6 +14,8 @@ import { useDebounced } from '../../lib/useDebounced';
 import { SessionDetail } from '../tls/SessionDetail';
 import { versionLabel } from '../tls/tlsFormat';
 import { ListLoading, Pair } from './parts';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /** Column layout of the session rows (wide screens). */
 const ROW_GRID =
@@ -112,11 +114,11 @@ function RowHeader() {
 
 function ChannelCell({ session: s }: { session: MqTlsSessionInfo }) {
   const { t } = useTranslation();
-  if (s.channel !== null) return <span className="min-w-0 font-mono break-all">{s.channel}</span>;
+  if (s.channel !== null) return <span className="min-w-0 font-mono break-all"><CaptureText value={s.channel} /></span>;
   if (s.sni === null) return <span className="text-muted italic">{t('views.ibmMq.tls.noSni')}</span>;
   return (
-    <span data-testid="truncatable" title={s.sni} className="min-w-0 truncate text-muted">
-      {s.sni}
+    <span data-testid="truncatable" title={visibleText(s.sni)} className="min-w-0 truncate text-muted">
+      <CaptureText value={s.sni} />
     </span>
   );
 }
@@ -141,8 +143,8 @@ function SessionRow({ session: s, oneDay }: { session: MqTlsSessionInfo; oneDay:
       </span>
       <span className="hidden min-w-0 flex-wrap items-center gap-1.5 text-meta xl:flex">
         {s.leaf_subject_cn !== null && (
-          <span data-testid="truncatable" title={s.leaf_subject_cn} className="min-w-0 truncate">
-            {s.leaf_subject_cn}
+          <span data-testid="truncatable" title={visibleText(s.leaf_subject_cn)} className="min-w-0 truncate">
+            <CaptureText value={s.leaf_subject_cn} />
           </span>
         )}
         {s.cert_issues.length > 0 && <Badge tone="warning">{s.cert_issues.length}</Badge>}

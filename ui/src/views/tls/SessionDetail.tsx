@@ -19,6 +19,8 @@ import { alertName, hex4, versionLabel, versionTone } from './tlsFormat';
 import { Endpoint } from '../../components/Endpoint';
 import { endpointAddress, toEndpoint } from '../../components/endpointText';
 import { Timestamp } from '../../components/Timestamp';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 type Tab = 'overview' | 'client' | 'server' | 'certificates';
 
@@ -111,7 +113,7 @@ function Overview({ item }: { item: TlsSessionItem }) {
         )}
       </Field>
       <Field label={t('views.tls.detail.field.alpnOffered')}>
-        {item.alpn_offered.length === 0 ? none : item.alpn_offered.join(', ')}
+        {item.alpn_offered.length === 0 ? none : <CaptureText value={item.alpn_offered.join(', ')} />}
       </Field>
       <Field label={t('views.tls.detail.field.alpn')}>{item.alpn ?? none}</Field>
       <Field label={t('views.tls.detail.field.ja3')}>
@@ -280,8 +282,8 @@ export function CertificateCard({
           {position !== undefined && (
             <Badge>{position === 0 ? t('views.tls.detail.leaf') : t('views.tls.detail.position', { position: position + 1 })}</Badge>
           )}
-          <span data-testid="truncatable" title={c.subject ?? name} className="min-w-0 truncate font-medium">
-            {name}
+          <span data-testid="truncatable" title={visibleText(c.subject ?? name)} className="min-w-0 truncate font-medium">
+            <CaptureText value={name} />
           </span>
           <CertificateBadges certificate={c} />
         </div>
@@ -310,7 +312,7 @@ export function CertificateCard({
             </Field>
             <Field label={t('views.tls.detail.field.signature')}>{c.signature_algorithm ?? none}</Field>
             <Field label={t('views.tls.detail.field.serial')}>
-              <span className="font-mono text-meta">{c.serial ?? none}</span>
+              <span className="font-mono text-meta"><CaptureText value={c.serial ?? none} /></span>
             </Field>
           </>
         )}

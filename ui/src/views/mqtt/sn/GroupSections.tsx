@@ -27,6 +27,8 @@ import { hostPort } from '../filterState';
 import { type ColumnSets, PagedTable } from '../GroupTabs';
 import { Select } from '../parts';
 import { topicText } from './labels';
+import { CaptureText } from '../../../components/CaptureText';
+import { visibleText } from '../../../lib/visibleText';
 
 interface SectionProps {
   sessionId: string;
@@ -139,8 +141,8 @@ export function ClientsSection({
         cell: ({ row }) => {
           const nodes = row.original.nodes.join(', ');
           return (
-            <span data-testid="truncatable" title={nodes} className="block min-w-0 truncate font-mono text-muted">
-              {nodes}
+            <span data-testid="truncatable" title={visibleText(nodes)} className="block min-w-0 truncate font-mono text-muted">
+              <CaptureText value={nodes} />
             </span>
           );
         },
@@ -156,8 +158,8 @@ export function ClientsSection({
           return (
             <span className="flex min-w-0 items-center gap-1.5">
               {first !== undefined && (
-                <span data-testid="truncatable" title={hostPort(first.ip, first.port)} className="min-w-0 truncate font-mono">
-                  {hostPort(first.ip, first.port)}
+                <span data-testid="truncatable" title={visibleText(hostPort(first.ip, first.port))} className="min-w-0 truncate font-mono">
+                  <CaptureText value={hostPort(first.ip, first.port)} />
                 </span>
               )}
               {c.gateway_count > 1 && <span className="num text-muted">{t('views.mqtt.sn.clients.more', { count: c.gateway_count - 1 })}</span>}
@@ -416,7 +418,7 @@ function DiscoveryLine({ item: d, oneDay }: { item: MqttSnDiscoveryInfo; oneDay:
         <span className="flex min-w-0 max-w-full items-center gap-1 text-muted">
           {t('views.mqtt.sn.discovery.announces')}
           {typeof announced === 'string' ? (
-            <span className="min-w-0 font-mono break-all">{announced}</span>
+            <span className="min-w-0 font-mono break-all"><CaptureText value={announced} /></span>
           ) : (
             <Endpoint endpoint={announced.ip} port={announced.port} show="address" className="text-meta" />
           )}

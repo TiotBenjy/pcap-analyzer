@@ -15,11 +15,14 @@
 const INVISIBLE_SOURCE =
   '[\\u0000-\\u0008\\u000a-\\u001f\\u007f-\\u009f\\u00ad\\u034f\\u061c\\u115f\\u1160\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2069\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0\\u{e0000}-\\u{e007f}\\u{e0100}-\\u{e01ef}]';
 
+// Combining characters (U+034F, variation selectors) are matched alone on purpose.
+// eslint-disable-next-line no-misleading-character-class
 const INVISIBLE = new RegExp(INVISIBLE_SOURCE, 'u');
+// eslint-disable-next-line no-misleading-character-class
 const INVISIBLE_ALL = new RegExp(INVISIBLE_SOURCE, 'gu');
 
 /** Letters written right to left (Hebrew, Arabic, Syriac, Thaana, N'Ko... and their presentation forms). */
-const RIGHT_TO_LEFT = /[֐-ࣿיִ-﷿ﹰ-﻾\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefe\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
 
 /** Beyond this many marks, the rest of a text is shown as `[U+XXXX]` text (bounded DOM). */
 export const MAX_MARKS = 100;

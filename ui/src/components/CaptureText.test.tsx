@@ -12,22 +12,22 @@ describe('CaptureText', () => {
   });
 
   it('shows a bidirectional override as a mark, isolated left to right', () => {
-    const { container } = render(<CaptureText value={'invoice‮fdp.exe'} />);
+    const { container } = render(<CaptureText value={'invoice\u202efdp.exe'} />);
     const root = container.firstElementChild as HTMLElement;
     expect(root).toHaveAttribute('dir', 'ltr');
     expect(root.className).toContain('[unicode-bidi:isolate]');
     // The override itself is never in the page.
     expect(container.textContent).toBe('invoiceU+202Efdp.exe');
-    expect(container.textContent).not.toContain('‮');
+    expect(container.textContent).not.toContain('\u202e');
     const mark = screen.getByRole('img', { name: 'Bidirectional control character U+202E' });
     expect(mark).toHaveAttribute('data-invisible', 'U+202E');
     expect(mark).toHaveAttribute('title', 'Bidirectional control character U+202E');
   });
 
   it('groups a run of one character into one mark with its count', () => {
-    render(<CaptureText value={`a${'​'.repeat(4096)}b`} />);
+    render(<CaptureText value={`a${'\u200b'.repeat(4096)}b`} />);
     const mark = screen.getByRole('img', { name: 'Invisible character U+200B, 4,096 times' });
-    expect(mark.textContent).toBe('U+200B ×4,096');
+    expect(mark.textContent).toBe('U+200B \u00d74,096');
   });
 
   it('keeps the line breaks of a multiline text', () => {
@@ -37,17 +37,17 @@ describe('CaptureText', () => {
   });
 
   it('isolates right-to-left text without marks', () => {
-    const { container } = render(<CaptureText value="שלום.exe" />);
+    const { container } = render(<CaptureText value={'\u05e9\u05dc\u05d5\u05dd.exe'} />);
     expect(container.firstElementChild).toHaveAttribute('dir', 'ltr');
-    expect(container.textContent).toBe('שלום.exe');
+    expect(container.textContent).toBe('\u05e9\u05dc\u05d5\u05dd.exe');
   });
 
   it('translates the kind of a mark', async () => {
     const { default: i18n } = await import('../i18n');
     await i18n.changeLanguage('fr');
     try {
-      render(<CaptureText value={'a‎b'} />);
-      expect(screen.getByRole('img', { name: 'Caractère de contrôle bidirectionnel U+200E' })).toBeInTheDocument();
+      render(<CaptureText value={'a\u200eb'} />);
+      expect(screen.getByRole('img', { name: 'Caract\u00e8re de contr\u00f4le bidirectionnel U+200E' })).toBeInTheDocument();
     } finally {
       await i18n.changeLanguage('en');
     }
@@ -56,7 +56,7 @@ describe('CaptureText', () => {
   it('copies the raw value, invisible characters included', async () => {
     const user = setupUser();
     const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
-    const raw = 'invoice‮fdp.exe​';
+    const raw = 'invoice\u202efdp.exe\u200b';
     render(
       <span>
         <CaptureText value={raw} />

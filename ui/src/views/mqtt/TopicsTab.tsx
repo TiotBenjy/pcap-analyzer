@@ -24,6 +24,8 @@ import { LoadMore } from '../connections/LoadMore';
 import { ClientId } from './ConnectionsTab';
 import { Field, type PayloadMode, PayloadView, Select } from './parts';
 import { SegmentedControl } from '../../components/SegmentedControl';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 interface TopicsTabProps {
   sessionId: string;
@@ -161,7 +163,7 @@ function Breadcrumb({ path, onGo }: { path: string | null; onGo: (p: string | nu
           </button>
         </li>
         {hidden > 0 && (
-          <li className="flex items-center gap-1 sm:hidden" title={path ?? ''}>
+          <li className="flex items-center gap-1 sm:hidden" title={visibleText(path ?? '')}>
             <ChevronRight aria-hidden size={12} strokeWidth={1.75} className="text-faint" />
             <span className="text-muted">…</span>
           </li>
@@ -174,14 +176,14 @@ function Breadcrumb({ path, onGo }: { path: string | null; onGo: (p: string | nu
               <ChevronRight aria-hidden size={12} strokeWidth={1.75} className="shrink-0 text-faint" />
               <button
                 type="button"
-                title={p}
+                title={visibleText(p)}
                 aria-current={last ? 'page' : undefined}
                 className={`min-w-0 truncate font-mono ${last ? 'font-medium' : 'text-accent hover:underline'}`}
                 onClick={() => {
                   onGo(p);
                 }}
               >
-                {name === '' ? t('views.mqtt.topics.emptyName') : name}
+                <CaptureText value={name === '' ? t('views.mqtt.topics.emptyName') : name} />
               </button>
             </li>
           );
@@ -311,7 +313,7 @@ function TopicDetail({
         <dl className="grid min-w-0 gap-3">
           <Field label={t('views.mqtt.topics.detail.path')}>
             <span className="flex min-w-0 items-start gap-1">
-              <span className="min-w-0 font-mono break-all">{n.path === '' ? t('views.mqtt.topics.emptyName') : n.path}</span>
+              <span className="min-w-0 font-mono break-all"><CaptureText value={n.path === '' ? t('views.mqtt.topics.emptyName') : n.path} /></span>
               <CopyButton value={n.path} name={t('views.mqtt.topics.detail.path')} />
             </span>
           </Field>
@@ -366,7 +368,7 @@ function TopicDetail({
             <ul className="flex min-w-0 flex-col gap-1 text-meta">
               {d.subscribers.map((s, i) => (
                 <li key={i} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <span className="font-mono break-all">{s.filter}</span>
+                  <span className="font-mono break-all"><CaptureText value={s.filter} /></span>
                   <ClientId id={s.client_id} />
                   <Endpoint endpoint={s.client} show="address" className="text-meta" />
                 </li>
@@ -395,7 +397,7 @@ function TopicDetail({
           ) : (
             d.recent.map((m) => (
               <div key={m.id} className="flex min-w-0 flex-col gap-1">
-                {!exact && m.topic !== null && <span className="min-w-0 font-mono text-meta break-all text-accent">{m.topic}</span>}
+                {!exact && m.topic !== null && <span className="min-w-0 font-mono text-meta break-all text-accent"><CaptureText value={m.topic} /></span>}
                 {m.payload !== null && (
                   <PayloadView
                     payload={m.payload}

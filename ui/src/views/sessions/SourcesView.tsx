@@ -19,6 +19,8 @@ import { anomalyDetail, anomalyLabel, anomalySummary, anomalyWhere } from './ano
 import { buildCoverage } from './coverage';
 import { CoverageTimeline } from './CoverageTimeline';
 import { Timestamp } from '../../components/Timestamp';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -266,8 +268,8 @@ function AnomalyTable({ query, oneDay, chunks }: TableProps<AnomalyInfo> & { chu
         cell: ({ getValue }) => {
           const label = String(getValue());
           return (
-            <span data-testid="truncatable" title={label} className="block truncate font-medium">
-              {label}
+            <span data-testid="truncatable" title={visibleText(label)} className="block truncate font-medium">
+              <CaptureText value={label} />
             </span>
           );
         },
@@ -304,8 +306,8 @@ function AnomalyTable({ query, oneDay, chunks }: TableProps<AnomalyInfo> & { chu
         cell: ({ getValue }) => {
           const detail = String(getValue());
           return (
-            <span data-testid="truncatable" title={detail} className="num block truncate text-muted">
-              {detail}
+            <span data-testid="truncatable" title={visibleText(detail)} className="num block truncate text-muted">
+              <CaptureText value={detail} />
             </span>
           );
         },

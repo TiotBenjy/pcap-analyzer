@@ -13,6 +13,7 @@ import { formatBytes, formatCount } from '../../lib/format';
 import { HostSection } from './HostSection';
 import { Item } from './parts';
 import { type SectionProps } from './sections';
+import { CaptureText } from '../../components/CaptureText';
 
 /** Names shown before « Show more ». */
 const NAMES_SHOWN = 5;
@@ -63,7 +64,7 @@ export function IdentitySection({ summary, ...props }: SectionProps & { summary:
                 <ul className="flex min-w-0 flex-col">
                   {shownNames.map((n) => (
                     <li key={n} className="min-w-0 [overflow-wrap:anywhere]">
-                      {n}
+                      <CaptureText value={n} />
                     </li>
                   ))}
                 </ul>

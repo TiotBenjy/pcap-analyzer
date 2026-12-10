@@ -25,6 +25,8 @@ import { formatBytes, formatCount, formatSpan, formatTimestamp } from '../../lib
 import { useDebounced } from '../../lib/useDebounced';
 import { SessionGate } from '../connections/SessionGate';
 import { useViewableSession } from '../http/state';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -281,8 +283,8 @@ function SessionRow({ session: s, oneDay, ranged }: { session: TelnetSessionInfo
         </span>
       </span>
       <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <span data-testid="truncatable" title={user} className={`min-w-0 truncate ${s.username === null ? 'text-muted italic' : 'font-medium'}`}>
-          {user}
+        <span data-testid="truncatable" title={visibleText(user)} className={`min-w-0 truncate ${s.username === null ? 'text-muted italic' : 'font-medium'}`}>
+          <CaptureText value={user} />
         </span>
         <StatusBadges session={s} />
       </span>
@@ -319,7 +321,9 @@ function SessionDetail({ sessionId, session: s }: { sessionId: string; session: 
       <dl className="grid min-w-0 gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,9rem),1fr))]">
         {s.terminal !== null && (
           <Field label={t('views.telnet.detail.terminal')}>
-            <span className="block font-mono break-all">{s.terminal}</span>
+            <span className="block font-mono break-all">
+              <CaptureText value={s.terminal} />
+            </span>
           </Field>
         )}
         {s.window !== null && (
@@ -329,7 +333,9 @@ function SessionDetail({ sessionId, session: s }: { sessionId: string; session: 
         )}
         {s.env_user !== null && (
           <Field label={t('views.telnet.detail.envUser')}>
-            <span className="block break-all">{s.env_user}</span>
+            <span className="block break-all">
+              <CaptureText value={s.env_user} />
+            </span>
           </Field>
         )}
         <Field label={t('views.telnet.detail.traffic')}>
@@ -416,7 +422,7 @@ function Transcript({ runs: all }: { runs: readonly TelnetRun[] }) {
           <SecretValue key={i} value={r.text} label={t('views.telnet.detail.password')} className="ml-1 align-middle font-sans" />
         ) : (
           <span key={i} className={r.speaker === 'client' ? 'text-accent' : undefined}>
-            {r.text}
+            <CaptureText multiline value={r.text} />
           </span>
         ),
       )}

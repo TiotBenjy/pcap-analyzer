@@ -16,6 +16,8 @@ import { useDebounced } from '../../lib/useDebounced';
 import { SessionDetail } from '../tls/SessionDetail';
 import { CERT_ISSUE_KEYS, isCertIssue, versionLabel } from '../tls/tlsFormat';
 import { ListLoading } from './ConnectionsTab';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /** Column layout of the session rows (wide screens), shared by the header and the rows. */
 const ROW_GRID =
@@ -116,13 +118,13 @@ function SniCell({ session: s }: { session: MqttTlsSessionInfo }) {
       {s.sni === null ? (
         <span className="text-muted italic">{t('views.mqtt.tls.noSni')}</span>
       ) : (
-        <span data-testid="truncatable" title={s.sni} className="min-w-0 truncate font-mono">
-          {s.sni}
+        <span data-testid="truncatable" title={visibleText(s.sni)} className="min-w-0 truncate font-mono">
+          <CaptureText value={s.sni} />
         </span>
       )}
       {alpn !== null && (
-        <span data-testid="truncatable" title={alpn} className="min-w-0 truncate font-mono text-meta text-muted">
-          {alpn}
+        <span data-testid="truncatable" title={visibleText(alpn)} className="min-w-0 truncate font-mono text-meta text-muted">
+          <CaptureText value={alpn} />
         </span>
       )}
     </span>
@@ -159,8 +161,8 @@ function SessionRow({ session: s, oneDay }: { session: MqttTlsSessionInfo; oneDa
       </span>
       <span className="hidden min-w-0 flex-wrap items-center gap-1.5 text-meta xl:flex">
         {s.leaf_subject_cn !== null && (
-          <span data-testid="truncatable" title={s.leaf_subject_cn} className="min-w-0 truncate">
-            {s.leaf_subject_cn}
+          <span data-testid="truncatable" title={visibleText(s.leaf_subject_cn)} className="min-w-0 truncate">
+            <CaptureText value={s.leaf_subject_cn} />
           </span>
         )}
         {s.cert_issues.filter(isCertIssue).map((issue) => (

@@ -3,15 +3,15 @@ import { codePoint, hasInvisible, invisibleKind, MAX_MARKS, needsIsolation, visi
 
 describe('visibleText', () => {
   it('leaves ordinary text unchanged', () => {
-    for (const s of ['', 'plain', 'www.example.test', 'GET /index.html?q=1 HTTP/1.1', 'tab\tok', 'café, naïve', '12 345 o']) {
+    for (const s of ['', 'plain', 'www.example.test', 'GET /index.html?q=1 HTTP/1.1', 'tab\tok', 'caf\u00e9, na\u00efve', '12\u202f345\u00a0o']) {
       expect(visibleText(s)).toBe(s);
       expect(hasInvisible(s)).toBe(false);
     }
   });
 
   it('writes bidirectional controls as their code point, like the reports', () => {
-    expect(visibleText('invoice‮fdp.exe')).toBe('invoice[U+202E]fdp.exe');
-    for (const c of ['‪', '‫', '‬', '‭', '‮', '⁦', '⁧', '⁨', '⁩', '‎', '‏', '؜']) {
+    expect(visibleText('invoice\u202efdp.exe')).toBe('invoice[U+202E]fdp.exe');
+    for (const c of ['\u202a', '\u202b', '\u202c', '\u202d', '\u202e', '\u2066', '\u2067', '\u2068', '\u2069', '\u200e', '\u200f', '\u061c']) {
       const code = c.codePointAt(0) ?? 0;
       expect(visibleText(`a${c}b`)).toBe(`a[${codePoint(code)}]b`);
       expect(invisibleKind(code)).toBe('bidi');
@@ -19,7 +19,7 @@ describe('visibleText', () => {
   });
 
   it('writes zero-width and other invisible characters', () => {
-    for (const c of ['​', '‌', '‍', '⁠', '﻿', '­', '͏', '᠎', 'ㅤ', '️', '\u{e0041}', '\u{e0100}']) {
+    for (const c of ['\u200b', '\u200c', '\u200d', '\u2060', '\ufeff', '\u00ad', '\u034f', '\u180e', '\u3164', '\ufe0f', '\u{e0041}', '\u{e0100}']) {
       const code = c.codePointAt(0) ?? 0;
       expect(visibleText(`a${c}b`)).toBe(`a[${codePoint(code)}]b`);
       expect(invisibleKind(code)).toBe('format');
@@ -31,7 +31,7 @@ describe('visibleText', () => {
     expect(visibleText('a\u0000b\nc')).toBe('a[U+0000]b[U+000A]c');
     expect(visibleText('\u001b[31mred')).toBe('[U+001B][31mred');
     expect(visibleText('a\u007fb\u0085c\u009fd')).toBe('a[U+007F]b[U+0085]c[U+009F]d');
-    expect(visibleText('line sep')).toBe('line[U+2028]sep');
+    expect(visibleText('line\u2028sep')).toBe('line[U+2028]sep');
     expect(invisibleKind(0)).toBe('control');
     expect(invisibleKind(0x85)).toBe('control');
   });
@@ -43,15 +43,15 @@ describe('visibleText', () => {
   });
 
   it('never cuts surrogate pairs nor changes emoji and right-to-left letters', () => {
-    expect(visibleText('\u{1f600} ok \u{1f468}‍\u{1f469}')).toBe('\u{1f600} ok \u{1f468}[U+200D]\u{1f469}');
+    expect(visibleText('\u{1f600} ok \u{1f468}\u200d\u{1f469}')).toBe('\u{1f600} ok \u{1f468}[U+200D]\u{1f469}');
     expect(visibleText('\u{1d11e}\u{10400}')).toBe('\u{1d11e}\u{10400}');
-    expect(visibleText('שלום.exe')).toBe('שלום.exe');
-    expect(needsIsolation('שלום.exe')).toBe(true);
+    expect(visibleText('\u05e9\u05dc\u05d5\u05dd.exe')).toBe('\u05e9\u05dc\u05d5\u05dd.exe');
+    expect(needsIsolation('\u05e9\u05dc\u05d5\u05dd.exe')).toBe(true);
     expect(needsIsolation('plain')).toBe(false);
   });
 
   it('stays fast on long hostile text', () => {
-    const long = `${'a'.repeat(500_000)}‮${'​'.repeat(100_000)}`;
+    const long = `${'a'.repeat(500_000)}\u202e${'\u200b'.repeat(100_000)}`;
     const start = performance.now();
     const shown = visibleText(long);
     const parts = visibleParts(long);
@@ -68,7 +68,7 @@ describe('visibleParts', () => {
   });
 
   it('cuts the text around marks and groups runs of the same character', () => {
-    expect(visibleParts('a‮b​​​c​‌')).toEqual([
+    expect(visibleParts('a\u202eb\u200b\u200b\u200bc\u200b\u200c')).toEqual([
       'a',
       { code: 0x202e, count: 1 },
       'b',
@@ -81,7 +81,7 @@ describe('visibleParts', () => {
   });
 
   it('bounds the number of marks', () => {
-    const hostile = '​‌'.repeat(MAX_MARKS);
+    const hostile = '\u200b\u200c'.repeat(MAX_MARKS);
     const parts = visibleParts(hostile);
     const marks = parts.filter((p) => typeof p !== 'string');
     expect(marks).toHaveLength(MAX_MARKS);

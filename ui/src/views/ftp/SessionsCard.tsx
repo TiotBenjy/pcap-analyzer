@@ -23,6 +23,8 @@ import { useDebounced } from '../../lib/useDebounced';
 import { Field, ListLoading } from './parts';
 import { Transcript } from './Transcript';
 import { TransferList } from './TransfersCard';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /**
  * Column layout of the session rows (wide screens), shared by the header and the rows. Counter
@@ -195,8 +197,8 @@ function SessionRow({ session: s, oneDay, ranged }: { session: FtpSessionInfo; o
         </span>
       </span>
       <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <span data-testid="truncatable" title={user} className={`min-w-0 truncate ${s.username === null ? 'text-muted' : 'font-medium'}`}>
-          {user}
+        <span data-testid="truncatable" title={visibleText(user)} className={`min-w-0 truncate ${s.username === null ? 'text-muted' : 'font-medium'}`}>
+          <CaptureText value={user} />
         </span>
         <LoginBadges session={s} />
       </span>
@@ -228,13 +230,13 @@ function SessionDetail({ sessionId, session: s, oneDay }: { sessionId: string; s
         </Field>
         {s.banner !== null && (
           <Field label={t('views.ftp.detail.banner')}>
-            <span className="block font-mono text-meta [overflow-wrap:anywhere]">{s.banner}</span>
+            <span className="block font-mono text-meta [overflow-wrap:anywhere]"><CaptureText value={s.banner} /></span>
           </Field>
         )}
         <Field label={t('views.ftp.detail.user')}>
           <span className="flex min-w-0 flex-wrap items-center gap-2">
             <span className={`min-w-0 [overflow-wrap:anywhere] ${s.username === null ? 'text-muted' : ''}`}>
-              {s.username ?? t('views.ftp.sessions.noUser')}
+              <CaptureText value={s.username ?? t('views.ftp.sessions.noUser')} />
             </span>
             <LoginBadges session={s} />
             {s.username !== null && (

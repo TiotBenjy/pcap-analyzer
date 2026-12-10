@@ -28,6 +28,8 @@ import { Field, PayloadView, Select } from '../parts';
 import { SnChips } from './chips';
 import type { SnSessionFilters } from './filterState';
 import { rcLabel, typeName } from './labels';
+import { CaptureText } from '../../../components/CaptureText';
+import { visibleText } from '../../../lib/visibleText';
 
 /** Column layout of the session rows (wide screens), shared by the header and the rows. */
 const ROW_GRID =
@@ -218,8 +220,8 @@ function ClientEnd({ session: s }: { session: MqttSnSessionInfo }) {
       {s.node_id !== null && (
         <>
           <Badge>{t('views.mqtt.sn.sessions.viaForwarder')}</Badge>
-          <span data-testid="truncatable" title={s.node_id} className="max-w-[10rem] min-w-0 truncate font-mono text-muted">
-            {s.node_id}
+          <span data-testid="truncatable" title={visibleText(s.node_id)} className="max-w-[10rem] min-w-0 truncate font-mono text-muted">
+            <CaptureText value={s.node_id} />
           </span>
         </>
       )}
@@ -347,7 +349,7 @@ function ConnectionSection({ detail: d, oneDay }: { detail: MqttSnSessionDetail;
             <span className="text-muted italic">{t('views.mqtt.sn.sessions.unknownId')}</span>
           ) : (
             <span className="flex min-w-0 items-center gap-1">
-              <span className="min-w-0 font-mono break-all">{s.client_id}</span>
+              <span className="min-w-0 font-mono break-all"><CaptureText value={s.client_id} /></span>
               <CopyButton value={s.client_id} name={t('views.mqtt.sn.detail.clientId')} />
             </span>
           )}
@@ -363,7 +365,7 @@ function ConnectionSection({ detail: d, oneDay }: { detail: MqttSnSessionDetail;
         )}
         {s.node_id !== null && (
           <Field label={t('views.mqtt.sn.detail.node')}>
-            <span className="font-mono break-all">{s.node_id}</span>
+            <span className="font-mono break-all"><CaptureText value={s.node_id} /></span>
           </Field>
         )}
         <Field label={t('views.mqtt.sn.detail.connack')}>
@@ -397,7 +399,7 @@ function WillSection({ detail: d }: { detail: MqttSnSessionDetail }) {
         <div className="flex min-w-0 flex-col gap-2">
           <dl className={DL}>
             <Field label={t('views.mqtt.sn.detail.willTopic')}>
-              <span className="font-mono break-all">{w.topic ?? '-'}</span>
+              <span className="font-mono break-all"><CaptureText value={w.topic ?? '-'} /></span>
             </Field>
             <Field label={t('views.mqtt.sn.detail.willQos')}>{w.qos ?? '-'}</Field>
             <Field label={t('views.mqtt.sn.detail.willRetain')}>
@@ -476,7 +478,7 @@ function RegistrySection({ detail: d }: { detail: MqttSnSessionDetail }) {
             {d.registry.map((r, i) => (
               <tr key={i} className="border-t border-line align-top">
                 <td className="num py-1 pr-2 text-right font-mono">{r.topic_id}</td>
-                <td className="min-w-0 py-1 pr-2 font-mono break-all">{r.topic}</td>
+                <td className="min-w-0 py-1 pr-2 font-mono break-all"><CaptureText value={r.topic} /></td>
                 <td className="py-1 pr-2 break-words">
                   {r.source === 'client' || r.source === 'gateway' || r.source === 'suback' || r.source === 'inherited'
                     ? t(`views.mqtt.sn.detail.sources.${r.source}`)
@@ -524,7 +526,7 @@ function SubscriptionsSection({ detail: d, oneDay }: { detail: MqttSnSessionDeta
             if (s.granted_topic_id !== null && s.topic_type === 'name') parts.push(t('views.mqtt.sn.detail.assigned', { id: s.granted_topic_id }));
             return (
               <li key={i} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                <span className={s.topic_type === 'name' ? 'min-w-0 font-mono break-all' : 'min-w-0 break-all'}>{name}</span>
+                <span className={s.topic_type === 'name' ? 'min-w-0 font-mono break-all' : 'min-w-0 break-all'}><CaptureText value={name} /></span>
                 <span className="text-muted">{parts.join(', ')}</span>
                 {s.return_code !== null && s.return_code !== 0 && <span className="text-warning">{rcLabel(t, s.return_code)}</span>}
                 {s.unsubscribed_ts_us !== null && (
@@ -557,7 +559,7 @@ function TopicsSection({ detail: d }: { detail: MqttSnSessionDetail }) {
                   : t('views.mqtt.sn.topics.unresolved', { id: topic.topic_id ?? 0 }));
           return (
             <li key={i} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-              <span className={topic.topic === null ? 'text-muted italic' : 'min-w-0 font-mono break-all'}>{name}</span>
+              <span className={topic.topic === null ? 'text-muted italic' : 'min-w-0 font-mono break-all'}><CaptureText value={name} /></span>
               <span className="num text-muted">
                 {`${formatCount(topic.messages)} ${topic.dir === 'client' ? t('views.mqtt.sn.detail.published') : t('views.mqtt.sn.detail.delivered')}, ${formatByteCount(topic.payload_bytes)}`}
               </span>
@@ -591,7 +593,7 @@ function TopicParts({ message: m }: { message: MqttSnMessageInfo }) {
   return (
     <>
       {' '}
-      <span className="text-accent">{m.topic}</span>
+      <span className="text-accent"><CaptureText value={m.topic} /></span>
       {id !== null && <span className="text-faint">{` ${id}`}</span>}
     </>
   );
@@ -643,7 +645,7 @@ function MessageLine({ message: m, start }: { message: MqttSnMessageInfo; start:
       {m.topic_type === 'name' && m.topic !== null && (
         <>
           {' '}
-          <span className="text-accent">{m.topic}</span>
+          <span className="text-accent"><CaptureText value={m.topic} /></span>
         </>
       )}
       {parts.length > 0 && <span className="text-muted">{` ${parts.join(', ')}`}</span>}

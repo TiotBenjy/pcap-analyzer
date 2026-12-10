@@ -599,14 +599,14 @@ tolérable (GTK3 de Tauri, vague 3.A). Hors périmètre sauf demande : identifia
 
 ### Vague 6.A — Robustesse et outillage (parallèle, après 6.0)
 
-- [ ] **P6.1** `fix/invisible-chars` — Caractères bidi (U+202A-202E, U+2066-2069, U+200E/F), de largeur nulle et de
+- [~] **P6.1** `fix/invisible-chars` — Caractères bidi (U+202A-202E, U+2066-2069, U+200E/F), de largeur nulle et de
       contrôle dans tout texte venu d'une capture (HTTP, DNS, SSDP, SIP, TLS, FTP, Telnet, MQTT, IBM MQ, SMB) :
       composant ou fonction commune d'affichage côté UI qui les rend visibles (`[U+XXXX]` ou marque discrète) et
       empêche un nom ou une URL de s'afficher autrement que sa valeur, sur le modèle de `netsift-report/src/text.rs`
       (ADR-045) ; copie de la valeur brute inchangée. Recensement des vues, tests UI, captures `shots` des vues
       touchées. Inclut la copie d'URL de la visionneuse de Pictures, qui copie la valeur nettoyée au lieu de la brute
       (`PictureViewer.tsx`, P3.6, 2026-11-09).
-- [ ] **P6.2** `chore/gate-parity` — `./x.sh check` échoue sur un avis de sécurité comme la CI (licences et avis) et
+- [~] **P6.2** `chore/gate-parity` — `./x.sh check` échoue sur un avis de sécurité comme la CI (licences et avis) et
       rafraîchit l'index pour voir les crates retirées ; `scripts/ct/*.sh` dans la liste shellcheck de la CI ; `clean`
       (et `.origin`) dans `x.ps1` ; test de collision dans `ui/src/views/registry.test.ts` (vue nommée comme une clé
       i18n hors vue, type d'identifiant déclaré par deux protocoles) ; `scripts/ct/shots.sh` qui affiche l'erreur de
@@ -614,14 +614,14 @@ tolérable (GTK3 de Tauri, vague 3.A). Hors périmètre sauf demande : identifia
       sous forte charge, vague 2.A, 2026-11-08) ; actions tierces de `ci.yml` épinglées par SHA comme dans
       `release.yml` (P4.1, 2026-11-15) ; décider si `wt.sh merge` lance `shots` (ou le test de fumée desktop) pour les
       branches qui touchent l'UI, la CI le fait et le gate local non (vague 2.B, 2026-11-08).
-- [ ] **P6.3** `feat/exports-housekeeping` — Liste et suppression des fichiers de `<données>/exports/` depuis l'UI
+- [~] **P6.3** `feat/exports-housekeeping` — Liste et suppression des fichiers de `<données>/exports/` depuis l'UI
       (PCAP et rapports), purge des fichiers d'un job annulé ou en échec ; confirmation de fermeture du desktop pendant
       un export ou un rapport ; nettoyage des `.part` orphelins (téléchargements GeoIP et mises à jour, dont celui d'une
       mise à jour arrêtée entre sa création et la prise du garde, P5.21, 2026-11-30) et des `.tmp` de blobs et de
       miniatures laissés par un plantage (P3.3, 2026-11-08) ; `settings.json` lu champ par champ (un champ mal typé de
       `online` remet encore tout à défaut) ; `ExportJob.path` exposé mais inutilisé par l'UI de Save PCAP, à utiliser ou
       retirer (P4.3, 2026-11-15).
-- [ ] **P6.4** `test/fuzz-gaps` — Cible de fuzz du classement des documents (P5.11, sans dépendre du store depuis
+- [~] **P6.4** `test/fuzz-gaps` — Cible de fuzz du classement des documents (P5.11, sans dépendre du store depuis
       `fuzz/` : extraire la partie pure) ; fuzz de l'appariement contrôle/données FTP et des budgets (P5.8) ; campagne
       longue `capture` pour les `panic!` internes de ruzstd (P5.7), résultats dans `docs/FUZZING.md`. Aussi : tests
       des blocs LZ4 non compressés en mode chaîné et de l'erreur `content size mismatch` (P5.7, 2026-11-22) ; chemins

@@ -1,5 +1,6 @@
 import type { Dictionary } from './en';
 import { captureTextFr } from './captureText';
+import { exportFilesFr } from './exportFiles';
 import { exportsFr } from './exports';
 import { geoipPromptFr } from './geoipPrompt';
 import { macAddressFr } from './macAddress';
@@ -282,6 +283,7 @@ export const fr: Dictionary = {
       back: 'Aller aux captures',
     },
     // Strings of components shared by several views.
+    exportFiles: exportFilesFr,
     exportPcap: exportsFr,
     geoipPrompt: geoipPromptFr,
     online: onlineFr,

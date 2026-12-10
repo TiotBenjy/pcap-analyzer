@@ -3,6 +3,7 @@
 // The strings of each view live next to it (`views/<folder>/<id>.i18n.ts`) and are collected by
 // `collectTexts` (views.ts): a new view edits neither this file nor fr.ts.
 import { captureTextEn } from './captureText';
+import { exportFilesEn } from './exportFiles';
 import { exportsEn } from './exports';
 import { geoipPromptEn } from './geoipPrompt';
 import { macAddressEn } from './macAddress';
@@ -279,6 +280,7 @@ export const en = {
       back: 'Go to Captures',
     },
     // Strings of components shared by several views.
+    exportFiles: exportFilesEn,
     exportPcap: exportsEn,
     geoipPrompt: geoipPromptEn,
     online: onlineEn,

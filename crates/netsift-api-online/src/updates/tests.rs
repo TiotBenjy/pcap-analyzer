@@ -523,6 +523,8 @@ async fn an_installer_is_downloaded_checked_and_saved() {
     assert_eq!(done["error"], Value::Null);
     assert_eq!(std::fs::read(&dest).unwrap(), b"deb-bytes");
     assert_eq!(env.downloads(), ["NetSift-new.deb"]);
+    // The record of the download is gone with it.
+    assert!(!env.tmp.path().join("data").join(pending::FILE_NAME).exists());
     // Checksums first, then the installer.
     assert_eq!(
         env.hits()[1..],
@@ -723,9 +725,8 @@ async fn the_shutdown_waits_for_the_download_to_remove_its_temporary_file() {
     env.reply(&Env::asset_path(DEB), Reply::Stall(vec![1_u8; 100], 1_000));
     std::fs::create_dir_all(env.tmp.path().join("downloads")).unwrap();
     env.download(DEB, env.dest("x.deb").to_str().unwrap()).await;
-    // First bytes written: the download holds its temporary file. Its mere presence on disk is
-    // not enough: the blocking thread may create it before the download task gets it, and a
-    // shutdown in between leaves it behind (the case this test is not about).
+    // First bytes written: the download holds its temporary file. (A shutdown while the file
+    // is being created leaves nothing either: `outbound` tests.)
     let updates = env.state.online.get::<Updates>();
     tokio::time::timeout(Duration::from_secs(10), async {
         while updates.download.lock().unwrap().received_bytes < 100
@@ -741,6 +742,12 @@ async fn the_shutdown_waits_for_the_download_to_remove_its_temporary_file() {
     .await
     .unwrap();
 
+    // Recorded while it runs, for the next start after a crash.
+    let record = env.tmp.path().join("data").join(pending::FILE_NAME);
+    let recorded: Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+    assert_eq!(recorded["dest"], env.dest("x.deb").to_str().unwrap());
+    assert_eq!(recorded["pid"], std::process::id());
+
     env.state.signal_shutdown();
     assert!(
         tokio::time::timeout(Duration::from_secs(5), crate::wait_download(&env.state))
@@ -749,11 +756,139 @@ async fn the_shutdown_waits_for_the_download_to_remove_its_temporary_file() {
     );
     // Removed before the server returns, not at some later point.
     assert_eq!(env.downloads(), Vec::<String>::new());
+    assert!(!record.exists());
     let (_, state) = env
         .call("GET", "/api/v1/updates/download", &Value::Null)
         .await;
     assert_eq!(state["phase"], "failed");
     assert_eq!(state["error"], "interrupted");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Temporary files left by a crash
+
+/// Writes `name` in `dir`, changed `age` ago.
+fn aged(dir: &std::path::Path, name: &str, age: Duration) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, b"partial").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - age)
+        .unwrap();
+    path
+}
+
+fn names_in(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_crashed_download_is_cleaned_at_the_next_start() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let data = tmp.path().join("data");
+    let downloads = tmp.path().join("downloads");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&downloads).unwrap();
+    let record = data.join(pending::FILE_NAME);
+    let dest = downloads.join("NetSift.deb");
+    std::fs::write(
+        &record,
+        json!({ "dest": dest, "pid": 4242 }).to_string(),
+    )
+    .unwrap();
+    let hour = Duration::from_secs(3600);
+    aged(&downloads, "NetSift.deb.4242-0.part", hour);
+    aged(&downloads, "NetSift.deb.4242-3.part", hour);
+    // Still being written, maybe by another NetSift process sharing the data folder.
+    aged(&downloads, "NetSift.deb.4242-1.part", Duration::ZERO);
+    // Other files of the folder: never touched.
+    aged(&downloads, "NetSift.deb", hour);
+    aged(&downloads, "NetSift.deb.4243-0.part", hour);
+    aged(&downloads, "Other.deb.4242-0.part", hour);
+    aged(&downloads, "notes.part", hour);
+    #[cfg(unix)]
+    {
+        let outside = aged(tmp.path(), "outside", hour);
+        std::os::unix::fs::symlink(&outside, downloads.join("NetSift.deb.4242-2.part")).unwrap();
+    }
+
+    let now = std::time::SystemTime::now();
+    assert_eq!(pending::remove_orphans(&data, now), 2);
+    let mut expected = vec![
+        "NetSift.deb",
+        "NetSift.deb.4242-1.part",
+        "NetSift.deb.4243-0.part",
+        "Other.deb.4242-0.part",
+        "notes.part",
+    ];
+    #[cfg(unix)]
+    expected.insert(2, "NetSift.deb.4242-2.part");
+    assert_eq!(names_in(&downloads), expected);
+    // A file was too recent: the record stays for a later start.
+    assert!(record.exists());
+
+    let later = now + pending::MIN_AGE + Duration::from_secs(1);
+    assert_eq!(pending::remove_orphans(&data, later), 1);
+    expected.retain(|n| *n != "NetSift.deb.4242-1.part");
+    assert_eq!(names_in(&downloads), expected);
+    assert!(!record.exists());
+    #[cfg(unix)]
+    assert!(tmp.path().join("outside").exists());
+    // Nothing recorded: nothing to do.
+    assert_eq!(pending::remove_orphans(&data, later), 0);
+}
+
+#[test]
+fn a_malformed_record_is_dropped() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    for contents in [&b"{not json"[..], b"[]", br#"{"dest":"/x/y.deb"}"#] {
+        let record = tmp.path().join(pending::FILE_NAME);
+        std::fs::write(&record, contents).unwrap();
+        assert_eq!(
+            pending::remove_orphans(tmp.path(), std::time::SystemTime::now()),
+            0
+        );
+        assert!(!record.exists());
+    }
+}
+
+#[tokio::test]
+async fn the_server_start_removes_the_files_of_a_crashed_download() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let data = tmp.path().join("data");
+    let downloads = tmp.path().join("downloads");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&downloads).unwrap();
+    let dest = downloads.join("NetSift.AppImage");
+    std::fs::write(
+        data.join(pending::FILE_NAME),
+        json!({ "dest": dest, "pid": 7 }).to_string(),
+    )
+    .unwrap();
+    aged(&downloads, "NetSift.AppImage.7-0.part", Duration::from_secs(3600));
+    for read_only in [true, false] {
+        let config = ApiConfig {
+            token: TOKEN.to_owned(),
+            data_dir: data.clone(),
+            captures_roots: Vec::new(),
+            read_only,
+            cors_origins: Vec::new(),
+            allow_any_path: true,
+            max_imports: DEFAULT_MAX_IMPORTS,
+            geoip_fallback_path: None,
+        };
+        let _ = build(config);
+        // A read-only server never removes anything.
+        assert_eq!(names_in(&downloads).is_empty(), !read_only);
+    }
+    assert!(!data.join(pending::FILE_NAME).exists());
 }
 
 // ---------------------------------------------------------------------------------------------

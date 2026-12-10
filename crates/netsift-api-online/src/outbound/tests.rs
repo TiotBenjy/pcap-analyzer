@@ -549,6 +549,49 @@ fn part_files(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// A download stopped while its temporary file is being created (the blocking thread creates
+/// it after the download was dropped) leaves nothing: the guard comes with the file.
+#[tokio::test]
+async fn a_download_dropped_while_creating_its_file_leaves_nothing() {
+    use futures_util::FutureExt as _;
+    let tmp = tempfile::TempDir::new().unwrap();
+    for i in 0..50 {
+        let path = tmp.path().join(format!("asset.{i}.part"));
+        let mut create = Box::pin(PartFile::create(path));
+        // First poll: the creation is handed to a blocking thread; then the download stops.
+        let polled = (&mut create).now_or_never();
+        drop(polled);
+        drop(create);
+    }
+    // Wait for the blocking threads: every file they created is removed by its guard.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !part_files(tmp.path()).is_empty() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(part_files(tmp.path()), Vec::<PathBuf>::new());
+}
+
+#[test]
+fn temporary_names_are_recognised_by_their_process() {
+    let pid = 4242;
+    assert!(is_part_name("NetSift.deb.4242-0.part", "NetSift.deb", pid));
+    assert!(is_part_name("NetSift.deb.4242-17.part", "NetSift.deb", pid));
+    for name in [
+        "NetSift.deb",
+        "NetSift.deb.part",
+        "NetSift.deb.4243-0.part",
+        "NetSift.deb.4242-.part",
+        "NetSift.deb.4242-x.part",
+        "NetSift.deb.4242-0.part.txt",
+        "Other.deb.4242-0.part",
+        "NetSift.deb.4242-0-1.part",
+        "XNetSift.deb.4242-0.part",
+    ] {
+        assert!(!is_part_name(name, "NetSift.deb", pid), "{name}");
+    }
+}
+
 #[tokio::test]
 async fn temporary_files_are_unique_and_never_reuse_an_existing_one() {
     let env = Env::new().await;

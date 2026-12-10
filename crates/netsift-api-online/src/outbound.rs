@@ -505,6 +505,15 @@ fn part_path(dest: &Path) -> Result<PathBuf, OutboundError> {
     Ok(dest.with_file_name(name))
 }
 
+/// Whether `name` is a temporary name that process `pid` gives to a download to a file named
+/// `dest_name` (`<dest_name>.<pid>-<n>.part`).
+pub(crate) fn is_part_name(name: &str, dest_name: &str, pid: u32) -> bool {
+    name.strip_prefix(dest_name)
+        .and_then(|rest| rest.strip_prefix(&format!(".{pid}-")))
+        .and_then(|rest| rest.strip_suffix(".part"))
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn dest_name(dest: &Path) -> Result<&std::ffi::OsStr, OutboundError> {
     dest.file_name().ok_or_else(|| {
         OutboundError::Io(std::io::Error::new(
@@ -523,13 +532,24 @@ struct PartFile {
 impl PartFile {
     /// Creates `path` exclusively (`O_CREAT | O_EXCL`: fails on any existing file or link).
     /// Only a file created here is ever removed.
+    ///
+    /// The file and its guard are made together on a blocking thread: if this future is dropped
+    /// while the file is being created (shutdown, cancelled download), the guard is dropped with
+    /// the result nobody waits for, and removes the file. Creating the file there and taking the
+    /// guard here would leave it behind.
     async fn create(path: PathBuf) -> Result<(tokio::fs::File, Self), OutboundError> {
-        let file = tokio::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .await?;
-        Ok((file, Self { path, keep: false }))
+        let created = tokio::task::spawn_blocking(move || {
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)?;
+            // Dropped in this order: the file is closed before its guard removes it (Windows).
+            Ok::<_, std::io::Error>((file, Self { path, keep: false }))
+        })
+        .await
+        .map_err(|e| OutboundError::Io(std::io::Error::other(e)))?;
+        let (file, guard) = created?;
+        Ok((tokio::fs::File::from_std(file), guard))
     }
 
     /// Creates the next free `<name>.<pid>-<n>.part` next to `dest`: an existing name (left by

@@ -173,9 +173,9 @@ update-download.json  destination et PID du téléchargement de mise à jour en 
 ```
 
 Fichiers temporaires laissés par un arrêt brutal (ADR-047), supprimés au démarrage d'un serveur non `--read-only` :
-`.part` des exports et des rapports, `.tmp` de l'installation GeoIP, `.part` d'un téléchargement de mise à jour
-(d'après `update-download.json`, dans le dossier choisi) et, par un thread de fond, `.tmp` des objets et miniatures
-des sessions. Seuls des fichiers réguliers aux noms exacts de ces temporaires, jamais un fichier de ce processus ;
+`.part` des exports et des rapports, `.tmp` de l'installation GeoIP et, sur des threads de fond, `.part` d'un
+téléchargement de mise à jour (d'après `update-download.json`, dans le dossier choisi) et `.tmp` des objets et
+miniatures des sessions. Seuls des fichiers réguliers aux noms exacts de ces temporaires, jamais un fichier de ce processus ;
 ceux des mises à jour, objets et miniatures seulement s'ils n'ont pas changé depuis 5 minutes.
 
 Les captures sources ne sont **jamais copiées** : la session référence les chemins des chunks

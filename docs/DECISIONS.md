@@ -2238,7 +2238,10 @@ acceptée : la remplacer par une nouvelle qui la référence.
     (PCAP), `.html` ou `.pdf` (rapports), 128 octets au plus : ni séparateur, ni `..`, ni caractère de contrôle,
     rien qui sorte du dossier, que le nom arrive brut ou encodé (`%2f`, `%2e%2e`, `%00`) ; seulement un fichier
     régulier directement dans `exports/`, vérifié sans suivre de lien (`symlink_metadata`,
-    `DirEntry::file_type`) : un lien ou un dossier au nom valide n'est ni listé, ni lu, ni supprimé (404). Les
+    `DirEntry::file_type`) : un lien ou un dossier au nom valide n'est ni listé, ni lu, ni supprimé (404). Au
+    téléchargement, le fichier ouvert est comparé au fichier vérifié (périphérique et inode sous Unix) ; sous
+    Windows, il est ouvert sans suivre de point d'analyse (`FILE_FLAG_OPEN_REPARSE_POINT`) et refusé s'il n'est
+    pas un fichier régulier. Les
     autres fichiers du dossier (déposés à la main, `.part` d'un job en cours) ne sont ni listés ni supprimables :
     l'utilisateur les gère avec son gestionnaire de fichiers. Au plus 100 000 entrées lues par liste ;
   - **suppression** : définitive (pas de corbeille), après confirmation dans l'UI ; refusée par un serveur
@@ -2269,10 +2272,12 @@ acceptée : la remplacer par une nouvelle qui la référence.
     (`PartFile::create`) : un téléchargement abandonné pendant la création (arrêt du serveur) laisse le garde au
     résultat que personne n'attend, qui supprime le fichier. Pendant le téléchargement, `<données>/update-download.json`
     note la destination et le PID ; il est supprimé à la fin du téléchargement. Au démarrage d'un serveur non
-    `--read-only`, avant tout téléchargement, les fichiers réguliers du dossier de destination nommés exactement
-    `<nom>.<pid>-<n>.part` (noms que ce téléchargement a pu utiliser) et modifiés il y a au moins 5 minutes sont
-    supprimés ; s'il en reste de plus récents (un autre processus NetSift sur le même dossier de données), la note
-    est gardée pour un démarrage suivant ;
+    `--read-only`, avant tout téléchargement, la note est lue et supprimée ; puis, sur un thread de fond (le
+    dossier choisi par l'utilisateur peut être lent à lister), les fichiers réguliers du dossier de destination
+    nommés exactement `<nom>.<pid>-<n>.part` (noms que ce téléchargement a pu utiliser) et modifiés il y a au moins
+    5 minutes sont supprimés ; s'il en reste de plus récents (un autre processus NetSift sur le même dossier de
+    données), la note est réécrite pour un démarrage suivant, sauf si un nouveau téléchargement a écrit la sienne
+    entre-temps (création exclusive) ;
   - **GeoIP** : le téléchargement se fait en mémoire (`get_bytes`), sans `.part` ; les `.tmp` d'installation sont
     déjà supprimés au démarrage (ADR-015) ;
   - **objets extraits et miniatures** : au démarrage d'un serveur non `--read-only`, un thread de fond

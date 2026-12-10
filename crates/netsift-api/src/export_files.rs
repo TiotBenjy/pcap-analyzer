@@ -192,12 +192,30 @@ async fn download(
 fn open_checked(dir: &Path, name: &str) -> Result<(std::fs::File, u64), ApiError> {
     let path = checked_path(dir, name)?;
     let checked = std::fs::symlink_metadata(&path).map_err(|_| ApiError::NotFound)?;
-    let file = std::fs::File::open(&path).map_err(|_| ApiError::NotFound)?;
+    let file = open_no_follow(&path).map_err(|_| ApiError::NotFound)?;
     let opened = file.metadata().map_err(|_| ApiError::NotFound)?;
     if !opened.is_file() || !same_file(&checked, &opened) {
         return Err(ApiError::NotFound);
     }
     Ok((file, opened.len()))
+}
+
+/// Opens a file for reading. On Unix a link put in its place is told apart by `same_file`; on
+/// Windows the link itself is opened (`FILE_FLAG_OPEN_REPARSE_POINT`), which is not a regular file.
+#[cfg(not(windows))]
+fn open_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
+
+#[cfg(windows)]
+fn open_no_follow(path: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    /// `FILE_FLAG_OPEN_REPARSE_POINT` (winbase.h): open a reparse point, not its target.
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
 }
 
 #[cfg(unix)]
@@ -206,9 +224,11 @@ fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
     a.dev() == b.dev() && a.ino() == b.ino()
 }
 
+/// Without inode numbers in stable `std`: the file opened without following a reparse point is a
+/// regular file, as the one checked (`open_no_follow`).
 #[cfg(not(unix))]
 fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
-    a.file_type().is_file() && a.len() == b.len()
+    a.file_type().is_file() && b.file_type().is_file() && a.len() == b.len()
 }
 
 /// Deletes a file of the folder, unless a running job is writing it.

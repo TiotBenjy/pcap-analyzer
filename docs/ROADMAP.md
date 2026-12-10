@@ -599,7 +599,7 @@ tolérable (GTK3 de Tauri, vague 3.A). Hors périmètre sauf demande : identifia
 
 ### Vague 6.A — Robustesse et outillage (parallèle, après 6.0)
 
-- [~] **P6.1** `fix/invisible-chars` — Caractères bidi (U+202A-202E, U+2066-2069, U+200E/F), de largeur nulle et de
+- [x] **P6.1** `fix/invisible-chars` — Caractères bidi (U+202A-202E, U+2066-2069, U+200E/F), de largeur nulle et de
       contrôle dans tout texte venu d'une capture (HTTP, DNS, SSDP, SIP, TLS, FTP, Telnet, MQTT, IBM MQ, SMB) :
       composant ou fonction commune d'affichage côté UI qui les rend visibles (`[U+XXXX]` ou marque discrète) et
       empêche un nom ou une URL de s'afficher autrement que sa valeur, sur le modèle de `netsift-report/src/text.rs`

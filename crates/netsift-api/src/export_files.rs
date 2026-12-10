@@ -179,15 +179,36 @@ async fn download(
     UrlPath(name): UrlPath<String>,
 ) -> Result<Response, ApiError> {
     let checked = name.clone();
-    let path = blocking(&state, move |s| checked_path(&exports_dir(s), &checked)).await?;
-    let file = tokio::fs::File::open(&path)
-        .await
-        .map_err(|_| ApiError::NotFound)?;
-    let meta = file.metadata().await.map_err(|_| ApiError::NotFound)?;
-    if !meta.is_file() {
+    let (file, len) = blocking(&state, move |s| open_checked(&exports_dir(s), &checked)).await?;
+    Ok(attachment(
+        stream(tokio::fs::File::from_std(file)),
+        len,
+        &name,
+    ))
+}
+
+/// Opens a file of the folder for reading, and checks that the file opened is the regular file
+/// that was checked (a link put in its place meanwhile is refused, Unix).
+fn open_checked(dir: &Path, name: &str) -> Result<(std::fs::File, u64), ApiError> {
+    let path = checked_path(dir, name)?;
+    let checked = std::fs::symlink_metadata(&path).map_err(|_| ApiError::NotFound)?;
+    let file = std::fs::File::open(&path).map_err(|_| ApiError::NotFound)?;
+    let opened = file.metadata().map_err(|_| ApiError::NotFound)?;
+    if !opened.is_file() || !same_file(&checked, &opened) {
         return Err(ApiError::NotFound);
     }
-    Ok(attachment(stream(file), meta.len(), &name))
+    Ok((file, opened.len()))
+}
+
+#[cfg(unix)]
+fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+#[cfg(not(unix))]
+fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    a.file_type().is_file() && a.len() == b.len()
 }
 
 /// Deletes a file of the folder, unless a running job is writing it.

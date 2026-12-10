@@ -432,6 +432,42 @@ fn interrupted_exports_are_removed_at_startup() {
     assert_eq!(files_in(&env.exports()), ["kept.pcapng"]);
 }
 
+#[tokio::test]
+async fn temporary_object_files_of_a_crashed_run_are_removed_at_startup() {
+    let sha = "cd".repeat(32);
+    let pid = std::process::id().wrapping_add(1);
+    for read_only in [true, false] {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let data = tmp.path().join("data");
+        let prefix = data.join("sessions").join("01JABCDEFGHJKMNPQRSTVWXYZ0");
+        let blob = prefix.join("blobs").join("cd").join(format!(".{sha}.{pid}.0.1.tmp"));
+        let thumb = prefix
+            .join("thumbs")
+            .join("cd")
+            .join(format!(".{sha}.png.{pid}.2.tmp"));
+        for path in [&blob, &thumb] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"partial").unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
+                .unwrap();
+        }
+        let captures = tmp.path().join("captures");
+        let _env = Env::at(tmp, data, captures, read_only);
+        // Removed by a background thread; never by a read-only server.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !read_only && blob.exists() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(blob.exists(), read_only);
+        assert_eq!(thumb.exists(), read_only);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // End of a job: a cancelled or failed export leaves no file of its own.
 

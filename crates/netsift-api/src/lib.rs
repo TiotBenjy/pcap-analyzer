@@ -74,6 +74,7 @@ impl ServerState {
         if !core.config.read_only {
             exports::remove_orphans(&core.config.data_dir);
             reports::remove_orphans(&core.config.data_dir);
+            spawn_temp_cleanup(&core.config.data_dir);
         }
         Self {
             core,
@@ -107,6 +108,28 @@ impl ServerState {
             netsift_api_online::wait_download(&self.online).await;
         };
         tokio::time::timeout(limit, idle).await.is_ok()
+    }
+}
+
+/// Removes, in the background, the temporary files of objects and thumbnails left in the
+/// session folders by a crash (ADR-047): listing the object folders of every session takes a
+/// moment, the server does not wait for it. Never a file of this process (see
+/// `netsift_engine::housekeeping`).
+fn spawn_temp_cleanup(data_dir: &Path) {
+    let data_dir = data_dir.to_owned();
+    let spawned = std::thread::Builder::new()
+        .name("netsift-cleanup".to_owned())
+        .spawn(move || {
+            let removed = netsift_engine::housekeeping::remove_orphan_temp_files(
+                &data_dir,
+                std::time::SystemTime::now(),
+            );
+            if removed > 0 {
+                tracing::info!(removed, "temporary object files of a crashed run removed");
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::warn!("cannot start the cleanup of temporary files: {e}");
     }
 }
 

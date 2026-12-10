@@ -10,6 +10,7 @@
 //! features `netsift-api-online` and one crate of views per group of tabs
 //! (`netsift-api-<group>`); [`build`] merges them, one line per crate.
 
+mod export_files;
 mod exports;
 mod imports;
 mod reports;
@@ -145,6 +146,7 @@ pub(crate) fn build(config: ApiConfig, ingest: IngestOptions) -> (Router, Arc<Se
         .merge(netsift_api_online::routes().with_state(Arc::clone(&state.online)))
         .merge(
             Router::new()
+                .merge(export_files::routes())
                 .merge(exports::routes())
                 .merge(imports::routes())
                 .merge(reports::routes())
@@ -209,6 +211,20 @@ impl ServerMonitor {
         self.0
             .upgrade()
             .map_or(0, |state| state.watches.running_count())
+    }
+
+    /// Number of Save PCAP exports running now (0 once the server is gone).
+    pub fn running_exports(&self) -> usize {
+        self.0
+            .upgrade()
+            .map_or(0, |state| state.exports.running_count())
+    }
+
+    /// Number of reports being written now (0 once the server is gone).
+    pub fn running_reports(&self) -> usize {
+        self.0
+            .upgrade()
+            .map_or(0, |state| state.reports.running_count())
     }
 }
 

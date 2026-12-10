@@ -14,6 +14,7 @@
 //! server. Progress is read by polling the job; jobs live in memory (bounded), the files stay.
 
 use std::path::{Path, PathBuf};
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -28,7 +29,8 @@ use netsift_api_core::extract::ApiJson;
 use netsift_api_core::session::{open_ready, parse_id};
 use netsift_api_core::{ApiError, blocking};
 use netsift_engine::{
-    CancelToken, ExportError, ExportPlan, ExportProgress, ExportSelection, plan_export,
+    CancelToken, ExportError, ExportPlan, ExportProgress, ExportReport, ExportSelection,
+    plan_export,
 };
 use netsift_store::SessionId;
 use serde::{Deserialize, Serialize};
@@ -117,8 +119,6 @@ pub struct ExportJob {
     pub file_name: String,
     /// Absolute path of the exports folder (desktop: opened with the opener plugin).
     pub folder: String,
-    /// Absolute path of the file once written.
-    pub path: Option<String>,
     pub packets: u64,
     pub bytes_written: u64,
     /// Bytes of the source files read so far, out of `bytes_total`.
@@ -200,6 +200,20 @@ impl Registry {
         });
     }
 
+    /// Exports running now.
+    pub(crate) fn running_count(&self) -> usize {
+        lock(&self.running).len()
+    }
+
+    /// Names of the files that running exports are writing.
+    pub(crate) fn running_files(&self) -> Vec<String> {
+        lock(&self.jobs)
+            .iter()
+            .filter(|(_, j)| !j.is_finished())
+            .map(|(_, j)| lock(&j.status).file_name.clone())
+            .collect()
+    }
+
     pub(crate) fn cancel_all(&self) {
         for (_, token) in lock(&self.running).iter() {
             token.cancel();
@@ -210,16 +224,52 @@ impl Registry {
         let mut rx = self.active.subscribe();
         let _ = rx.wait_for(|n| *n == 0).await;
     }
+
+    /// Tests: a job that stays `running`, writing `dir/name`.
+    #[cfg(test)]
+    pub(crate) fn insert_running(&self, dir: &Path, name: &str) -> String {
+        let id = SessionId::generate().to_string();
+        let job = Arc::new(Job {
+            session: id.clone(),
+            cancel: CancelToken::new(),
+            dest: dir.join(name),
+            status: Mutex::new(test_status(&id, name)),
+        });
+        self.insert(id.clone(), job);
+        id
+    }
+}
+
+#[cfg(test)]
+fn test_status(id: &str, name: &str) -> ExportJob {
+    ExportJob {
+        id: id.to_owned(),
+        session_id: id.to_owned(),
+        scope: ExportScope::Session,
+        from_us: None,
+        to_us: None,
+        flow_id: None,
+        state: ExportState::Running,
+        file_name: name.to_owned(),
+        folder: String::new(),
+        packets: 0,
+        bytes_written: 0,
+        bytes_read: 0,
+        bytes_total: 0,
+        read_errors: 0,
+        error: None,
+        created_at_us: 0,
+    }
 }
 
 /// Counts a live export thread; removed when dropped.
-struct Running {
+pub(crate) struct Running {
     state: Arc<ServerState>,
     key: u64,
 }
 
 impl Running {
-    fn new(state: &Arc<ServerState>, cancel: &CancelToken) -> Result<Self, ApiError> {
+    pub(crate) fn new(state: &Arc<ServerState>, cancel: &CancelToken) -> Result<Self, ApiError> {
         let registry = &state.exports;
         let key = registry.next.fetch_add(1, Ordering::Relaxed);
         {
@@ -380,7 +430,6 @@ async fn start(
             state: ExportState::Running,
             file_name: name,
             folder: folder.to_string_lossy().into_owned(),
-            path: None,
             packets: 0,
             bytes_written: 0,
             bytes_read: 0,
@@ -416,22 +465,73 @@ fn run(job: &Job, plan: ExportPlan, running: Running) {
             s.bytes_total = p.bytes_total;
         });
     };
-    let result = plan.run(&job.dest, &job.cancel, &mut progress);
+    // A panic of the engine ends the job `failed` (its partial file is removed by the writer's
+    // guard while unwinding) instead of leaving it `running` forever.
+    let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        plan.run(&job.dest, &job.cancel, &mut progress)
+    }))
+    .unwrap_or_else(|_| {
+        tracing::error!("the export thread panicked");
+        Err(ExportError::Io(std::io::Error::other("export panicked")))
+    });
+    finish(job, result);
+}
+
+/// Records the end of an export. A job that ends `cancelled` or `failed` leaves no file of its
+/// own: an export complete when its cancellation arrived (the request came before this update)
+/// is removed and reported `cancelled`, and a partial file still there is removed. A file that
+/// already existed (`DestinationExists`) belongs to someone else and is never touched.
+fn finish(job: &Job, result: Result<ExportReport, ExportError>) {
     job.update(|s| match result {
+        Ok(_) if job.cancel.is_cancelled() => {
+            remove_own_file(&job.dest);
+            s.state = ExportState::Cancelled;
+        }
         Ok(report) => {
             s.state = ExportState::Done;
             s.packets = report.packets;
             s.bytes_written = report.bytes_written;
             s.bytes_read = s.bytes_total;
             s.read_errors = report.read_errors;
-            s.path = Some(job.dest.to_string_lossy().into_owned());
         }
-        Err(ExportError::Cancelled) => s.state = ExportState::Cancelled,
-        Err(e) => {
+        Err(ExportError::DestinationExists(_)) => {
             s.state = ExportState::Failed;
-            s.error = Some(failure(&export_error(e)));
+            s.error = Some(failure(&ApiError::Internal));
+            tracing::error!("export failed: its file already exists");
+        }
+        Err(e) => {
+            remove_own_file(&part_path(&job.dest));
+            if matches!(e, ExportError::Cancelled) {
+                s.state = ExportState::Cancelled;
+            } else {
+                s.state = ExportState::Failed;
+                s.error = Some(failure(&export_error(e)));
+            }
         }
     });
+}
+
+/// `<dest>.part`: the partial file of a job (export or report) writing `dest`.
+pub(crate) fn part_path(dest: &Path) -> PathBuf {
+    let mut name = dest.as_os_str().to_owned();
+    name.push(".part");
+    PathBuf::from(name)
+}
+
+/// Removes `path` if it is a regular file (never follows a link). Only called with the file or
+/// the partial file of a job, whose names carry the job id. Returns whether a file was removed.
+pub(crate) fn remove_own_file(path: &Path) -> bool {
+    let regular = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file());
+    if !regular {
+        return false;
+    }
+    match std::fs::remove_file(path) {
+        Ok(()) => true,
+        Err(e) => {
+            tracing::warn!("cannot remove the file of a stopped job: {e}");
+            false
+        }
+    }
 }
 
 fn job(state: &ServerState, raw: &str) -> Result<Arc<Job>, ApiError> {

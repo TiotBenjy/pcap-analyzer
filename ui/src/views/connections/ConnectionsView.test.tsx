@@ -237,7 +237,6 @@ describe('Connections view', () => {
       state: 'running',
       file_name: 'netsift-01jc0ffe-flow-42-00000job1.pcapng',
       folder: '/data/exports',
-      path: null,
       packets: 0,
       bytes_written: 0,
       bytes_read: 0,

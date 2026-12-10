@@ -12,6 +12,7 @@
 //! the report with [`netsift_report::build`] and writes it into `<data_dir>/exports/` under a name
 //! chosen by the server. Like every mutation, the `POST` is refused by a read-only server.
 
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -36,7 +37,7 @@ use ts_rs::TS;
 use crate::ServerState;
 use crate::exports::{
     ExportFailure, ExportState, MAX_FINISHED, attachment, exports_dir, failure, lock, now_us,
-    stream,
+    part_path, remove_own_file, stream,
 };
 
 /// Reports allowed to run at the same time.
@@ -248,6 +249,20 @@ impl Registry {
         });
     }
 
+    /// Reports running now.
+    pub(crate) fn running_count(&self) -> usize {
+        lock(&self.running).len()
+    }
+
+    /// Names of the files that running reports are writing.
+    pub(crate) fn running_files(&self) -> Vec<String> {
+        lock(&self.jobs)
+            .iter()
+            .filter(|(_, j)| !j.is_finished())
+            .map(|(_, j)| lock(&j.status).file_name.clone())
+            .collect()
+    }
+
     pub(crate) fn cancel_all(&self) {
         for (_, flag) in lock(&self.running).iter() {
             flag.cancel();
@@ -261,13 +276,13 @@ impl Registry {
 }
 
 /// Counts a live report thread; removed when dropped.
-struct Running {
+pub(crate) struct Running {
     state: Arc<ServerState>,
     key: u64,
 }
 
 impl Running {
-    fn new(state: &Arc<ServerState>, cancel: &CancelFlag) -> Result<Self, ApiError> {
+    pub(crate) fn new(state: &Arc<ServerState>, cancel: &CancelFlag) -> Result<Self, ApiError> {
         let registry = &state.reports;
         let key = registry.next.fetch_add(1, Ordering::Relaxed);
         {
@@ -450,32 +465,50 @@ fn run(
     running: Running,
 ) {
     let _running = running;
-    let result = netsift_report::build(
-        session.conn(),
-        input,
-        options,
-        &generator(),
-        &job.cancel,
-        &mut |p| {
-            job.update(|s| {
-                s.steps_done = p.done;
-                s.steps_total = p.total;
-            });
-        },
-    )
-    .and_then(|report| {
-        if job.cancel.is_cancelled() {
-            return Err(ReportError::Cancelled);
-        }
-        let findings = u32::try_from(report.findings.len()).unwrap_or(u32::MAX);
-        let file = netsift_report::render(&report, job.format)?;
-        // Rendering a long PDF takes a moment: a cancellation meanwhile writes nothing.
-        if job.cancel.is_cancelled() {
-            return Err(ReportError::Cancelled);
-        }
-        netsift_report::write_file(&file, &job.dest).map(|n| (n, findings))
+    let build = || {
+        netsift_report::build(
+            session.conn(),
+            input,
+            options,
+            &generator(),
+            &job.cancel,
+            &mut |p| {
+                job.update(|s| {
+                    s.steps_done = p.done;
+                    s.steps_total = p.total;
+                });
+            },
+        )
+        .and_then(|report| {
+            if job.cancel.is_cancelled() {
+                return Err(ReportError::Cancelled);
+            }
+            let findings = u32::try_from(report.findings.len()).unwrap_or(u32::MAX);
+            let file = netsift_report::render(&report, job.format)?;
+            // Rendering a long PDF takes a moment: a cancellation meanwhile writes nothing.
+            if job.cancel.is_cancelled() {
+                return Err(ReportError::Cancelled);
+            }
+            netsift_report::write_file(&file, &job.dest).map(|n| (n, findings))
+        })
+    };
+    // A panic ends the job `failed` instead of leaving it `running` forever.
+    let result = std::panic::catch_unwind(AssertUnwindSafe(build)).unwrap_or_else(|_| {
+        tracing::error!("the report thread panicked");
+        Err(ReportError::Io(std::io::Error::other("report panicked")))
     });
+    finish(job, result);
+}
+
+/// Records the end of a report, with the same rule as an export (`exports::finish`): a report
+/// that ends `cancelled` or `failed` leaves no file of its own, one complete when its cancellation
+/// arrived included; a file that already existed is never touched.
+fn finish(job: &Job, result: Result<(u64, u32), ReportError>) {
     job.update(|s| match result {
+        Ok(_) if job.cancel.is_cancelled() => {
+            remove_own_file(&job.dest);
+            s.state = ExportState::Cancelled;
+        }
         Ok((bytes, findings)) => {
             s.state = ExportState::Done;
             s.bytes_written = bytes;
@@ -483,10 +516,19 @@ fn run(
             s.steps_done = s.steps_total;
             s.path = Some(job.dest.to_string_lossy().into_owned());
         }
-        Err(ReportError::Cancelled) => s.state = ExportState::Cancelled,
-        Err(e) => {
+        Err(ReportError::DestinationExists(_)) => {
             s.state = ExportState::Failed;
-            s.error = Some(failure(&report_error(e)));
+            s.error = Some(failure(&ApiError::Internal));
+            tracing::error!("report failed: its file already exists");
+        }
+        Err(e) => {
+            remove_own_file(&part_path(&job.dest));
+            if matches!(e, ReportError::Cancelled) {
+                s.state = ExportState::Cancelled;
+            } else {
+                s.state = ExportState::Failed;
+                s.error = Some(failure(&report_error(e)));
+            }
         }
     });
 }

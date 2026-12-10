@@ -36,7 +36,6 @@ function job(over: Partial<ExportJob> = {}): ExportJob {
     state: 'running',
     file_name: 'netsift-01jc0ffe-session-00000job1.pcapng',
     folder: '/data/exports',
-    path: null,
     packets: 0,
     bytes_written: 0,
     bytes_read: 512,
@@ -82,7 +81,7 @@ describe('Save PCAP dialog', () => {
     vi.mocked(exportsApi.startPcapExport).mockResolvedValue(job());
     vi.mocked(exportsApi.listExports)
       .mockResolvedValueOnce([job()])
-      .mockResolvedValue([job({ state: 'done', packets: 1234, bytes_written: 4096, bytes_read: 2048, path: '/data/exports/x' })]);
+      .mockResolvedValue([job({ state: 'done', packets: 1234, bytes_written: 4096, bytes_read: 2048 })]);
     renderDialog();
     expect(screen.getByRole('radio', { name: 'Whole session' })).toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Save' }));

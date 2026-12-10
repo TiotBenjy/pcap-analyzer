@@ -433,3 +433,88 @@ fn orphan_reports_are_removed_at_startup() {
     assert!(!exports.join("netsift-a-summary-en-c.pdf.part").exists());
     assert!(exports.join("kept.html").exists());
 }
+
+// ---------------------------------------------------------------------------------------------
+// End of a job: a cancelled or failed report leaves no file of its own.
+
+fn job_at(dest: &std::path::Path) -> super::Job {
+    let name = dest.file_name().unwrap().to_string_lossy().into_owned();
+    super::Job {
+        session: "s".to_owned(),
+        cancel: netsift_report::CancelFlag::new(),
+        format: netsift_report::Format::Html,
+        dest: dest.to_owned(),
+        status: std::sync::Mutex::new(super::ReportJob {
+            id: "01ARZ3NDEKTSV4RRFFQ69G5FAV".to_owned(),
+            session_id: "s".to_owned(),
+            kind: super::ReportKindDto::Summary,
+            lang: super::ReportLang::En,
+            format: super::ReportFormat::Html,
+            sections: Vec::new(),
+            from_us: None,
+            to_us: None,
+            show_credentials: false,
+            state: crate::exports::ExportState::Running,
+            file_name: name,
+            folder: String::new(),
+            path: None,
+            steps_done: 0,
+            steps_total: 9,
+            findings: None,
+            bytes_written: 0,
+            error: None,
+            created_at_us: 0,
+        }),
+    }
+}
+
+#[test]
+fn a_report_ending_cancelled_or_failed_removes_its_files() {
+    use crate::exports::{ExportState, part_path};
+    use netsift_report::ReportError;
+
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dest = tmp.path().join("netsift-a-summary-en-b.html");
+    let part = part_path(&dest);
+
+    std::fs::write(&part, b"partial").unwrap();
+    let job = job_at(&dest);
+    super::finish(&job, Err(ReportError::Cancelled));
+    assert_eq!(job.snapshot().state, ExportState::Cancelled);
+    assert!(!part.exists());
+
+    std::fs::write(&part, b"partial").unwrap();
+    let job = job_at(&dest);
+    super::finish(&job, Err(ReportError::Io(std::io::Error::other("disk full"))));
+    let snapshot = job.snapshot();
+    assert_eq!(snapshot.state, ExportState::Failed);
+    assert!(snapshot.path.is_none());
+    assert!(!part.exists());
+
+    // Written, but cancelled before the job recorded it: removed.
+    std::fs::write(&dest, b"<html>").unwrap();
+    let job = job_at(&dest);
+    job.cancel.cancel();
+    super::finish(&job, Ok((6, 2)));
+    let snapshot = job.snapshot();
+    assert_eq!(snapshot.state, ExportState::Cancelled);
+    assert!(snapshot.path.is_none());
+    assert!(!dest.exists());
+
+    std::fs::write(&dest, b"<html>").unwrap();
+    let job = job_at(&dest);
+    super::finish(&job, Ok((6, 2)));
+    let snapshot = job.snapshot();
+    assert_eq!(snapshot.state, ExportState::Done);
+    assert_eq!(snapshot.findings, Some(2));
+    assert_eq!(snapshot.steps_done, 9);
+    assert!(dest.exists());
+
+    // A file that already existed belongs to someone else.
+    let job = job_at(&dest);
+    std::fs::write(&part, b"other").unwrap();
+    super::finish(&job, Err(ReportError::DestinationExists(dest.clone())));
+    assert_eq!(job.snapshot().state, ExportState::Failed);
+    assert!(dest.exists());
+    assert!(part.exists());
+}

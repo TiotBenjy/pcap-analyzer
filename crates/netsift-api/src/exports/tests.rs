@@ -179,10 +179,8 @@ async fn session_export_writes_the_file_and_serves_it_as_an_attachment() {
     assert_eq!(job["bytes_written"], on_disk.len());
     assert!(job["packets"].as_u64().unwrap() > 100);
     assert_eq!(job["bytes_read"], job["bytes_total"]);
-    assert_eq!(
-        PathBuf::from(job["path"].as_str().unwrap()),
-        env.exports().join(name)
-    );
+    // The UI names the file and opens its folder: no absolute path of the file.
+    assert!(job.get("path").is_none(), "{job}");
     assert_eq!(
         PathBuf::from(job["folder"].as_str().unwrap()),
         env.exports()
@@ -432,4 +430,146 @@ fn interrupted_exports_are_removed_at_startup() {
     let captures = tmp.path().join("captures");
     let env = Env::at(tmp, data, captures, false);
     assert_eq!(files_in(&env.exports()), ["kept.pcapng"]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// End of a job: a cancelled or failed export leaves no file of its own.
+
+fn job_at(dest: &Path) -> super::Job {
+    let name = dest.file_name().unwrap().to_string_lossy().into_owned();
+    super::Job {
+        session: "s".to_owned(),
+        cancel: CancelToken::new(),
+        dest: dest.to_owned(),
+        status: std::sync::Mutex::new(super::test_status("01ARZ3NDEKTSV4RRFFQ69G5FAV", &name)),
+    }
+}
+
+fn report() -> netsift_engine::ExportReport {
+    netsift_engine::ExportReport {
+        packets: 3,
+        bytes_written: 300,
+        chunks_read: 1,
+        read_errors: 0,
+    }
+}
+
+#[test]
+fn a_job_ending_cancelled_or_failed_removes_its_files() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dest = tmp.path().join("netsift-a-session-b.pcapng");
+    let part = super::part_path(&dest);
+
+    // Cancelled while writing: the partial file is removed (the writer's guard did it already;
+    // a file left after a panic is removed here).
+    std::fs::write(&part, b"partial").unwrap();
+    let job = job_at(&dest);
+    super::finish(&job, Err(netsift_engine::ExportError::Cancelled));
+    assert_eq!(job.snapshot().state, super::ExportState::Cancelled);
+    assert!(!part.exists());
+
+    // Failed: same.
+    std::fs::write(&part, b"partial").unwrap();
+    let job = job_at(&dest);
+    super::finish(
+        &job,
+        Err(netsift_engine::ExportError::Io(std::io::Error::other("disk full"))),
+    );
+    let snapshot = job.snapshot();
+    assert_eq!(snapshot.state, super::ExportState::Failed);
+    assert_eq!(snapshot.error.unwrap().status, 500);
+    assert!(!part.exists());
+
+    // Complete, but the cancellation came first: the file is removed, the job is cancelled.
+    std::fs::write(&dest, b"complete").unwrap();
+    let job = job_at(&dest);
+    job.cancel.cancel();
+    super::finish(&job, Ok(report()));
+    assert_eq!(job.snapshot().state, super::ExportState::Cancelled);
+    assert!(!dest.exists());
+
+    // Complete without cancellation: kept.
+    std::fs::write(&dest, b"complete").unwrap();
+    let job = job_at(&dest);
+    super::finish(&job, Ok(report()));
+    let snapshot = job.snapshot();
+    assert_eq!(snapshot.state, super::ExportState::Done);
+    assert_eq!(snapshot.packets, 3);
+    assert!(dest.exists());
+    // A cancellation after the end changes nothing.
+    job.cancel.cancel();
+    assert_eq!(job.snapshot().state, super::ExportState::Done);
+    assert!(dest.exists());
+}
+
+#[test]
+fn a_file_that_already_existed_is_never_removed() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let dest = tmp.path().join("netsift-a-session-b.pcapng");
+    let part = super::part_path(&dest);
+    std::fs::write(&dest, b"someone else's").unwrap();
+    std::fs::write(&part, b"someone else's").unwrap();
+    let job = job_at(&dest);
+    super::finish(
+        &job,
+        Err(netsift_engine::ExportError::DestinationExists(part.clone())),
+    );
+    assert_eq!(job.snapshot().state, super::ExportState::Failed);
+    assert!(dest.exists());
+    assert!(part.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_place_of_a_partial_file_is_not_followed() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let outside = tmp.path().join("outside");
+    std::fs::write(&outside, b"x").unwrap();
+    let dest = tmp.path().join("netsift-a-session-b.pcapng");
+    std::os::unix::fs::symlink(&outside, super::part_path(&dest)).unwrap();
+    let job = job_at(&dest);
+    super::finish(&job, Err(netsift_engine::ExportError::Cancelled));
+    assert!(outside.exists());
+    assert!(super::part_path(&dest).symlink_metadata().is_ok());
+}
+
+#[tokio::test]
+async fn a_cancelled_export_leaves_no_file() {
+    let env = Env::new(false);
+    let (session, _) = env.import();
+    let (status, job) = env
+        .call(
+            "POST",
+            &format!("/api/v1/sessions/{session}/exports/pcap"),
+            &json!({ "scope": "session" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let id = job["id"].as_str().unwrap().to_owned();
+    env.call(
+        "POST",
+        &format!("/api/v1/exports/{id}/cancel"),
+        &Value::Null,
+    )
+    .await;
+    let job = loop {
+        let (_, job) = env
+            .call("GET", &format!("/api/v1/exports/{id}"), &Value::Null)
+            .await;
+        if job["state"] != "running" {
+            break job;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    match job["state"].as_str().unwrap() {
+        // The export may have ended before the cancellation arrived.
+        "done" => assert_eq!(files_in(&env.exports()).len(), 1),
+        "cancelled" => assert!(files_in(&env.exports()).is_empty()),
+        other => panic!("unexpected state {other}"),
+    }
+    assert!(
+        files_in(&env.exports())
+            .iter()
+            .all(|n| !n.ends_with(".part"))
+    );
 }

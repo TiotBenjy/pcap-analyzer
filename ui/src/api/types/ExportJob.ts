@@ -14,11 +14,7 @@ file_name: string,
 /**
  * Absolute path of the exports folder (desktop: opened with the opener plugin).
  */
-folder: string, 
-/**
- * Absolute path of the file once written.
- */
-path: string | null, packets: number, bytes_written: number, 
+folder: string, packets: number, bytes_written: number, 
 /**
  * Bytes of the source files read so far, out of `bytes_total`.
  */

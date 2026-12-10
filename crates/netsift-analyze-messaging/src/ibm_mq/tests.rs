@@ -41,6 +41,10 @@ fn records_with(sc: &Scenario, config: &MessagingConfig) -> Out {
     let budgets = analyzer.shared.budgets();
     let fresh = super::conn::Shared::new(&config.ibm_mq).budgets();
     assert_eq!(budgets, fresh, "every budget is given back at the end");
+    assert_eq!(
+        analyzer.probe_bytes, 0,
+        "every probe is given back at the end"
+    );
     out.conns.sort_by_key(|c| c.flow_id);
     out.ops.sort_by_key(|o| (o.flow_id, o.seq));
     out.objects.sort_by(|a, b| {
@@ -432,6 +436,108 @@ fn stored_operations_bound() {
     assert_eq!(c.stored_operations, super::MAX_STORED);
     assert!(c.operations_truncated);
     assert_eq!(out.ops.len(), super::MAX_STORED as usize);
+}
+
+/// One application session (`app_session`): MQCONN, two MQOPEN, two MQPUT, two MQGET (the second
+/// finds no message), two MQCLOSE, MQDISC.
+fn app_only() -> Scenario {
+    let mut sc = Scenario::new();
+    fx::app_session(
+        &mut sc,
+        mq_hosts::app(),
+        mq_hosts::qm1(),
+        fx::PORT,
+        "mq-fixture",
+    );
+    sc
+}
+
+fn with_bounds(f: impl FnOnce(&mut IbmMqConfig)) -> MessagingConfig {
+    let mut ibm_mq = IbmMqConfig::default();
+    f(&mut ibm_mq);
+    MessagingConfig {
+        ibm_mq,
+        ..MessagingConfig::default()
+    }
+}
+
+/// State budget below the fixed cost of a connection (2 048 bytes): not followed, counted.
+#[test]
+fn state_budget_exhausted_before_the_connection() {
+    let out = records_with(&app_only(), &with_bounds(|c| c.max_state_bytes = 1024));
+    assert_eq!(out.conns.len(), 0);
+    assert!(out.ops.is_empty() && out.objects.is_empty() && out.creds.is_empty());
+    assert_eq!(out.unfollowed, 1);
+}
+
+/// State budget of the connection alone: no request waits for its reply (each is stored on its
+/// own, the reply apart), no object gets its own aggregate (one bucket without name), no handle
+/// is remembered (a call on a handle stays unresolved). Every budget is given back.
+#[test]
+fn state_budget_exhausted_inside_the_connection() {
+    let full = records(&app_only());
+    let out = records_with(&app_only(), &with_bounds(|c| c.max_state_bytes = 2048));
+    assert_eq!(out.conns.len(), 1);
+    assert_eq!(out.unfollowed, 0);
+    assert_eq!(out.ops.len(), 2 * full.ops.len());
+    assert!(
+        out.ops.iter().all(|o| o.reply_ts.is_none_or(|r| r == o.ts)),
+        "a request paired with its reply"
+    );
+    assert!(
+        out.ops
+            .iter()
+            .all(|o| o.object_source != Some(ObjectSource::Handle)),
+        "a handle resolved"
+    );
+    assert!(full.objects.iter().all(|o| !o.object_name.is_empty()));
+    assert_ne!(out.objects.len(), 0);
+    assert!(out.objects.iter().all(|o| o.object_name.is_empty()));
+    // The credentials do not depend on the state budget.
+    assert_eq!(out.creds, full.creds);
+    insta::assert_snapshot!(render(&out));
+}
+
+/// Buffer budget exhausted: a segment larger than the free buffer keeps only its first 4 KiB,
+/// which still hold the headers of the call and the start of the message: nothing decoded is lost
+/// (the length in the segment comes from its header).
+#[test]
+fn buffer_budget_exhausted() {
+    let mut sc = Scenario::new();
+    let order = Order::Little;
+    let cs = Charset::Ascii;
+    let mut s = sc.tcp_open(mq_hosts::app(), mq_hosts::qm1(), &TcpOptions::new(fx::PORT));
+    let id = IdSpec::new("APP1.SVRCONN", "QM1").encode(order, cs);
+    let t = Tsh::new(order, seg::INITIAL_DATA);
+    s.client_send(&t.encode(&id));
+    s.server_send(&t.encode(&id));
+    let md = MdSpec::datagram("appuser", fx::MQAT_JAVA, "bulk", 1);
+    let mut body = fx::wire::api_header(order, 0, 0, 0, 1);
+    body.extend(md.encode(order, cs));
+    body.extend(fx::wire::pmo(order, 2, 8, 0, cs));
+    body.extend(order.u32(20_000));
+    body.extend(fx::bulk_text(20_000));
+    s.client_send(&Tsh::new(order, seg::PUT).conversation(1, 9).encode(&body));
+    s.close();
+    let full = records(&sc);
+    let out = records_with(&sc, &with_bounds(|c| c.max_buffer_bytes = 0));
+    for o in [&full, &out] {
+        assert_eq!(o.conns.len(), 1);
+        assert_eq!(o.ops.len(), 1);
+        assert_eq!(o.ops[0].msg_len, Some(20_000));
+        assert!(o.ops[0].excerpt_text.is_some());
+    }
+    assert_eq!(out.conns[0].malformed, 0);
+    assert_eq!(render(&out), render(&full));
+}
+
+/// Probe budget exhausted: a new flow is not probed, hence never recognized (nor counted as
+/// unfollowed, it was never known as IBM MQ).
+#[test]
+fn probe_budget_exhausted() {
+    let out = records_with(&app_only(), &with_bounds(|c| c.max_probe_bytes = 0));
+    assert_eq!(out.conns.len(), 0);
+    assert_eq!(out.unfollowed, 0);
 }
 
 #[test]

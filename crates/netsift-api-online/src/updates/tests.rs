@@ -891,10 +891,41 @@ async fn the_server_start_removes_the_files_of_a_crashed_download() {
             geoip_fallback_path: None,
         };
         let _ = build(config);
-        // A read-only server never removes anything.
-        assert_eq!(names_in(&downloads).is_empty(), !read_only);
+        // A read-only server never removes anything; the others remove on a background thread.
+        if read_only {
+            assert_eq!(names_in(&downloads), ["NetSift.AppImage.7-0.part"]);
+        } else {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while !names_in(&downloads).is_empty() && std::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert_eq!(names_in(&downloads), Vec::<String>::new());
+        }
     }
     assert!(!data.join(pending::FILE_NAME).exists());
+}
+
+#[test]
+fn a_kept_record_never_replaces_the_record_of_a_new_download() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let data = tmp.path().join("data");
+    let downloads = tmp.path().join("downloads");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&downloads).unwrap();
+    let record = data.join(pending::FILE_NAME);
+    let dest = downloads.join("NetSift.deb");
+    std::fs::write(&record, json!({ "dest": dest, "pid": 4242 }).to_string()).unwrap();
+    aged(&downloads, "NetSift.deb.4242-0.part", Duration::ZERO);
+
+    let orphans = pending::take(&data).unwrap();
+    // Taken: a download started now records itself freely.
+    assert!(!record.exists());
+    let newer = json!({ "dest": downloads.join("NetSift.rpm"), "pid": 1 }).to_string();
+    std::fs::write(&record, &newer).unwrap();
+    // The recent file is kept, and the newer record is left as it is.
+    assert_eq!(orphans.remove(std::time::SystemTime::now()), 0);
+    assert_eq!(std::fs::read_to_string(&record).unwrap(), newer);
+    assert_eq!(names_in(&downloads), ["NetSift.deb.4242-0.part"]);
 }
 
 // ---------------------------------------------------------------------------------------------

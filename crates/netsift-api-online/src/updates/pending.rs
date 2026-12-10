@@ -5,10 +5,11 @@
 //! The record holds the destination and the process id, which together give the only names the
 //! download may have used (`<name>.<pid>-<n>.part`, `crate::outbound`). It is written before the
 //! download starts and removed once the download has ended (its temporary file then removed by its
-//! own guard). At startup, before any download can run, [`remove_orphans`] removes the regular
-//! files of that folder with those names, never a link, and never a file changed in the last
-//! [`MIN_AGE`] (another NetSift process sharing the data folder may be writing it: the record is
-//! then kept for a later start).
+//! own guard). At startup, before any download can run, [`take`] reads and removes the record; then,
+//! on a background thread, [`Orphans::remove`] removes the regular files of that folder with those
+//! names, never a link, and never a file changed in the last [`MIN_AGE`] (another NetSift process
+//! sharing the data folder may be writing it: the record is then written back for a later start,
+//! unless a new download has recorded itself meanwhile).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -55,23 +56,61 @@ pub(crate) async fn clear(data_dir: &Path) {
     }
 }
 
-/// Removes the temporary files of a download stopped by a crash (see the module), then the
-/// record unless a file was too recent to be removed. Blocking; call it at startup, before any
-/// download can run. Returns how many files were removed.
-pub(crate) fn remove_orphans(data_dir: &Path, now: SystemTime) -> usize {
+/// Temporary files of a download stopped by a crash, taken from the record by [`take`].
+#[derive(Debug)]
+pub(crate) struct Orphans {
+    data_dir: PathBuf,
+    record: Record,
+}
+
+/// Takes the record of a download stopped by a crash, and removes it (a malformed record too).
+/// Reads one small file of the data folder; call it at startup, before any download can run, then
+/// [`Orphans::remove`] off the startup path: listing the folder the user chose can be slow.
+pub(crate) fn take(data_dir: &Path) -> Option<Orphans> {
     let path = record_path(data_dir);
-    let Some(record) = read(&path) else {
-        // Missing: nothing to do; unreadable or malformed: useless, removed.
-        if path.exists() {
-            let _ = std::fs::remove_file(&path);
-        }
-        return 0;
-    };
-    let (removed, kept) = remove_parts(&record, now);
-    if kept == 0 {
+    let record = read(&path);
+    if record.is_some() || path.exists() {
+        // Unreadable or malformed: useless.
         let _ = std::fs::remove_file(&path);
     }
-    removed
+    Some(Orphans {
+        data_dir: data_dir.to_owned(),
+        record: record?,
+    })
+}
+
+impl Orphans {
+    /// Removes the temporary files (see the module). If one was too recent, the record is written
+    /// back for a later start, unless a new download has recorded itself meanwhile. Blocking;
+    /// returns how many files were removed.
+    pub(crate) fn remove(self, now: SystemTime) -> usize {
+        let (removed, kept) = remove_parts(&self.record, now);
+        if kept > 0 {
+            restore(&self.data_dir, &self.record);
+        }
+        removed
+    }
+}
+
+/// Writes a record back, never over the record of a download started since `take`.
+fn restore(data_dir: &Path, record: &Record) {
+    use std::io::Write as _;
+    let Ok(bytes) = serde_json::to_vec(record) else {
+        return;
+    };
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(record_path(data_dir));
+    if let Ok(mut file) = file {
+        let _ = file.write_all(&bytes);
+    }
+}
+
+/// [`take`] then [`Orphans::remove`]: the files removed.
+#[cfg(test)]
+pub(crate) fn remove_orphans(data_dir: &Path, now: SystemTime) -> usize {
+    take(data_dir).map_or(0, |orphans| orphans.remove(now))
 }
 
 fn read(path: &Path) -> Option<Record> {

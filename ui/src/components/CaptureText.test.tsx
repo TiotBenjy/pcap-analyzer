@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import '../i18n';
 import { setupUser } from '../test/user';
-import { CaptureText } from './CaptureText';
+import { CaptureText, IsolatedText } from './CaptureText';
 import { CopyButton } from './CopyButton';
 
 describe('CaptureText', () => {
@@ -22,6 +22,9 @@ describe('CaptureText', () => {
     const mark = screen.getByRole('img', { name: 'Bidirectional control character U+202E' });
     expect(mark).toHaveAttribute('data-invisible', 'U+202E');
     expect(mark).toHaveAttribute('title', 'Bidirectional control character U+202E');
+    // Atomic: a truncation ellipsis or a line break never falls inside the mark.
+    expect(mark.className).toContain('inline-block');
+    expect(mark.className).toContain('whitespace-nowrap');
   });
 
   it('groups a run of one character into one mark with its count', () => {
@@ -65,5 +68,33 @@ describe('CaptureText', () => {
     );
     await user.click(screen.getByRole('button', { name: 'Copy file name' }));
     expect(writeText).toHaveBeenCalledWith(raw);
+  });
+
+  it('isolates the fragments of one text once, marks kept in each fragment', () => {
+    const value = 'a\u05e9\u05dc\u202eb';
+    const { container } = render(
+      <IsolatedText text={value}>
+        <mark>
+          <CaptureText value={'a\u05e9'} isolate={false} />
+        </mark>
+        <span>
+          <CaptureText value={'\u05dc\u202eb'} isolate={false} />
+        </span>
+      </IsolatedText>,
+    );
+    // One isolation for the whole text, none per fragment.
+    expect(container.querySelectorAll('[dir]')).toHaveLength(1);
+    expect(container.firstElementChild).toHaveAttribute('dir', 'ltr');
+    expect(container.querySelector('[data-invisible="U+202E"]')).not.toBeNull();
+    expect(container.textContent).not.toContain('\u202e');
+  });
+
+  it('leaves ordinary fragments as they are', () => {
+    const { container } = render(
+      <IsolatedText text="plain">
+        <CaptureText value="plain" isolate={false} />
+      </IsolatedText>,
+    );
+    expect(container.innerHTML).toBe('plain');
   });
 });

@@ -1,5 +1,5 @@
 import { cn } from '../lib/cn';
-import { visibleText } from '../lib/visibleText';
+import { needsIsolation, visibleText } from '../lib/visibleText';
 import { CaptureText } from './CaptureText';
 
 /** Characters always kept visible at the end, besides the extension (sequence numbers, dates). */
@@ -20,12 +20,18 @@ export function MiddleTruncate({ text, title, className }: { text: string; title
   const head = chars.slice(0, chars.length - tailLength).join('');
   const tail = chars.slice(chars.length - tailLength).join('');
   return (
-    <span data-testid="truncatable" title={visibleText(title ?? text)} className={cn('flex min-w-0', className)}>
+    <span
+      data-testid="truncatable"
+      title={visibleText(title ?? text)}
+      // One direction for both parts (left to right when the text needs it), not one per part.
+      dir={needsIsolation(text) ? 'ltr' : undefined}
+      className={cn('flex min-w-0', className)}
+    >
       <span className="min-w-0 truncate">
-        <CaptureText value={head} />
+        <CaptureText value={head} isolate={false} />
       </span>
       <span className="shrink-0 whitespace-pre">
-        <CaptureText value={tail} />
+        <CaptureText value={tail} isolate={false} />
       </span>
     </span>
   );

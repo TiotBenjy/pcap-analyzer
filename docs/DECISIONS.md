@@ -2241,7 +2241,13 @@ acceptée : la remplacer par une nouvelle qui la référence.
     CRLF), un CR isolé reste marqué ;
   - **isolation** : un texte qui a une marque ou une lettre de droite à gauche est rendu dans un `span`
     `dir="ltr"` et `unicode-bidi: isolate`, qui ne peut pas réordonner ce qui l'entoure ; un texte ordinaire est
-    rendu tel quel, sans élément de plus (DOM et captures inchangés) ;
+    rendu tel quel, sans élément de plus (DOM et captures inchangés). Un texte rendu en fragments (surlignage d'une
+    recherche, tête et fin d'un nom tronqué au milieu) est isolé une seule fois (`IsolatedText`, fragments
+    `CaptureText isolate={false}`), pour qu'un mot de droite à gauche garde son ordre d'un fragment à l'autre ;
+  - **troncature après expansion** : une marque est atomique (`inline-block`), une coupure CSS passe avant ou après ;
+    les libellés tronqués en texte (`truncateLabel`, `truncateMiddle`, canevas) sont bornés après l'écriture
+    `[U+XXXX]` sans jamais couper une notation ni une paire de substitution (`visibleWithin`, `visibleMiddle`,
+    comme `visible_within` de `text.rs`) ;
   - **copie brute** : `CopyButton`, `SecretValue` et les copies des vues reçoivent toujours la valeur brute ; seuls
     l'affichage et les infobulles changent. Une sélection copiée à la main ne contient pas les marques ;
   - **application par les composants partagés** d'abord : cellules texte de `DataTable`, `BarList`,

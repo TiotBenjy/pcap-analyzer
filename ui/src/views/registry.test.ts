@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { NAV_ITEMS, navItems } from '../app/nav';
 import type { ViewManifest } from '../app/views';
-import { collectTexts, type TextsRegistry, withOwnKeys } from '../i18n/views';
+import { en } from '../i18n/en';
+import { fr } from '../i18n/fr';
+import { type CollectedTexts, collectTexts, type TextsRegistry, withOwnKeys } from '../i18n/views';
 import type { ViewStrings } from '../i18n/types';
 import * as VIEWS from './registry';
 
@@ -12,6 +14,35 @@ const manifest = (path: `/${string}`, order: number): { view: ViewManifest } => 
   view: { scope: 'session', path, icon: VIEWS.dns.view.icon, group: 'analysis', order, enabled: true },
 });
 const texts = (strings: ViewStrings): TextsRegistry[string] => ({ texts: { en: strings, fr: strings } });
+
+const REGISTRY: TextsRegistry = VIEWS;
+const DICTIONARIES = [
+  ['en', en],
+  ['fr', fr],
+] as const;
+
+/** Keys of `dict` that no view contributed (`collected`): the dictionary's own (`session`, `settings`...). */
+const ownKeys = (dict: object, collected: object): string[] => Object.keys(dict).filter((k) => !Object.hasOwn(collected, k));
+
+/**
+ * View ids that are also a key the dictionary declares itself under `nav.items` or `views`. The
+ * assembly only throws when the view has strings at that place: a view without `view` strings named
+ * `import` would pass it, then silently share `views.import` with the import dialog.
+ */
+function namedLikeOwnKeys(
+  ids: readonly string[],
+  dict: { readonly nav: { readonly items: object }; readonly views: object },
+  collected: CollectedTexts,
+): string[] {
+  const own = new Set([...ownKeys(dict.nav.items, collected.nav), ...ownKeys(dict.views, collected.views)]);
+  return ids.filter((id) => own.has(id));
+}
+
+/** `[view id, key]` of every credential kind (or detail key) a view declares in `lang`. */
+const declared = (lang: 'en' | 'fr', field: 'kind' | 'detailKey'): [string, string][] =>
+  Object.entries(REGISTRY).flatMap(([id, entry]) =>
+    Object.keys(entry.texts[lang].credentials?.[field] ?? {}).map((key): [string, string] => [id, key]),
+  );
 
 describe('view registry', () => {
   it('registers every view manifest under the id of its file', () => {
@@ -87,5 +118,58 @@ describe('view registry collisions', () => {
     expect(collectTexts('en', { credentials, sip }).views).toEqual({
       credentials: { kind: { ftp: 'USER / PASS', 'sip-digest': 'SIP Digest' }, detailKey: {} },
     });
+  });
+});
+
+// The same collisions against the real registry and dictionaries: each test passes on the current
+// code and shows, with a view added to the real registry, that a collision would fail it.
+describe('view registry against the dictionaries', () => {
+  const ids = Object.keys(REGISTRY);
+
+  it.each(DICTIONARIES)('%s: no view is named like a key the dictionary declares outside the views', (lang, dict) => {
+    const collected = collectTexts(lang);
+    expect(namedLikeOwnKeys(ids, dict, collected)).toEqual([]);
+    // Fabricated: a view named like the dictionary's own `views.session` or `nav.items.settings`,
+    // even without strings of its own (which the assembly alone would not see).
+    expect(namedLikeOwnKeys([...ids, 'session', 'settings'], dict, collected)).toEqual(['session', 'settings']);
+  });
+
+  it.each(DICTIONARIES)('%s: a view named like an own key of `views` fails the assembly', (lang, dict) => {
+    const collected = collectTexts(lang);
+    const own = ownKeys(dict.views, collected.views);
+    expect(own).toContain('session');
+    for (const key of own) {
+      const ownPart = Object.fromEntries(own.map((k) => [k, (dict.views as Record<string, unknown>)[k]]));
+      const fabricated = collectTexts(lang, { ...REGISTRY, [key]: texts({ nav: 'Label', view: { title: 'Title' } }) });
+      expect(() => withOwnKeys('views', fabricated.views, ownPart)).toThrow(
+        `i18n: views.${key} is declared twice, the second time by the dictionary`,
+      );
+    }
+  });
+
+  it.each(['en', 'fr'] as const)('%s: every credential kind and detail key is declared by one protocol', (lang) => {
+    expect(() => collectTexts(lang)).not.toThrow();
+    const kinds = declared(lang, 'kind');
+    const detailKeys = declared(lang, 'detailKey');
+    expect(kinds.length).toBeGreaterThan(0);
+    expect(detailKeys.length).toBeGreaterThan(0);
+    // Fabricated: a second protocol declaring a kind or a detail key another one already declares.
+    for (const [, key] of kinds) {
+      const twin = texts({ nav: 'Twin', credentials: { kind: { [key]: 'Twin' } } });
+      expect(() => collectTexts(lang, { ...REGISTRY, zzTwin: twin })).toThrow(
+        `i18n: views.credentials.kind.${key} is declared twice, the second time by view zzTwin`,
+      );
+    }
+    for (const [, key] of detailKeys) {
+      const twin = texts({ nav: 'Twin', credentials: { detailKey: { [key]: 'Twin' } } });
+      expect(() => collectTexts(lang, { ...REGISTRY, zzTwin: twin })).toThrow(
+        `i18n: views.credentials.detailKey.${key} is declared twice, the second time by view zzTwin`,
+      );
+    }
+  });
+
+  it('declares the same credential kinds and detail keys in English and French', () => {
+    expect(declared('fr', 'kind')).toEqual(declared('en', 'kind'));
+    expect(declared('fr', 'detailKey')).toEqual(declared('en', 'detailKey'));
   });
 });

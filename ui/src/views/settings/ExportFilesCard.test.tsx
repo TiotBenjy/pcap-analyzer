@@ -1,6 +1,6 @@
 import '../../i18n';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/client';
 import * as exportFilesApi from '../../api/exportFiles';
@@ -184,5 +184,16 @@ describe('ExportFilesCard', () => {
     expect(await screen.findByRole('list', { name: 'Fichiers exportés' })).toBeInTheDocument();
     expect(screen.getByText('Rapport PDF')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: `Supprimer ${PCAP}` })).toBeEnabled();
+  });
+
+  it('follows a change of language after the list is drawn', async () => {
+    renderCard();
+    expect(within(await table()).getByText('PDF report')).toBeInTheDocument();
+    await act(async () => {
+      await i18n.changeLanguage('fr');
+    });
+    const list = await screen.findByRole('list', { name: 'Fichiers exportés' });
+    expect(within(list).getByText('Rapport PDF')).toBeInTheDocument();
+    expect(within(list).queryByText('PDF report')).toBeNull();
   });
 });

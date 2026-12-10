@@ -96,10 +96,14 @@ function FileList({
       },
       {
         id: 'kind',
-        accessorFn: (f) => t(`views.exportFiles.kind.${f.kind}`),
+        // The label is rendered by the cell: accessor values are cached per row and would keep the
+        // language of the first render.
+        accessorFn: (f) => f.kind,
         header: t('views.exportFiles.col.kind'),
         size: 120,
-        cell: ({ getValue }) => <span className="block truncate">{String(getValue())}</span>,
+        cell: ({ row }) => (
+          <span className="block truncate">{t(`views.exportFiles.kind.${row.original.kind}`)}</span>
+        ),
       },
       {
         id: 'size',

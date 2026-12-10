@@ -140,6 +140,26 @@ describe('SSDP view', () => {
     expect(document.querySelector('a[href^="http://192.168.1.1"]')).toBeNull();
   });
 
+  it('marks the invisible characters of a raw message and copies it unchanged', async () => {
+    const hostile = 'NOTIFY * HTTP/1.1\r\nNT: upnp:\u202erootdevice\r\nSERVER: a\u0000b\u200bc\r\n';
+    vi.mocked(ssdpApi.listSsdpMessages).mockResolvedValue(page([message({ raw: hostile, size: hostile.length, target: 'upnp:\u202erootdevice' })]));
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    const user = setupUser();
+    renderApp(`/sessions/${ID}/ssdp`);
+    const messages = await screen.findByRole('list', { name: 'SSDP messages' });
+    // The target column: the override as a mark, the tooltip as a code point.
+    const target = within(messages).getByTitle('upnp:[U+202E]rootdevice');
+    expect(within(target).getByRole('img', { name: 'Bidirectional control character U+202E' })).toBeInTheDocument();
+    await user.click(within(messages).getAllByRole('button', { expanded: false })[0] as HTMLElement);
+    const raw = await screen.findByTestId('ssdp-raw');
+    // Line breaks kept, invisible characters shown by their code point, never left in the page.
+    expect(raw.textContent).toBe('NOTIFY * HTTP/1.1\r\nNT: upnp:U+202Erootdevice\r\nSERVER: aU+0000bU+200Bc\r\n');
+    expect(within(raw).getByRole('img', { name: 'Control character U+0000' })).toBeInTheDocument();
+    expect(within(raw).getByRole('img', { name: 'Invisible character U+200B' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Copy raw message' }));
+    expect(writeText).toHaveBeenCalledWith(hostile);
+  });
+
   it('filters the messages by type, device and target', async () => {
     const user = setupUser();
     renderApp(`/sessions/${ID}/ssdp`);

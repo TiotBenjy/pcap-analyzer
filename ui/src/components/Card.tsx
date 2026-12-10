@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/cn';
+import { CaptureText } from './CaptureText';
 
 interface CardProps {
   title?: ReactNode;
@@ -30,7 +31,7 @@ export function Card({ title, actions, filters, children, className, flush = fal
         <header className={cn(!collapsed && 'border-b border-line')}>
           {hasTop && (
             <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:px-4">
-              {title !== undefined && <h2 className="min-w-0 truncate text-card font-medium">{title}</h2>}
+              {title !== undefined && <h2 className="min-w-0 truncate text-card font-medium">{typeof title === 'string' ? <CaptureText value={title} /> : title}</h2>}
               {actions !== undefined && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
             </div>
           )}

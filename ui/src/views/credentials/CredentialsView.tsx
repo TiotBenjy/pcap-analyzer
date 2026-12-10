@@ -30,6 +30,8 @@ import { MD_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
 import { isViewable } from '../connections/session';
 import { SessionGate } from '../connections/SessionGate';
 import { Timestamp } from '../../components/Timestamp';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -581,8 +583,8 @@ function CredentialCard({
       >
         <span className="flex w-full min-w-0 items-center gap-2">
           <Badge>{protocolLabel(c.protocol)}</Badge>
-          <span className="min-w-0 flex-1 truncate text-meta text-muted" data-testid="truncatable" title={kind}>
-            {kind}
+          <span className="min-w-0 flex-1 truncate text-meta text-muted" data-testid="truncatable" title={visibleText(kind)}>
+            <CaptureText value={kind} />
           </span>
           <StateBadge state={c.secret_state} />
           <ChevronDown
@@ -605,8 +607,8 @@ function CredentialCard({
             {login === '' ? (
               <span className="text-muted italic">{t('views.credentials.card.unavailable')}</span>
             ) : (
-              <span className="truncate font-mono" data-testid="truncatable" title={login}>
-                {login}
+              <span className="truncate font-mono" data-testid="truncatable" title={visibleText(login)}>
+                <CaptureText value={login} />
               </span>
             )}
           </span>
@@ -663,17 +665,17 @@ function CredentialDetailPanel({
         </Row>
         {c.username !== null && (
           <Row label={t('views.credentials.detail.username')}>
-            <span className="font-mono">{c.username}</span>
+            <span className="font-mono"><CaptureText value={c.username} /></span>
           </Row>
         )}
         {c.domain !== null && (
           <Row label={t('views.credentials.detail.domain')}>
-            <span className="font-mono">{c.domain}</span>
+            <span className="font-mono"><CaptureText value={c.domain} /></span>
           </Row>
         )}
         {c.workstation !== null && (
           <Row label={t('views.credentials.detail.workstation')}>
-            <span className="font-mono">{c.workstation}</span>
+            <span className="font-mono"><CaptureText value={c.workstation} /></span>
           </Row>
         )}
         {c.details.map((d) => (
@@ -712,14 +714,14 @@ function CredentialDetailPanel({
             {detail.data.secret !== null && (
               <Row label={t('views.credentials.detail.secret')}>
                 <SecretValue value={detail.data.secret} label={t('views.credentials.detail.secretLabel')}>
-                  <span className="font-mono">{detail.data.secret}</span>
+                  <span className="font-mono"><CaptureText value={detail.data.secret} /></span>
                 </SecretValue>
               </Row>
             )}
             {detail.data.hashcat_line !== null && (
               <Row label={t('views.credentials.detail.hashcat')}>
                 <SecretValue value={detail.data.hashcat_line} label={t('views.credentials.detail.hashcatLabel')}>
-                  <span className="font-mono text-meta">{detail.data.hashcat_line}</span>
+                  <span className="font-mono text-meta"><CaptureText value={detail.data.hashcat_line} /></span>
                 </SecretValue>
               </Row>
             )}

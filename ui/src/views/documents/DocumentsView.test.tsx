@@ -151,6 +151,10 @@ describe('Documents view', () => {
     expect(screen.getByText('\\\\FILESRV02\\projects')).toBeInTheDocument();
     expect(screen.getByText('SMB path')).toBeInTheDocument();
     expect(screen.getByText('\\\\FILESRV02\\projects\\reports\\q3-board.pdf')).toBeInTheDocument();
+    // The override and the isolate are shown as marks, never left in the page.
+    expect(screen.getByRole('img', { name: 'Bidirectional control character U+202E' })).toBeInTheDocument();
+    expect(screen.getAllByRole('img', { name: 'Bidirectional control character U+2066' }).length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toMatch(/[\u202e\u2066]/);
   });
 
   it('sends the filters to the server', async () => {
@@ -204,8 +208,8 @@ describe('Documents helpers', () => {
   it('names and labels files', () => {
     expect(displayName({ uri: '/a/b/report.pdf?x=1#y' })).toBe('report.pdf');
     expect(displayName({ uri: 'shared\\contract.doc' })).toBe('contract.doc');
-    // A right-to-left override hiding the real extension is removed.
-    expect(displayName({ uri: '/invoice\u202Efdp.exe' })).toBe('invoicefdp.exe');
+    // A right-to-left override hiding the real extension stays in the value: CaptureText marks it.
+    expect(displayName({ uri: '/invoice\u202Efdp.exe' })).toBe('invoice\u202Efdp.exe');
     expect(displayName({ uri: '/' })).toBeNull();
     expect(displayName({ uri: null })).toBeNull();
     expect(formatLabel('docx')).toBe('DOCX');

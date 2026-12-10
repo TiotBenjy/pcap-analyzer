@@ -44,6 +44,7 @@ import {
 import { SnTab } from './sn/SnTab';
 import { TlsTab } from './TlsTab';
 import { TopicsTab } from './TopicsTab';
+import { CaptureText } from '../../components/CaptureText';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -354,7 +355,7 @@ function ItemText({ item }: { item: MqttSignalItem }) {
           <Endpoint endpoint={item.broker} port={item.broker_port} show="address" className="text-meta" />
         </span>
       )}
-      {item.filter !== null && <span className="min-w-0 font-mono break-all">{item.filter}</span>}
+      {item.filter !== null && <span className="min-w-0 font-mono break-all"><CaptureText value={item.filter} /></span>}
       <span className="num text-muted">{formatCount(item.connections)}</span>
     </span>
   );
@@ -420,7 +421,7 @@ function SnItemText({ item }: { item: MqttSnSignalItem }) {
         </span>
       )}
       {item.gw_id !== null && <span className="font-mono">{t('views.mqtt.sn.signals.gwId', { id: item.gw_id })}</span>}
-      {item.filter !== null && <span className="min-w-0 font-mono break-all">{item.filter}</span>}
+      {item.filter !== null && <span className="min-w-0 font-mono break-all"><CaptureText value={item.filter} /></span>}
       <span className="num text-muted">{t('views.mqtt.sn.signals.sessions', { count: item.sessions })}</span>
     </span>
   );

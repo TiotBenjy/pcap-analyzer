@@ -1,4 +1,5 @@
 import {
+  type Cell,
   type ColumnDef,
   flexRender,
   type RowData,
@@ -13,6 +14,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/cn';
 import { MD_QUERY, useMediaQuery } from '../lib/useMediaQuery';
+import { CaptureText } from './CaptureText';
 import { EmptyState } from './EmptyState';
 import { NoHostLink } from './NoHostLink';
 
@@ -160,13 +162,13 @@ export function DataTable<T>({
                     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 font-medium">
                       {title.map((c) => (
                         <div key={c.id} className="max-w-full min-w-0">
-                          {flexRender(c.column.columnDef.cell, c.getContext())}
+                          {renderCell(c)}
                         </div>
                       ))}
                     </div>
                     {actions.map((c) => (
                       <div key={c.id} className="shrink-0">
-                        {flexRender(c.column.columnDef.cell, c.getContext())}
+                        {renderCell(c)}
                       </div>
                     ))}
                   </div>
@@ -180,7 +182,7 @@ export function DataTable<T>({
                           <dt className="min-w-0 truncate text-muted">
                             {header === undefined ? null : flexRender(c.column.columnDef.header, header.getContext())}
                           </dt>
-                          <dd className="min-w-0 truncate">{flexRender(c.column.columnDef.cell, c.getContext())}</dd>
+                          <dd className="min-w-0 truncate">{renderCell(c)}</dd>
                         </div>
                       );
                     })}
@@ -272,7 +274,7 @@ export function DataTable<T>({
                   key={cell.id}
                   className={cn('truncate px-3', cell.column.columnDef.meta?.align === 'right' && 'text-right')}
                 >
-                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                  {renderCell(cell)}
                 </td>
               ))}
             </tr>
@@ -286,4 +288,13 @@ export function DataTable<T>({
       </table>
     </div>
   );
+}
+
+/**
+ * Content of a cell: a plain string (a column without a renderer, or one that returns the value)
+ * is text of the capture, shown through `CaptureText` (ADR-048).
+ */
+function renderCell<T>(cell: Cell<T, unknown>): ReactNode {
+  const content: unknown = flexRender(cell.column.columnDef.cell, cell.getContext());
+  return typeof content === 'string' ? <CaptureText value={content} /> : (content as ReactNode);
 }

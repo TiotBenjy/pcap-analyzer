@@ -1,6 +1,8 @@
 import { type ReactNode, useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { Endpoint as EndpointInfo } from '../api/types/Endpoint';
 import { cn } from '../lib/cn';
+import { visibleText } from '../lib/visibleText';
+import { CaptureText } from './CaptureText';
 import { CopyButton } from './CopyButton';
 import { endpointAddress, endpointHost, endpointTitle, toEndpoint } from './endpointText';
 import { Flag } from './Flag';
@@ -56,7 +58,8 @@ export function Endpoint({ endpoint, port, show = 'name', copy = false, link: li
   const e = toEndpoint(endpoint);
   const name = e.names[0];
   const address = endpointAddress(e, port);
-  const title = endpointTitle(e, port);
+  // Names come from the capture (DNS, NBNS, DHCP): invisible characters shown (ADR-048).
+  const title = visibleText(endpointTitle(e, port));
   const named = name !== undefined && (show === 'name' || show === 'stacked');
 
   const addressText = (
@@ -70,7 +73,7 @@ export function Endpoint({ endpoint, port, show = 'name', copy = false, link: li
       {content}
     </span>
   );
-  let main = named ? text(name, false) : text(addressText, true);
+  let main = named ? text(<CaptureText value={name} />, false) : text(addressText, true);
   if (link !== null) {
     main = (
       <button
@@ -92,8 +95,8 @@ export function Endpoint({ endpoint, port, show = 'name', copy = false, link: li
       {e.country !== null && <Flag country={e.country} />}
       {main}
       {show === 'both' && name !== undefined && (
-        <span data-testid="truncatable" title={name} className="min-w-0 shrink-[2] truncate text-meta text-muted">
-          {name}
+        <span data-testid="truncatable" title={visibleText(name)} className="min-w-0 shrink-[2] truncate text-meta text-muted">
+          <CaptureText value={name} />
         </span>
       )}
     </span>

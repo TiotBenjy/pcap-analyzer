@@ -36,6 +36,8 @@ import { formatByteCount, formatCount, formatDuration, formatTimestamp } from '.
 import { useDebounced } from '../../lib/useDebounced';
 import { SessionGate } from '../connections/SessionGate';
 import { useViewableSession } from '../http/state';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -370,11 +372,14 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** Text that may be long (URI, Call-ID, user agent): one line, truncated, full text on hover. */
+/**
+ * Text that may be long (URI, Call-ID, user agent): one line, truncated, full text on hover,
+ * invisible characters shown (ADR-048).
+ */
 function Clip({ value, mono = false, className = '' }: { value: string; mono?: boolean; className?: string }) {
   return (
-    <span data-testid="truncatable" title={value} className={`block min-w-0 truncate ${mono ? 'font-mono' : ''} ${className}`}>
-      {value}
+    <span data-testid="truncatable" title={visibleText(value)} className={`block min-w-0 truncate ${mono ? 'font-mono' : ''} ${className}`}>
+      <CaptureText value={value} />
     </span>
   );
 }
@@ -641,7 +646,9 @@ function DialogDetail({ dialog: d, oneDay, onShowMessages }: { dialog: SipDialog
         <Field label={t('views.sip.dialogs.col.status')}>
           <span className="flex min-w-0 flex-wrap items-center gap-2 text-meta">
             <StateBadge state={d.state} />
-            <span>{statusText(d)}</span>
+            <span>
+              <CaptureText value={statusText(d)} />
+            </span>
             {d.duration_us !== null && <span className="num text-muted">{durationText(t, d)}</span>}
           </span>
         </Field>
@@ -670,7 +677,9 @@ function DialogDetail({ dialog: d, oneDay, onShowMessages }: { dialog: SipDialog
         )}
         {d.auth_user !== null && (
           <Field label={t('views.sip.dialogs.authUser')}>
-            <span className="font-mono text-meta break-all">{d.auth_user}</span>
+            <span className="font-mono text-meta break-all">
+              <CaptureText value={d.auth_user} />
+            </span>
           </Field>
         )}
         {d.challenged && d.auth_user === null && (
@@ -719,10 +728,16 @@ function MediaList({ media }: { media: readonly SipMediaInfo[] }) {
               <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
                 <Badge>{m.media}</Badge>
                 <Endpoint endpoint={m.address} port={m.port} show="address" className="text-meta" />
-                <span className="font-mono text-meta text-muted">{m.codecs.join(', ')}</span>
+                <span className="font-mono text-meta text-muted">
+                  <CaptureText value={m.codecs.join(', ')} />
+                </span>
               </span>
               <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted lg:ml-auto">
-                {m.direction !== null && <span>{m.direction}</span>}
+                {m.direction !== null && (
+                  <span>
+                    <CaptureText value={m.direction} />
+                  </span>
+                )}
                 {m.port === 0 ? (
                   <span>{t('views.sip.dialogs.refused')}</span>
                 ) : m.flow_count === 0 ? (
@@ -809,7 +824,9 @@ function MessageBadge({ message: m }: { message: SipMessageInfo }) {
   else if (m.kind === 'response') tone = (m.status ?? 0) >= 400 ? 'danger' : 'neutral';
   return (
     <Badge tone={tone} title={messageLabel(m)} className="max-w-full min-w-0 overflow-hidden">
-      <span className="truncate">{messageLabel(m)}</span>
+      <span className="truncate">
+        <CaptureText value={messageLabel(m)} />
+      </span>
     </Badge>
   );
 }
@@ -879,7 +896,7 @@ function MessageDetail({ message: m }: { message: SipMessageInfo }) {
         data-testid="sip-raw"
         className="max-w-full min-w-0 rounded-md border border-line bg-surface p-3 font-mono text-meta whitespace-pre-wrap [overflow-wrap:anywhere]"
       >
-        {m.raw.replace(/\n+$/, '')}
+        <CaptureText multiline value={m.raw.replace(/\n+$/, '')} />
       </pre>
     </div>
   );

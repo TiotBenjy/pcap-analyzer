@@ -2,6 +2,7 @@
 // Rules: short, factual labels; no emoji, no decorative characters, no exclamation marks.
 // The strings of each view live next to it (`views/<folder>/<id>.i18n.ts`) and are collected by
 // `collectTexts` (views.ts): a new view edits neither this file nor fr.ts.
+import { captureTextEn } from './captureText';
 import { exportsEn } from './exports';
 import { geoipPromptEn } from './geoipPrompt';
 import { macAddressEn } from './macAddress';
@@ -283,6 +284,7 @@ export const en = {
     online: onlineEn,
     updates: updatesEn,
   }),
+  captureText: captureTextEn,
   macAddress: macAddressEn,
   timeRange: timeRangeEn,
   common: {

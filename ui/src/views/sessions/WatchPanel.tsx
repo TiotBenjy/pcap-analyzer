@@ -9,6 +9,8 @@ import { Card } from '../../components/Card';
 import { ErrorNote } from '../../components/ErrorNote';
 import { MiddleTruncate } from '../../components/MiddleTruncate';
 import { colon, formatCount, formatTimestamp } from '../../lib/format';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /** Codes of `WatchProblem` with a message of their own (ADR-041). */
 const PROBLEMS = new Set([
@@ -101,13 +103,13 @@ function WatchRow({ session, watch, readOnly }: { session: SessionSummary; watch
           ) : (
             <Eye aria-hidden size={16} strokeWidth={1.75} className={state === 'stopped' ? 'shrink-0 text-muted' : 'shrink-0 text-accent'} />
           )}
-          <span data-testid="truncatable" title={name} className="min-w-0 truncate font-medium">
-            {name}
+          <span data-testid="truncatable" title={visibleText(name)} className="min-w-0 truncate font-medium">
+            <CaptureText value={name} />
           </span>
           <Badge tone={TONES[state]}>{t(`views.captures.watch.state.${state}`)}</Badge>
         </div>
-        <span data-testid="truncatable" title={watch.path} className="block min-w-0 truncate font-mono text-meta text-muted">
-          {watch.path}
+        <span data-testid="truncatable" title={visibleText(watch.path)} className="block min-w-0 truncate font-mono text-meta text-muted">
+          <CaptureText value={watch.path} />
         </span>
         {problemText !== null && (
           <p role="status" className="min-w-0 text-meta text-warning [overflow-wrap:anywhere]">

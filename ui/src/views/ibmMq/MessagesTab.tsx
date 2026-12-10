@@ -20,6 +20,8 @@ import { persistenceLabel } from './labels';
 import { messageSize } from './format';
 import { MessageInfo } from './MessageInfo';
 import { Choice, ListLoading, Pair } from './parts';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /** Column layout of the message rows (wide screens). */
 // Fixed widths for the figures: every row gets the same columns, whatever its content.
@@ -159,22 +161,22 @@ function MessageRow({ op, oneDay }: { op: MqOperationInfo; oneDay: boolean }) {
       <span className="flex min-w-0 flex-wrap items-center gap-x-2">
         <MiddleTruncate text={queue} className={`min-w-0 font-mono ${op.object_name === null ? 'text-muted italic' : ''}`} />
         {op.object_qmgr !== null && op.object_qmgr !== '' && (
-          <span className="min-w-0 font-mono text-meta text-muted">{op.object_qmgr}</span>
+          <span className="min-w-0 font-mono text-meta text-muted"><CaptureText value={op.object_qmgr} /></span>
         )}
       </span>
-      <span data-testid="truncatable" title={who} className="hidden min-w-0 truncate text-meta md:block">
-        {who}
+      <span data-testid="truncatable" title={visibleText(who)} className="hidden min-w-0 truncate text-meta md:block">
+        <CaptureText value={who} />
       </span>
       {/* Narrow screens: time, direction, user, size. */}
       <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-meta text-muted md:hidden">
         <Timestamp us={op.ts_us} withDate={!oneDay} />
         <span>{dir}</span>
-        {who !== '' && <span className="min-w-0 break-all">{who}</span>}
+        {who !== '' && <span className="min-w-0 break-all"><CaptureText value={who} /></span>}
         <span className="num">{size}</span>
       </span>
       <span className="hidden min-w-0 flex-col items-end text-meta md:flex">
         <span className="num">{size}</span>
-        {extra.length > 0 && <span className="min-w-0 truncate text-muted">{extra.join(', ')}</span>}
+        {extra.length > 0 && <span className="min-w-0 truncate text-muted"><CaptureText value={extra.join(', ')} /></span>}
       </span>
     </span>
   );
@@ -187,7 +189,7 @@ function MessageDetail({ op, onShowConnection }: { op: MqOperationInfo; onShowCo
       {op.peer !== null && (
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-meta">
           <Pair client={op.peer.client} server={op.peer.server} port={op.peer.server_port} />
-          {op.peer.channel !== null && <span className="min-w-0 font-mono break-all text-muted">{op.peer.channel}</span>}
+          {op.peer.channel !== null && <span className="min-w-0 font-mono break-all text-muted"><CaptureText value={op.peer.channel} /></span>}
         </div>
       )}
       {op.message !== null && <MessageInfo message={op.message} />}

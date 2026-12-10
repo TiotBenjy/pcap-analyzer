@@ -21,6 +21,7 @@ import { RankedList } from './RankedList';
 import { MethodBadge, MethodsChart, ServerCell, StatusBadge, TargetText } from './shared';
 import { methodFilters, methodParam, useViewableSession } from './state';
 import { useDebounced } from '../../lib/useDebounced';
+import { hasInvisible } from '../../lib/visibleText';
 
 const route = getRouteApi('/sessions/$sessionId');
 /** Entries of the most used header names. */
@@ -125,7 +126,9 @@ export default function HttpHeadersView() {
                   className="h-8 w-full min-w-0 rounded-md border border-line bg-surface px-2.5 text-body placeholder:text-faint sm:max-w-xs"
                 />
                 <datalist id={namesId}>
-                  {(s?.names ?? []).map((n) => (
+                  {/* A native suggestion shows its raw value: names with invisible characters are
+                      left to the ranked list, which marks them (ADR-048). */}
+                  {(s?.names ?? []).filter((n) => !hasInvisible(n.key)).map((n) => (
                     <option key={n.key} value={n.key} />
                   ))}
                 </datalist>

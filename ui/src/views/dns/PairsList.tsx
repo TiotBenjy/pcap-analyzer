@@ -16,6 +16,8 @@ import { MD_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
 import { protocolLabel } from './dnsFormat';
 import { MessagesPanel } from './MessagesPanel';
 import { useElementWidth } from '../../lib/useElementWidth';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /** Container width from which the columns of the tables fit; cards below. */
 const TABLE_MIN_WIDTH = 860;
@@ -241,8 +243,8 @@ function Names({ pair, open, onMore }: { pair: DnsPair; open: boolean; onMore: (
   return (
     <div className="flex min-w-0 flex-col">
       {pair.top_names.map((n) => (
-        <span key={n} data-testid="truncatable" title={n} className="truncate font-mono">
-          {n}
+        <span key={n} data-testid="truncatable" title={visibleText(n)} className="truncate font-mono">
+          <CaptureText value={n} />
         </span>
       ))}
       {more > 0 && !open && (

@@ -10,6 +10,7 @@ import { Skeleton } from '../../components/Skeleton';
 import { formatByteCount } from '../../lib/format';
 import { useMediaQuery } from '../../lib/useMediaQuery';
 import { hexDump } from './format';
+import { CaptureText } from '../../components/CaptureText';
 
 export const SELECT_CLASS = 'h-8 w-full min-w-0 rounded-md border border-line bg-surface px-2 text-body sm:w-auto sm:max-w-60';
 
@@ -115,7 +116,11 @@ export function Section({ title, children }: { title: string; children: ReactNod
 
 /** A name in a fixed-width font that breaks anywhere (queue, channel, queue manager names). */
 export function Mono({ children, muted = false }: { children: ReactNode; muted?: boolean }) {
-  return <span className={`min-w-0 font-mono break-all ${muted ? 'text-muted' : ''}`}>{children}</span>;
+  return (
+    <span className={`min-w-0 font-mono break-all ${muted ? 'text-muted' : ''}`}>
+      {typeof children === 'string' ? <CaptureText value={children} /> : children}
+    </span>
+  );
 }
 
 /** Client, then arrow and server together: on one line when there is room, never an arrow at a line end. */
@@ -208,7 +213,7 @@ export function ExcerptView({ excerpt, lead }: { excerpt: MqExcerpt; lead?: Reac
         data-testid="ibm-mq-excerpt"
         className="max-w-[100ch] min-w-0 rounded-md border border-line bg-surface p-2 font-mono text-meta leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]"
       >
-        {body}
+        <CaptureText multiline value={body} />
       </pre>
     </div>
   );

@@ -12,6 +12,8 @@ import { cn } from '../../../lib/cn';
 import { formatBytes } from '../../../lib/format';
 import { nativePicker, pickFile, pickFolder } from './pickers';
 import { WizardDialog } from './WizardDialog';
+import { CaptureText } from '../../../components/CaptureText';
+import { visibleText } from '../../../lib/visibleText';
 
 interface SelectStepProps {
   kind: PickKind;
@@ -227,8 +229,8 @@ function BrowserSelect({ kind, onPick, onKindChange }: SelectStepProps) {
                   const content = (
                     <>
                       <Icon aria-hidden size={16} strokeWidth={1.75} className="shrink-0 text-faint" />
-                      <span data-testid="truncatable" title={e.name} className="min-w-0 flex-1 truncate font-mono text-meta">
-                        {e.name}
+                      <span data-testid="truncatable" title={visibleText(e.name)} className="min-w-0 flex-1 truncate font-mono text-meta">
+                        <CaptureText value={e.name} />
                       </span>
                       {!e.is_dir && <span className="num shrink-0 text-meta text-muted">{formatBytes(e.size)}</span>}
                     </>

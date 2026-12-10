@@ -1,4 +1,5 @@
 import type { EChartsCoreOption } from 'echarts/core';
+import { visibleText } from '../lib/visibleText';
 
 // Readability rules every chart gets for free (docs/UI_GUIDELINES.md, "Implémentation des
 // graphiques"). Explicit values in a view's option always win.
@@ -27,13 +28,30 @@ function mergeUnder(base: Obj, over: Obj): Obj {
   return out;
 }
 
+type Formatter = (value: unknown, ...rest: unknown[]) => unknown;
+
+/**
+ * Formatter of labels that may come from the capture (categories, legend names): the view's
+ * function, else the value itself, with invisible characters written `[U+XXXX]` (ADR-048). A
+ * template string (`'{value} ms'`) is kept as is.
+ */
+function visibleFormatter(formatter: unknown): unknown {
+  if (typeof formatter === 'string') return formatter;
+  const own = typeof formatter === 'function' ? (formatter as Formatter) : null;
+  return (value: unknown, ...rest: unknown[]) => {
+    const text = own === null ? value : own(value, ...rest);
+    return typeof text === 'string' ? visibleText(text) : text;
+  };
+}
+
 function withAxisDefaults(axis: Obj, theme: Readonly<Obj>): Obj {
   const out: Obj = { ...axis };
   for (const [key, value] of Object.entries(theme)) {
     if (isObj(value)) out[key] = mergeUnder(value, isObj(axis[key]) ? axis[key] : {});
   }
   const label = isObj(out.axisLabel) ? out.axisLabel : {};
-  return { ...out, axisLabel: { hideOverlap: true, ...label } };
+  const shown = out.type === 'category' ? { formatter: visibleFormatter(label.formatter) } : {};
+  return { ...out, axisLabel: { hideOverlap: true, ...label, ...shown } };
 }
 
 function withSeriesDefaults(series: Obj, label: Readonly<Obj> | undefined): Obj {
@@ -81,7 +99,7 @@ export function normalizeOption(option: EChartsCoreOption, width: number, theme:
       ? { orient: 'vertical', right: 0, top: 'middle' }
       : { orient: 'horizontal', left: 'center', bottom: 0 };
     // A legend is only styled when the view asks for one (none is added otherwise).
-    out.legend = legend.map((l) => ({ type: 'scroll', ...placement, ...theme.legend, ...l }));
+    out.legend = legend.map((l) => ({ type: 'scroll', ...placement, ...theme.legend, ...l, formatter: visibleFormatter(l.formatter) }));
   }
   return out as EChartsCoreOption;
 }

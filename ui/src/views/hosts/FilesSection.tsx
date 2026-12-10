@@ -9,6 +9,8 @@ import { formatBytes, formatCount } from '../../lib/format';
 import { HostSection, SectionError } from './HostSection';
 import { ViewLink } from './parts';
 import { hostLabel, type SectionProps } from './sections';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /**
  * Section « Fichiers »: the extracted files the host received or sent (never rendered, ADR-016,
@@ -47,8 +49,8 @@ export function FilesSection({ sessionId, ip, host, enabled, folded, onToggle }:
             return (
               <li key={o.sha256} className="flex min-w-0 flex-col gap-1 py-2">
                 <span className="flex min-w-0 items-center gap-2">
-                  <span data-testid="truncatable" title={o.file_name} className="min-w-0 flex-1 truncate font-mono text-meta">
-                    {o.file_name}
+                  <span data-testid="truncatable" title={visibleText(o.file_name)} className="min-w-0 flex-1 truncate font-mono text-meta">
+                    <CaptureText value={o.file_name} />
                   </span>
                   <Badge className="shrink-0 uppercase">{o.format}</Badge>
                   <span className="num shrink-0 text-meta text-muted">{formatBytes(o.size, lang)}</span>

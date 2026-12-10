@@ -5,6 +5,8 @@ import { Badge } from '../../components/Badge';
 import { CopyButton } from '../../components/CopyButton';
 import { cn } from '../../lib/cn';
 import { CERT_ISSUE_KEYS, hex4, isCertIssue, isWeakness, suiteLabel } from './tlsFormat';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 // Small building blocks of the TLS view.
 
@@ -12,8 +14,8 @@ import { CERT_ISSUE_KEYS, hex4, isCertIssue, isWeakness, suiteLabel } from './tl
 export function MonoValue({ value, name, className }: { value: string; name: string; className?: string }) {
   return (
     <span className={cn('flex min-w-0 items-center gap-1', className)}>
-      <span data-testid="truncatable" title={value} className="min-w-0 truncate font-mono text-meta">
-        {value}
+      <span data-testid="truncatable" title={visibleText(value)} className="min-w-0 truncate font-mono text-meta">
+        <CaptureText value={value} />
       </span>
       <CopyButton value={value} name={name} />
     </span>
@@ -35,8 +37,8 @@ export function SuiteName({ name, id, weak }: { name: string | null; id: number 
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       {weak !== null && <WeakDot weak={weak} />}
-      <span data-testid="truncatable" title={name ?? label} className="min-w-0 truncate font-mono text-meta">
-        {label}
+      <span data-testid="truncatable" title={visibleText(name ?? label)} className="min-w-0 truncate font-mono text-meta">
+        <CaptureText value={label} />
       </span>
     </span>
   );
@@ -89,14 +91,14 @@ export function CodeList({ values, empty }: { values: readonly TlsNamedValue[]; 
         return (
           <li
             key={`${i}-${v.value}`}
-            title={`${name} (${code}, ${v.value})`}
+            title={visibleText(`${name} (${code}, ${v.value})`)}
             className={cn(
               'inline-flex max-w-full items-center gap-1 rounded-md border border-line px-1.5 py-0.5 font-mono text-meta',
               v.grease && 'text-faint',
             )}
           >
             {v.weak !== null && <WeakDot weak={v.weak} />}
-            <span className="min-w-0 truncate">{v.name ?? name}</span>
+            <span className="min-w-0 truncate"><CaptureText value={v.name ?? name} /></span>
             <span className="shrink-0 text-faint">{code}</span>
           </li>
         );

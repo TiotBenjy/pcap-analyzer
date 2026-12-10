@@ -2,6 +2,8 @@ import { BarChart3 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/cn';
+import { visibleText } from '../lib/visibleText';
+import { CaptureText } from './CaptureText';
 import { EmptyState } from './EmptyState';
 import { ErrorState } from './ErrorState';
 import { MiddleTruncate } from './MiddleTruncate';
@@ -104,7 +106,7 @@ export function BarList({
   return (
     <ol aria-label={ariaLabel} className={cn('flex min-w-0 flex-col gap-1', className)}>
       {items.map((item) => {
-        const title = item.title ?? item.label;
+        const title = visibleText(item.title ?? item.label);
         const segments = item.segments ?? [{ value: item.value, color: item.color ?? 'var(--color-accent)' }];
         const content = (
           <>
@@ -116,7 +118,7 @@ export function BarList({
                 <span className="flex min-w-0 flex-1">{item.node}</span>
               ) : (
                 <span data-testid="truncatable" title={title} className={cn('min-w-0 flex-1 truncate', item.mono && 'font-mono')}>
-                  {item.label}
+                  <CaptureText value={item.label} />
                 </span>
               )}
               {item.detail !== undefined && <span className="num shrink-0 text-meta text-muted">{item.detail}</span>}

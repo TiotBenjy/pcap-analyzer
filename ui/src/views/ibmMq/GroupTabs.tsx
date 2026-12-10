@@ -21,6 +21,8 @@ import { MD_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
 import { LoadMore } from '../connections/LoadMore';
 import { objectTypeLabel } from './labels';
 import { Select } from './parts';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 interface ListQuery<T> {
   data: { pages: Page<T>[] } | undefined;
@@ -103,8 +105,8 @@ function Names({ names, total, max }: { names: readonly string[]; total: number;
   const text = shown.join(', ');
   return (
     <span className="flex min-w-0 items-center gap-1.5">
-      <span data-testid="truncatable" title={names.join(', ')} className="block min-w-0 truncate font-mono">
-        {text}
+      <span data-testid="truncatable" title={visibleText(names.join(', '))} className="block min-w-0 truncate font-mono">
+        <CaptureText value={text} />
       </span>
       {total > shown.length && (
         <span className="num shrink-0 text-muted">{t('views.ibmMq.queueManagers.more', { count: total - shown.length })}</span>
@@ -147,8 +149,8 @@ export function QueueManagersTab({
             {row.original.qmgr === '' ? (
               <span className="text-muted italic">{t('views.ibmMq.queueManagers.unnamed')}</span>
             ) : (
-              <span data-testid="truncatable" title={row.original.qmgr} className="min-w-0 truncate font-mono">
-                {row.original.qmgr}
+              <span data-testid="truncatable" title={visibleText(row.original.qmgr)} className="min-w-0 truncate font-mono">
+                <CaptureText value={row.original.qmgr} />
               </span>
             )}
             {row.original.public && <Badge tone="warning">{t('views.ibmMq.queueManagers.public')}</Badge>}
@@ -297,8 +299,8 @@ export function QueuesTab({
         header: t('views.ibmMq.queues.col.qmgr'),
         size: 130,
         cell: ({ row }) => (
-          <span data-testid="truncatable" title={row.original.qmgr} className="block min-w-0 truncate font-mono">
-            {row.original.qmgr}
+          <span data-testid="truncatable" title={visibleText(row.original.qmgr)} className="block min-w-0 truncate font-mono">
+            <CaptureText value={row.original.qmgr} />
           </span>
         ),
       },
@@ -317,8 +319,8 @@ export function QueuesTab({
         cell: ({ row }) => {
           const text = row.original.applications.join(', ');
           return (
-            <span data-testid="truncatable" title={text} className="block min-w-0 truncate">
-              {text}
+            <span data-testid="truncatable" title={visibleText(text)} className="block min-w-0 truncate">
+              <CaptureText value={text} />
             </span>
           );
         },
@@ -355,8 +357,8 @@ export function QueuesTab({
         cell: ({ row }) => {
           const text = row.original.formats.map((f) => f.format).join(', ');
           return (
-            <span data-testid="truncatable" title={text} className="block min-w-0 truncate font-mono text-muted">
-              {text}
+            <span data-testid="truncatable" title={visibleText(text)} className="block min-w-0 truncate font-mono text-muted">
+              <CaptureText value={text} />
             </span>
           );
         },

@@ -3,23 +3,31 @@ import { useTranslation } from 'react-i18next';
 import type { HttpHeaderLine } from '../../api/types/HttpHeaderLine';
 import { SecretValue } from '../../components/SecretValue';
 import { highlightParts, isSensitiveHeader } from './format';
+import { CaptureText, IsolatedText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /** Values longer than this are folded, with "Show all". */
 export const FOLD_CHARS = 240;
 
+function isHighSurrogate(unit: number): boolean {
+  return unit >= 0xd800 && unit <= 0xdbff;
+}
+
 function Highlighted({ text, term }: { text: string; term: string }) {
   return (
-    <>
+    <IsolatedText text={text}>
       {highlightParts(text, term).map((p, i) =>
         p.match ? (
           <mark key={i} className="rounded-sm bg-accent-soft text-fg">
-            {p.text}
+            <CaptureText value={p.text} isolate={false} />
           </mark>
         ) : (
-          <span key={i}>{p.text}</span>
+          <span key={i}>
+            <CaptureText value={p.text} isolate={false} />
+          </span>
         ),
       )}
-    </>
+    </IsolatedText>
   );
 }
 
@@ -27,7 +35,9 @@ function Value({ name, value, term }: { name: string; value: string; term: strin
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const long = value.length > FOLD_CHARS;
-  const shown = long && !open ? `${value.slice(0, FOLD_CHARS)}…` : value;
+  // Never ends on the first half of a surrogate pair.
+  const fold = isHighSurrogate(value.charCodeAt(FOLD_CHARS - 1)) ? FOLD_CHARS - 1 : FOLD_CHARS;
+  const shown = long && !open ? `${value.slice(0, fold)}…` : value;
   const text = <Highlighted text={shown} term={term} />;
   return (
     <span className="flex min-w-0 flex-col items-start gap-0.5">
@@ -76,7 +86,7 @@ export function HeaderTable({ headers, label, highlight = '' }: HeaderTableProps
         {headers.map((h, i) => (
           <tr key={`${i}-${h.name}`} className="border-b border-line align-top last:border-b-0">
             <th scope="row" className="py-1 pr-3 text-left font-normal text-muted">
-              <span data-testid="truncatable" title={h.name} className="block truncate">
+              <span data-testid="truncatable" title={visibleText(h.name)} className="block truncate">
                 <Highlighted text={h.name} term={highlight} />
               </span>
             </th>

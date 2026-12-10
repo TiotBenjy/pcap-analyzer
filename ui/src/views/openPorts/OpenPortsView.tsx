@@ -26,6 +26,8 @@ import { useDebounced } from '../../lib/useDebounced';
 import { categoriesOf } from './categories';
 import { portBars } from './portsChart';
 import { portLabel, serviceMismatch, serviceName } from './services';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -179,8 +181,8 @@ function Banners({ host }: { host: HostOpenPorts }) {
   const [first, ...rest] = banners;
   if (first === undefined) return <span className="text-muted">{t('views.openPorts.table.noBanner')}</span>;
   const line = (p: OpenPortInfo) => (
-    <span data-testid="truncatable" title={labelled(portLabel(p), p.banner ?? '')} className="block truncate font-mono text-meta">
-      {p.banner}
+    <span data-testid="truncatable" title={visibleText(labelled(portLabel(p), p.banner ?? ''))} className="block truncate font-mono text-meta">
+      {p.banner === null ? null : <CaptureText value={p.banner} />}
     </span>
   );
   if (rest.length === 0) return line(first);

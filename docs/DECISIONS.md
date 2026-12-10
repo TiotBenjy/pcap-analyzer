@@ -2218,3 +2218,45 @@ acceptée : la remplacer par une nouvelle qui la référence.
   (`docs/perf/reports.md`). Limites : pas de police pour les écritures non latines, grecques ou
   cyrilliques (écrites par point de code), pas de PDF balisé (accessibilité) ni PDF/A, pas de liens dans le texte
   courant (le document neutre n'a pas de renvoi en ligne).
+
+## ADR-048 — Caractères invisibles d'une capture : marque visible dans l'UI, valeur brute à la copie
+
+- Contexte : P6.1. Un texte venu d'une capture (nom DNS, URL, en-tête, nom de fichier SMB ou FTP, sujet MQTT,
+  message SIP ou SSDP...) peut contenir des remplacements bidirectionnels (U+202E transforme
+  `invoice<U+202E>fdp.exe` en `invoiceexe.pdf` à l'écran), des isolats, des caractères de largeur nulle ou des
+  contrôles. Les rapports les écrivent déjà `[U+XXXX]` (ADR-045, `netsift-report/src/text.rs`) ; l'UI n'avait que
+  des retraits ad hoc (Pictures, Documents, canevas de Network), qui cachaient le caractère au lieu de le montrer,
+  et la visionneuse de Pictures copiait la valeur nettoyée.
+- Décision :
+  - **une fonction et un composant communs** : `visibleText` (`ui/src/lib/visibleText.ts`) écrit chaque caractère
+    invisible `[U+XXXX]`, comme les rapports, pour les endroits qui ne prennent que du texte (`title`, `alt`,
+    `aria-label`, libellés et infobulles des graphiques, canevas) ; `CaptureText` (`ui/src/components/`) affiche une
+    **marque discrète** (le point de code dans un cadre fin, en gris, non sélectionnable), sa nature dans
+    l'infobulle (« Caractère de contrôle bidirectionnel U+202E »), une seule marque pour une suite du même caractère
+    (avec son nombre), au plus 100 marques puis du texte `[U+XXXX]` (DOM borné) ;
+  - **même ensemble que `text.rs`** (contrôles C0 et C1 sauf la tabulation, U+00AD, U+034F, U+061C, remplissages
+    hangul, U+180E, U+200B-200F, U+202A-202E, U+2060-2069, sélecteurs de variante, U+FEFF, étiquettes), plus
+    **U+2028 et U+2029**, qui coupent une cellule d'une ligne ; un texte sur plusieurs lignes (`<pre>` des messages
+    bruts SIP, SSDP, des transcriptions, listings FTP, extraits MQTT et IBM MQ) garde ses sauts de ligne (LF et
+    CRLF), un CR isolé reste marqué ;
+  - **isolation** : un texte qui a une marque ou une lettre de droite à gauche est rendu dans un `span`
+    `dir="ltr"` et `unicode-bidi: isolate`, qui ne peut pas réordonner ce qui l'entoure ; un texte ordinaire est
+    rendu tel quel, sans élément de plus (DOM et captures inchangés). Un texte rendu en fragments (surlignage d'une
+    recherche, tête et fin d'un nom tronqué au milieu) est isolé une seule fois (`IsolatedText`, fragments
+    `CaptureText isolate={false}`), pour qu'un mot de droite à gauche garde son ordre d'un fragment à l'autre ;
+  - **troncature après expansion** : une marque est atomique (`inline-block`), une coupure CSS passe avant ou après ;
+    les libellés tronqués en texte (`truncateLabel`, `truncateMiddle`, canevas) sont bornés après l'écriture
+    `[U+XXXX]` sans jamais couper une notation ni une paire de substitution (`visibleWithin`, `visibleMiddle`,
+    comme `visible_within` de `text.rs`) ;
+  - **copie brute** : `CopyButton`, `SecretValue` et les copies des vues reçoivent toujours la valeur brute ; seuls
+    l'affichage et les infobulles changent. Une sélection copiée à la main ne contient pas les marques ;
+  - **application par les composants partagés** d'abord : cellules texte de `DataTable`, `BarList`,
+    `MiddleTruncate`, noms d'`Endpoint`, `FilterChip`, `Badge`, `SecretValue`, `StatCard`, titres de `PageHeader`,
+    `Card` et `Dialog`, `normalizeOption` des graphiques (catégories et légendes) et `escapeHtml` / `truncateLabel`
+    des infobulles ; puis les champs propres à chaque vue. Les retraits ad hoc sont supprimés ; un nom fait
+    seulement de caractères invisibles s'affiche désormais par ses marques au lieu du nom de fichier de secours.
+- Conséquences : toute nouvelle vue affiche un texte de capture par `CaptureText` (ou un composant partagé qui
+  l'utilise) et ses `title` par `visibleText`. U+2028/U+2029 sont marqués dans l'UI mais pas encore dans les
+  rapports (`text.rs`, à aligner). Le bidi implicite d'un texte de droite à gauche sans contrôle reste appliqué à
+  l'intérieur de l'isolat (lecture naturelle de l'arabe ou de l'hébreu) ; un libellé dessiné par ECharts ou sigma
+  n'est pas isolé, seulement débarrassé de ses contrôles.

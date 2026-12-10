@@ -37,6 +37,8 @@ import { hexCode, reasonLabel } from './labels';
 import { Field, PayloadView, Properties, Select } from './parts';
 import { FilterChips } from './filters';
 import type { ConnectionFilters } from './filterState';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /** Column layout of the connection rows (wide screens), shared by the header and the rows. */
 // Fixed widths for the figures: every row gets the same columns, whatever its content.
@@ -213,10 +215,10 @@ export function ClientId({ id, className }: { id: string | null; className?: str
   return (
     <span
       data-testid="truncatable"
-      title={text}
+      title={visibleText(text)}
       className={`min-w-0 truncate ${id === null || id === '' ? 'text-muted italic' : 'font-mono'} ${className ?? ''}`}
     >
-      {text}
+      <CaptureText value={text} />
     </span>
   );
 }
@@ -375,7 +377,7 @@ function ConnectSection({ sessionId, detail: d }: { sessionId: string; detail: M
         )}
         {c.username !== null && (
           <Field label={t('views.mqtt.detail.username')}>
-            <span className="font-mono break-all">{c.username}</span>
+            <span className="font-mono break-all"><CaptureText value={c.username} /></span>
           </Field>
         )}
         {d.password !== null && (
@@ -393,7 +395,7 @@ function ConnectSection({ sessionId, detail: d }: { sessionId: string; detail: M
         )}
         {d.auth_method !== null && (
           <Field label={t('views.mqtt.detail.authMethod')}>
-            <span className="font-mono break-all">{d.auth_method}</span>
+            <span className="font-mono break-all"><CaptureText value={d.auth_method} /></span>
           </Field>
         )}
       </dl>
@@ -442,7 +444,7 @@ function ConnackSection({ detail: d, oneDay }: { detail: MqttConnectionDetail; o
         )}
         {c.assigned_client_id !== null && (
           <Field label={t('views.mqtt.detail.assignedId')}>
-            <span className="font-mono break-all">{c.assigned_client_id}</span>
+            <span className="font-mono break-all"><CaptureText value={c.assigned_client_id} /></span>
           </Field>
         )}
         {d.server_keep_alive !== null && (
@@ -484,7 +486,7 @@ function EndSection({ detail: d, oneDay }: { detail: MqttConnectionDetail; oneDa
         {d.broker_software !== null && (
           <Field label={t('views.mqtt.detail.software')}>
             <span className="break-all" title={t('views.mqtt.detail.softwareNote')}>
-              {d.broker_software}
+              <CaptureText value={d.broker_software} />
             </span>
           </Field>
         )}
@@ -510,19 +512,19 @@ function WebSocketSection({ detail: d }: { detail: MqttConnectionDetail }) {
       <dl className={DL}>
         {c.ws_path !== null && (
           <Field label={t('views.mqtt.detail.wsPath')}>
-            <span className="font-mono break-all">{c.ws_path}</span>
+            <span className="font-mono break-all"><CaptureText value={c.ws_path} /></span>
           </Field>
         )}
         {d.ws_host !== null && (
           <Field label={t('views.mqtt.detail.wsHost')}>
-            <span className="font-mono break-all">{d.ws_host}</span>
+            <span className="font-mono break-all"><CaptureText value={d.ws_host} /></span>
           </Field>
         )}
         <Field label={t('views.mqtt.detail.wsSubprotocol')}>
           {d.ws_subprotocol === null ? (
             <span className="text-muted">{t('views.mqtt.detail.wsNoSubprotocol')}</span>
           ) : (
-            <span className="font-mono break-all">{d.ws_subprotocol}</span>
+            <span className="font-mono break-all"><CaptureText value={d.ws_subprotocol} /></span>
           )}
         </Field>
         {d.ws_close_code !== null && (
@@ -551,7 +553,7 @@ function Subscriptions({ detail: d, oneDay }: { detail: MqttConnectionDetail; on
       <ul className="flex min-w-0 flex-col gap-1 text-meta">
         {d.subscriptions.map((s, i) => (
           <li key={i} className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="min-w-0 font-mono break-all">{s.filter}</span>
+            <span className="min-w-0 font-mono break-all"><CaptureText value={s.filter} /></span>
             <span className="text-muted">{t('views.mqtt.packet.qos', { qos: s.qos })}</span>
             <span className={s.granted !== null && s.granted >= 0x80 ? 'text-danger' : 'text-muted'}>
               {grantedText(t, s.granted, d.connection.version)}
@@ -591,7 +593,7 @@ function Topics({ detail: d }: { detail: MqttConnectionDetail }) {
         {shown.map((topic, i) => (
           <li key={i} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
             <span className={topic.topic === null ? 'text-muted italic' : 'min-w-0 font-mono break-all'}>
-              {topic.topic ?? t('views.mqtt.detail.otherTopics')}
+              <CaptureText value={topic.topic ?? t('views.mqtt.detail.otherTopics')} />
             </span>
             <span className="num text-muted">
               {`${formatCount(topic.messages)} ${topic.dir === 'client' ? t('views.mqtt.detail.published') : t('views.mqtt.detail.delivered')}, ${formatByteCount(topic.payload_bytes)}`}
@@ -658,7 +660,7 @@ function PacketLine({ packet: p, start, version }: { packet: MqttPacketInfo; sta
       {p.topic !== null && (
         <>
           {' '}
-          <span className="text-accent">{p.topic}</span>
+          <span className="text-accent"><CaptureText value={p.topic} /></span>
         </>
       )}
       {parts.length > 0 && <span className="text-muted">{` ${parts.join(', ')}`}</span>}
@@ -687,7 +689,7 @@ function PacketLine({ packet: p, start, version }: { packet: MqttPacketInfo; sta
             <ul className="flex min-w-0 flex-col gap-0.5 text-meta">
               {p.filters.map((f, i) => (
                 <li key={i} className="flex min-w-0 flex-wrap gap-x-2">
-                  <span className="font-mono break-all">{f.filter}</span>
+                  <span className="font-mono break-all"><CaptureText value={f.filter} /></span>
                   {p.type === 'SUBSCRIBE' && <span className="text-muted">{t('views.mqtt.packet.qos', { qos: f.options & 3 })}</span>}
                   <span className="text-muted">{grantedText(t, f.granted, version)}</span>
                 </li>

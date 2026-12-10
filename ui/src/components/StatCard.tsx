@@ -1,5 +1,7 @@
 import type { LucideIcon } from 'lucide-react';
 import { cn } from '../lib/cn';
+import { visibleText } from '../lib/visibleText';
+import { CaptureText } from './CaptureText';
 
 interface StatCardProps {
   label: string;
@@ -14,7 +16,7 @@ interface StatCardProps {
   tone?: 'neutral' | 'warning';
 }
 
-/** One key figure of a summary band: label, value (tabular), optional hint. */
+/** One key figure of a summary band: label, value (tabular), optional hint (both may hold text of the capture). */
 export function StatCard({ label, value, title, hint, icon: Icon, tone = 'neutral' }: StatCardProps) {
   return (
     <div className="flex min-w-0 flex-col gap-1 rounded-lg border border-line bg-surface px-3 py-2.5 sm:px-4 sm:py-3">
@@ -25,17 +27,17 @@ export function StatCard({ label, value, title, hint, icon: Icon, tone = 'neutra
       {value === null ? (
         <div aria-hidden className="h-7 w-20 animate-pulse rounded-md bg-subtle" />
       ) : (
-        <p data-testid="truncatable" title={title ?? value} className="num truncate text-page leading-7 font-semibold">
-          {value}
+        <p data-testid="truncatable" title={visibleText(title ?? value)} className="num truncate text-page leading-7 font-semibold">
+          <CaptureText value={value} />
         </p>
       )}
       {hint !== undefined && (
         <p
           // A blank hint only keeps the card heights even: nothing to truncate.
-          {...(hint.trim() === '' ? {} : { 'data-testid': 'truncatable', title: hint })}
+          {...(hint.trim() === '' ? {} : { 'data-testid': 'truncatable', title: visibleText(hint) })}
           className={cn('line-clamp-2 min-w-0 break-words text-meta', tone === 'warning' ? 'text-warning' : 'text-muted')}
         >
-          {hint}
+          <CaptureText value={hint} />
         </p>
       )}
     </div>

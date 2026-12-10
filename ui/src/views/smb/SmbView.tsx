@@ -28,6 +28,8 @@ import { formatCount } from '../../lib/format';
 import { MD_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
 import { isViewable } from '../connections/session';
 import { SessionGate } from '../connections/SessionGate';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -183,8 +185,8 @@ function OsChart({ query }: { query: Query<SmbStats> }) {
           {(data?.os ?? []).map((o, i) => (
             <li key={o.label} className="flex min-w-0 items-center gap-2">
               <span aria-hidden className="size-3 shrink-0 rounded-sm" style={{ backgroundColor: CATEGORICAL[i % CATEGORICAL.length] }} />
-              <span className="min-w-0 flex-1 truncate" title={o.label}>
-                {o.label}
+              <span className="min-w-0 flex-1 truncate" title={visibleText(o.label)}>
+                <CaptureText value={o.label} />
               </span>
               <span className="num shrink-0 text-muted">{t('views.smb.osServers', { count: Number(o.count) })}</span>
             </li>
@@ -275,7 +277,7 @@ function Roles({ roles }: { roles: readonly string[] }) {
         // Contained in its cell: a long role is cut with its full name in the tooltip.
         return (
           <Badge key={r} tone="neutral" title={label} className="max-w-full min-w-0 overflow-hidden">
-            <span className="truncate">{label}</span>
+            <span className="truncate"><CaptureText value={label} /></span>
           </Badge>
         );
       })}
@@ -287,7 +289,7 @@ function Name({ announce }: { announce: SmbAnnounceInfo }) {
   const { t } = useTranslation();
   return (
     <span className="flex min-w-0 items-center gap-1.5">
-      <span className="truncate font-mono text-meta">{announce.server_name}</span>
+      <span className="truncate font-mono text-meta"><CaptureText value={announce.server_name} /></span>
       <Badge tone="neutral">{t(tokenKey('kind', announce.kind), { defaultValue: announce.kind })}</Badge>
     </span>
   );
@@ -320,11 +322,11 @@ function AnnounceTable({ query }: { query: ListQuery<SmbAnnounceInfo> }) {
                   <div className="flex min-w-0 items-center gap-1.5 text-meta text-muted">
                     <Endpoint endpoint={a.source} />
                     <span aria-hidden>→</span>
-                    <span className="truncate font-mono">{a.dst_name}</span>
+                    <span className="truncate font-mono"><CaptureText value={a.dst_name} /></span>
                   </div>
-                  <span className="truncate" title={`${a.os_label} (${a.os_version})`}>{a.os_label}</span>
+                  <span className="truncate" title={visibleText(`${a.os_label} (${a.os_version})`)}><CaptureText value={a.os_label} /></span>
                   <Roles roles={a.roles} />
-                  {a.comment !== '' && <span className="truncate text-meta text-muted" title={a.comment}>{a.comment}</span>}
+                  {a.comment !== '' && <span className="truncate text-meta text-muted" title={visibleText(a.comment)}><CaptureText value={a.comment} /></span>}
                 </li>
               ))}
             </ul>
@@ -350,10 +352,10 @@ function AnnounceTable({ query }: { query: ListQuery<SmbAnnounceInfo> }) {
                   <tr key={`${a.source.ip}-${a.server_name}-${a.dst_name}`} className="border-b border-line align-top last:border-b-0">
                     <td className="px-3 py-2 sm:px-4"><Name announce={a} /></td>
                     <td className="px-3 py-2"><Endpoint endpoint={a.source} /></td>
-                    <td className="truncate px-3 py-2 font-mono text-meta" title={a.dst_name}>{a.dst_name}</td>
-                    <td className="px-3 py-2"><span className="block truncate" title={`${a.os_label} (${a.os_version})`}>{a.os_label}</span></td>
+                    <td className="truncate px-3 py-2 font-mono text-meta" title={visibleText(a.dst_name)}><CaptureText value={a.dst_name} /></td>
+                    <td className="px-3 py-2"><span className="block truncate" title={visibleText(`${a.os_label} (${a.os_version})`)}><CaptureText value={a.os_label} /></span></td>
                     <td className="px-3 py-2"><Roles roles={a.roles} /></td>
-                    <td className="truncate px-3 py-2 text-muted" title={a.comment}>{a.comment}</td>
+                    <td className="truncate px-3 py-2 text-muted" title={visibleText(a.comment)}><CaptureText value={a.comment} /></td>
                     <td className="num px-3 py-2 text-right sm:pr-4">{formatCount(a.announce_count)}</td>
                   </tr>
                 ))}
@@ -410,13 +412,13 @@ function AuthPanel({ query, sessionId, hasAuth }: { query: ListQuery<SmbAuthInfo
                         <Endpoint endpoint={s.server} port={s.server_port} />
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-meta">
-                        <span className="text-muted">{s.dialect ?? s.protocol.toUpperCase()}</span>
+                        <span className="text-muted"><CaptureText value={s.dialect ?? s.protocol.toUpperCase()} /></span>
                         <Encrypted count={s.encrypted} />
                         <Signing value={s.signing} />
                         <Phase value={s.ntlm_phase} />
                       </div>
                       <span className="font-mono text-meta">
-                        {[s.domain, s.account].filter((v) => v !== null && v !== '').join(' / ') || '-'}
+                        <CaptureText value={[s.domain, s.account].filter((v) => v !== null && v !== '').join(' / ') || '-'} />
                       </span>
                     </li>
                   ))}
@@ -443,12 +445,12 @@ function AuthPanel({ query, sessionId, hasAuth }: { query: ListQuery<SmbAuthInfo
                         <td className="px-3 py-2"><Endpoint endpoint={s.server} port={s.server_port} /></td>
                         <td className="px-3 py-2 text-meta">
                           <span className="flex min-w-0 flex-wrap items-center gap-1">
-                            <span className="truncate" title={s.dialect ?? s.protocol}>{s.dialect ?? s.protocol.toUpperCase()}</span>
+                            <span className="truncate" title={visibleText(s.dialect ?? s.protocol)}><CaptureText value={s.dialect ?? s.protocol.toUpperCase()} /></span>
                             <Encrypted count={s.encrypted} />
                           </span>
                         </td>
-                        <td className="truncate px-3 py-2 font-mono text-meta" title={s.domain ?? ''}>{s.domain ?? ''}</td>
-                        <td className="truncate px-3 py-2 font-mono text-meta" title={s.account ?? ''}>{s.account ?? ''}</td>
+                        <td className="truncate px-3 py-2 font-mono text-meta" title={visibleText(s.domain ?? '')}><CaptureText value={s.domain ?? ''} /></td>
+                        <td className="truncate px-3 py-2 font-mono text-meta" title={visibleText(s.account ?? '')}><CaptureText value={s.account ?? ''} /></td>
                         <td className="px-3 py-2"><Signing value={s.signing} /></td>
                         <td className="px-3 py-2 sm:pr-4"><Phase value={s.ntlm_phase} /></td>
                       </tr>

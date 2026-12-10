@@ -1,7 +1,9 @@
-import { type PointerEvent, useMemo, useRef, useState } from 'react';
+import { type PointerEvent, type ReactNode, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { OTHER_COLOR } from '../../charts/palette';
+import { CaptureText } from '../../components/CaptureText';
 import { formatBytes } from '../../lib/format';
+import { visibleText } from '../../lib/visibleText';
 import { LABEL_FONT_SIZE, layoutChord } from './chordLayout';
 
 export interface ChordNodeView {
@@ -18,6 +20,11 @@ interface ChordDiagramProps {
   width: number;
   ariaLabel: string;
 }
+
+/** Markers of the two names in the sentence of a ribbon (never in a translation). */
+const NAME_A = '{{a}}';
+const NAME_B = '{{b}}';
+const NAME_SPLIT = /(\{\{a\}\}|\{\{b\}\})/;
 
 type Hover = { kind: 'group'; index: number } | { kind: 'ribbon'; index: number } | null;
 
@@ -45,11 +52,12 @@ export function ChordDiagram({ matrix, nodes, width, ariaLabel }: ChordDiagramPr
     if (rect !== undefined) setPointer({ x: e.clientX - rect.left, y: e.clientY - rect.top });
   };
 
-  let tooltip: string[] | null = null;
+  // Names of the capture in the tooltip are rendered by `CaptureText` (ADR-048), one isolation each.
+  let tooltip: ReactNode[] | null = null;
   if (hover?.kind === 'group') {
     const n = nodes[hover.index];
     tooltip = [
-      n?.label ?? '',
+      <CaptureText key="label" value={n?.label ?? ''} />,
       n?.detail ?? '',
       t('views.connections.chord.sent', { bytes: formatBytes(sent(hover.index)) }),
       t('views.connections.chord.received', { bytes: formatBytes(received(hover.index)) }),
@@ -59,8 +67,16 @@ export function ChordDiagram({ matrix, nodes, width, ariaLabel }: ChordDiagramPr
     if (r !== undefined) {
       const a = nodes[r.source]?.label ?? '';
       const b = nodes[r.target]?.label ?? '';
-      tooltip = [t('views.connections.chord.aToB', { a, b, bytes: formatBytes(r.forward) })];
-      if (r.source !== r.target) tooltip.push(t('views.connections.chord.aToB', { a: b, b: a, bytes: formatBytes(r.backward) }));
+      const line = (from: string, to: string, bytes: number) => {
+        // The sentence comes from the dictionary with markers in place of the names, so that
+        // each name is rendered on its own.
+        const template = t('views.connections.chord.aToB', { a: NAME_A, b: NAME_B, bytes: formatBytes(bytes) });
+        return template.split(NAME_SPLIT).map((piece, i) =>
+          piece === NAME_A ? <CaptureText key={i} value={from} /> : piece === NAME_B ? <CaptureText key={i} value={to} /> : piece,
+        );
+      };
+      tooltip = [line(a, b, r.forward)];
+      if (r.source !== r.target) tooltip.push(line(b, a, r.backward));
     }
   }
   const half = geo.size / 2;
@@ -105,7 +121,7 @@ export function ChordDiagram({ matrix, nodes, width, ariaLabel }: ChordDiagramPr
               fill={color(g.index)}
               tabIndex={0}
               role="button"
-              aria-label={`${nodes[g.index]?.label ?? ''}, ${nodes[g.index]?.detail ?? ''}`}
+              aria-label={visibleText(`${nodes[g.index]?.label ?? ''}, ${nodes[g.index]?.detail ?? ''}`)}
               className="cursor-pointer outline-none focus-visible:stroke-[var(--ns-accent)] focus-visible:stroke-2"
               onPointerEnter={() => {
                 setHover({ kind: 'group', index: g.index });

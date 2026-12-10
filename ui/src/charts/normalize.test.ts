@@ -7,7 +7,7 @@ describe('normalizeOption', () => {
       { xAxis: { type: 'category' }, yAxis: [{ axisLabel: { hideOverlap: false } }], series: [{ type: 'bar' }] },
       800,
     ) as Record<string, unknown>;
-    expect(out.xAxis).toEqual([{ type: 'category', axisLabel: { hideOverlap: true } }]);
+    expect(out.xAxis).toEqual([{ type: 'category', axisLabel: { hideOverlap: true, formatter: expect.any(Function) as unknown } }]);
     expect(out.yAxis).toEqual([{ axisLabel: { hideOverlap: false } }]);
     expect(out.series).toEqual([{ type: 'bar', labelLayout: { hideOverlap: true } }]);
   });
@@ -21,6 +21,22 @@ describe('normalizeOption', () => {
     ) as { series: { label: Record<string, unknown> }[] };
     expect(out.series[0]?.label).toEqual({ color: '#eee', textBorderColor: 'transparent', show: true, position: 'right' });
     expect(out.series[1]?.label.color).toBe('red');
+  });
+
+  it('shows invisible characters of category labels and legend names', () => {
+    const out = normalizeOption(
+      {
+        xAxis: { type: 'category' },
+        yAxis: [{ type: 'category', axisLabel: { formatter: (v: string) => `${v}!` } }, { type: 'value', axisLabel: { formatter: '{value} ms' } }],
+        legend: {},
+      },
+      800,
+    ) as { xAxis: { axisLabel: { formatter: (v: unknown) => unknown } }[]; yAxis: { axisLabel: { formatter: unknown } }[]; legend: { formatter: (v: unknown) => unknown }[] };
+    expect(out.xAxis[0]?.axisLabel.formatter('a\u202eb')).toBe('a[U+202E]b');
+    expect((out.yAxis[0]?.axisLabel.formatter as (v: string) => string)('a\u200bb')).toBe('a[U+200B]b!');
+    expect(out.yAxis[1]?.axisLabel.formatter).toBe('{value} ms');
+    expect(out.legend[0]?.formatter('x\u2066y')).toBe('x[U+2066]y');
+    expect(out.xAxis[0]?.axisLabel.formatter(12)).toBe(12);
   });
 
   it('puts the legend below on narrow containers and on the right on wide ones', () => {

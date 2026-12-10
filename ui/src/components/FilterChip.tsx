@@ -1,7 +1,9 @@
 import { X } from 'lucide-react';
+import { visibleText } from '../lib/visibleText';
+import { CaptureText } from './CaptureText';
 
 interface FilterChipProps {
-  /** Text of the active filter (host, status, MAC address...), truncated with a tooltip. */
+  /** Text of the active filter (host, status, MAC address...), truncated with a tooltip; may hold text of the capture. */
   label: string;
   onRemove: () => void;
   /** Accessible label of the remove button ("Clear the host filter"). */
@@ -12,8 +14,8 @@ interface FilterChipProps {
 export function FilterChip({ label, onRemove, removeLabel }: FilterChipProps) {
   return (
     <span className="inline-flex h-8 max-w-full min-w-0 items-center gap-1 rounded-md border border-accent bg-accent-soft pr-1 pl-2.5">
-      <span data-testid="truncatable" title={label} className="min-w-0 truncate">
-        {label}
+      <span data-testid="truncatable" title={visibleText(label)} className="min-w-0 truncate">
+        <CaptureText value={label} />
       </span>
       <button
         type="button"

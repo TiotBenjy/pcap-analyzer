@@ -19,6 +19,8 @@ import { baseName, colon, formatBytes, formatTimestamp, sameLocalDay } from '../
 import { anomalyDetail, anomalyLabel, anomalyWhere } from '../anomalies';
 import { WatchIntervalSelect, DEFAULT_WATCH_INTERVAL_S } from './WatchIntervalSelect';
 import { WizardDialog } from './WizardDialog';
+import { CaptureText } from '../../../components/CaptureText';
+import { visibleText } from '../../../lib/visibleText';
 
 const SKIP_REASONS = new Set(['empty', 'too_short', 'unrecognized', 'unreadable', 'not_regular'] as const);
 type SkipReason = typeof SKIP_REASONS extends Set<infer S> ? S : never;
@@ -142,8 +144,8 @@ export function ReviewStep({ kind, path, appendTo = null, onBack }: ReviewStepPr
     >
       <div className="flex min-w-0 flex-col gap-4">
         <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-          <span data-testid="truncatable" title={path} className="min-w-0 flex-1 truncate font-mono text-meta text-muted">
-            {path}
+          <span data-testid="truncatable" title={visibleText(path)} className="min-w-0 flex-1 truncate font-mono text-meta text-muted">
+            <CaptureText value={path} />
           </span>
           {kind === 'folder' && (
             <label className="inline-flex items-center gap-2 text-body">
@@ -219,8 +221,8 @@ export function ReviewStep({ kind, path, appendTo = null, onBack }: ReviewStepPr
                 <ul className="relative mt-2 flex max-h-40 flex-col gap-1 overflow-y-auto">
                   {scan.data.skipped.map((s) => (
                     <li key={s.name} className="flex min-w-0 items-center gap-2 text-meta">
-                      <span data-testid="truncatable" title={s.name} className="min-w-0 flex-1 truncate font-mono">
-                        {s.name}
+                      <span data-testid="truncatable" title={visibleText(s.name)} className="min-w-0 flex-1 truncate font-mono">
+                        <CaptureText value={s.name} />
                       </span>
                       <span className="shrink-0 text-muted">
                         {isSkipReason(s.reason) ? t(`views.import.skipReason.${s.reason}`) : s.reason}
@@ -346,8 +348,8 @@ function GroupOption({ group, name, checked, onSelect }: GroupOptionProps) {
         <div id={titleId} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <span className="font-medium">{t(`views.import.pattern.${group.pattern}`)}</span>
           {group.prefix !== '' && (
-            <span data-testid="truncatable" title={group.prefix} className="min-w-0 truncate font-mono text-meta text-muted">
-              {group.prefix}
+            <span data-testid="truncatable" title={visibleText(group.prefix)} className="min-w-0 truncate font-mono text-meta text-muted">
+              <CaptureText value={group.prefix} />
             </span>
           )}
         </div>

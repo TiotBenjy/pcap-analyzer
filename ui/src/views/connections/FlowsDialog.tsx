@@ -15,6 +15,7 @@ import { Skeleton } from '../../components/Skeleton';
 import { formatBytes, formatDuration, formatTimestamp } from '../../lib/format';
 import { ExportStatus } from '../exports/ExportStatus';
 import { Timestamp } from '../../components/Timestamp';
+import { CaptureText } from '../../components/CaptureText';
 
 interface FlowsDialogProps {
   sessionId: string;
@@ -47,10 +48,12 @@ export function FlowsDialog({ sessionId, conversation, onClose }: FlowsDialogPro
         : {
             description: (
               <span className="break-all">
-                {t('views.exportPcap.flows.description', {
-                  from: endpointName(conversation, 'src'),
-                  to: endpointName(conversation, 'dst'),
-                })}
+                <CaptureText
+                  value={t('views.exportPcap.flows.description', {
+                    from: endpointName(conversation, 'src'),
+                    to: endpointName(conversation, 'dst'),
+                  })}
+                />
               </span>
             ),
           })}

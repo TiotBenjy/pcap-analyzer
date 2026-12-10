@@ -13,6 +13,8 @@ import { Skeleton } from '../../components/Skeleton';
 import { formatCount, formatDate } from '../../lib/format';
 import { MonoValue } from './parts';
 import { CertificateBadges, CertificateCard, DownloadButtons } from './SessionDetail';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /** Deduplicated certificates (by SHA-256) with the number of sessions using each. */
 export function CertificatesPanel({ sessionId, enabled, total }: { sessionId: string; enabled: boolean; total: number }) {
@@ -35,8 +37,8 @@ export function CertificatesPanel({ sessionId, enabled, total }: { sessionId: st
           const c = row.original.certificate;
           const text = c.subject_cn ?? c.sha256.slice(0, 12);
           return (
-            <span data-testid="truncatable" title={c.subject ?? text} className="block truncate">
-              {text}
+            <span data-testid="truncatable" title={visibleText(c.subject ?? text)} className="block truncate">
+              <CaptureText value={text} />
             </span>
           );
         },
@@ -50,8 +52,8 @@ export function CertificatesPanel({ sessionId, enabled, total }: { sessionId: st
           const c = row.original.certificate;
           const text = c.issuer_cn ?? '';
           return (
-            <span data-testid="truncatable" title={c.issuer ?? text} className="block truncate text-muted">
-              {text}
+            <span data-testid="truncatable" title={visibleText(c.issuer ?? text)} className="block truncate text-muted">
+              <CaptureText value={text} />
             </span>
           );
         },

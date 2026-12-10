@@ -6,10 +6,12 @@ import { downloadObject, hasRendition } from '../../api/objects';
 import type { ObjectItem } from '../../api/types/ObjectItem';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
+import { CaptureText } from '../../components/CaptureText';
 import { CopyButton } from '../../components/CopyButton';
 import { Endpoint } from '../../components/Endpoint';
 import { formatBytes, formatCount } from '../../lib/format';
-import { cleanText, dimensions, displayName, typeLabel } from './format';
+import { visibleText } from '../../lib/visibleText';
+import { dimensions, displayName, typeLabel } from './format';
 import { Timestamp } from '../../components/Timestamp';
 
 interface PictureViewerProps {
@@ -63,7 +65,11 @@ export function PictureViewer({ sessionId, items, index, onIndex, onClose }: Pic
       open
       size="lg"
       onClose={onClose}
-      title={<span title={name}>{name}</span>}
+      title={
+        <span title={visibleText(name)}>
+          <CaptureText value={name} />
+        </span>
+      }
       description={t('views.pictures.viewer.position', { index: formatCount(index + 1), total: formatCount(count) })}
       footer={
         <>
@@ -144,7 +150,7 @@ function Preview({ sessionId, item }: { sessionId: string; item: ObjectItem }) {
   } else if (preview.data === undefined) {
     content = <span aria-hidden className="size-full animate-pulse bg-subtle" />;
   } else {
-    content = <img src={preview.data} alt={displayName(item)} className="max-h-full max-w-full object-contain" />;
+    content = <img src={preview.data} alt={visibleText(displayName(item))} className="max-h-full max-w-full object-contain" />;
   }
   return (
     <div className="flex h-[min(55vh,520px)] min-h-40 w-full items-center justify-center overflow-hidden rounded-md bg-subtle">
@@ -167,16 +173,16 @@ function Metadata({ item }: { item: ObjectItem }) {
   );
   const shaLabel = t('views.pictures.viewer.sha256');
   const rows: [string, ReactNode][] = [
-    [urlLabel, url === null ? unknown : <Copyable value={cleanText(url)} name={urlLabel} />],
+    [urlLabel, url === null ? unknown : <Copyable value={url} name={urlLabel} />],
     item.source === 'smb'
-      ? [t('views.pictures.viewer.share'), item.share === null ? unknown : cleanText(item.share)]
-      : [t('views.pictures.viewer.host'), item.host === null ? unknown : cleanText(item.host)],
+      ? [t('views.pictures.viewer.share'), item.share === null ? unknown : <CaptureText value={item.share} />]
+      : [t('views.pictures.viewer.host'), item.host === null ? unknown : <CaptureText value={item.host} />],
     [t('views.pictures.viewer.protocol'), item.source.toUpperCase()],
     [t('views.pictures.viewer.server'), <Endpoint endpoint={item.server} port={item.server_port} />],
     [t('views.pictures.viewer.client'), <Endpoint endpoint={item.client} />],
     [t('views.pictures.viewer.flow'), item.flow_id],
-    [t('views.pictures.viewer.type'), `${typeLabel(item.mime)} (${item.mime})`],
-    [t('views.pictures.viewer.declared'), item.declared_type === null ? unknown : cleanText(item.declared_type)],
+    [t('views.pictures.viewer.type'), <CaptureText value={`${typeLabel(item.mime)} (${item.mime})`} />],
+    [t('views.pictures.viewer.declared'), item.declared_type === null ? unknown : <CaptureText value={item.declared_type} />],
     [t('views.pictures.viewer.dimensions'), dimensions(item) ?? unknown],
     [t('views.pictures.viewer.size'), `${formatBytes(item.size)} (${formatCount(item.size)})`],
     [t('views.pictures.viewer.occurrences'), formatCount(item.occurrences)],
@@ -196,11 +202,13 @@ function Metadata({ item }: { item: ObjectItem }) {
   );
 }
 
-/** A long value (URL, digest), wrapped, with a copy button. */
+/** A long value (URL, digest), wrapped, with a copy button that copies the raw value. */
 function Copyable({ value, name }: { value: string; name: string }) {
   return (
     <span className="flex min-w-0 items-start gap-1">
-      <span className="min-w-0 flex-1 break-all">{value}</span>
+      <span className="min-w-0 flex-1 break-all">
+        <CaptureText value={value} />
+      </span>
       <CopyButton value={value} name={name} />
     </span>
   );

@@ -64,8 +64,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "documents"
+path = "fuzz_targets/documents.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "flow_table"
 path = "fuzz_targets/flow_table.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ftp"
+path = "fuzz_targets/ftp.rs"
 test = false
 doc = false
 bench = false

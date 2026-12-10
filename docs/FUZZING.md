@@ -58,7 +58,9 @@ trié, dans `fuzz/Cargo.toml`).
 | `capture` | fichier de capture | lecteurs pcap / pcapng et décompression gzip / zstd / LZ4 frame (`netsift_capture::reader`) |
 | `dissect` | linktype + trame | Ethernet, VLAN, SLL/SLL2, raw IP, loopback, radiotap + 802.11, IPv4/IPv6 et extensions, TCP/UDP/ICMP |
 | `dns` | message | DNS / mDNS / LLMNR et NBNS (`netsift_dissect::dns`) |
+| `documents` | type détecté + nom + octets | classement des objets extraits (`netsift_analyze::dissect::documents`, ADR-039, ADR-049) : ZIP (répertoire central, en-têtes locaux), OLE, PE, texte, nom quelconque ; blob lu d'un bloc ou creux (tête, trou de zéros, queue : décalages loin dans un gros fichier) ; lectures bornées et dans le blob, résultat déterministe |
 | `flow_table` | linktype + trames horodatées | défragmentation IP, table de flux (expiration, LRU), réassemblage TCP, bornes réduites |
+| `ftp` | réglages + opérations sur plusieurs connexions | analyseur `ftp` derrière une table de flux : appariement contrôle / données (`PASV`, `EPSV`, `PORT`, `EPRT`, données avant la commande, hôte tiers, expiration des attentes), bornes réduites (rétention, taille d'objet, sessions, connexions de données) ; budget de rétention rendu en entier, enregistrements cohérents (une session par contrôle, ses transferts avant elle, objets des seuls transferts complets) |
 | `http` | conversation, port 80 | analyseur HTTP : têtes, corps (longueur, chunked, fermeture), gzip / deflate / brotli, objets, identifiants |
 | `http_auth` | cible + en-têtes + corps | `http::auth` : Basic, NTLM / Negotiate, formulaires et chaînes de requête (`url_decode`) |
 | `ibm_mq` | sélecteur + conversation | parseur pur IBM MQ (`netsift_dissect::ibm_mq`) : détection stricte des données initiales, en-têtes `TSH ` / `TSHM` dans les deux ordres d'octets, corps des segments (données initiales, `UID`, appels MQI avec MQOD / MQMD / MQPMO / MQGMO / MQCSP, en-têtes MQXQH) si le bit 7 du sélecteur est à 1 ; bit 6 : nom de canal d'un SNI TLS (`channel_from_sni`) ; bits 7 et 6 à 0 : `on_stream` de l'analyseur `ibm_mq` (bit 0 : port 1414 ou 1415) |
@@ -85,6 +87,12 @@ Formats d'entrée (`fuzz/src/lib.rs`, partagés avec le générateur de graines)
   transformée en trames TCP dont les pertes sautent de l'espace de séquence (`analyzers`).
 - **conversation avec en-tête** (`analyzers`) : sélecteur (bit 7 : UDP, sinon TCP ; index dans
   `TCP_PORTS` / `UDP_PORTS`), port client sur 2 octets, options (handshake, fermeture), puis segments.
+- **connexions** (`ftp`, `netsift_fuzz::connections`) : par opération, un octet (bits 0-2 : connexion
+  parmi 8, bit 3 : envoyée par le serveur, bits 4-6 : données, `SYN`, `FIN`, `RST` ou définition de la
+  connexion, bit 7 : perte de 1 000 octets avant), un pas de temps, une longueur `u16`, puis les données ;
+  les trames IPv4 sont forgées avec des numéros de séquence cohérents et lues par une table de flux.
+- **document** (`documents`) : sélecteur (type détecté, blob creux, blob illisible), longueur et octets du
+  nom, longueur du trou et de la tête d'un blob creux, puis les octets.
 - **trames** (`flow_table`) : par trame, un pas de temps (`0..=239` : +10 ms par unité,
   `240..=254` : petit retour en arrière, `255` : +400 s, au-delà des délais d'expiration), une
   longueur `u16`, puis la trame.

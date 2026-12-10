@@ -18,7 +18,7 @@ use netsift_store::catalog::{SESSIONS_DIR, TRASH_DIR};
 use netsift_store::session::{BLOBS_DIR, THUMBS_DIR};
 
 /// Temporary files changed more recently are left alone.
-pub const MIN_AGE: Duration = Duration::from_secs(5 * 60);
+pub const MIN_AGE: Duration = Duration::from_mins(5);
 
 /// Removes the temporary files left by a crash in every session of `data_dir` (see the module).
 /// Blocking, and as long as listing the object folders: run it on a thread of its own. Returns
@@ -48,7 +48,9 @@ fn clean_objects_dir(dir: &Path, own: u32, now: SystemTime) -> usize {
     let mut removed = 0;
     for prefix in prefixes.flatten() {
         let two_hex = prefix.file_name().to_str().is_some_and(|n| {
-            n.len() == 2 && n.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            n.len() == 2
+                && n.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         });
         if !two_hex || !is_dir(&prefix) {
             continue;
@@ -168,7 +170,7 @@ mod tests {
     fn crashed_writes_are_removed_and_nothing_else() {
         let tmp = tempfile::TempDir::new().unwrap();
         let data = tmp.path();
-        let hour = Duration::from_secs(3600);
+        let hour = Duration::from_hours(1);
         let session = data.join(SESSIONS_DIR).join("01JABCDEFGHJKMNPQRSTVWXYZ0");
         let blobs = session.join(BLOBS_DIR).join("ab");
         let thumbs = session.join(THUMBS_DIR).join("ab");
@@ -197,7 +199,12 @@ mod tests {
             ),
             aged(&session, &format!(".{SHA}.{other}.0.5.tmp"), hour),
             aged(
-                &data.join(SESSIONS_DIR).join(TRASH_DIR).join("x").join(BLOBS_DIR).join("ab"),
+                &data
+                    .join(SESSIONS_DIR)
+                    .join(TRASH_DIR)
+                    .join("x")
+                    .join(BLOBS_DIR)
+                    .join("ab"),
                 &format!(".{SHA}.{other}.0.6.tmp"),
                 hour,
             ),

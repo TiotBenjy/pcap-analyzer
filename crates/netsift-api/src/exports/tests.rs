@@ -440,7 +440,10 @@ async fn temporary_object_files_of_a_crashed_run_are_removed_at_startup() {
         let tmp = tempfile::TempDir::new().unwrap();
         let data = tmp.path().join("data");
         let prefix = data.join("sessions").join("01JABCDEFGHJKMNPQRSTVWXYZ0");
-        let blob = prefix.join("blobs").join("cd").join(format!(".{sha}.{pid}.0.1.tmp"));
+        let blob = prefix
+            .join("blobs")
+            .join("cd")
+            .join(format!(".{sha}.{pid}.0.1.tmp"));
         let thumb = prefix
             .join("thumbs")
             .join("cd")
@@ -452,7 +455,7 @@ async fn temporary_object_files_of_a_crashed_run_are_removed_at_startup() {
                 .write(true)
                 .open(path)
                 .unwrap()
-                .set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
+                .set_modified(std::time::SystemTime::now() - Duration::from_hours(1))
                 .unwrap();
         }
         let captures = tmp.path().join("captures");
@@ -509,7 +512,9 @@ fn a_job_ending_cancelled_or_failed_removes_its_files() {
     let job = job_at(&dest);
     super::finish(
         &job,
-        Err(netsift_engine::ExportError::Io(std::io::Error::other("disk full"))),
+        Err(netsift_engine::ExportError::Io(std::io::Error::other(
+            "disk full",
+        ))),
     );
     let snapshot = job.snapshot();
     assert_eq!(snapshot.state, super::ExportState::Failed);
@@ -600,12 +605,12 @@ async fn a_cancelled_export_leaves_no_file() {
     match job["state"].as_str().unwrap() {
         // The export may have ended before the cancellation arrived.
         "done" => assert_eq!(files_in(&env.exports()).len(), 1),
-        "cancelled" => assert!(files_in(&env.exports()).is_empty()),
+        "cancelled" => assert_eq!(files_in(&env.exports()), Vec::<String>::new()),
         other => panic!("unexpected state {other}"),
     }
     assert!(
         files_in(&env.exports())
             .iter()
-            .all(|n| !n.ends_with(".part"))
+            .all(|n| Path::new(n).extension().is_none_or(|e| e != "part"))
     );
 }

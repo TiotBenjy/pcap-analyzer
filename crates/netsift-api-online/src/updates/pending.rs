@@ -22,7 +22,7 @@ pub(crate) const FILE_NAME: &str = "update-download.json";
 /// The record is a few hundred bytes.
 const MAX_BYTES: u64 = 16 * 1024;
 /// A temporary file changed more recently may belong to a download still running.
-pub(crate) const MIN_AGE: Duration = Duration::from_secs(5 * 60);
+pub(crate) const MIN_AGE: Duration = Duration::from_mins(5);
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Record {

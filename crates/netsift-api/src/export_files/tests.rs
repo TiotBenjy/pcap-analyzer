@@ -163,7 +163,11 @@ async fn the_list_shows_the_exports_newest_first_and_nothing_else() {
     env.put(HTML, b"<html>", Duration::from_secs(10));
     env.put(PDF, b"%PDF", Duration::from_secs(100));
     // Not listed: partial files, other names, a folder and a link with an export's name.
-    env.put("netsift-01jabcde-session-zzzzzzzz.pcapng.part", b"x", Duration::ZERO);
+    env.put(
+        "netsift-01jabcde-session-zzzzzzzz.pcapng.part",
+        b"x",
+        Duration::ZERO,
+    );
     env.put("notes.txt", b"x", Duration::ZERO);
     env.put("capture.pcapng", b"x", Duration::ZERO);
     std::fs::create_dir(env.exports().join("netsift-folder.pdf")).unwrap();
@@ -196,7 +200,7 @@ async fn the_list_shows_the_exports_newest_first_and_nothing_else() {
 #[tokio::test]
 async fn an_empty_or_missing_folder_lists_nothing() {
     let env = Env::new(false);
-    assert!(env.names().await.is_empty());
+    assert_eq!(env.names().await, Vec::<String>::new());
     std::fs::remove_dir(env.exports()).unwrap();
     let (status, list) = env.call("GET", "/api/v1/export-files").await;
     assert_eq!(status, StatusCode::OK);
@@ -294,7 +298,9 @@ async fn links_and_folders_are_never_followed() {
     std::os::unix::fs::symlink(&outside, env.exports().join(PDF)).unwrap();
     std::fs::create_dir(env.exports().join(HTML)).unwrap();
     for name in [PDF, HTML] {
-        let (status, _, body) = env.raw("GET", &format!("/api/v1/export-files/{name}")).await;
+        let (status, _, body) = env
+            .raw("GET", &format!("/api/v1/export-files/{name}"))
+            .await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{name}");
         assert!(!body.windows(6).any(|w| w == b"secret"));
         let (status, _) = env
@@ -337,13 +343,22 @@ async fn the_file_of_a_running_job_is_not_deleted() {
 async fn running_exports_and_reports_are_counted_for_the_desktop() {
     let env = Env::new(false);
     let monitor = crate::ServerMonitor(Arc::downgrade(&env.state));
-    assert_eq!((monitor.running_exports(), monitor.running_reports()), (0, 0));
-    let export = crate::exports::Running::new(&env.state, &netsift_engine::CancelToken::new())
-        .unwrap();
+    assert_eq!(
+        (monitor.running_exports(), monitor.running_reports()),
+        (0, 0)
+    );
+    let export =
+        crate::exports::Running::new(&env.state, &netsift_engine::CancelToken::new()).unwrap();
     let report =
         crate::reports::Running::new(&env.state, &netsift_report::CancelFlag::new()).unwrap();
-    assert_eq!((monitor.running_exports(), monitor.running_reports()), (1, 1));
+    assert_eq!(
+        (monitor.running_exports(), monitor.running_reports()),
+        (1, 1)
+    );
     drop(export);
     drop(report);
-    assert_eq!((monitor.running_exports(), monitor.running_reports()), (0, 0));
+    assert_eq!(
+        (monitor.running_exports(), monitor.running_reports()),
+        (0, 0)
+    );
 }

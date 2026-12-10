@@ -485,7 +485,10 @@ fn a_report_ending_cancelled_or_failed_removes_its_files() {
 
     std::fs::write(&part, b"partial").unwrap();
     let job = job_at(&dest);
-    super::finish(&job, Err(ReportError::Io(std::io::Error::other("disk full"))));
+    super::finish(
+        &job,
+        Err(ReportError::Io(std::io::Error::other("disk full"))),
+    );
     let snapshot = job.snapshot();
     assert_eq!(snapshot.state, ExportState::Failed);
     assert!(snapshot.path.is_none());

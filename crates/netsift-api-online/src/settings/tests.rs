@@ -424,10 +424,26 @@ async fn malformed_dismissed_notices_only_lose_themselves() {
 async fn malformed_online_settings_only_lose_themselves() {
     // A malformed field keeps its default (off); the other field and the notices are kept.
     for (online, geoip, update) in [
-        (json!({ "geoip_check": "yes", "update_check": true }), false, true),
-        (json!({ "geoip_check": true, "update_check": 1 }), true, false),
-        (json!({ "geoip_check": true, "update_check": null }), true, false),
-        (json!({ "geoip_check": [true], "update_check": { "on": true } }), false, false),
+        (
+            json!({ "geoip_check": "yes", "update_check": true }),
+            false,
+            true,
+        ),
+        (
+            json!({ "geoip_check": true, "update_check": 1 }),
+            true,
+            false,
+        ),
+        (
+            json!({ "geoip_check": true, "update_check": null }),
+            true,
+            false,
+        ),
+        (
+            json!({ "geoip_check": [true], "update_check": { "on": true } }),
+            false,
+            false,
+        ),
         (json!({ "update_check": true, "unknown": "x" }), false, true),
     ] {
         let file = json!({
@@ -459,9 +475,7 @@ async fn malformed_online_settings_only_lose_themselves() {
     // The next change writes a well-formed file, the kept fields included.
     let file = json!({ "online": { "geoip_check": "yes", "update_check": true } });
     let env = Env::new(false, Some(file.to_string().as_bytes()));
-    let (status, _) = env
-        .put(&json!({ "online": { "geoip_check": true } }))
-        .await;
+    let (status, _) = env.put(&json!({ "online": { "geoip_check": true } })).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         env.file()["online"],

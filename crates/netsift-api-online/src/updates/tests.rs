@@ -524,7 +524,13 @@ async fn an_installer_is_downloaded_checked_and_saved() {
     assert_eq!(std::fs::read(&dest).unwrap(), b"deb-bytes");
     assert_eq!(env.downloads(), ["NetSift-new.deb"]);
     // The record of the download is gone with it.
-    assert!(!env.tmp.path().join("data").join(pending::FILE_NAME).exists());
+    assert!(
+        !env.tmp
+            .path()
+            .join("data")
+            .join(pending::FILE_NAME)
+            .exists()
+    );
     // Checksums first, then the installer.
     assert_eq!(
         env.hits()[1..],
@@ -798,12 +804,8 @@ fn a_crashed_download_is_cleaned_at_the_next_start() {
     std::fs::create_dir_all(&downloads).unwrap();
     let record = data.join(pending::FILE_NAME);
     let dest = downloads.join("NetSift.deb");
-    std::fs::write(
-        &record,
-        json!({ "dest": dest, "pid": 4242 }).to_string(),
-    )
-    .unwrap();
-    let hour = Duration::from_secs(3600);
+    std::fs::write(&record, json!({ "dest": dest, "pid": 4242 }).to_string()).unwrap();
+    let hour = Duration::from_hours(1);
     aged(&downloads, "NetSift.deb.4242-0.part", hour);
     aged(&downloads, "NetSift.deb.4242-3.part", hour);
     // Still being written, maybe by another NetSift process sharing the data folder.
@@ -872,7 +874,11 @@ async fn the_server_start_removes_the_files_of_a_crashed_download() {
         json!({ "dest": dest, "pid": 7 }).to_string(),
     )
     .unwrap();
-    aged(&downloads, "NetSift.AppImage.7-0.part", Duration::from_secs(3600));
+    aged(
+        &downloads,
+        "NetSift.AppImage.7-0.part",
+        Duration::from_hours(1),
+    );
     for read_only in [true, false] {
         let config = ApiConfig {
             token: TOKEN.to_owned(),

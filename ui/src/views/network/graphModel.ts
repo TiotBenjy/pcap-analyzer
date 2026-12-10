@@ -9,7 +9,7 @@ import type { NetworkGraph } from '../../api/types/NetworkGraph';
 import type { NetworkNode } from '../../api/types/NetworkNode';
 import type { NetworkNodeKind } from '../../api/types/NetworkNodeKind';
 import { ADDRESS_CATEGORIES, OTHER_COLOR } from '../../charts/palette';
-import { visibleText } from '../../lib/visibleText';
+import { trimSpaces, visibleWithin } from '../../lib/visibleText';
 
 /** Rendered node size bounds in pixels (docs/UI_GUIDELINES.md, "Graphes"). */
 export const NODE_SIZE = { min: 4, max: 18 } as const;
@@ -54,9 +54,7 @@ export interface NodeLabels {
  * with fillText (never parsed as HTML).
  */
 export function cleanLabel(text: string, max: number = MAX_LABEL): string {
-  const clean = visibleText(text).trim();
-  const chars = [...clean];
-  return chars.length <= max ? clean : `${chars.slice(0, max - 1).join('')}…`;
+  return visibleWithin(trimSpaces(text), max);
 }
 
 /**

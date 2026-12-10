@@ -14,7 +14,7 @@ import { Skeleton } from '../../components/Skeleton';
 import { countryName } from '../../lib/countries';
 import { formatBytes, formatCount } from '../../lib/format';
 import { hostPath } from '../hosts/hostPath';
-import { cleanLabel, type NodeLabels, neighborsOf, nodeText } from './graphModel';
+import { type NodeLabels, neighborsOf, nodeText } from './graphModel';
 import { Timestamp } from '../../components/Timestamp';
 import { CaptureText } from '../../components/CaptureText';
 import { visibleText } from '../../lib/visibleText';
@@ -140,7 +140,9 @@ function HostDetail({ sessionId, node, resolveNames }: { sessionId: string; node
             <Row label={t('views.network.panel.address')}>
               <Endpoint endpoint={endpoint} show="address" copy />
             </Row>
-            <Row label={t('views.network.panel.names')}>{endpoint.names.map((n) => cleanLabel(n, 253)).join(', ')}</Row>
+            <Row label={t('views.network.panel.names')}>
+              <CaptureText value={endpoint.names.join(', ')} />
+            </Row>
           </>
         )}
         <Row label={t('views.network.panel.sentInGraph')}>

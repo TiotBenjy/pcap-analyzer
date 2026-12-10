@@ -143,6 +143,9 @@ describe('graph model', () => {
     const long = cleanLabel('x'.repeat(100));
     expect([...long]).toHaveLength(MAX_LABEL);
     expect(long.endsWith('\u2026')).toBe(true);
+    // A cut never falls inside a `[U+XXXX]`, and only ordinary spaces are trimmed.
+    expect(cleanLabel('\u202E'.repeat(10), 20)).toBe('[U+202E][U+202E]\u2026');
+    expect(cleanLabel(' \uFEFFname ')).toBe('[U+FEFF]name');
     // Markup is kept as plain text: labels are drawn on a canvas, never parsed.
     expect(cleanLabel('<img src=x onerror=alert(1)>')).toBe('<img src=x onerror=alert(1)>');
   });

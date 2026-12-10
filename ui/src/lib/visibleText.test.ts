@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { codePoint, hasInvisible, invisibleKind, MAX_MARKS, needsIsolation, visibleParts, visibleText } from './visibleText';
+import {
+  codePoint,
+  hasInvisible,
+  invisibleKind,
+  MAX_MARKS,
+  needsIsolation,
+  trimSpaces,
+  visibleMiddle,
+  visibleParts,
+  visibleText,
+  visibleWithin,
+} from './visibleText';
 
 describe('visibleText', () => {
   it('leaves ordinary text unchanged', () => {
@@ -86,5 +97,37 @@ describe('visibleParts', () => {
     const marks = parts.filter((p) => typeof p !== 'string');
     expect(marks).toHaveLength(MAX_MARKS);
     expect(parts.at(-1)).toBe('[U+200B][U+200C]'.repeat(MAX_MARKS / 2));
+  });
+});
+
+describe('visibleWithin and visibleMiddle', () => {
+  it('return the shown text when it fits', () => {
+    expect(visibleWithin('short', 24)).toBe('short');
+    expect(visibleMiddle('a\u202eb', 24)).toBe('a[U+202E]b');
+  });
+
+  it('never cut inside a code point notation', () => {
+    // `ab[U+202E]cd` is 12 characters: a bound of 8 leaves `ab` and the ellipsis, not `ab[U+20…`.
+    expect(visibleWithin('ab\u202ecd', 8)).toBe('ab\u2026');
+    expect(visibleWithin('ab\u202ecd', 11)).toBe('ab[U+202E]\u2026');
+    const middle = visibleMiddle(`${'\u200b'.repeat(6)}x`, 19);
+    expect(middle).toBe('[U+200B]\u2026[U+200B]x');
+    for (const s of [visibleWithin('\u202e'.repeat(40), 30), visibleMiddle('\u2066'.repeat(40), 30)]) {
+      expect(s.replace('\u2026', '')).toMatch(/^(\[U\+[0-9A-F]{4}\])*$/);
+    }
+  });
+
+  it('never cut a surrogate pair and stay within the bound in code points', () => {
+    const emoji = '\u{1F600}'.repeat(30);
+    const cut = visibleWithin(emoji, 10);
+    expect(Array.from(cut)).toHaveLength(10);
+    expect(cut).toBe(`${'\u{1F600}'.repeat(9)}\u2026`);
+    const middle = visibleMiddle(emoji, 9);
+    expect(middle).toBe(`${'\u{1F600}'.repeat(4)}\u2026${'\u{1F600}'.repeat(4)}`);
+  });
+
+  it('trimSpaces keeps invisible characters at the ends', () => {
+    expect(trimSpaces('  name\t')).toBe('name');
+    expect(trimSpaces('\ufeffname\n')).toBe('\ufeffname\n');
   });
 });

@@ -120,3 +120,84 @@ export function visibleParts(text: string, options: VisibleOptions = {}): Visibl
   if (plain !== '') parts.push(plain);
   return parts;
 }
+
+/** One code point as `visibleText` shows it: itself, or `[U+XXXX]`. */
+function shown(c: string): string {
+  return INVISIBLE.test(c) ? `[${codePoint(c.codePointAt(0) ?? 0)}]` : c;
+}
+
+/** Length in code points of a shown piece (`[U+XXXX]` is ASCII). */
+function pieceLength(piece: string): number {
+  return piece.length > 2 ? piece.length : 1;
+}
+
+/** True when `text` has at most `max` code points (stops counting past `max`). */
+function fits(text: string, max: number): boolean {
+  if (text.length <= max) return true;
+  let n = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const unit = text.charCodeAt(i);
+    // A low surrogate ends a code point already counted.
+    if (unit < 0xdc00 || unit > 0xdfff) n += 1;
+    if (n > max) return false;
+  }
+  return true;
+}
+
+/** Leading or trailing ordinary spaces (an invisible character is never trimmed: it stays shown). */
+const SPACES = /^[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+|[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]+$/gu;
+
+/** The text without its leading and trailing ordinary spaces; unlike `trim`, invisible characters stay. */
+export function trimSpaces(text: string): string {
+  return text.replace(SPACES, '');
+}
+
+/**
+ * `visibleText`, bounded to `max` code points (as `visible_within` in `text.rs`): a cut ends with
+ * an ellipsis and never falls inside a `[U+XXXX]` nor a surrogate pair.
+ */
+export function visibleWithin(text: string, max: number): string {
+  const all = visibleText(text);
+  if (fits(all, max)) return all;
+  let out = '';
+  let count = 0;
+  for (const c of text) {
+    const piece = shown(c);
+    const n = pieceLength(piece);
+    // Room left for the piece and the ellipsis.
+    if (count + n + 1 > max) break;
+    out += piece;
+    count += n;
+  }
+  return `${out}…`;
+}
+
+/**
+ * `visibleText`, bounded to `max` code points by a cut in the middle (`ECDHE_ECDSA…GCM_SHA256`),
+ * never inside a `[U+XXXX]` nor a surrogate pair.
+ */
+export function visibleMiddle(text: string, max: number): string {
+  const all = visibleText(text);
+  if (fits(all, max)) return all;
+  const pieces = Array.from(text, shown);
+  const tailRoom = Math.floor((max - 1) / 2);
+  const headRoom = max - 1 - tailRoom;
+  let head = '';
+  let count = 0;
+  for (const piece of pieces) {
+    const n = pieceLength(piece);
+    if (count + n > headRoom) break;
+    head += piece;
+    count += n;
+  }
+  let tail = '';
+  count = 0;
+  for (let i = pieces.length - 1; i >= 0; i -= 1) {
+    const piece = pieces.at(i) ?? '';
+    const n = pieceLength(piece);
+    if (count + n > tailRoom) break;
+    tail = piece + tail;
+    count += n;
+  }
+  return `${head}…${tail}`;
+}

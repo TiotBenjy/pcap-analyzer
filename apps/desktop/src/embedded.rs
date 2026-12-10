@@ -120,11 +120,14 @@ impl EmbeddedApi {
         self.monitor.running_imports()
     }
 
-    /// Imports and folder watches running (a watch at rest counts: quitting stops it and it is
-    /// not restarted, ADR-041).
+    /// Imports, folder watches, Save PCAP exports and reports running: quitting stops them (a
+    /// watch at rest counts: it is not restarted, ADR-041; an export or a report is cancelled
+    /// without a file, ADR-047).
     pub fn busy(&self) -> usize {
         self.running_imports()
             .saturating_add(self.monitor.running_watches())
+            .saturating_add(self.monitor.running_exports())
+            .saturating_add(self.monitor.running_reports())
     }
 
     /// Stops the server (imports cancelled, sessions marked `incomplete`) and waits at most

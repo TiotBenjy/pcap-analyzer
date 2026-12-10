@@ -606,7 +606,7 @@ tolérable (GTK3 de Tauri, vague 3.A). Hors périmètre sauf demande : identifia
       (ADR-045) ; copie de la valeur brute inchangée. Recensement des vues, tests UI, captures `shots` des vues
       touchées. Inclut la copie d'URL de la visionneuse de Pictures, qui copie la valeur nettoyée au lieu de la brute
       (`PictureViewer.tsx`, P3.6, 2026-11-09).
-- [~] **P6.2** `chore/gate-parity` — `./x.sh check` échoue sur un avis de sécurité comme la CI (licences et avis) et
+- [x] **P6.2** `chore/gate-parity` — `./x.sh check` échoue sur un avis de sécurité comme la CI (licences et avis) et
       rafraîchit l'index pour voir les crates retirées ; `scripts/ct/*.sh` dans la liste shellcheck de la CI ; `clean`
       (et `.origin`) dans `x.ps1` ; test de collision dans `ui/src/views/registry.test.ts` (vue nommée comme une clé
       i18n hors vue, type d'identifiant déclaré par deux protocoles) ; `scripts/ct/shots.sh` qui affiche l'erreur de

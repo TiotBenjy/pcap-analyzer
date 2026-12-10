@@ -1,6 +1,7 @@
 //! Session store of the file tabs (ADR-036): tables written by the analyzers, read queries of the
-//! views and end-of-import steps. Depends on `netsift-store-core` only; `netsift-store` assembles
-//! the records and the steps of every group.
+//! views and end-of-import steps. Depends on `netsift-store-core`, and on `netsift-dissect` for the
+//! pure classification of the documents only (ADR-049); `netsift-store` assembles the records and
+//! the steps of every group.
 
 pub mod documents;
 pub mod ftp;

@@ -2260,3 +2260,29 @@ acceptée : la remplacer par une nouvelle qui la référence.
   rapports (`text.rs`, à aligner). Le bidi implicite d'un texte de droite à gauche sans contrôle reste appliqué à
   l'intérieur de l'isolat (lecture naturelle de l'arabe ou de l'hébreu) ; un libellé dessiné par ECharts ou sigma
   n'est pas isolé, seulement débarrassé de ses contrôles.
+
+## ADR-049 — Classement des documents : partie pure dans `netsift-dissect`, fuzzée sans le store
+
+- Contexte : P6.4. Le classement des objets extraits (ADR-039 : répertoire central ZIP, répertoire OLE, en-tête
+  COFF, texte) lit des décalages et des longueurs dans des fichiers hostiles, mais vivait dans
+  `netsift-store-files`, que `fuzz/` n'atteint pas (il dépend d'`analyze`, `capture`, `engine`, `geo`) et ne doit
+  pas atteindre directement : le store tire SQLite et ses tables. Il n'y avait donc pas de cible de fuzz. Les
+  règles d'ADR-036 voulaient qu'un groupe du store ne dépende que de `store-core`.
+- Décision :
+  - la partie pure (constantes de bornes, `Category`, `Classification`, trait `Source` et sa lecture d'une
+    tranche, `file_name`, `classify` et ses décodeurs) passe telle quelle dans `netsift_dissect::documents`,
+    avec ses tests ; `netsift-dissect` reste sans I/O ni dépendance interne ;
+  - `netsift-store-files` garde `FileSource` (lectures bornées du fichier du blob), seule partie avec I/O, et
+    réexporte le reste sous `netsift_store_files::documents` : l'étape `objects`, l'API et les snapshots ne
+    changent pas ;
+  - nouvelle arête `dissect` <- `store-files`, seule exception à « un groupe du store ne dépend que de
+    `store-core` » ; `fuzz/` atteint le classement par `netsift_analyze::dissect`, sans nouvelle dépendance ;
+  - cible `documents` (`docs/FUZZING.md`) : blob lu d'un bloc ou creux (tête, trou, queue), lectures
+    vérifiées bornées et dans le blob.
+- Alternatives écartées : `netsift-analyze-core` (à côté de la reconnaissance MIME) aurait fait dépendre un
+  groupe du store de toute la pile d'analyse (`flow`, `geo`) ; `netsift-store-core`, atteint par `fuzz/` seulement
+  à travers `engine` et `store`, aurait gardé SQLite sur le chemin de la cible ; une nouvelle crate aurait
+  ajouté un point d'assemblage et une dépendance à `fuzz/` pour un seul module.
+- Conséquences : `netsift-store-files` compile `netsift-dissect` (déjà compilé par toute l'application,
+  `etherparse` compris). Un classement d'un autre type d'objet (SMB, ADR-042) s'ajoute dans
+  `netsift_dissect::documents` ; ce qui lit un fichier ou la base reste dans le store.

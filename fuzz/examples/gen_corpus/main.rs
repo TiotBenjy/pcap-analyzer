@@ -63,6 +63,8 @@ macro_rules! protocols {
 protocols! {
     credentials,
     dns,
+    documents,
+    ftp,
     http,
     ibm_mq,
     ldap,

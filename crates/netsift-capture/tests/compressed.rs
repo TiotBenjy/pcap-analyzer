@@ -344,6 +344,119 @@ fn lz4_block_checksum_and_size_errors() {
     ));
 }
 
+/// One block of a hand-built LZ4 frame.
+enum Lz4Block {
+    /// Stored uncompressed (high bit of the block size word).
+    Raw(Vec<u8>),
+    /// Compressed LZ4 block.
+    Compressed(Vec<u8>),
+}
+
+/// LZ4 frame built by hand: version 1, 64 KiB blocks, linked or independent, optional declared
+/// content size, no checksum.
+fn lz4_frame(linked: bool, content_size: Option<u64>, blocks: &[Lz4Block]) -> Vec<u8> {
+    let mut flg = 0x40;
+    if !linked {
+        flg |= 0x20;
+    }
+    if content_size.is_some() {
+        flg |= 0x08;
+    }
+    let mut desc = vec![flg, 0x40];
+    if let Some(size) = content_size {
+        desc.extend(size.to_le_bytes());
+    }
+    let hc = u8::try_from((twox_hash::XxHash32::oneshot(0, &desc) >> 8) & 0xff).unwrap();
+    let mut out = LZ4_MAGIC.to_vec();
+    out.extend(&desc);
+    out.push(hc);
+    for block in blocks {
+        let (word, data) = match block {
+            Lz4Block::Raw(d) => (u32::try_from(d.len()).unwrap() | 0x8000_0000, d),
+            Lz4Block::Compressed(c) => (u32::try_from(c.len()).unwrap(), c),
+        };
+        out.extend(word.to_le_bytes());
+        out.extend(data);
+    }
+    out.extend(0u32.to_le_bytes());
+    out
+}
+
+/// In linked mode, a block stored uncompressed is history too: the next compressed block may
+/// copy from it (P5.7 follow-up).
+#[test]
+fn lz4_uncompressed_blocks_feed_the_linked_history() {
+    let raw = plain(&traffic(), true);
+    let reference = read_all(src(raw.clone()).as_mut());
+    let mut blocks = Vec::new();
+    let mut history: Vec<u8> = Vec::new();
+    let mut dependent = 0;
+    for (i, piece) in raw.chunks(8 * 1024).enumerate() {
+        if i % 2 == 0 {
+            blocks.push(Lz4Block::Raw(piece.to_vec()));
+        } else {
+            let dict = &history[history.len().saturating_sub(64 * 1024)..];
+            let block = lz4_flex::block::compress_with_dict(piece, dict);
+            // The block copies from the previous ones: it cannot be decoded on its own.
+            if lz4_flex::block::decompress(&block, piece.len())
+                .ok()
+                .as_deref()
+                != Some(piece)
+            {
+                dependent += 1;
+            }
+            blocks.push(Lz4Block::Compressed(block));
+        }
+        history.extend_from_slice(piece);
+    }
+    assert!(blocks.len() >= 4, "{}", blocks.len());
+    assert!(dependent > 0, "no block refers to its history");
+    let linked = lz4_frame(true, Some(u64::try_from(raw.len()).unwrap()), &blocks);
+    let mut s = src(linked);
+    assert_eq!(read_all(s.as_mut()), reference);
+    assert_eq!(s.warnings(), []);
+    // The same blocks declared independent: a block refers to bytes it does not have.
+    let mut s = src(lz4_frame(false, None, &blocks));
+    let (count, error) = read_until_error(s.as_mut());
+    assert!(count < reference.len());
+    match error {
+        Some(CaptureError::Malformed { reason, .. }) => {
+            assert!(reason.starts_with("corrupt lz4 stream"), "{reason}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A declared content size that the blocks do not match: too small (seen while decoding) or too
+/// large (seen at the end mark) is a corrupt stream, after the packets read so far.
+#[test]
+fn lz4_content_size_mismatch() {
+    let raw = plain(&big_traffic(), true);
+    let reference = read_all(src(raw.clone()).as_mut());
+    let blocks: Vec<Lz4Block> = raw
+        .chunks(64 * 1024)
+        .map(|c| Lz4Block::Raw(c.to_vec()))
+        .collect();
+    assert!(blocks.len() > 4);
+    let len = u64::try_from(raw.len()).unwrap();
+    let mut s = src(lz4_frame(false, Some(len), &blocks));
+    assert_eq!(read_all(s.as_mut()), reference);
+    for declared in [len + 1, len - 1, 2 * 64 * 1024 + 1] {
+        let mut s = src(lz4_frame(false, Some(declared), &blocks));
+        let (count, error) = read_until_error(s.as_mut());
+        assert!(count > 0 && count <= reference.len(), "{declared}: {count}");
+        match error {
+            Some(CaptureError::Malformed { reason, .. }) => {
+                assert!(
+                    reason.contains("content size mismatch"),
+                    "{declared}: {reason}"
+                );
+            }
+            other => panic!("{declared}: {other:?}"),
+        }
+    }
+}
+
 /// zstd frame built by hand: raw blocks, no checksum.
 fn zstd_frame(window_descriptor: u8, dict_id: Option<u8>, content: &[u8]) -> Vec<u8> {
     let mut out = ZSTD_MAGIC.to_vec();

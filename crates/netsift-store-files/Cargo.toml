@@ -9,6 +9,8 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+# Pure classification of the documents (`netsift_dissect::documents`, ADR-049).
+netsift-dissect.workspace = true
 netsift-store-core.workspace = true
 rusqlite = { version = "0.41.1", features = ["bundled", "fallible_uint"] }
 serde_json.workspace = true

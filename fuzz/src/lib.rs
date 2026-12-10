@@ -1,14 +1,18 @@
 //! Helpers shared by the fuzz targets (`fuzz_targets/`) and the seed generator
 //! (`examples/gen_corpus/`):
 //!
-//! - input framings ([`segments`], [`frames`], [`conversation`]) and their encoders, so that
-//!   seeds built from `netsift-fixtures` traffic decode exactly as the targets read them;
-//! - a raw IPv4 frame builder ([`tcp_frame`], [`udp_frame`]);
+//! - input framings ([`segments`], [`frames`], [`conversation`], [`document_case`]) and their
+//!   encoders, so that seeds built from `netsift-fixtures` traffic decode exactly as the targets
+//!   read them;
+//! - a raw IPv4 frame builder ([`tcp_frame`], [`udp_frame`]), and several interleaved TCP
+//!   connections crafted from one input ([`connections`]);
 //! - drivers that feed analyzers through the same entry points as the engine: the
 //!   [`Analyzer`] trait directly ([`drive_stream`]) or a [`FlowTable`] ([`drive_flow`],
 //!   [`run_frames`]).
 //!
 //! Every loop is bounded ([`MAX_ITEMS`]): one run stays short whatever the input.
+
+pub mod connections;
 
 use std::net::{IpAddr, Ipv4Addr};
 
@@ -205,6 +209,99 @@ pub fn conversation_head(conv: &Conversation) -> Option<[u8; 4]> {
     ])
 }
 
+// --- documents -----------------------------------------------------------------------------
+
+/// Sniffed types of the `documents` target (`objects.mime`), indexed by the low 4 bits of its
+/// first byte: every family of `netsift_analyze::dissect::documents::classify`.
+pub const DOCUMENT_MIMES: [&str; 16] = [
+    "application/zip",
+    "application/x-ole-storage",
+    "application/vnd.microsoft.portable-executable",
+    "application/octet-stream",
+    "application/pdf",
+    "text/html",
+    "application/xml",
+    "image/png",
+    "image/x-unknown",
+    "font/woff2",
+    "application/gzip",
+    "application/x-elf",
+    "application/x-mach-binary",
+    "application/wasm",
+    "video/mp4",
+    "audio/mpeg",
+];
+
+/// Layout of a sparse blob: `head` at offset 0, `hole` zero bytes, then the rest of the data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sparse {
+    pub hole: u32,
+    pub head: u16,
+}
+
+/// Head of a `documents` input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentCase<'a> {
+    pub mime: &'static str,
+    pub name: Option<String>,
+    /// The blob cannot be read: the type and the name alone decide.
+    pub unreadable: bool,
+    pub sparse: Option<Sparse>,
+    pub data: &'a [u8],
+}
+
+/// `documents` input: a selector byte (low 4 bits: index into [`DOCUMENT_MIMES`], bit 6: sparse
+/// blob, bit 7: unreadable blob), the length of the file name (0: none) and its bytes, for a
+/// sparse blob its hole length (`u32`) and head length (`u16`, little endian), then the bytes.
+pub fn document_case(data: &[u8]) -> Option<DocumentCase<'_>> {
+    let [sel, name_len, rest @ ..] = data else {
+        return None;
+    };
+    let (name, rest) = rest.split_at_checked(usize::from(*name_len))?;
+    let name = (*name_len > 0).then(|| String::from_utf8_lossy(name).into_owned());
+    let (sparse, rest) = if sel & 0x40 != 0 {
+        let [a, b, c, d, lo, hi, tail @ ..] = rest else {
+            return None;
+        };
+        let sparse = Sparse {
+            hole: u32::from_le_bytes([*a, *b, *c, *d]),
+            head: u16::from_le_bytes([*lo, *hi]),
+        };
+        (Some(sparse), tail)
+    } else {
+        (None, rest)
+    };
+    Some(DocumentCase {
+        mime: DOCUMENT_MIMES[usize::from(sel & 0x0f)],
+        name,
+        unreadable: sel & 0x80 != 0,
+        sparse,
+        data: rest,
+    })
+}
+
+/// Encodes a [`document_case`] input; `None` when the type is not in [`DOCUMENT_MIMES`] or the
+/// name is longer than 255 bytes.
+pub fn document_input(case: &DocumentCase<'_>) -> Option<Vec<u8>> {
+    let index = DOCUMENT_MIMES.iter().position(|m| *m == case.mime)?;
+    let mut sel = u8::try_from(index).ok()?;
+    if case.sparse.is_some() {
+        sel |= 0x40;
+    }
+    if case.unreadable {
+        sel |= 0x80;
+    }
+    let name = case.name.as_deref().unwrap_or_default().as_bytes();
+    let mut out = vec![sel, u8::try_from(name.len()).ok()?];
+    out.extend_from_slice(name);
+    if let Some(s) = case.sparse {
+        out.extend_from_slice(&s.hole.to_le_bytes());
+        out.extend_from_slice(&s.head.to_le_bytes());
+    }
+    out.extend_from_slice(case.data);
+    Some(out)
+}
+
 // --- raw IPv4 frames (LINKTYPE_RAW) --------------------------------------------------------
 
 /// Client address of the crafted conversations.
@@ -216,6 +313,7 @@ pub const SERVER_IP: [u8; 4] = [10, 0, 0, 2];
 pub mod tcp_flags {
     pub const FIN: u8 = 0x01;
     pub const SYN: u8 = 0x02;
+    pub const RST: u8 = 0x04;
     pub const PSH: u8 = 0x08;
     pub const ACK: u8 = 0x10;
 }
@@ -512,6 +610,33 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn document_case_round_trip() {
+        let data = b"PK\x03\x04 and more";
+        for (name, sparse, unreadable) in [
+            (Some("report.pdf".to_owned()), None, false),
+            (
+                None,
+                Some(Sparse {
+                    hole: 70_000,
+                    head: 4,
+                }),
+                false,
+            ),
+            (Some("a".to_owned()), None, true),
+        ] {
+            let case = DocumentCase {
+                mime: "application/zip",
+                name,
+                unreadable,
+                sparse,
+                data,
+            };
+            let input = document_input(&case).unwrap();
+            assert_eq!(document_case(&input).unwrap(), case);
+        }
     }
 
     #[test]

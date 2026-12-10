@@ -46,7 +46,8 @@ son module Documents est « non analysé » jusqu'à un réimport (ADR-013), mê
 ### Classification (sans exécuter ni décompresser)
 
 Faite une fois, à l'étape de fin d'import `objects` (ADR-014, même étape que la table, ADR-039), par
-`netsift_store_files::documents::classify`, fonction pure sur des octets bornés : les **64 premiers Kio**
+`netsift_dissect::documents::classify` (appelée par `netsift_store_files::documents`, qui lit le blob, ADR-049),
+fonction pure sur des octets bornés : les **64 premiers Kio**
 du blob, plus, pour une archive ZIP, son **répertoire central** (au plus 256 Kio lus à l'adresse que donne
 l'enregistrement de fin, lui-même cherché dans les 64 derniers Kio), et le nom de fichier (dernier segment
 du chemin FTP ou de l'URL, sans requête ni fragment). Aucune décompression, aucun chemin dérivé du contenu,

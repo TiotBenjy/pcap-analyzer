@@ -37,15 +37,13 @@ jobs:
       - run: bash scripts/tests/check-version.sh
       - run: bash scripts/tests/release.sh
       - run: bash scripts/tests/cache.sh
-      # shellcheck est préinstallé sur les runners Ubuntu.
-      - name: shellcheck (x.sh, wt.sh, scripts de version, de release, de cache, de fuzzing, de bench et de licences)
+      # shellcheck est préinstallé sur les runners Ubuntu ; PowerShell 7 aussi (tests de ./x.ps1 clean
+      # dans scripts/tests/cache.sh, sautés dans le conteneur du gate local qui n'en a pas).
+      - name: shellcheck (x.sh et tous les scripts de scripts/, docker/entrypoint.sh)
         run: |
           shellcheck --version | head -2
-          shellcheck -x scripts/check-version.sh scripts/release.sh scripts/release-status.sh \
-            scripts/tests/check-version.sh scripts/tests/release.sh scripts/ct/cliff.sh \
-            scripts/lib/cache.sh scripts/ct/cache.sh scripts/tests/cache.sh x.sh scripts/wt.sh \
-            scripts/ct/fuzz.sh scripts/ci/fuzz.sh scripts/ct/bench.sh scripts/ct/licenses.sh \
-            scripts/ci/release-name.sh
+          shellcheck -x x.sh docker/entrypoint.sh scripts/*.sh scripts/ci/*.sh scripts/ct/*.sh \
+            scripts/lib/*.sh scripts/tests/*.sh
 
   rust:
     name: Rust (fmt, clippy, tests, bindings)
@@ -59,14 +57,14 @@ jobs:
             libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
             libjavascriptcoregtk-4.1-dev patchelf
       - name: Toolchain Rust (épinglée)
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master (2026-12-10)
         with:
           toolchain: ${{ env.RUST_VERSION }}
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: rust
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
       - run: cargo fmt --all --check
@@ -94,13 +92,14 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master (2026-12-10)
         with:
           toolchain: ${{ env.RUST_VERSION }}
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-deny@${{ env.DENY_VERSION }}
-      - run: cargo deny check
+      # Même script que le gate local (./x.sh check, ./x.sh deny) : mêmes vérifications.
+      - run: bash scripts/ct/deny.sh
 
   licenses:
     name: Licences tierces (liste à jour)
@@ -109,7 +108,7 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master (2026-12-10)
         with:
           toolchain: ${{ env.RUST_VERSION }}
       - uses: actions/setup-node@v7
@@ -125,7 +124,7 @@ jobs:
       - name: Version de cargo-about
         id: about
         run: echo "version=$(sed -n 's/^CARGO_ABOUT_VERSION="\(.*\)"$/\1/p' scripts/ct/licenses.sh)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         continue-on-error: true
         with:
           tool: cargo-about@${{ steps.about.outputs.version }}
@@ -141,6 +140,9 @@ jobs:
     # (demande de l'utilisateur, 2026-12-06). Elles se lancent en local, sur toutes les vues, avant
     # de pousser main : `./x.sh shots all all` (docs/GIT_WORKFLOW.md).
     runs-on: ubuntu-22.04
+    # Borne comme le gate local (scripts/ct/check.sh, 10 min par étape UI) : un Vitest bloqué échoue
+    # au lieu d'occuper le runner jusqu'à la limite de 6 h.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -183,17 +185,17 @@ jobs:
           # Toutes les étapes suivantes (cache compris) voient la nightly, pas la stable de
           # rust-toolchain.toml.
           echo "RUSTUP_TOOLCHAIN=$nightly" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master (2026-12-10)
         with:
           toolchain: ${{ steps.pins.outputs.nightly }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: fuzz
           # Seuls les targets du fuzzing (scripts/ct/fuzz.sh : target/fuzz, target/fuzz-gen).
           workspaces: |
             fuzz -> ../target/fuzz
             fuzz -> ../target/fuzz-gen
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-fuzz@${{ steps.pins.outputs.cargo_fuzz }}
       - name: Graines, compilation et campagne (un tiers des cibles, 60 s chacune)

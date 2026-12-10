@@ -9,12 +9,16 @@ async function ssdpData({ page, D }: ShotContext) {
   return messages;
 }
 
+/** A page of a list route, as far as the mock needs it. */
+interface Items {
+  items: Record<string, unknown>[];
+}
+
 /**
  * Invisible characters in the first device and message of the demo (a right-to-left override, a
  * zero-width space, controls), as a hostile capture would carry them: shown as marks (ADR-048).
  */
 async function mockInvisible(page: Page): Promise<void> {
-  type Items = { items: Record<string, unknown>[] };
   const patch = async (path: RegExp, edit: (item: Record<string, unknown>) => void) =>
     page.route(
       (url) => path.test(url.pathname),

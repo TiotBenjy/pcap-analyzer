@@ -33,6 +33,7 @@ mod bytes;
 mod decoded;
 pub mod dhcp;
 pub mod dns;
+pub mod documents;
 mod error;
 pub mod ethertype;
 pub mod ftp;

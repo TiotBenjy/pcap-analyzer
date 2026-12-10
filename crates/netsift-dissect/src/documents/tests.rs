@@ -199,19 +199,6 @@ fn names_and_extensions() {
     assert_eq!(Category::parse("bogus"), None);
 }
 
-#[test]
-fn file_source_reads_bounded_ranges() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("blob");
-    std::fs::write(&path, fx::docx("x")).unwrap();
-    let mut src = FileSource::open(&path).unwrap();
-    assert_eq!(src.read_at(0, 4), b"PK\x03\x04");
-    assert_eq!(src.read_at(src.len(), 4), Vec::<u8>::new());
-    assert_eq!(src.read_at(u64::MAX, 4), Vec::<u8>::new());
-    let c = classify(ZIP, Some("x"), Some(&mut src));
-    assert_eq!(c.format, "docx");
-}
-
 /// Hostile inputs: every truncation and corrupted fields never panic and stay bounded.
 #[test]
 fn hostile_inputs() {

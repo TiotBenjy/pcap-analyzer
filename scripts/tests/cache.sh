@@ -2,7 +2,7 @@
 # Tests for the build cache hygiene: slug formula (x.sh, scripts/lib/cache.sh), orphan
 # selection, the container-side script on a fake volume, `./x.sh clean` end to end (local mode,
 # NETSIFT_CACHE_ROOT), the origin marker and `clean` of x.ps1 (the latter with pwsh only), and the
-# hooks of scripts/wt.sh (stub x.sh in a throwaway repository).
+# hooks and options of scripts/wt.sh (stub x.sh in a throwaway repository).
 # No toolchain and no container needed: bash, git, flock, coreutils (and pwsh if present).
 #
 #   bash scripts/tests/cache.sh
@@ -390,6 +390,7 @@ cat > "$REPO/x.sh" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >> "$(dirname "$0")/.git/x-calls"
 [[ -n "${STUB_FAIL:-}" ]] && exit 1
+[[ -n "${STUB_FAIL_ON:-}" && " $* " == *" $STUB_FAIL_ON "* ]] && exit 1
 exit 0
 EOF
 chmod +x "$REPO/x.sh"
@@ -429,6 +430,28 @@ bash "$REPO/scripts/wt.sh" merge chore/demo2 --cleanup --no-check >/dev/null 2>&
 check "wt merge --cleanup: ok" test "$rc" -eq 0
 check "wt merge --cleanup: worktree target" has_line "$(calls)" "clean --worktree $REPO/.worktrees/chore/demo2"
 check "wt merge --cleanup: auto clean last" test "$(calls | tail -n 1)" = "clean --auto"
+
+# merge --shots: captures of every view after the gate, before the merge; a failure stops it.
+bash "$REPO/scripts/wt.sh" new chore/demo3 >/dev/null 2>&1
+git_q -C "$REPO/.worktrees/chore/demo3" commit --allow-empty -m change3
+rm -f "$REPO/.git/x-calls"
+STUB_FAIL_ON=shots bash "$REPO/scripts/wt.sh" merge chore/demo3 --shots >/dev/null 2>&1; rc=$?
+check "wt merge --shots: failure stops the merge" test "$rc" -ne 0
+check "wt merge --shots: not merged" not git -C "$REPO" merge-base --is-ancestor chore/demo3 main
+check "wt merge --shots: gate then shots" test "$(calls | grep -v '^clean' | tr '\n' '|')" = \
+  "-C $REPO/.worktrees/chore/demo3 check|-C $REPO/.worktrees/chore/demo3 shots all all|"
+rm -f "$REPO/.git/x-calls"
+bash "$REPO/scripts/wt.sh" merge chore/demo3 --no-check --shots >/dev/null 2>&1; rc=$?
+check "wt merge --shots: ok" test "$rc" -eq 0
+check "wt merge --shots: merged" git -C "$REPO" merge-base --is-ancestor chore/demo3 main
+check "wt merge --shots: shots called" has_line "$(calls)" "-C $REPO/.worktrees/chore/demo3 shots all all"
+rm -f "$REPO/.git/x-calls"
+git_q -C "$REPO/.worktrees/chore/demo3" commit --allow-empty -m change4
+bash "$REPO/scripts/wt.sh" merge chore/demo3 --no-check >/dev/null 2>&1
+check "wt merge: no shots by default" not contains "$(calls)" "shots"
+out="$(bash "$REPO/scripts/wt.sh" merge chore/demo3 --shot 2>&1)"; rc=$?
+check "wt merge: unknown option refused" test "$rc" -ne 0
+check "wt merge: unknown option named" contains "$out" "--shot"
 
 echo "cache tests: $pass passed, $failures failed"
 [[ "$failures" -eq 0 ]]

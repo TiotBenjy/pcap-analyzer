@@ -7,8 +7,10 @@
 #   scripts/wt.sh sync <branche>                 rebase <branche> sur main (dans son worktree)
 #   scripts/wt.sh check <branche>                ./x.sh check dans le worktree
 #   scripts/wt.sh push <branche>                 git push -u origin <branche> (si remote)
-#   scripts/wt.sh merge <branche> [--push] [--cleanup] [--no-check]
-#                                                sync + check + merge --no-ff dans main
+#   scripts/wt.sh merge <branche> [--push] [--cleanup] [--no-check] [--shots]
+#                                                sync + check + merge --no-ff dans main ;
+#                                                --shots : aussi ./x.sh shots all all avant la
+#                                                fusion (branches qui touchent l'UI ou la démo)
 #   scripts/wt.sh rm <branche> [--delete-branch] supprime le worktree et son target de build
 #
 # `new` et `merge --cleanup` lancent aussi `./x.sh clean --auto` (targets orphelins du cache,
@@ -88,9 +90,10 @@ cmd_push() {
 }
 
 cmd_merge() {
-  local br="" do_push=0 do_cleanup=0 do_check=1
+  local br="" do_push=0 do_cleanup=0 do_check=1 do_shots=0
   while [[ $# -gt 0 ]]; do case "$1" in
-    --push) do_push=1;; --cleanup) do_cleanup=1;; --no-check) do_check=0;;
+    --push) do_push=1;; --cleanup) do_cleanup=1;; --no-check) do_check=0;; --shots) do_shots=1;;
+    -*) die "option inconnue : $1 (--push, --cleanup, --no-check, --shots)";;
     *) br="$1";; esac; shift; done
   [[ -n "$br" ]] || die "branche requise"
   local path; path="$(wt_path "$br")"
@@ -102,6 +105,9 @@ cmd_merge() {
   [[ -z "$(git -C "$path" status --porcelain)" ]] || die "$br a des modifications non commitées"
   cmd_sync "$br"
   if [[ "$do_check" == "1" ]]; then echo ">> Gate sur $br…"; "$ROOT/x.sh" -C "$path" check; fi
+  # Captures de toutes les vues, en et fr, sur la branche rebasée (le gate ne les lance pas, la CI
+  # non plus) : la démo est partagée par toutes les vues, une branche peut casser celles d'une autre.
+  if [[ "$do_shots" == "1" ]]; then echo ">> Captures sur $br…"; "$ROOT/x.sh" -C "$path" shots all all; fi
 
   [[ -z "$(git -C "$ROOT" status --porcelain)" ]] || die "le checkout racine ($MAIN) n'est pas propre"
   git -C "$ROOT" checkout "$MAIN"
@@ -140,5 +146,5 @@ case "$sub" in
   push) cmd_push "$@";;
   merge) cmd_merge "$@";;
   rm|remove) cmd_rm "$@";;
-  *) sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//';;
+  *) sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//';;
 esac

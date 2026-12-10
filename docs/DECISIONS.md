@@ -2235,7 +2235,7 @@ acceptée : la remplacer par une nouvelle qui la référence.
     l'infobulle (« Caractère de contrôle bidirectionnel U+202E »), une seule marque pour une suite du même caractère
     (avec son nombre), au plus 100 marques puis du texte `[U+XXXX]` (DOM borné) ;
   - **même ensemble que `text.rs`** (contrôles C0 et C1 sauf la tabulation, U+00AD, U+034F, U+061C, remplissages
-    hangûl, U+180E, U+200B-200F, U+202A-202E, U+2060-2069, sélecteurs de variante, U+FEFF, étiquettes), plus
+    hangul, U+180E, U+200B-200F, U+202A-202E, U+2060-2069, sélecteurs de variante, U+FEFF, étiquettes), plus
     **U+2028 et U+2029**, qui coupent une cellule d'une ligne ; un texte sur plusieurs lignes (`<pre>` des messages
     bruts SIP, SSDP, des transcriptions, listings FTP, extraits MQTT et IBM MQ) garde ses sauts de ligne (LF et
     CRLF), un CR isolé reste marqué ;

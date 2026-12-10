@@ -621,12 +621,17 @@ tolérable (GTK3 de Tauri, vague 3.A). Hors périmètre sauf demande : identifia
       miniatures laissés par un plantage (P3.3, 2026-11-08) ; `settings.json` lu champ par champ (un champ mal typé de
       `online` remet encore tout à défaut) ; `ExportJob.path` exposé mais inutilisé par l'UI de Save PCAP, à utiliser ou
       retirer (P4.3, 2026-11-15).
-- [~] **P6.4** `test/fuzz-gaps` — Cible de fuzz du classement des documents (P5.11, sans dépendre du store depuis
+- [x] **P6.4** `test/fuzz-gaps` — Cible de fuzz du classement des documents (P5.11, sans dépendre du store depuis
       `fuzz/` : extraire la partie pure) ; fuzz de l'appariement contrôle/données FTP et des budgets (P5.8) ; campagne
       longue `capture` pour les `panic!` internes de ruzstd (P5.7), résultats dans `docs/FUZZING.md`. Aussi : tests
       des blocs LZ4 non compressés en mode chaîné et de l'erreur `content size mismatch` (P5.7, 2026-11-22) ; chemins
       « budget atteint » d'IBM MQ non testés (P5.17, 2026-12-06) ; campagnes `analyzers` et `pipeline` à prolonger
       (P4.1, 2026-11-15).
+      Fusionné le 2026-12-10 (ff67ee5, ADR-049) sans les campagnes longues : l'agent a été arrêté par un garde-fou
+      avant de les lancer, et l'utilisateur a choisi de fusionner l'existant. Classement pur des documents déplacé
+      dans `netsift_dissect::documents` (arête `dissect` <- `store-files`), cibles `documents` et `ftp` (60 s chacune
+      sans plantage à la revue), tests LZ4 chaîné et `content size mismatch`, chemins « budget atteint » d'IBM MQ.
+      Campagnes longues reportées dans « Non planifié ».
 
 ### Vague 6.B — Performance (2 en parallèle au plus, après 6.A)
 
@@ -795,6 +800,9 @@ UI et vues :
 
 Outillage, release et dépendances :
 
+- Campagnes de fuzz longues : `capture` (`panic!` internes de ruzstd, P5.7), prolongation d'`analyzers` et
+  `pipeline` (P4.1), premières campagnes longues de `documents` et `ftp` ; résultats dans `docs/FUZZING.md`
+  (P6.4, 2026-12-10).
 - Hook `.claude/hooks/guard-toolchain.sh` qui découpe la commande sans tenir compte des guillemets (commandes passées
   au conteneur, heredocs) : modification réservée à l'utilisateur (phase 0, 2026-11-07).
 - `release.sh` propose de pousser un tag présent seulement en local sans inviter à vérifier son commit ; proc-macros

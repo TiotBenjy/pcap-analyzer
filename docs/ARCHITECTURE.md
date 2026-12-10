@@ -35,7 +35,7 @@ Cargo.toml                 workspace (resolver 3, lints partagés)
 rust-toolchain.toml        Rust 1.99.1
 crates/
   netsift-capture/         lecture pcap/pcapng (gzip, zstd, LZ4), détection & ordonnancement des chunks, écriture pcapng
-  netsift-dissect/         parseurs purs, sans I/O, fuzzables (L2..L7)
+  netsift-dissect/         parseurs purs, sans I/O, fuzzables (L2..L7), classement des documents extraits
   netsift-flow/            défragmentation IP, table de flux, réassemblage TCP
   netsift-analyze-core/    trait Analyzer<R>, RecordSink, lift, classification, services IANA, Credential,
                            NTLMSSP, reconnaissance MIME, bornes partagées entre shards (socle des groupes)
@@ -67,10 +67,11 @@ docs/                      cette documentation
 ```
 
 Dépendances autorisées entre crates (pas de cycle, pas de raccourci) :
-`dissect` <- `flow`, `analyze-*`; `flow` <- `analyze-*`; `analyze-core` <- groupes (`analyze-local`, `-web`,
-`-files`, `-messaging`, `-traffic`), **jamais de dépendance entre deux groupes** (ce qu'ils partagent va dans
-`analyze-core`) ; `analyze-core` + groupes <- `analyze` (registre) <- `engine` (qui atteint `flow` et `dissect`
-via les réexports d'`analyze`, et ne dépend d'aucune autre crate d'analyse) ; `capture` <- `engine` ;
+`dissect` <- `flow`, `analyze-*`, `store-files` (classement pur des documents, ADR-049); `flow` <- `analyze-*`;
+`analyze-core` <- groupes (`analyze-local`, `-web`, `-files`, `-messaging`, `-traffic`), **jamais de dépendance
+entre deux groupes** (ce qu'ils partagent va dans `analyze-core`) ; `analyze-core` + groupes <- `analyze`
+(registre) <- `engine` (qui atteint `flow` et `dissect` via les réexports d'`analyze`, et ne dépend d'aucune
+autre crate d'analyse) ; `capture` <- `engine` ;
 `store` <- `engine`, `api` ; `geo` <- `analyze-core`, `api` ;
 `engine` + `store` <- `api` <- `cli`, `desktop`; `engine` + `store` <- `cli` (`netsift ingest`);
 `store` <- `report` <- `api`, `cli` (`netsift report`) : `report` ne dépend que de `store` et n'est dépendu que
@@ -80,7 +81,8 @@ uniquement derrière la feature `demo` (`netsift demo-session`, jamais dans les 
 groupes en dev-dependency, jamais dans les builds de l'application) ; `fixtures` <- `store-files` en
 dev-dependency seulement (documents synthétiques des tests du classement, ADR-039).
 Le store est découpé de même (ADR-036) : `store-core` <- `store-<groupe>` <- `store` (assemblage, seul dépendu
-par `engine`, `api`, `cli`, `report` et `api-testkit`) ; un groupe du store ne dépend que de `store-core`.
+par `engine`, `api`, `cli`, `report` et `api-testkit`) ; un groupe du store ne dépend que de `store-core`
+(exception : `dissect` <- `store-files`, ADR-049).
 L'API est découpée en crates (ADR-033) : `store-core` + `geo` <- `api-core` <- `api-online`, crates de vues
 `api-<groupe>`, `api`; une crate de vues ne dépend que d'`api-core`, de `store-core`, du `store-<groupe>` de son
 groupe et de `geo`, jamais d'une autre crate de vues, d'`api-online` ni d'`api` (exception : `engine` <-

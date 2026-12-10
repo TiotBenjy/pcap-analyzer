@@ -2219,6 +2219,79 @@ acceptée : la remplacer par une nouvelle qui la référence.
   cyrilliques (écrites par point de code), pas de PDF balisé (accessibilité) ni PDF/A, pas de liens dans le texte
   courant (le document neutre n'a pas de renvoi en ligne).
 
+## ADR-047 — Fichiers du dossier d'exports, fin des jobs et fichiers temporaires laissés par un arrêt brutal
+
+- Contexte : P6.3. Les exports PCAP et les rapports s'accumulent dans `<données>/exports/` sans moyen de les
+  voir ni de les supprimer depuis l'application (ADR-021, ADR-045) ; les jobs vivent en mémoire, donc un fichier
+  d'un lancement précédent n'est plus téléchargeable en mode web. Le desktop se fermait sans confirmation pendant
+  un export (ADR-021). Plusieurs écritures passent par un fichier temporaire puis un renommage, et un arrêt brutal
+  peut en laisser : téléchargement d'une mise à jour (dans un dossier choisi par l'utilisateur, ADR-027, y compris
+  quand le téléchargement s'arrêtait entre la création du `.part` et la prise de son garde), objets extraits et
+  miniatures (`.tmp`, ADR-016). Enfin, un champ mal typé de `online` dans `settings.json` remettait tous les
+  réglages à leur défaut (ADR-025).
+- Décision :
+  - **routes** `GET /export-files` (`ExportFileList` : dossier, fichiers du plus récent au plus ancien, 1 000 au
+    plus, total), `GET /export-files/{name}` (pièce jointe, mêmes en-têtes que `/exports/{job}/file`) et
+    `DELETE /export-files/{name}` (204), dans `netsift-api` (module `export_files`), à côté des jobs dont il
+    doit connaître les fichiers en cours d'écriture ;
+  - **noms** : seuls les noms que le serveur donne sont vus, `netsift-` puis `[a-z0-9-]+`, extension `.pcapng`
+    (PCAP), `.html` ou `.pdf` (rapports), 128 octets au plus : ni séparateur, ni `..`, ni caractère de contrôle,
+    rien qui sorte du dossier, que le nom arrive brut ou encodé (`%2f`, `%2e%2e`, `%00`) ; seulement un fichier
+    régulier directement dans `exports/`, vérifié sans suivre de lien (`symlink_metadata`,
+    `DirEntry::file_type`) : un lien ou un dossier au nom valide n'est ni listé, ni lu, ni supprimé (404). Les
+    autres fichiers du dossier (déposés à la main, `.part` d'un job en cours) ne sont ni listés ni supprimables :
+    l'utilisateur les gère avec son gestionnaire de fichiers. Au plus 100 000 entrées lues par liste ;
+  - **suppression** : définitive (pas de corbeille), après confirmation dans l'UI ; refusée par un serveur
+    `--read-only` (403, garde et route), refusée pour le fichier qu'un job en cours écrit (409
+    `export-file-busy`, le job a pu renommer son fichier sans être encore marqué terminé), 409
+    `export-file-locked` quand le système la refuse (fichier ouvert sous Windows), 404 fichier absent, 400 nom
+    invalide. La liste et le téléchargement restent permis en lecture seule (lectures) ;
+  - **UI** : carte « Fichiers exportés » de Paramètres, entre « En ligne » et « À propos ». Le dossier est commun
+    à toutes les sessions et survit aux jobs : la vue Rapports et le dialogue Save PCAP, liés à une session et à
+    ses jobs, ne sont pas le bon endroit. Tableau (nom tronqué au milieu, type, taille, date de modification avec
+    le fuseau), cartes sous 768 px ; « Ouvrir le dossier » en desktop (plugin opener, portée inchangée),
+    téléchargement par fichier en web ;
+  - **`ExportJob.path` retiré** : l'UI de Save PCAP ne l'a jamais lu (le desktop ouvre le dossier, le web
+    télécharge par l'identifiant du job) ; un chemin absolu de moins dans l'API. `ReportJob.path` reste : il sert
+    à « Ouvrir le rapport » en desktop ;
+  - **fin d'un job** (`exports::finish`, `reports::finish`) : un job qui finit `cancelled` ou `failed` ne laisse
+    aucun fichier à lui. Son `.part` est supprimé s'il reste (défense en profondeur derrière le garde du writer) ;
+    un fichier complet dont l'annulation est arrivée avant que le job soit marqué terminé est supprimé et le job
+    marqué `cancelled` (une annulation après la fin ne change rien, comme avant). Une panique du thread
+    d'export ou de rapport est attrapée (`catch_unwind`) : le job passe `failed` au lieu de rester `running` pour
+    toujours, son `.part` est supprimé. Un fichier qui existait déjà (`DestinationExists`) appartient à quelqu'un
+    d'autre et n'est jamais touché ; seul un fichier régulier est supprimé, jamais à travers un lien ;
+  - **fermeture du desktop** : confirmée aussi pendant un export PCAP ou un rapport (`ServerMonitor::running_exports`,
+    `running_reports`, comptés dès la réservation de leur place), même dialogue natif que pour un import, texte
+    élargi. Remplace, sur ce point, la décision d'ADR-021 (« la fermeture du desktop ne demande pas de
+    confirmation pour un export ») : un rapport ou un gros export peut prendre des minutes ;
+  - **téléchargement d'une mise à jour** : le `.part` est créé sur le thread bloquant avec son garde
+    (`PartFile::create`) : un téléchargement abandonné pendant la création (arrêt du serveur) laisse le garde au
+    résultat que personne n'attend, qui supprime le fichier. Pendant le téléchargement, `<données>/update-download.json`
+    note la destination et le PID ; il est supprimé à la fin du téléchargement. Au démarrage d'un serveur non
+    `--read-only`, avant tout téléchargement, les fichiers réguliers du dossier de destination nommés exactement
+    `<nom>.<pid>-<n>.part` (noms que ce téléchargement a pu utiliser) et modifiés il y a au moins 5 minutes sont
+    supprimés ; s'il en reste de plus récents (un autre processus NetSift sur le même dossier de données), la note
+    est gardée pour un démarrage suivant ;
+  - **GeoIP** : le téléchargement se fait en mémoire (`get_bytes`), sans `.part` ; les `.tmp` d'installation sont
+    déjà supprimés au démarrage (ADR-015) ;
+  - **objets extraits et miniatures** : au démarrage d'un serveur non `--read-only`, un thread de fond
+    (`netsift_engine::housekeeping`) supprime dans `sessions/*/blobs/<aa>/` et `sessions/*/thumbs/<aa>/` les
+    fichiers réguliers nommés exactement comme leurs temporaires (`.<sha256>.<pid>.<shard>.<n>.tmp`,
+    `.<sha256>.png.<pid>.<n>.tmp`), jamais un fichier de ce processus (PID dans le nom : miniatures écrites à la
+    demande, import lancé aussitôt) ni un fichier modifié depuis moins de 5 minutes (un `netsift ingest` lancé sur
+    le même dossier de données). La corbeille des sessions supprimées est ignorée. Thread de fond : lister les
+    dossiers d'objets de toutes les sessions peut prendre un moment, le serveur ne l'attend pas ;
+  - **`settings.json` lu champ par champ** : chaque réglage de `online` est lu seul (un champ qui n'est pas un
+    booléen garde son défaut, désactivé, sans toucher l'autre), une section `online` qui n'est pas un objet compte
+    comme absente, et les bandeaux masqués restent lus un par un. Un fichier qui n'est pas un objet JSON, illisible
+    ou trop grand donne toujours les défauts.
+- Conséquences : pas de purge automatique (âge, taille totale) : la suppression reste une décision de
+  l'utilisateur. Un fichier déposé dans `exports/` sous un autre nom n'apparaît pas dans l'UI. Un `.part` de mise à
+  jour de moins de 5 minutes au démarrage attend le démarrage suivant, et un nouveau téléchargement remplace la note
+  d'un ancien (l'orphelin éventuel de l'ancien reste alors dans le dossier choisi). Les règles d'âge et de PID
+  supposent des horloges cohérentes : un fichier daté du futur n'est jamais supprimé.
+
 ## ADR-048 — Caractères invisibles d'une capture : marque visible dans l'UI, valeur brute à la copie
 
 - Contexte : P6.1. Un texte venu d'une capture (nom DNS, URL, en-tête, nom de fichier SMB ou FTP, sujet MQTT,

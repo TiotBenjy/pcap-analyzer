@@ -17,18 +17,51 @@ case "$LANGS" in en|fr|all) ;; *) echo "Langue inconnue : $LANGS (en, fr, all)" 
 API_PORT="${NETSIFT_API_PORT:-7988}"
 DATA_DIR=".artifacts/shots-data"
 OUT=".artifacts/screens"
-TOKEN_FILE="$(mktemp)"
-head -c 32 /dev/urandom | base64 | tr -d '/+=' > "$TOKEN_FILE"
 mkdir -p "$OUT/fr" "$DATA_DIR"
+# Nom de vue vérifié d'abord (quelques secondes), avant les builds de l'API et de l'UI (minutes).
+# Une vue = un fichier de captures (tests/visual/views/<vue>.spec.ts, aides dans tests/visual/support/) ;
+# une capture nommée est cherchée dans tous les fichiers : un nom qu'aucun ne déclare est refusé,
+# avec la liste des noms connus. La liste charge tous les fichiers : un fichier qui ne compile pas
+# la fait échouer (Playwright aussi échoue quand aucun test n'est sélectionné, d'où `all`), et son
+# erreur est affichée telle quelle plutôt que prise pour une vue inconnue ; de même pour ce que
+# Playwright affiche en plus des tests quand la vue manque à une liste réussie.
+if [ ! -d ui/node_modules ]; then (cd ui && npm ci); fi
+if [ "$VIEW" != "desktop" ] && [ "$VIEW" != "all" ]; then
+  if ! LISTING="$(cd ui && SHOT_VIEW=all SHOT_LANG=en npx playwright test --list --project=chromium tests/visual/views/ 2>&1)"; then
+    echo "Les fichiers de captures (ui/tests/visual/views/) n'ont pas pu être chargés :" >&2
+    printf '%s\n' "$LISTING" >&2
+    exit 1
+  fi
+  KNOWN="$(printf '%s\n' "$LISTING" | sed -n 's/.* \([a-z0-9-]*\) 375px light$/\1/p' | sort -u)"
+  if [ -z "$KNOWN" ]; then
+    echo "Aucune capture listée par Playwright ; sa sortie :" >&2
+    printf '%s\n' "$LISTING" >&2
+    exit 1
+  fi
+  if ! grep -qx -- "$VIEW" <<<"$KNOWN"; then
+    OTHER="$(printf '%s\n' "$LISTING" | grep -v -e '›' -e '^Listing tests:' -e '^Total: ' -e '^[[:space:]]*$' || true)"
+    if [ -n "$OTHER" ]; then
+      echo "Sortie de Playwright (hors liste des tests) :" >&2
+      printf '%s\n' "$OTHER" >&2
+    fi
+    echo "Vue inconnue : $VIEW ; connues : $(tr '\n' ' ' <<<"$KNOWN")" >&2
+    exit 2
+  fi
+fi
+
 # Seules les captures de la vue et des langues demandées sont effacées. Noms :
 # `<vue>-<largeur>-<thème>.png` ; le motif exige la largeur juste après le nom de la vue, pour que
 # `shots connections` n'efface pas `connections-flows-*` (ni `overview` `overview-export-*`).
 PATTERN="$VIEW-[0-9]*.png"; [ "$VIEW" = "all" ] && PATTERN="*.png"
 if [ "$VIEW" != "desktop" ]; then
+  # shellcheck disable=SC2086 # $PATTERN is a glob, expanded on purpose
   if [ "$LANGS" != "fr" ]; then rm -f "$OUT"/$PATTERN; fi
+  # shellcheck disable=SC2086
   if [ "$LANGS" != "en" ]; then rm -f "$OUT/fr"/$PATTERN; fi
 fi
 
+TOKEN_FILE="$(mktemp)"
+head -c 32 /dev/urandom | base64 | tr -d '/+=' > "$TOKEN_FILE"
 cleanup() { kill "${API_PID:-}" 2>/dev/null || true; rm -f "$TOKEN_FILE"; }
 trap cleanup EXIT INT TERM
 
@@ -54,30 +87,11 @@ curl -fsS "http://127.0.0.1:${API_PORT}/api/v1/health" >/dev/null || { echo "API
 
 echo ">> Build de l'UI…"
 cd ui
-if [ ! -d node_modules ]; then npm ci; fi
 npm run -s build
 
 export NETSIFT_API_URL="http://127.0.0.1:${API_PORT}"
 NETSIFT_API_TOKEN="$(cat "$TOKEN_FILE")"
 export NETSIFT_API_TOKEN
-
-# Une vue = un fichier de captures (tests/visual/views/<vue>.spec.ts, aides dans tests/visual/support/) ;
-# une capture nommée est cherchée dans tous les fichiers : un nom qu'aucun ne déclare est refusé,
-# avec la liste des noms connus. La liste charge tous les fichiers : un fichier qui ne compile pas
-# la fait échouer (Playwright aussi échoue quand aucun test n'est sélectionné, d'où `all`), et son
-# erreur est affichée telle quelle plutôt que prise pour une vue inconnue.
-if [ "$VIEW" != "desktop" ] && [ "$VIEW" != "all" ]; then
-  if ! LISTING="$(SHOT_VIEW=all SHOT_LANG=en npx playwright test --list --project=chromium tests/visual/views/ 2>&1)"; then
-    echo "Les fichiers de captures (ui/tests/visual/views/) n'ont pas pu être chargés :" >&2
-    printf '%s\n' "$LISTING" >&2
-    exit 1
-  fi
-  KNOWN="$(printf '%s\n' "$LISTING" | sed -n 's/.* \([a-z0-9-]*\) 375px light$/\1/p' | sort)"
-  if ! grep -qx -- "$VIEW" <<<"$KNOWN"; then
-    echo "Vue inconnue : $VIEW ; connues : $(tr '\n' ' ' <<<"$KNOWN")" >&2
-    exit 2
-  fi
-fi
 
 if [ "$VIEW" != "desktop" ]; then
   echo ">> Captures et vérifications visuelles (vue : $VIEW, langue : $LANGS)…"

@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 import { cn } from '../lib/cn';
+import { visibleText } from '../lib/visibleText';
+import { CaptureText } from './CaptureText';
 
 export type BadgeTone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger';
 
@@ -23,11 +25,14 @@ function isNumeric(children: ReactNode): boolean {
   return typeof children === 'number' || (typeof children === 'string' && /^[\d\s.,\u00a0\u202f]+$/.test(children));
 }
 
-/** Small neutral label or counter. Semantic tones color the text only, never large fills. */
+/**
+ * Small neutral label or counter. Semantic tones color the text only, never large fills. A text
+ * label may come from the capture (a dialect, a target): shown through `CaptureText`.
+ */
 export function Badge({ children, tone = 'neutral', className, title }: BadgeProps) {
   return (
     <span
-      title={title}
+      title={title === undefined ? undefined : visibleText(title)}
       className={cn(
         'inline-flex h-5 shrink-0 items-center rounded-md px-1.5 text-meta font-medium whitespace-nowrap',
         isNumeric(children) && 'num',
@@ -35,7 +40,7 @@ export function Badge({ children, tone = 'neutral', className, title }: BadgePro
         className,
       )}
     >
-      {children}
+      {typeof children === 'string' ? <CaptureText value={children} /> : children}
     </span>
   );
 }

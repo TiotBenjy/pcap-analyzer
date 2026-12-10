@@ -9,6 +9,7 @@ import type { NetworkGraph } from '../../api/types/NetworkGraph';
 import type { NetworkNode } from '../../api/types/NetworkNode';
 import type { NetworkNodeKind } from '../../api/types/NetworkNodeKind';
 import { ADDRESS_CATEGORIES, OTHER_COLOR } from '../../charts/palette';
+import { visibleText } from '../../lib/visibleText';
 
 /** Rendered node size bounds in pixels (docs/UI_GUIDELINES.md, "Graphes"). */
 export const NODE_SIZE = { min: 4, max: 18 } as const;
@@ -47,14 +48,13 @@ export interface NodeLabels {
   country: (country: string, hosts: number) => string;
 }
 
-// Control characters and bidirectional overrides of a hostile name would garble the canvas text
-// or reorder it visually; they are dropped. The text is drawn with fillText (never parsed as HTML).
-// eslint-disable-next-line no-control-regex
-const UNSAFE_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
-
-/** Label safe for the canvas: no control or bidi characters, at most `max` characters. */
+/**
+ * Label of the canvas: invisible characters of a hostile name written `[U+XXXX]` (ADR-048), so that
+ * it cannot garble the text nor reorder it visually, at most `max` characters. The text is drawn
+ * with fillText (never parsed as HTML).
+ */
 export function cleanLabel(text: string, max: number = MAX_LABEL): string {
-  const clean = text.replace(UNSAFE_CHARS, '').trim();
+  const clean = visibleText(text).trim();
   const chars = [...clean];
   return chars.length <= max ? clean : `${chars.slice(0, max - 1).join('')}…`;
 }

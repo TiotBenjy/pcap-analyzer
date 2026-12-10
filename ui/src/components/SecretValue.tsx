@@ -2,6 +2,8 @@ import { Eye, EyeOff } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/cn';
+import { visibleText } from '../lib/visibleText';
+import { CaptureText } from './CaptureText';
 import { CopyButton } from './CopyButton';
 
 interface SecretValueProps {
@@ -30,9 +32,9 @@ export function SecretValue({ value, label, children, className, inline = false 
     <span className={cn('inline-flex max-w-full min-w-0 gap-1', inline ? 'h-[1lh] items-center align-top' : 'items-start', className)}>
       <span
         className={cn('min-w-0', inline ? 'truncate' : '[overflow-wrap:anywhere]', !shown && 'text-muted italic')}
-        {...(inline && shown ? { title: value } : {})}
+        {...(inline && shown ? { title: visibleText(value) } : {})}
       >
-        {shown ? (children ?? value) : t('secret.hidden', { count: [...value].length })}
+        {shown ? (children ?? <CaptureText value={value} />) : t('secret.hidden', { count: [...value].length })}
       </span>
       <button
         type="button"

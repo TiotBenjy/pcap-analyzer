@@ -12,8 +12,8 @@ import { ExpandableList } from '../../components/ExpandableList';
 import { MiddleTruncate } from '../../components/MiddleTruncate';
 import { Timestamp } from '../../components/Timestamp';
 import { formatByteCount, formatBytes, formatCount, formatTimestamp } from '../../lib/format';
-import { cleanText } from '../pictures/format';
 import { displayName, formatLabel } from './format';
+import { CaptureText } from '../../components/CaptureText';
 
 /** One labelled value of the detail: label on the baseline of its value, one line height for all. */
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -176,18 +176,20 @@ function Detail({ sessionId, item: x, oneDay }: { sessionId: string; item: Objec
         </Field>
         {x.declared_type !== null && (
           <Field label={t('views.documents.detail.declared')}>
-            <span className="font-mono text-meta [overflow-wrap:anywhere]">{x.declared_type}</span>
+            <span className="font-mono text-meta [overflow-wrap:anywhere]">
+              <CaptureText value={x.declared_type} />
+            </span>
           </Field>
         )}
         {x.share !== null && (
           <Field label={t('views.documents.detail.share')}>
-            <span className="font-mono text-meta [overflow-wrap:anywhere]">{cleanText(x.share)}</span>
+            <span className="font-mono text-meta [overflow-wrap:anywhere]"><CaptureText value={x.share} /></span>
           </Field>
         )}
         {location !== null && (
           <Field label={t(locationLabel(x.source))}>
             {/* Text only, never a link: nothing from the capture is fetched or opened. */}
-            <span className="font-mono text-meta [overflow-wrap:anywhere]">{cleanText(location)}</span>
+            <span className="font-mono text-meta [overflow-wrap:anywhere]"><CaptureText value={location} /></span>
           </Field>
         )}
         <Field label={t('views.documents.detail.client')}>

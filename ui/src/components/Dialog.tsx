@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/cn';
 import { Button } from './Button';
+import { CaptureText } from './CaptureText';
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -119,7 +120,7 @@ export function Dialog({ open, onClose, title, description, children, footer, si
         <header className="flex shrink-0 items-start gap-2 border-b border-line px-3 py-2.5 sm:px-4">
           <div className="min-w-0 flex-1">
             <h2 id={titleId} className="truncate text-card font-medium">
-              {title}
+              {typeof title === 'string' ? <CaptureText value={title} /> : title}
             </h2>
             {description !== undefined && (
               <p id={descId} className="text-meta text-muted">

@@ -9,6 +9,8 @@ import { cn } from '../../lib/cn';
 import { formatBytes } from '../../lib/format';
 import { useElementWidth } from '../../lib/useElementWidth';
 import { dimensions, displayName, typeLabel } from './format';
+import { CaptureText } from '../../components/CaptureText';
+import { visibleText } from '../../lib/visibleText';
 
 /** Grids longer than this are virtualized (docs/specs/pictures.md). */
 export const VIRTUALIZE_FROM = 300;
@@ -141,22 +143,22 @@ function Tile({ sessionId, item, onOpen }: TileProps) {
   const [ref, inView] = useInView();
   const name = displayName(item);
   const size = formatBytes(item.size);
-  const label = t('views.pictures.tile.label', { name, size });
+  const label = t('views.pictures.tile.label', { name: visibleText(name), size });
   return (
     <button
       ref={ref}
       type="button"
       onClick={onOpen}
       aria-label={label}
-      title={item.url ?? name}
+      title={visibleText(item.url ?? name)}
       className="group flex w-full min-w-0 flex-col overflow-hidden rounded-md border border-line bg-surface text-left hover:border-accent focus-visible:border-accent"
     >
       <span className="relative flex aspect-square w-full items-center justify-center overflow-hidden bg-subtle">
         <TileImage sessionId={sessionId} item={item} enabled={inView} />
       </span>
       <span className="flex min-w-0 flex-col px-2 py-1" style={{ height: CAPTION }}>
-        <span data-testid="truncatable" title={name} className="truncate text-meta">
-          {name}
+        <span data-testid="truncatable" title={visibleText(name)} className="truncate text-meta">
+          <CaptureText value={name} />
         </span>
         <span className="flex min-w-0 gap-2 text-meta text-muted">
           <span className="shrink-0">{typeLabel(item.mime)}</span>

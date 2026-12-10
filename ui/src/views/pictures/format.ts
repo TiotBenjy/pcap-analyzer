@@ -16,18 +16,9 @@ export function typeLabel(mime: string): string {
 }
 
 /**
- * Text from the capture, safe to display: control characters and bidirectional overrides or
- * isolates (U+202A-U+202E, U+2066-U+2069, which can disguise an extension) removed.
- */
-export function cleanText(text: string): string {
-  // eslint-disable-next-line no-control-regex -- removing control characters is the point
-  return text.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');
-}
-
-/**
  * Name shown under a tile: last segment of the URL path (or of the FTP or SMB path, `\\` included),
  * else the host, else the file name. An SMB path is a file name: never cut at `?` or `#`, never
- * percent-decoded.
+ * percent-decoded. The name is raw text of the capture: shown through `CaptureText` (ADR-048).
  */
 export function displayName(item: Pick<ObjectItem, 'uri' | 'host' | 'file_name'> & { source?: string }): string {
   const smb = item.source === 'smb';
@@ -44,8 +35,8 @@ export function displayName(item: Pick<ObjectItem, 'uri' | 'host' | 'file_name'>
       name = segment;
     }
   }
-  const clean = cleanText(name).trim();
-  return clean === '' ? item.file_name : clean;
+  // Untrimmed: a leading control character is part of what the capture says.
+  return name.trim() === '' ? item.file_name : name;
 }
 
 /** `640 x 480`, or `null` when unknown. */

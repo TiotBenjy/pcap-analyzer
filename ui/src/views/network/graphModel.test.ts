@@ -135,11 +135,11 @@ describe('graph model', () => {
     expect(edgeSize(5, 5)).toBe(EDGE_SIZE.max);
   });
 
-  it('cleans hostile labels: no control or bidi characters, bounded length', () => {
+  it('cleans hostile labels: control and bidi characters shown, bounded length', () => {
     // A right-to-left override would visually reverse the rest of the name.
-    expect(cleanLabel('evil\u202Egnp.exe')).toBe('evilgnp.exe');
-    expect(cleanLabel('a\u0000b\u001bc\u200Bd')).toBe('abcd');
-    expect(cleanLabel('a\u061Cb\u2028c\u2029d\u2060e\u2064f')).toBe('abcdef');
+    expect(cleanLabel('evil\u202Egnp.exe')).toBe('evil[U+202E]gnp.exe');
+    expect(cleanLabel('a\u0000b\u001bc\u200Bd')).toBe('a[U+0000]b[U+001B]c[U+200B]d');
+    expect(cleanLabel('a\u061Cb\u2028c\u2029d\u2060e\u2064f', 200)).toBe('a[U+061C]b[U+2028]c[U+2029]d[U+2060]e[U+2064]f');
     const long = cleanLabel('x'.repeat(100));
     expect([...long]).toHaveLength(MAX_LABEL);
     expect(long.endsWith('\u2026')).toBe(true);

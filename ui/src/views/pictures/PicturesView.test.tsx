@@ -162,6 +162,27 @@ it('opens the viewer with metadata, navigation and download', async () => {
   expect(within(dialog).getByRole('button', { name: 'Next image' })).toHaveFocus();
 });
 
+it('shows invisible characters of a name and copies the raw URL', async () => {
+  const url = 'http://images.example.test/gallery/invoice\u202egpj.exe';
+  vi.mocked(objectsApi.listPictures).mockResolvedValue(
+    page([picture({ uri: '/gallery/invoice\u202egpj.exe', url, host: 'images.example.test\u200b' })]),
+  );
+  const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+  const user = setupUser();
+  renderApp(`/sessions/${ID}/pictures`);
+  const grid = await screen.findByRole('list', { name: 'Extracted images' });
+  // The tile shows the override as a mark, its tooltip as a code point, never the override itself.
+  expect(within(grid).getByRole('img', { name: 'Bidirectional control character U+202E' })).toBeInTheDocument();
+  const tile = within(grid).getByRole('button', { name: /^invoice\[U\+202E\]gpj\.exe, / });
+  expect(tile).toHaveAttribute('title', 'http://images.example.test/gallery/invoice[U+202E]gpj.exe');
+  await user.click(tile);
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByRole('img', { name: 'Invisible character U+200B' })).toBeInTheDocument();
+  expect(dialog.textContent).not.toMatch(/[\u202e\u200b]/);
+  await user.click(within(dialog).getByRole('button', { name: 'Copy URL' }));
+  expect(writeText).toHaveBeenCalledWith(url);
+});
+
 it('filters by type, host and text on the server', async () => {
   const user = setupUser();
   renderApp(`/sessions/${ID}/pictures`);

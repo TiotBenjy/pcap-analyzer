@@ -15,10 +15,11 @@ directement sur l'hôte : si tu vois « Commande bloquée », reformule avec `./
 | Besoin | Commande |
 |---|---|
 | Construire l'image | `./x.sh image` (première fois ~10 min ; lance-la en arrière-plan) |
-| Gate complet (= CI) | `./x.sh check` |
+| Gate complet (= CI) | `./x.sh check` (`scripts/ct/check.sh` ; détail : `docs/GIT_WORKFLOW.md`, « Gate local ») |
 | Tests Rust | `./x.sh test [args nextest]` |
 | cargo arbitraire | `./x.sh cargo <args>` (ex. `./x.sh cargo add nom`) |
-| Clippy / fmt / deny | `./x.sh clippy` · `./x.sh fmt` · `./x.sh deny` |
+| Clippy / fmt | `./x.sh clippy` · `./x.sh fmt` |
+| Licences et avis (= job `deny` de la CI) | `./x.sh deny [advisories\|bans\|licenses\|sources]` (index rafraîchi ; hors ligne : `NETSIFT_DENY_OFFLINE=1`) |
 | npm dans ui/ | `./x.sh npm <args>` · `./x.sh ui <script>` |
 | Serveur de dev | `./x.sh dev` (long ; voir skill `preview`) |
 | Captures visuelles | `./x.sh shots [vue]` |
@@ -68,8 +69,16 @@ worktree pour éviter les collisions quand plusieurs `dev` tournent ; forcer ave
   les caches ; au besoin `./x.sh shell` puis corriger, ou `ENGINE=podman`.
 - **SELinux (Fedora/RHEL, Podman)** : les montages utilisent déjà le suffixe `:z`.
 - **Disque plein** (conteneurs bloqués, `No space left on device`) : voir la section suivante.
+- **`./x.sh check` échoue à « cargo-deny » hors ligne** : voulu (un gate vert doit vouloir dire que la CI
+  passe). `NETSIFT_DENY_OFFLINE=1 ./x.sh check` vérifie sur les caches locaux, avec un avertissement ;
+  relancer en ligne avant de fusionner. Un avis ou une crate retirée : `./x.sh cargo update -p <crate>`.
+- **Étape UI arrêtée après 10 min** (`... dépasse 600 s`) : blocage de Vitest ou machine saturée ;
+  relancer, ou `NETSIFT_UI_TIMEOUT=1200 ./x.sh check`.
 - **Premier build lent / coupé** : relancer `./x.sh image` ; les couches déjà construites sont réutilisées.
-- **Windows** : utiliser `./x.ps1` (mêmes sous-commandes). Docker Desktop ou Podman Desktop requis.
+- **Windows** : utiliser `./x.ps1` (mêmes sous-commandes, dont `check` par le même script et `clean`
+  avec les mêmes règles, options et rapport ; un target dont le `.origin` vient d'un autre système, WSL
+  ou Windows sur le même volume Docker Desktop, n'est jamais jugé orphelin de l'autre côté, sauf `--all`).
+  Docker Desktop ou Podman Desktop requis.
   Le build Windows « officiel » (installateurs signés) se fait en CI ; `./x.sh desktop-win` (cargo-xwin)
   est un dépannage local expérimental, pas le livrable.
 

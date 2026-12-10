@@ -20,6 +20,8 @@ import { Skeleton } from '../../components/Skeleton';
 import { formatBytes, formatCount, formatTimestamp, timeZoneLabel } from '../../lib/format';
 
 const icon = { 'aria-hidden': true, size: 16, strokeWidth: 1.75 } as const;
+/** Files shown without a scroll of their own (cards included). */
+const SMALL_LIST = 12;
 
 /**
  * Settings > Exported files: the Save PCAP exports and reports of the exports folder, of every
@@ -91,7 +93,8 @@ function FileList({
         meta: { card: 'title' },
         accessorFn: (f) => f.name,
         header: t('views.exportFiles.col.name'),
-        size: 380,
+        // The columns fit 768 px (about 736 px for the table) with the actions in view.
+        size: 250,
         cell: ({ row }) => <MiddleTruncate text={row.original.name} className="font-mono text-meta" />,
       },
       {
@@ -117,7 +120,7 @@ function FileList({
         id: 'modified',
         accessorFn: (f) => f.modified_at_us ?? 0,
         header: t('views.exportFiles.col.modified', { zone: timeZoneLabel() }),
-        size: 200,
+        size: 160,
         cell: ({ row }) => {
           const us = row.original.modified_at_us;
           return <span className="num whitespace-nowrap">{us === null ? '' : formatTimestamp(us)}</span>;
@@ -190,7 +193,8 @@ function FileList({
         columns={columns}
         data={files}
         getRowId={(f) => f.name}
-        maxHeight={400}
+        // A few files: the whole list, without a scroll of its own.
+        maxHeight={files.length <= SMALL_LIST ? SMALL_LIST * 120 : 480}
         emptyText={t('views.exportFiles.empty')}
       />
       {total > files.length && (

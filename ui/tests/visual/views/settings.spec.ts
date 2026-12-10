@@ -111,6 +111,10 @@ defineShots({
       const name = EXPORT_FILES.files[0]?.name ?? '';
       const del = card.getByRole('button', { name: filled(ctx.D.views.exportFiles.delete, { name }) });
       await expect(del).toBeDisabled();
+      // The actions stay in view, without scrolling the table sideways.
+      const frame = await card.getByTestId('datatable').boundingBox();
+      const button = await del.boundingBox();
+      expect(frame && button && button.x + button.width <= frame.x + frame.width).toBe(true);
       await card.scrollIntoViewIfNeeded();
     },
   },

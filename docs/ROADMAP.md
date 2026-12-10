@@ -36,21 +36,7 @@ Objectif : un squelette qui compile, se teste, se lance en local et se construit
 
 Sortie de phase : `./x.sh check`, `./x.sh dev`, `./x.sh shots`, `./x.sh desktop` fonctionnent.
 
-Suivis issus des revues de la phase 0 (à traiter dans la tâche indiquée) :
-
-- P2.1 : progression SSE lue via `fetch` (jamais `EventSource`, qui ne peut pas envoyer `Authorization`) ;
-  avant la première route mutante (`POST /sessions/import`), refuser les `Origin` hors liste et
-  `Sec-Fetch-Site: cross-site` (le proxy Vite ajoute le jeton à toute requête `/api`) ; arrêt gracieux
-  de `netsift serve` borné dans le temps (connexions SSE ouvertes).
-- P2.5 : dialogue d'erreur si l'API embarquée ne démarre pas (pas de console en release Windows) ;
-  attendre la fin réelle de l'API (writer SQLite) à la fermeture, avec délai maximal ; scope du plugin
-  `opener` sur le dossier d'export ; vérifier `freezePrototype` avec ECharts et sigma ; créer la fenêtre
-  dans `setup` après démarrage de l'API (`create: false`).
-- P2.4 / P3.x : `DataTable` virtualisé : `scrollMargin` de l'en-tête collant, redimensionnement des
-  colonnes au clavier.
-- Outillage : le hook `.claude/hooks/guard-toolchain.sh` bloque à tort les commandes passées au conteneur
-  entre guillemets (`./x.sh run '...; ...'`) et certaines lignes de heredoc ; la règle de permission
-  `Read(./.artifacts/**)` empêche l'agent `ui-reviewer` de relire les captures produites par `./x.sh shots`.
+Suivis : voir phase 6.
 
 ---
 
@@ -75,13 +61,7 @@ Suivis issus des revues de la phase 0 (à traiter dans la tâche indiquée) :
       écrivain pcap/pcapng/gz, découpeur en chunks par taille et par durée avec les 4 conventions de nommage.
       Dép. : P0.2.
 
-Suivis non bloquants de la vague 1.A (à intégrer à la tâche qui en a besoin) :
-
-- Fixtures, pour P1.6 : faire varier l'IP ID (0 partout aujourd'hui) et ajouter un scénario de
-  fragmentation IPv4/IPv6 ; tester les checksums IPv4/TCP/UDP générés.
-- Fixtures : `checked_mul` dans la conversion `if_tsresol` (`writer.rs:79`, panique au-delà de 10^-21) ;
-  `ServerKeyExchange` pour la suite ECDHE (onglet TLS, P3.3) ; nommages tcpdump `-W` et `-G` ;
-  documenter que `SplitBy::Size` ne dépasse jamais la limite (comme tcpdump `-C`, contrairement à dumpcap).
+Suivis : voir phase 6.
 
 ### Vague 1.B (après 1.A)
 
@@ -98,16 +78,7 @@ Atteinte le 2026-11-08 : 11 chunks dumpcap de 100 Mo, 1 872 000 paquets, 192 004
 entre fichier unique et découpages (dumpcap, tcpdump `-C`, nametimenum, formats mélangés + gz) et pour
 1, 4 et 7 shards.
 
-Suivis de la phase 1 :
-
-- P2.1 / P2.5 : appeler `recover_interrupted()` au démarrage de l'API embarquée (desktop), comme le fait
-  déjà `netsift serve` (sessions restées `importing` après un arrêt brutal -> `incomplete`).
-- P4.2 : mesurer le pic de mémoire résidente (non mesuré en P1.7 : pas de GNU `time` dans l'image) ;
-  supprimer le double décodage (décodeur puis `FlowTable`) si le profilage le justifie ; borne globale
-  des tampons TCP tous flux confondus (les bornes actuelles sont par flux et par table).
-- Phase 3 : le trait `Analyzer` est figé (`netsift-analyze`) ; chaque analyseur ajoute une ligne triée
-  dans `Registry::BUILTIN`, ses variantes de `Record`, sa traduction dans `netsift-engine/src/translate.rs`,
-  sa sous-structure dans `AnalyzerConfig` et sa migration dans sa plage réservée.
+Suivis : voir phase 6.
 
 ---
 
@@ -122,41 +93,7 @@ Suivis de la phase 1 :
 - [x] **P2.3** `feat/ui-captures` — Vue Captures : liste des sessions, import (dialogue natif desktop /
       navigateur de dossiers en dev), progression, frise des chunks et anomalies. Spec : `specs/captures.md`.
 
-Suivis de la vague 2.A :
-
-- P2.5 : passer `geoip_path` vers la base du bundle (`apps/desktop/resources/geoip/`) ; exposer l'état
-  de la base GeoIP (présente / absente) par l'API pour l'afficher dans « À propos ».
-- Avant le premier onglet qui affiche des catégories d'adresses (Hosts, Network) : exporter
-  `AddressCategory` via ts-rs et indexer `ADDRESS_CATEGORIES` de `ui/src/charts/palette.ts` par les
-  libellés backend (`private`, `link_local`, `cgnat`, `unspecified`, `reserved`…), libellés affichés via
-  l'i18n ; séparer le rôle « serveur » des catégories d'adresses.
-- Fixtures : ajouter des hôtes à adresses publiques (aujourd'hui plages de documentation uniquement),
-  pour que la démo montre pays et carte ; `crates/netsift-store/tests/writer.rs` utilise encore
-  `"link-local"` comme exemple.
-- [x] P2.1 : anomalies publiées pendant l'import et id de session fourni par `Progress`
-  (`feat/engine-live-progress`, fusionnée le 2026-11-08 ; trous et chevauchements restent publiés en fin
-  de lecture, `analyzer_panicked` seulement en base).
-- [x] Outillage, hygiène du cache (`chore/cache-hygiene`, fusionnée le 2026-11-08) : `./x.sh clean`,
-  nettoyage automatique dans `wt.sh`, sccache à 5 GiB, dépendances sans debuginfo en dev (-37 %).
-  Reste : `x.ps1` sans `.origin` ni `clean` (les targets grossissent sous Windows).
-- [x] Tests UI instables (`test/ui-flaky`, fusionnée le 2026-11-08) : préchargement des routes, user-event
-  sans délai, délais 5 s / 20 s, 4 workers ; 6/6 sous charge ~100. Reste : au-delà d'une charge ~150-200 des
-  dépassements restent possibles ; un Vitest s'est bloqué indéfiniment sous charge sur l'ancien main
-  (soupçon : `src/test/freezePrototype.test.ts`) -> borner la durée du gate UI et vérifier ce test.
-- P2.1 : `fs/browse` et inventaire : traiter explicitement les liens symboliques qui sortent de la racine
-  autorisée ; mesurer le coût de `GET /sessions?limit=1000` sur un gros catalogue.
-- P2.5 : `ApiConfig::max_imports` et `allow_any_path: true` à renseigner dans `apps/desktop`.
-- P2.3, frise des chunks : lisible à 375 px (largeur minimale par chunk plus grande, défilement
-  interne) ; rendre visible le trou d'un fichier manquant (aujourd'hui ~3 px sous la ligne pointillée).
-- P2.3 : `useSessions` ignore le drapeau `truncated` (liste coupée à 5 000 sans avertissement) ; les shots
-  Sources supposent une session démo `ready` avec chunks.
-- P2.3 : à 375 px, les tableaux Anomalies et Chunks de Sources défilent horizontalement (State, Time,
-  Detail hors champ) : passer en cartes sous `md`, comme la liste des sessions.
-- P2.4 : sous-titre d'Overview avec le nom de la session, comme Sources.
-- Settings : aligner les valeurs entre cartes, largeur maximale des formulaires à 1920 px.
-- Sidebar : « Captures » est rangé sous l'intitulé « Session » alors que la vue est globale.
-- Relecture visuelle : `.artifacts/screens/` est lisible depuis le 2026-11-08 ; la phase 0 (Overview,
-  Settings) a été relue avec P2.3.
+Suivis : voir phase 6.
 
 ### Vague 2.B
 
@@ -168,21 +105,7 @@ Suivis de la vague 2.A :
 Sortie de phase : importer un dossier depuis l'app desktop et voir l'Overview. **À vérifier par
 l'utilisateur** sur un bundle installé (liste des 11 vérifications manuelles dans l'ADR-012).
 
-Suivis de la vague 2.B :
-
-- Desktop : une session reste `importing` si le writer dépasse `STOP_LIMIT` à la sortie (récupérée au
-  lancement suivant) ; démarrage refusé si `catalog.db` est corrompu, sans réparation possible dans l'app ;
-  un second lancement pendant l'arrêt de l'API (~15 s) quitte sans fenêtre.
-- GeoIP : le cache de `/server-info` peut rester périmé si la base est remplacée dans la même seconde avec
-  la même taille.
-- [x] Desktop : crash à l'ouverture d'une session (ECharts 6 `Scheduler.mockMethods` affecte `constructor`
-  sous `Object.prototype` gelé) corrigé par un plugin Vite (`fix/desktop-readonly`, 2026-11-08) ; écran
-  d'erreur de route maison avec « Copier les détails » ; test de fumée desktop WebKit + Chromium dans
-  `./x.sh shots`. La CI était rouge (shots Overview) de dd76c05 à cdfc665 : le gate local ne lance pas les
-  shots -> envisager `shots` (ou le test de fumée desktop) dans `wt.sh merge` pour les branches UI.
-- Vue Network (sigma) : l'ajouter au test de fumée desktop (`ui/tests/desktop/desktop.spec.ts`) sous gel.
-- Outillage : `scripts/ct/shots.sh` et `scripts/ct/webkit.sh` absents de la liste shellcheck de la CI.
-- Overview : performance au-delà de 24 h et zoom avec refetch, reportés dans P4.2.
+Suivis : voir phase 6.
 
 ---
 
@@ -200,148 +123,7 @@ Suivis de la vague 2.B :
 - [x] **P3.5** `feat/smb-netbios` — Annonces NetBIOS browser (OS, types), SMB1/2 négociation, NTLMSSP
       (v1/v2 -> lignes hashcat 5500/5600). `specs/smb.md`.
 
-Suivis de la vague 3.A :
-
-- P3.4 (fusionnée le 2026-11-08) : cartes choroplèthes de Connections absentes (top 5 pays à la place ;
-  réutiliser le composant carte du monde extrait par P3.1) ; routes `/open-ports*` au lieu de `/ports*`
-  de la spec ; conversations orientées par l'initiateur ; pas de sélecteur de tri ni de filtre
-  protocole/catégorie dans l'UI (l'API les propose) ; étiquettes du chord masquées en haut du cercle
-  (collision sur boîtes alignées, adapter le contrôle de chevauchement des shots avant de passer aux
-  boîtes tournées) ; tableau des conversations sans indice de défilement à 375/768 px ; badges de la
-  sidebar non alimentés (`AppShell` ne transmet aucun compteur) ; P4.2 : `hosts_page` (deux
-  `count(DISTINCT)` par hôte), `HOSTS_FROM` ré-agrégé à chaque page, `count_conversations` en scan.
-- P3.3 (fusionnée le 2026-11-08) : téléchargement DER/PEM en desktop non vérifié (`<a download>` sur URL
-  blob, aucun `on_download` dans `apps/desktop`) -> à tester sur un bundle, sinon écrire dans
-  `<données>/exports` et ouvrir avec `opener` ; tableau des sessions sans cartes sous `md` (SNI invisible à
-  375 px) ; `Endpoint` local à migrer vers le composant commun ; DTLS et STARTTLS non traités, une session
-  TLS par flux ; P4.2 : filtres SQL `?n IS NULL OR col = ?n` qui neutralisent les index (aussi HTTP),
-  recherche `LIKE` et `count(*)` filtré ; blobs sans fsync ni balayage des `.tmp` laissés par un crash.
-- [x] `fix/session-migrate-on-open` (fusionnée le 2026-11-08, ADR-013) : migrations appliquées à l'ouverture
-  des sessions `ready`/`incomplete`. Reste : vues Connections/Open Ports vides au lieu de « non analysé »
-  sur une session migrée, messages d'erreur génériques hors Overview, `SessionGate` laisse passer une
-  session trop récente, `Stats::read` avale les erreurs.
-- P3.2 (fusionnée le 2026-11-08) : corps HTTP jamais écrits sur disque (`HttpConfig::store_bodies = false`,
-  à activer par P3.6 avec ses règles de sélection) ; aperçu de corps 4 Kio au lieu de 64 ; un seul
-  `Content-Encoding` décodé ; compteurs de méthodes globaux (ignorent la recherche) ; connexion prise en
-  cours de route sans SYN-ACK mal orientée ; P4.2 : budget de corps par shard (32 Mio) à rendre global,
-  `WHERE` dynamique (filtres sans index), coût des deux FTS5 trigram ; P4.1 : cible de fuzz HTTP.
-  Piège i18n : passer `t` en paramètre d'un helper peut faire échouer `tsc` (type trop profond) quand le
-  dictionnaire grossit : passer plutôt les libellés.
-- P3.1 (fusionnée le 2026-11-08, ADR-014 : étapes de fin d'import `SESSION_FINALIZERS`, rattrapées à
-  l'ouverture) : pas de phase « finalisation » dédiée dans `Progress` ; carte du monde non couverte par le
-  test de fumée desktop (pas de serveur localisé dans la démo, pas de GeoIP) ; Sankey optionnel non fait ;
-  P4.2 : coût de la finalisation sur une session très chargée en DNS (UPDATE de `pair_id`, reconstruction
-  trigram), percentiles de latence par OFFSET, `LIKE` des recherches courtes ; P4.1 : cible de fuzz DNS.
-  Connections affiche désormais les noms résolus (`hosts.names` alimenté par le finaliseur DNS).
-- P3.5 (fusionnée le 2026-11-08) : `Record::Credential` est un contrat en mémoire, abandonné par le moteur
-  (`to_store` -> `None`) jusqu'à P3.7, qui conçoit la table `credentials` (plage 0600) et son ADR ; SMB1 sans
-  extended security (défi dans la réponse NEGOTIATE), dialecte et signature SMB1 non extraits ; pas de
-  filtre ni de recherche dans l'en-tête de carte ; P4.1 : cibles de fuzz NetBIOS, SMB et NTLMSSP.
-  `count_rows` accepte les vues SQL et le marqueur d'ADR-013 enregistre aussi les vues.
-- Sécurité : alerte Dependabot #13 (GHSA-wrw7-89jp-8q8g, `glib` 0.18.5, unsound `VariantStrIter`) non
-  corrigeable : `glib` vient des liaisons GTK3 0.18 tirées par Tauri/wry/webkit2gtk sous Linux, le correctif
-  exige `glib` 0.20 (liaisons GTK4). À revoir quand Tauri change de pile GTK ; alerte à clore sur GitHub
-  (« risque tolérable »). Les 12 alertes npm sont corrigées par `fix/npm-audit` (vite 7.3.7, echarts 6.1.0,
-  override minimatch 11, à retirer quand eslint l'acceptera).
-- G1 (fusionnée le 2026-11-08, ADR-015) : test manuel du téléchargement réel à faire sur un bundle (une
-  redirection DB-IP vers un autre hôte ferait échouer proprement, règle « même origine ») ; navigateur de
-  fichiers web dupliqué depuis `BrowserSelect` (à factoriser) ; cible de fuzz mmdb (profondeur du décodeur
-  `maxminddb`) ; pas d'identifiant de fichier hors Unix pour détecter un remplacement externe ; tests de bout
-  en bout manquants (import avec la base échangée, coupure en cours de corps). `Button` : les boutons pleins
-  désactivés ont désormais un fond neutre dans toute l'app.
-- P3.8 (fusionnée le 2026-11-09, ADR-017 : rôles calculés à la lecture par la vue `server_evidence`, bornés
-  par rôle) : serveur DHCP pirate (incohérence option 54 / `src_ip`) non signalé ; DHCPv6, option overload
-  et options longues non décodées, NTP broadcast ignoré ; P4.2 : mesurer `server_evidence` et `server_roles`
-  sur 10 M paquets, coût des index de 0800 sur `dns_messages` et `http_transactions` ; P4.1 : cibles de fuzz
-  DHCP, NTP, Kerberos. Network (P3.9) : renseigner le champ `role` des nœuds.
-- P3.6 (fusionnée le 2026-11-09, ADR-016 : seules les réponses images complètes vont sur disque, rétention
-  HTTP limitée à l'aperçu pour le reste) : visionneuse non capturée par les shots ; pas de phase
-  « miniatures » dans `Progress` (jusqu'à 60 s dans `finishing`) ; téléchargement desktop (`<a download>`)
-  non vérifié ; l'API lit l'original avant de prendre le jeton du sémaphore de décodage ; la copie d'URL
-  copie la valeur nettoyée, pas la brute ; P4.2 : budget de rétention par shard (32 Mio) à rendre global,
-  filtres SQL `?n IS NULL OR`, `LIKE`, `count(*)` ; P4.1 : cible de fuzz `thumbs::render`.
-- P3.9 (fusionnée le 2026-11-14, ADR-018 : graphe replié en fin d'import, mémoire bornée quel que soit le
-  nombre d'hôtes, plans épinglés par `INDEXED BY`) : étape lente au-delà de 2 M conversations (33 s, lectures par
-  clé hors cache de pages ; pistes : id entier par hôte, `mmap_size`) ; formes de nœud par catégorie et forme
-  « serveur » reportées (la spec les cite encore), export PNG/SVG reporté ; captures sans mode Countries, ni
-  nœud cluster, ni couleur Public ; rôles affichés même quand Servers est « non analysé » sur une session
-  ancienne ; P4.2 : mesurer `host_roles` / `server_roles` à chaque requête de graphe (si > 300 ms, rôles au
-  détail seulement ou matérialisés), ajouter `dns_messages` et le rejeu à l'ouverture au test `timings`,
-  orphelins lus par masque de groupe ; `shots network` effaçait les captures `network-detail` (corrigé en P4.3 : `shots.sh` ne supprime plus que `<vue>-<chiffre>*`).
-- P3.7 (fusionnée le 2026-11-14, ADR-019 : table `credentials` repliée par empreinte SHA-256 interne, id public
-  aléatoire, secrets lus seulement au détail, export CSV/hashcat explicite et refusé au-delà de 10 000 entrées) :
-  non émis : formulaires JSON, HTTP Digest, Kerberos (7500/18200), SASL NTLM/GSS dans LDAP/SMTP, littéraux IMAP
-  `{n}`, APOP sans ligne hashcat (mode 20), Telnet et EAPOL (phase 5) ; reconnaissance par port connu seulement ;
-  entrée repliée = détails de la première observation (SNMP Set non distingué de Get) ; `SecretValue` affiche la
-  longueur du secret (« Hidden (6 characters) ») alors que la spec parle de points, à trancher ; badge
-  « Metadata only » jamais capturé (presque identique à « Recoverable ») ; pas de capture en français, ni d'état
-  vide ou « non analysé » ; colonne Source très large à 1920 px ; la vue HTTP garde les URI avec leur chaîne de
-  requête (`?password=`) dans `http_transactions` et son FTS (masquer ou assumer) ; test de logs limité à
-  l'import (pas les routes API) ; P4.1 : cibles de fuzz `LineFlow` (FTP/SMTP/POP3/IMAP), `BerStream` +
-  ldap-parser, `snmp::parse`, `http::auth` ; P4.2 : `paths()` (GROUP BY sur toute la table) sur 10 M paquets.
-- P4.4 (fusionnée le 2026-11-15, conventions dans `docs/UI_GUIDELINES.md` « Langues et formats » : IEC Kio/Mio
-  en fr, heures ISO 24 h dans les deux langues, `_many` français généré depuis `_other`) : les `reason`
-  d'anomalies `read_error`/`skipped_record` viennent du moteur en anglais (`netsift-engine/src/translate.rs`)
-  -> codes stables côté API traduits par l'UI ; `limit` des anomalies non groupé ; `Intl.DisplayNames` recréé à
-  chaque appel (`lib/countries.ts`) ; dépendance circulaire `i18n/index.ts` <-> `lib/format.ts` (aucun `t()` à
-  l'évaluation) ; `hardcoded.test.ts` : faux négatifs connus (un mot dans `{'…'}`, phrases en minuscules,
-  `label:` hors JSX) ; espaces insécables littérales dans `OverviewView.tsx` et `ProgressStep.tsx` ; captures
-  fr en thème clair seulement ; `shots` deux fois plus long (en + fr par défaut) ; fixture Overview avec une
-  période fausse (ns passées pour des µs). Défauts communs aux deux langues : IP/port tronqués dans les chemins
-  Credentials à 768, placeholder TLS coupé à 375, badge « Auto-signé » coupé à 1280.
-- P4.1 (fusionnée le 2026-11-15, ADR-020, `docs/FUZZING.md`) : 17 cibles, 30 min chacune sans crash ; le gate
-  vérifie `fuzz/` (fmt, check `--locked`, tests de la lib) ; job CI `fuzz` (60 s par cible, `main` et à la
-  demande), vert au premier passage sur GitHub ; `scripts/release.sh` met à jour `fuzz/Cargo.lock` au changement de
-  version, non testé par une vraie release (le `--dry-run` ne l'exerce pas : à surveiller en P4.5) ; campagnes
-  `analyzers`/`pipeline` courtes (200 à 360 exécutions/s), à prolonger ; actions tierces de `ci.yml` épinglées
-  par tag et non par SHA (contrairement à `release.yml`). Piège : `./x.sh -C <worktree> check` exécute le `x.sh`
-  de la racine ; une branche qui modifie le gate doit le tester avec le `x.sh` du worktree.
-- P4.7 (fusionnée le 2026-11-15, ADR-022) : l'id d'un flux est l'index global de la trame qui l'a créé (plus de
-  hachage, plus de collision) ; il change si l'ordre délivré change (sous-ensemble de chunks, égalités d'horodatage
-  entre chunks qui se chevauchent, dépassement de `max_open`) ; phase 5 (ajout de chunks à une session) : le
-  compteur de trames doit reprendre au nombre de paquets déjà importés, sinon les upserts fusionnent en silence ;
-  l'id révèle la position du flux dans la capture.
-- P4.3 (fusionnée le 2026-11-15, ADR-021, `docs/specs/export-pcap.md`) : jobs d'export interrogés par polling (2 au
-  plus), fichiers dans `exports/` jamais purgés ni supprimables depuis l'UI ; deux flux de même 5-tuple aux fenêtres
-  qui se recouvrent sont exportés ensemble (sur une session lue hors ordre, aussi un flux antérieur) ; un fichier
-  unique est relu depuis le début même pour un flux tardif (pas d'index d'offsets, P4.2) ; fragments IP : clés
-  jamais expirées si le dernier fragment manque (4096 max), fragment arrivé avant le premier non inclus ; erreurs
-  ICMP liées au flux non incluses ; snaplen 0 hors première interface d'un chunk pcapng ; `ExportJob.path` absolu
-  exposé mais inutilisé par l'UI ; à vérifier sur un bundle : « Ouvrir le dossier » (plugin opener réel) et un
-  export de plusieurs Go (progression, annulation) ; la fermeture du desktop annule un export sans confirmation.
-- P4.2 (fusionnée le 2026-11-15, ADR-023, `docs/PERFORMANCE.md`, `./x.sh bench`) : import 5 Go 578 s -> 95 s sur
-  4 cœurs (104 Mo/s pendant la lecture, 56 Mo/s sur la durée totale), pic RSS 375 Mio (cache d'import 256 Mio par
-  import simultané), requêtes de vue > 300 ms 18 -> 4 sur 76 ; index secondaires, FTS HTTP, cumuls de séries et
-  rôles de serveurs construits en fin d'import, avec replis justes (mais lents) tant que l'étape n'a pas tourné ;
-  les suivis « P4.2 » des phases précédentes sont traités ou repris dans P4.8. Restent hors P4.8 : repli
-  `server_evidence_source` très lent sans `flows_service` (lecture seule ou étape `indexes` en échec) ; repli
-  `LIKE` sans pliage de casse Unicode ; détection des définitions d'index invalides par texte d'erreur ; test
-  « import sans étapes » qui retouche une base finie au lieu d'arrêter le writer ; pic disque en fin d'import
-  (WAL de la taille des index) ; rapports de bench en français. Le gate `./x.sh check` laissait passer un échec
-  au milieu d'une chaîne `&&` (version, `fuzz/`, bindings) : corrigé sur `main` (une commande par ligne).
-- P4.8 (fusionnée le 2026-11-15, `docs/PERFORMANCE.md` « Suite P4.8 ») : 0 requête de vue > 300 ms (`/servers`
-  588 -> 7 ms, mesuré avant la lecture par l'index `server_ranks_rank`, non re-mesurée ; catégories Connections
-  478 -> 4 ms et Open Ports 341 -> 44 ms ; HTTP `q=` 337 -> 132 ms) ; Overview 635 -> 298 ms (délai de suspension
-  React supprimé, ECharts chargé hors `React.lazy`) ; phase `finalizing` publiée (étape n/N) et Annuler désactivé
-  après la lecture. Restent : fin d'import 44,5 s (index 18,5 s, DNS 11,9 s, FTS HTTP 7,6 s, réseau 2,7 s) ;
-  writer pendant la lecture 41 s (`tls_sessions`, `conversations`, `http_transactions`, `hosts`) ; neuf requêtes
-  entre 150 et 300 ms ; premier `setOption` ECharts ≈ 90 ms ; mesures dans WebKitGTK non faites ; miniatures
-  générées sous « Finalisation 9/9 » ; plan Probe/Lookup choisi sur la catégorie seule ; boîte de progression
-  d'import sans capture `shots` (pas d'import possible sur le serveur des captures).
-- P4.5, préparation (fusionnée le 2026-11-15, ADR-024, `docs/LICENSES.md`) : NetSift sous Apache-2.0 seule
-  (`LICENSE` officiel, `NOTICE`), `THIRD_PARTY_LICENSES` généré hors ligne par cargo-about 0.9.3 et un script npm
-  (`./x.sh licenses [--check]`, gate et job CI `licenses`), dont la section des sources des 5 crates MPL-2.0
-  embarquées (cssparser, cssparser-macros, selectors, dtoa-short, option-ext) ; icône « flux qui convergent » ;
-  « À propos » avec liste des licences ; `release.sh` publie la version courante (0.1.0 déjà en place) et refuse
-  une relance après fusion ; notes de la première version résumées (fonctionnalités et performances). Suivis :
-  `release.sh` propose de pousser un tag présent seulement en local sans inviter à vérifier son commit (tag
-  supprimé exprès sur origin puis rapporté par un fetch) ; bundle `.deb` non reconstruit depuis le passage à
-  Apache-2.0 (ressources vérifiées par `apps/desktop/tests/bundle.rs`) ; `taiki-e/install-action` avec
-  `cargo-about@0.9.3` non vérifié avant le premier passage CI (repli : compilation épinglée) ; proc-macros et
-  outils de build listés sans être embarqués ; preflight Tailwind et polyfill Vite non listés.
-- Transverse : harmoniser les vues après la vague (composant `Endpoint` commun, `CopyButton` partagé
-  16 px / cible 32 px, helper unique de barres horizontales avec valeurs, format d'heure, filtres dans
-  l'en-tête de carte, tableaux en cartes sous `md`).
+Suivis : voir phase 6.
 
 Hors vague (demande utilisateur du 2026-11-08) :
 
@@ -402,10 +184,7 @@ Hors vague (demande utilisateur du 2026-11-08) :
       discret et masquable (UI_GUIDELINES) et son point d'insertion dans l'en-tête ; nouvel ADR (ADR-015 inchangé) qui
       crée les exceptions DB-IP (vérification sur option) et GitHub releases (vérification sur option, téléchargement
       sur clic), reprises dans `CLAUDE.md` / `ARCHITECTURE.md`. Pas de logique propre à GeoIP ni aux mises à jour.
-      Fusionné le 2026-11-15 (ADR-025). Suivis : `.part` orphelins après un plantage jamais nettoyés (nouvel essai sur
-      `AlreadyExists`, à traiter par P4.10, premier utilisateur de `download_to`) ; un champ mal typé de `settings.json`
-      rejette tout le fichier (réglages remis à désactivé, sûr) ; `settings.json.tmp` à nom fixe ; retirer les
-      `allow(dead_code)` d'`outbound.rs` / `online.rs` / `AppState::online` après P4.9 et P4.10.
+      Fusionné le 2026-11-15 (ADR-025). Suivis : voir phase 6.
 - [x] **P4.9** `feat/geoip-prompt` — Proposer la base GeoIP au démarrage. Vérification locale, sans réseau :
       date de la base installée (métadonnées mmdb `build_epoch`) comparée au mois courant ; base absente ou antérieure
       au mois -> bandeau discret « Télécharger » / « Mettre à jour » (masquable jusqu'au mois suivant), qui lance le
@@ -414,9 +193,7 @@ Hors vague (demande utilisateur du 2026-11-08) :
       Exception DB-IP, client HTTP, réglages et bandeau fournis par P4.11 (dépendance). Demandé par l'utilisateur le
       2026-11-15, à livrer avant la publication de 0.1.0.
       Fusionné le 2026-11-15 (ADR-026 : mois DB-IP enregistré au téléchargement dans `dbip-country-lite.month`,
-      masquage du mois par le serveur quand rien de plus récent). Suivis : la base du bundle n'a pas d'enregistrement de
-      mois (bandeau « Mettre à jour » possible une fois si DB-IP l'a générée la veille ; `scripts/ci/geoip.sh` pourrait
-      l'écrire) ; réponse réelle de DB-IP au `HEAD` non vérifiée à la main.
+      masquage du mois par le serveur quand rien de plus récent). Suivis : voir phase 6.
 - [x] **P4.10** `feat/update-check` — Nouvelle version depuis les releases GitHub du dépôt. Bouton « Rechercher une
       mise à jour » dans « À propos » et réglage « Vérifier les mises à jour au démarrage », désactivé par défaut ;
       requête faite par l'API Rust (jamais la webview) vers la dernière release publiée (`releases/latest`, URL du dépôt
@@ -432,9 +209,7 @@ Hors vague (demande utilisateur du 2026-11-08) :
       (dépendance) ; en parallèle de P4.9, avant la publication de 0.1.0. Demandé par l'utilisateur le 2026-11-15.
       Fusionné le 2026-11-15 (ADR-027). À vérifier sur la première release publiée après 0.1.0 : hôte réel de
       redirection des assets GitHub, détection du format installé (`bundle_type()`, AppImage/.deb/.rpm, NSIS/MSI),
-      dialogue d'enregistrement et `downloadDir()` sur les trois systèmes. Suivis mineurs : lien de release coupé au
-      trait d'union (`break-all` dans `ui/src/updates/parts.tsx`, mode web) ; `wait_imports` partage une seule borne
-      `IMPORT_GRACE` entre imports et téléchargement.
+      dialogue d'enregistrement et `downloadDir()` sur les trois systèmes. Suivis : voir phase 6.
 - [x] **P4.12** `feat/release-title` — Titre de release : `scripts/release.sh X.Y.Z --title "..."` (message du tag
       annoté), repris par `release.yml` dans le nom de la release GitHub ; le bandeau de mise à jour affiche ce titre
       au lieu d'un extrait du changelog (notes complètes derrière « Notes de version »). Demandé par l'utilisateur
@@ -468,19 +243,7 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       Fusionné le 2026-11-22 : `Endpoint` (4 modes, point d'extension `hostLink.ts` pour P5.12), `CopyButton` et
       `lib/clipboard.ts`, `BarList` en HTML à la place des barres ECharts (pas d'ADR : CSSOM déjà permis par
       ADR-006, règle dans `UI_GUIDELINES.md`), `Timestamp`, bande `filters` de `Card` et `SearchInput`, mode
-      `cards` de `DataTable`. Suivis de revue : avec un `HostLinkContext` (P5.12), `Endpoint` rendra un bouton
-      dans d'autres éléments interactifs (carte Credentials, lignes cliquables) -> mode sans lien ; libellé
-      accessible des lignes `BarList` sans valeur ni raison de faiblesse ; pas de tri sous `md` en mode cartes
-      (à écrire dans `UI_GUIDELINES.md`) ; `docs/specs/README.md:17` (« copie » pour toute IP) à aligner sur les
-      guidelines ; `shots.spec.ts` accepte une liste même à 1280 px ; tableaux faits main (DNS, Open Ports,
-      Servers, SMB, Credentials) pas encore sur le mode cartes de `DataTable`. Revue visuelle : couleur des barres
-      `BarList` sans logique entre vues ; placeholder de recherche TLS coupé et segmenté des versions sur deux
-      lignes à 375 px ; bandes de filtres de Network (bascules d'affichage), Pictures (deux `select`) et Servers
-      (pas de recherche) ; légendes de catégories d'adresses différentes entre Connections et Network ; flèche
-      `→` en caractère dans SMB ; titre du panneau des flux avec IP hors `Endpoint` ; cellule « smb, tcp, tls »
-      collée au bord à 1280 px ; cartes mobiles hautes (Conversations, Sources) ; donuts TLS et SMB sans total ;
-      couleur de `Timestamp` inégale ; nom de certificat très court dans la colonne Certificate de TLS à 1280 px ;
-      drapeau en double sur la ligne Adresse de `NodePanel`.
+      `cards` de `DataTable`. Suivis : voir phase 6.
 - [x] **P5.2a** `feat/time-filter` — Filtre temporel global : la plage choisie dans la Vue d'ensemble s'applique à
       toutes les vues (`from_us`/`to_us` dans l'API et l'URL, refetch serveur du zoom Overview, suivi de P4.2).
       Spec `docs/specs/time-filter.md`, ADR-030. Scindée le 2026-11-22 après mesure sur le banc 5 Go, choix validés
@@ -492,13 +255,7 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       « session entière » dans l'en-tête de colonne sous plage. Sources non filtrée.
       Fusionné le 2026-11-22 (b03e24e) : 20 routes filtrées, aucune requête > 300 ms sur le banc 8,9 M paquets
       (pire : `/http/stats` 293 ms à 6 jours, `docs/PERFORMANCE.md`), migrations 7,2 s à la première ouverture d'une
-      session existante ; garde `useRangeGuard` qui retire la plage en changeant de session. Suivis : `/summary` et
-      `/http/stats` proches de la cible (sinon compteurs de modules dans une route à part) ; coût de `RANGE_PAIRS`
-      (sous-requêtes corrélées par paire DNS) sur un gros LAN mDNS/LLMNR ; `/objects` trié par `o.id` sous plage
-      alors que `first_ts` est celui de la plage ; une borne seule acceptée par l'API mais pas par l'UI ;
-      indicateur d'import à côté de la pastille à 375 px jamais capturé ; colonne Rôles SMB étroite à 768 px
-      (badges tronqués avec infobulle) ; couleurs SMB/NetBIOS et DNS/DHCP identiques dans le graphique de
-      l'Overview ; voile du dialogue peu visible en sombre (aussi Save PCAP).
+      session existante ; garde `useRangeGuard` qui retire la plage en changeant de session. Suivis : voir phase 6.
 - [x] **P5.2b** `feat/time-filter-aggregates` — Plage appliquée aux vues agrégées (Connections, Open Ports,
       Servers, Network) et à leurs compteurs de modules : tables dérivées calculées à la première requête d'une
       plage (code des étapes de fin d'import paramétré), base annexe `sessions/<id>/ranges.db` des 4 dernières
@@ -509,12 +266,7 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       passes (mémoire bornée, pic 223 Mio à 6 jours), une construction par plage et 2 au plus, annulée quand le
       client part ; `/summary` n'attend plus (compteurs agrégés `pending`, route `/modules` à part, demandée par
       l'utilisateur) ; test d'équivalence des 17 tables sur sessions importées. Banc au repos : première requête
-      0,6 s (1 h), 2,4 s (24 h), 11 s (6 jours), suivantes < 130 ms. Suivis : tables du graphe construites à la
-      première requête Network (environ 2,4 s, demande un second fichier attaché) ; index des conversations à la
-      demande ; **régression `/dns/servers` sous plage sur main** (1,39 s à 6 jours, 189 ms à 24 h, cible 300 ms,
-      vient de P5.2a) ; identifiants de conversations absentes après import interrompu instables ; chemins UNC
-      Windows ; `OnceLock` du dossier temporaire en `--read-only` ; pas de plafond disque global des plages ;
-      arrêt de l'application pendant des constructions en file (`STOP_LIMIT`).
+      0,6 s (1 h), 2,4 s (24 h), 11 s (6 jours), suivantes < 130 ms. Suivis : voir phase 6.
 
 ### Vague 5.A — Couche 2 et protocoles simples (parallèle, après 5.0)
 
@@ -524,11 +276,7 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       Fusionné le 2026-11-22 (a4997d3) : types request/reply/gratuitous/probe/other, réponses non sollicitées (fenêtre
       10 s, état borné avec hystérésis, tout l'ARP au shard 0, test d'équivalence chunks et 1/4/7 shards), table
       `arp_bindings` en upsert commutatif, conflits et signes calculés à la lecture et expliqués, tableaux plutôt
-      que graphe, plage ADR-030. Suivis : performance estimée, non mesurée (pas d'ARP dans le banc) ; `top_senders`
-      environ 500 ms dans le pire cas forgé ; signes limités aux 16 premières MAC ; « simultané » sur l'étendue
-      premier-dernier message (A, B, A lu comme simultané) ; filtre `ip` sur une IP très présente (tri temporaire) ;
-      deux commits intermédiaires ne compilent pas seuls (`Record::Arp` sans bras dans `translate.rs`) ; libellé de
-      `StatCard` sans infobulle quand il est tronqué (composant commun).
+      que graphe, plage ADR-030. Suivis : voir phase 6.
 - [x] **P5.4** `feat/ethernet` — Référence `private/ethernet.png`. Adresses MAC, constructeur d'après l'OUI (registre
       IEEE, licence et mode de mise à jour à vérifier, pas de fichier GPL), broadcast/multicast, VLAN, EtherTypes,
       volumes ; paires source -> cibles. Barres des constructeurs à la place des bulles.
@@ -537,26 +285,14 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       agrégats par adresse, paire, EtherType et pile VLAN en deltas additifs (16 plus petites valeurs dans un ordre
       total, test d'équivalence chunks et shards) ; plage ADR-030 par chevauchement, trames et octets de session.
       **À faire par l'utilisateur avant la prochaine release** : lire la page de conditions de l'IEEE RA (citée de
-      seconde main via le paquet Debian `ieee-data`, page bloquée pour un client automatique). Suivis : < 300 ms non
-      mesuré sur le banc ; inondation de MAC aléatoires (`count(DISTINCT)`, `q LIKE` en parcours complet au-delà de
-      10 M lignes) ; mention « session entière » des colonnes Paires rognée d'un caractère à 768 px ; StatCards sur
-      2 colonnes à 375 px (composant commun) ; défilement imbriqué à 375 px ; `MacAddress` local à la vue (à
-      partager avec ARP) ; pas d'IP par MAC (Hosts P5.12).
-      Suivi transverse de la vague 5.A : la mention « session entière » sous plage a été bloquante dans SMB, ARP et
-      Ethernet -> composant commun d'en-tête de colonne repliée (en-tête court + ligne « Session entière »), à
-      utiliser par les onglets suivants.
+      seconde main via le paquet Debian `ieee-data`, page bloquée pour un client automatique). Suivis : voir phase 6.
 - [x] **P5.5** `feat/ssdp` — Référence `private/ssdp.png`. Messages NOTIFY / M-SEARCH / réponses, appareils UPnP (USN,
       types NT/ST, `SERVER`, `LOCATION`), émetteurs ; message brut dépliable. Le graphe de la référence est
       illisible : tableau groupé par appareil, graphe facultatif borné.
       Fusionné le 2026-11-22 (3727d68) : parseur borné (8 Kio, 64 en-têtes, champs 512 o, brut 2 Kio nettoyé) dans la
       cible de fuzz `udp_services`, appareils repliés par (uuid, adresse) sans les M-SEARCH, plage ADR-030 (messages
       ponctuels, appareils par chevauchement avec mention « session entière »), < 200 ms sur 500 000 messages,
-      pas de graphe. Suivis : caractères bidi et invisibles non filtrés (aussi HTTP et DNS, à traiter pour tout le
-      projet) ; `/ssdp/devices` en N+1 (`device_targets`) ; `ExpandableList`, `FilterChip`, `useDebounced` importés de
-      `views/http` (à remonter dans `components/` après la vague 5.A) ; coût linéaire sous réflexion SSDP (3 à 4 s
-      pour `/stats` sur 10 M messages, environ 2 Kio stockés par message) ; réponses depuis un port autre que 1900
-      non vues ; ordre des appareils à égalité selon `rowid` ; détail d'appareil coupé par la hauteur de
-      `ExpandableList` à 375 px ; graphe facultatif.
+      pas de graphe. Suivis : voir phase 6.
 - [x] **P5.20** `refactor/view-shared-parts` — Suivis transverses de la vague 5.A, avant les onglets SIP, FTP et
       Telnet : composant commun d'en-tête de colonne repliée sous plage (en-tête court + ligne « Session entière »)
       appliqué à SMB, ARP, Ethernet, SSDP et aux autres usages ; `ExpandableList`, `FilterChip` et `useDebounced`
@@ -564,9 +300,7 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       Fusionné le 2026-11-23 (74f3d92) : `WholeSessionHeader` / `WholeSessionLine` (variante `inline`) /
       `wholeSessionHeader()` pour `DataTable`, `ExpandableList` (identifiants de détail par index, clés texte
       permises), `FilterChip`, `lib/useDebounced`, `MacAddress` / `MacText` (i18n `macAddress.*`) ; compteurs
-      Ethernet à 112 px sous plage. Suivis : trois formes de la mention à 375 px (note, ligne, parenthèses) ;
-      « Session entière » sur deux lignes dans le détail SMB de Servers à 1280 px ; formes « (session entière) »
-      de Credentials et Open Ports non converties.
+      Ethernet à 112 px sous plage. Suivis : voir phase 6.
 - [x] **P5.6** `feat/sip` — Référence `private/sip.png`. Méthodes (graphe), dialogues et appels (INVITE -> BYE, durée,
       statut), REGISTER, user-agents (scanners comme `friendly-scanner`), messages bruts dépliables, flux RTP
       associés sans lecture audio, identifiants SIP Digest vers Credentials.
@@ -577,26 +311,11 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       d'équivalence chunks et 1/4/7 shards ; en-têtes d'authentification et mots de passe d'URI masqués dans le
       brut avant stockage ; identifiants Digest en `sip-digest` `metadata-only` (sans nonce ni réponse).
       Pas de ligne hashcat pour SIP Digest (décision utilisateur du 2026-11-23).
-      Suivis : `/sip/stats` linéaire (environ 280 ms à 1 M de messages, agrégats précalculés au-delà) ; clé Digest
-      non token qui récupère du texte (`response=abc secret, nonce=`) et mot de passe d'URI coupé par une borne
-      (malformés, en clair dans le brut) ; raison d'un statut = `min(reason)` ; vue vide si l'étape `sip` n'a pas
-      tourné (indicateur « en attente » à prévoir, comme Network) ; SIP sur autre port ou WebSocket non vu ; détail
-      d'un appel qui défile dans la liste à 375 px (comme SSDP) ; octets RTP en compte exact ; badges de méthode
-      en couleur d'accent.
-      Suivis transverses de la vague : `<pre>` brut de SSDP encore en `max-h` (défilement imbriqué, corrigé dans
-      SIP et FTP) ; pastille de `Badge` invisible sur une rangée dépliée ; scratchpad partagé entre agents (noms de
-      journaux uniques).
+      Suivis : voir phase 6.
 - [x] **P5.7** `feat/compressed-captures` — Lecture `.zst` et `.lz4` (`netsift-capture`), comme `.gz` ; en
       parallèle de n'importe quelle vague.
       Fusionné le 2026-11-22 (ADR-029 : `ruzstd`, blocs `lz4_flex` et couche frame LZ4 écrite d'après la spec,
-      fenêtre zstd bornée à 32 Mio, détection par magic). Suivis de revue : mot de bloc LZ4 `0x80000000` lu comme
-      bloc vide (la référence y voit un marqueur de fin ; entrée forgée seulement) ; tests manquants des blocs LZ4
-      non compressés en mode chaîné et de l'erreur `content size mismatch` ; `skip_leading_frames` accepte un pcap
-      non compressé précédé d'une trame ignorable ; taille de contenu zstd non comparée sans somme de contrôle ;
-      fichier compressé sans suffixe connu sans indication dans Sources (exposer le codec dans l'API) ; `panic!`
-      internes de ruzstd -> campagne `./x.sh fuzz capture` longue avant la prochaine release ; snapshot de
-      déterminisme lié aux versions des encodeurs (le dire dans le test) ; budget mémoire global des lecteurs en
-      fusion k-voies (64 x 32 Mio en zstd, pire cas déjà dépassé par `MAX_PACKET_LEN` x `max_open`).
+      fenêtre zstd bornée à 32 Mio, détection par magic). Suivis : voir phase 6.
 
 ### Vague 5.B — Protocoles à flux et fichiers (parallèle, après 5.A)
 
@@ -608,22 +327,14 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       tiers jamais associés, test d'équivalence chunks et 1/4/7 shards ; transcription bornée, `PASS`/`ACCT` secrets
       (aussi ligne non reconnue après 331/332) ; fichiers complets dans `objects` (`objects.source`, budget 128 Mio
       partagé), visibles dans Pictures ; `/objects` sous plage plus rapide qu'avant (`IN (… UNION ALL …)`).
-      Suivis : stats `/objects` sur une large plage 497 ms (600 ms avant) ; stats des sessions linéaires (~2 s pour
-      1 M de sessions) ; bornes par shard modestes sur une paire très chargée (292 contrôles à 14 shards) ; fuzz à un
-      seul flux (appariement et budget non fuzzés) ; FTP sur port non standard non détecté ; `LPRT`/`LPSV` ; Pictures
-      affiche « Hôte / Type déclaré : Inconnu » pour un objet FTP et garde l'aide « URL or host » ; extension `.bin`
-      des documents non image (P5.11).
+      Suivis : voir phase 6.
 - [x] **P5.9** `feat/telnet` — Référence `private/telnet.png`. Sessions en transcription (négociation d'options retirée,
       échos fusionnés, bornée), identifiants login/password vers Credentials (masqués).
       Fusionné le 2026-11-23 (3043b07) : décodeur IAC incrémental borné (cible de fuzz `telnet`), transcription
       bornée (64 Kio, 2 000 lignes, budget de 32 Mio par shard imputé au maximum atteint), échos fusionnés,
       identifiants par invite (en, fr, de, es, pt, nl) et par saisie sans écho sous `WILL ECHO` jugée sur la réponse
       du serveur ; mot de passe jamais dans le texte stocké (colonne `secrets`, recomposé par le détail seul), y
-      compris après un trou de réassemblage. Suivis : fuites documentées (frappe anticipée, invite absente ou non
-      reconnue sans écho négocié, mot de passe tapé à `login:`) ; budget par shard et non global (ADR-023) ;
-      recherche `q` linéaire en volume de texte (FTS si besoin) ; option « déplié au départ » d'`ExpandableList` ;
-      session tronquée longue à parcourir dans la liste de 640 px ; pastille de `Badge` invisible sur une rangée
-      dépliée (`bg-subtle`, composant commun, aussi FTP et SIP) ; écrans plein écran non rejoués.
+      compris après un trou de réassemblage. Suivis : voir phase 6.
 - [~] **P5.10** `feat/wifi` — **Reprise le 2026-12-09, périmètre réduit**. Abandonnée le 2026-12-02 (garde-fou
       Opus sur la partie handshakes WPA / hc22000) ; reprise tentée avec un agent **Sonnet** le 2026-12-09, mais les
       garde-fous « cyber » de Sonnet 5.5 l'ont aussi arrêtée (`[cyber]`, AUP) — ces garde-fous jugent le contenu, pas
@@ -651,13 +362,9 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       refus comptés (`state_dropped`, `mqtt.connections_unfollowed`, au moins) ; mot de passe dans `mqtt_connect_secrets`
       lu par la seule route de détail ; étape `mqtt` (arbre des topics, repli au-delà d'1 M) ; vue Connexions, Clients,
       Brokers, Topics, Messages et signalements ; test d'équivalence chunks et 1/4/7 shards, cible de fuzz `mqtt`.
-      Suivis : `/mqtt/stats` (723 ms) et racine de l'arbre des topics (633 ms) sous une plage de la moitié de la session
-      (agrégats de topics relus à chaque requête ; passer par la base des plages de P5.2b) ; brokers absents des onglets
-      Servers et Open Ports ; jeton passé en nom d'utilisateur affiché en clair ; ajout additif de
-      `mqtt.connections_unfollowed` dans `meta` à rendre idempotent si une reprise d'import apparaît (P5.13).
+      Suivis : voir phase 6.
       Avis RUSTSEC-2026-0594 (`cookie` 0.18.2, tiré par tauri/wry), publié après la CI précédente, a fait échouer le job
       « Licences et avis de sécurité » de 42a9576 : corrigé par `cookie` 0.18.3 (97e6958, `fix/cookie-advisory`).
-      Suivi : `./x.sh check` ne fait pas échouer le gate sur un avis de sécurité alors que la CI le fait.
 - [x] **P5.21** `refactor/api-split` — Demande de l'utilisateur le 2026-11-23 : `netsift-api` (environ 28 000 lignes
       dont 12 000 de tests, 33 modules) se compile d'un bloc sur un seul cœur et chaque worktree la recompile en entier.
       Découpage en crates : `netsift-api-core` (erreurs, extracteurs, authentification, garde, plages et filtre temporel,
@@ -673,10 +380,7 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       exports, `netsift-api-testkit` ; mêmes 100 routes et mêmes couches, 223 types ts-rs identiques, 276 tests
       déplacés sans perte, `export_bindings` sur tout le workspace. Après modification d'une vue (`docs/perf/build.md`) :
       lib de l'API 5,6 -> 1,8 s, tests de la vue 9,1 -> 1,9 s, `./x.sh check` 274 -> 196 s.
-      Suivis : `tokio` en dépendance normale des crates de vues pour leurs seuls tests ; règle « reqwest seulement
-      dans `api-online` » à imposer par `deny.toml` (`[bans]`, `wrappers`) ; fichier `.part` d'un téléchargement de
-      mise à jour laissé dans le dossier choisi si l'arrêt tombe entre sa création et la prise du garde (déjà sur
-      `main` avant le découpage, décrit dans `netsift-api-online/src/updates/tests.rs`).
+      Suivis : voir phase 6.
       Avis RUSTSEC-2026-0596 (`etherparse` 0.21.0, itération des extensions IPv6 d'un paquet lu en mode « lax »),
       publié après la CI précédente, a fait échouer le job « Licences et avis de sécurité » de 41edd18 : NetSift n'est pas
       touché (extensions parcourues par `netsift-dissect/src/ipext.rs`), corrigé par `etherparse` 0.21.1 dans les deux
@@ -696,10 +400,7 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       migrations, étapes et `StoreRecord` identiques, aucun test perdu. Les index secondaires d'un import sont supprimés au
       démarrage du writer (testé). Après modification d'une requête d'ARP : 6 crates recompilées au lieu de 10,
       `./x.sh check` 492 -> 337 s sous charge.
-      Suivis : `netsift-engine` et `netsift-api-files` recompilent à chaque modification d'un groupe (ils dépendent de
-      l'assemblage) ; `ModuleRows` reste une liste centrale du socle ; `Assembly::CORE_ONLY` réservé aux tests ;
-      `./x.sh check` ne voit pas les crates retirées (yanked) tant que l'index en cache n'est pas rafraîchi (incident
-      `pin-project-lite` du 2026-12-02, 8558a9b).
+      Suivis : voir phase 6.
 - [x] **P5.23** `refactor/analyze-split` — Demande de l'utilisateur le 2026-11-23 : même découpage pour
       `netsift-analyze` (environ 23 000 lignes dont 5 500 de tests). Socle (trait `Analyzer`, `PacketCtx`/`StreamCtx`,
       bornes partagées entre shards, classification, services et ports connus, aides de test) dans une crate, analyseurs
@@ -716,8 +417,7 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       réglage d'analyseur ; `netsift-analyze` réduite au registre et aux réexports (une ligne par module). Mêmes 16
       analyseurs, instantanés identiques, aucun test perdu. Après modification d'ARP (`docs/perf/build.md`, sous forte
       charge) : lib `netsift-engine` 4,9-8,0 -> 1,8 s, tests de l'analyseur 5,1 -> 1,1 s.
-      Suivis : mesurer le coût de `lift` au prochain `./x.sh bench` sur machine au repos (estimé < 1 %) ;
-      `Credential` non boxé (environ 270 octets déplacés par enregistrement).
+      Suivis : voir phase 6.
 - [x] **P5.24** `refactor/parallel-friendly` — Demande de l'utilisateur le 2026-11-23 : pouvoir paralléliser les
       tâches sans conflits. Chaque vague 5.A/5.B a buté sur les mêmes listes partagées, éditées par toutes les branches :
       `ui/src/app/nav.ts` et le routeur, `ui/tests/visual/shots.spec.ts` (985 lignes), `ui/src/i18n/` (`en.ts`, `fr.ts`,
@@ -737,10 +437,7 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       manifeste (`<id>.view.ts` : navigation, chargement, `timeRange`) et son dictionnaire `<id>.i18n.ts`, captures par
       vue (`ui/tests/visual/views/`, mêmes 75 captures), démo, tests d'équivalence d'import et graines de fuzz par
       protocole, mesures dans `docs/perf/<sujet>.md` ; points d'assemblage restants listés dans `docs/GIT_WORKFLOW.md`.
-      Suivis de revue : une vue nommée comme une clé i18n hors vue (`session`, `settings`...) ou un type d'identifiant
-      déclaré par deux protocoles est écrasé sans erreur (test à ajouter dans `ui/src/views/registry.test.ts`) ;
-      `scripts/ct/shots.sh` affiche « Vue inconnue » sur une erreur de compilation d'un fichier de captures ; noms
-      des fichiers de graines renumérotés (contenus identiques).
+      Suivis : voir phase 6.
 - [x] **P5.15b** `feat/mqtt-ws-tls` — Après P5.15a, en parallèle de P5.16 et P5.17. MQTT sur WebSocket (Upgrade HTTP,
       sous-protocole `mqtt`, trames WebSocket RFC 6455 démasquées dans l'analyseur HTTP existant et confiées au moteur
       MQTT, ADR à écrire ; `permessage-deflate` en métadonnées seulement). MQTT sur TLS (8883) : pas de déchiffrement,
@@ -766,8 +463,7 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
       recopiées), migration 1800 et étape `mqttsn` (fins résolues contre la fin de capture, rejouable après un ajout),
       routes `/mqtt/sn/...`, sous-onglet MQTT-SN à cinq sections, démo, équivalence 1/4/7 shards (réveil, borne d'une
       heure, candidates concurrentes), fuzz. `MODULE_EXTRAS` unifie les comptes additionnels de MQTT-SN et IBM MQ.
-      Suivis : passerelles sous une plage de la moitié de la session au-delà de 300 ms (206-396 ms) ; libellé stocké
-      `mqtt_sn` (et `ibm_mq`) au lieu du tiret de la spec.
+      Suivis : voir phase 6.
 - [x] **P5.17** `feat/ibm-mq` — MQSeries / IBM MQ (TCP 1414 et détection sur l'en-tête `TSH`) : canaux, gestionnaire
       de files, files, utilisateur annoncé (vers Credentials s'il est présent), opérations (CONNECT, OPEN, PUT, GET),
       tailles de messages, version et plateforme. Risque : pas de RFC, format documenté seulement en partie par IBM
@@ -781,10 +477,7 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
       initiale stricte, segments bornés avec resynchronisation, appariement par conversation, descripteurs, messages
       continués, identifiants masqués, libellés et canal SNI calculés à l'import), migrations 1900/1901 (`mq_*`,
       `tls_sessions.mq_channel`), 9 routes, vue « IBM MQ » (décodage partiel, 5 sous-onglets dont Chiffré), démo,
-      équivalence 1/4/7 shards, fuzz. Suivis : gestionnaires (260-480 ms) et files (410 ms) au-delà de 300 ms sur la
-      session entière (page de 50 pour les files, index couvrant ou étape idempotente) ; `Debug` manuel de `Side.buf` et
-      `Probe.data` ; segments de continuation inutilement en tampon ; chemins de budget atteint non testés ; lien « Voir
-      aussi IBM MQ » dans MQTT ; validation sur une capture réelle.
+      équivalence 1/4/7 shards, fuzz. Suivis : voir phase 6.
 
 ### Vague 5.C — Vues d'agrégation (après 5.A et 5.B)
 
@@ -796,8 +489,7 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
       lots, lectures bornées sans décompression : format, catégorie, nom trompeur), migration 2000 ; vue Documents
       (filtres, statistiques, détail, téléchargement en pièce jointe seulement, `.bin` ajouté aux exécutables, HTML, SVG,
       XML et Office à macros) ; démo et fixtures. SMB non couvert : tâche P5.25.
-      Suivis : statistiques sous une plage de la moitié de la session au-delà de 300 ms (à remesurer sur machine calme) ;
-      pas de cible de fuzz pour le classeur (crate `fuzz/` sans dépendance au store) ; objet classé sans blob jamais reclassé.
+      Suivis : voir phase 6.
 - [x] **P5.25** `feat/smb-files` — Noté par P5.11 le 2026-12-06 : extraction des fichiers transférés par SMB2/3
       (CREATE, READ, WRITE, CLOSE, recollage par identifiant de fichier, bornes de réassemblage et budget des objets
       ADR-016/ADR-023) vers la table `objects` (`source = 'smb'`), visibles dans Pictures et Documents. SMB1 hors périmètre
@@ -815,9 +507,8 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
       `/hosts/{ip}` en 8 sections repliables, chacune servie par la crate de vues du groupe qui possède ses tables
       (modules `host_<groupe>` du store) ; `HostLinkContext` posé une fois, adresses en texte dans les éléments
       interactifs (`NoHostLink`, filet automatique) ; migration 2400 (index couvrants des flux par adresse à la place de
-      `flows_src_ip`/`flows_dst_ip`, index client HTTP, TLS et DNS, `INDEXED BY` vérifié avec repli). Suivis : filtre
-      d'hôte complet dans Credentials ; index par adresse sur `objects` ; coût de la migration à la première ouverture
-      d'une grosse session ancienne (non mesuré) ; serveur à 200 000 transactions HTTP au-delà de 300 ms.
+      `flows_src_ip`/`flows_dst_ip`, index client HTTP, TLS et DNS, `INDEXED BY` vérifié avec repli). Suivis : voir
+      phase 6.
 
 ### Vague 5.D — Moteur (indépendante des onglets)
 
@@ -830,9 +521,7 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
       en deux, anomalies de jonction comme un import unique ; toutes les étapes rejouées, bases de plages supprimées,
       compteurs additifs cumulés ; drapeau `import.append_running` qui empêche une ouverture concurrente de lancer les
       étapes, comparaison sur l'entrée du catalogue lue. Équivalence « A puis B » / « A+B » testée table par table.
-      Suivis : un ajout rejoue toutes les étapes sur toute la session (coût de la phase `finalizing`) ; budget des objets
-      repart à zéro à chaque ajout ; très courte fenêtre entre le dernier contrôle du drapeau dans `upgrade` et le
-      lancement des étapes ; pas de test moteur d'un échec avant la première écriture.
+      Suivis : voir phase 6.
 - [x] **P5.14** `feat/watch-folder` — Surveillance d'un dossier en direct, après P5.13.
       Fusionné le 2026-12-06 (8cf3097, ADR-041) : sondage du dossier toutes les 5 s (sans notification système, borné à
       100 000 entrées), les deux fichiers de capture les plus récents (par date et par nom) jamais lus, un fichier lu
@@ -860,8 +549,8 @@ Après P5.15a (MQTT-SN en sous-onglet de MQTT, IBM MQ en onglet séparé, en par
       document neutre traduit en/fr, rendu HTML avec CSP par hash de la feuille de style, SVG générés en Rust, impression
       A4), 14 règles de risque testées et reliées à leurs preuves, synthèse de 2 pages et rapport technique ; jobs
       `POST /sessions/{id}/reports` (2 simultanés, annulation avec `sqlite3_interrupt`, refus en lecture seule),
-      `netsift report`, vue « Rapports ». 5 s et 16 Mio pour le rapport technique d'une session de 5 Go. Suivis : le
-      rapport n'expose pas encore les fichiers SMB ni MQTT chiffré ; aide de l'étendue qui répète « Toute la session ».
+      `netsift report`, vue « Rapports ». 5 s et 16 Mio pour le rapport technique d'une session de 5 Go. Suivis : voir
+      phase 6.
 - [x] **P5.19** `feat/reports-pdf` — PDF natif des deux rapports, généré côté Rust depuis le même modèle que P5.18
       (crate pure Rust à licence permissive à choisir et justifier dans un ADR : polices embarquées, tableaux,
       graphiques vectoriels, taille du binaire). Après P5.18.
@@ -897,12 +586,16 @@ tolérable (GTK3 de Tauri, vague 3.A). Hors périmètre sauf demande : identifia
 
 ### Vague 6.0 — Tri (séquentiel, avant les autres vagues)
 
-- [ ] **P6.0** `docs/followups-triage` — Vérifier dans le code chaque suivi des phases 0 à 5 (sections « Suivis »,
+- [x] **P6.0** `docs/followups-triage` — Vérifier dans le code chaque suivi des phases 0 à 5 (sections « Suivis »,
       « Suivis de revue », « Limites », « À vérifier ») : réglé -> retiré ; ouvert -> rattaché à une tâche de la
       phase 6 (ajouté à sa description) ou listé dans un reliquat « non planifié » en fin de phase, avec sa source
       (tâche et date). Les blocs « Suivis » des phases 0 à 5 sont ensuite remplacés par un renvoi vers la phase 6, les
       descriptions de tâches fusionnées restent intactes. Documentation seulement, aucun code. Livrable relu par
       l'orchestrateur avant de lancer 6.A.
+      Fait le 2026-12-10 : 302 suivis vérifiés dans le code, 79 retirés (réglés, abandonnés par décision documentée ou
+      simples informations), 99 rattachés (54 déjà dans une tâche de la phase 6 ou dans « À faire par l'utilisateur »,
+      45 ajoutés aux descriptions ci-dessous), 124 non planifiés (reliquat en fin de phase). Retiré aussi de P6.3 : le
+      fichier temporaire de `settings.json` a déjà un nom unique.
 
 ### Vague 6.A — Robustesse et outillage (parallèle, après 6.0)
 
@@ -911,20 +604,29 @@ tolérable (GTK3 de Tauri, vague 3.A). Hors périmètre sauf demande : identifia
       composant ou fonction commune d'affichage côté UI qui les rend visibles (`[U+XXXX]` ou marque discrète) et
       empêche un nom ou une URL de s'afficher autrement que sa valeur, sur le modèle de `netsift-report/src/text.rs`
       (ADR-045) ; copie de la valeur brute inchangée. Recensement des vues, tests UI, captures `shots` des vues
-      touchées.
+      touchées. Inclut la copie d'URL de la visionneuse de Pictures, qui copie la valeur nettoyée au lieu de la brute
+      (`PictureViewer.tsx`, P3.6, 2026-11-09).
 - [ ] **P6.2** `chore/gate-parity` — `./x.sh check` échoue sur un avis de sécurité comme la CI (licences et avis) et
       rafraîchit l'index pour voir les crates retirées ; `scripts/ct/*.sh` dans la liste shellcheck de la CI ; `clean`
       (et `.origin`) dans `x.ps1` ; test de collision dans `ui/src/views/registry.test.ts` (vue nommée comme une clé
       i18n hors vue, type d'identifiant déclaré par deux protocoles) ; `scripts/ct/shots.sh` qui affiche l'erreur de
-      compilation au lieu de « Vue inconnue ».
+      compilation au lieu de « Vue inconnue ». Aussi : durée de la partie UI du gate bornée (un Vitest s'est bloqué
+      sous forte charge, vague 2.A, 2026-11-08) ; actions tierces de `ci.yml` épinglées par SHA comme dans
+      `release.yml` (P4.1, 2026-11-15) ; décider si `wt.sh merge` lance `shots` (ou le test de fumée desktop) pour les
+      branches qui touchent l'UI, la CI le fait et le gate local non (vague 2.B, 2026-11-08).
 - [ ] **P6.3** `feat/exports-housekeeping` — Liste et suppression des fichiers de `<données>/exports/` depuis l'UI
       (PCAP et rapports), purge des fichiers d'un job annulé ou en échec ; confirmation de fermeture du desktop pendant
-      un export ou un rapport ; nettoyage des `.part` orphelins (téléchargements GeoIP et mises à jour) ;
-      `settings.json` lu champ par champ (un champ mal typé ne remet plus tout à défaut) et fichier temporaire à nom
-      unique.
+      un export ou un rapport ; nettoyage des `.part` orphelins (téléchargements GeoIP et mises à jour, dont celui d'une
+      mise à jour arrêtée entre sa création et la prise du garde, P5.21, 2026-11-30) et des `.tmp` de blobs et de
+      miniatures laissés par un plantage (P3.3, 2026-11-08) ; `settings.json` lu champ par champ (un champ mal typé de
+      `online` remet encore tout à défaut) ; `ExportJob.path` exposé mais inutilisé par l'UI de Save PCAP, à utiliser ou
+      retirer (P4.3, 2026-11-15).
 - [ ] **P6.4** `test/fuzz-gaps` — Cible de fuzz du classement des documents (P5.11, sans dépendre du store depuis
       `fuzz/` : extraire la partie pure) ; fuzz de l'appariement contrôle/données FTP et des budgets (P5.8) ; campagne
-      longue `capture` pour les `panic!` internes de ruzstd (P5.7), résultats dans `docs/FUZZING.md`.
+      longue `capture` pour les `panic!` internes de ruzstd (P5.7), résultats dans `docs/FUZZING.md`. Aussi : tests
+      des blocs LZ4 non compressés en mode chaîné et de l'erreur `content size mismatch` (P5.7, 2026-11-22) ; chemins
+      « budget atteint » d'IBM MQ non testés (P5.17, 2026-12-06) ; campagnes `analyzers` et `pipeline` à prolonger
+      (P4.1, 2026-11-15).
 
 ### Vague 6.B — Performance (2 en parallèle au plus, après 6.A)
 
@@ -937,9 +639,18 @@ Préalable (orchestrateur) : `./x.sh bench` sur machine au repos, liste à jour 
 - [ ] **P6.6** `perf/files-traffic` — Statistiques `/objects` et Documents sous large plage ; `/dns/servers` sous plage
       (1,39 s à 6 jours mesurée en P5.2b, à remesurer) ; SSDP (`/ssdp/devices` en N+1, `/stats` sous réflexion) ;
       inondation de MAC aléatoires dans Ethernet (`count(DISTINCT)`, `q LIKE`) ; statistiques des sessions FTP.
+      À mesurer ou reprendre aussi : `/objects` trié par `o.id` sous plage alors que `first_ts` est celui de la plage,
+      coût de `RANGE_PAIRS` (paires DNS) sur un gros LAN mDNS/LLMNR, `/summary` et `/http/stats` proches de la cible
+      (P5.2a, 2026-11-22) ; tables du graphe construites à la première requête Network sous plage (environ 2,4 s) et
+      index des conversations à la demande (P5.2b, 2026-11-22) ; ARP jamais mesuré sur le banc, `top_senders` environ
+      500 ms dans le pire cas forgé (P5.3, 2026-11-22) ; Ethernet < 300 ms non mesuré (P5.4, 2026-11-22) ; index par
+      adresse sur `objects` et serveur à 200 000 transactions HTTP au-delà de 300 ms dans la fiche hôte (P5.12,
+      2026-12-06).
 - [ ] **P6.7** `perf/incremental-append` — Un ajout de chunks (ADR-040) ne rejoue plus toutes les étapes de fin
       d'import sur toute la session : étapes incrémentales quand c'est possible, budget des objets qui ne repart plus
-      de zéro ; équivalence « A puis B » / « A+B » conservée table par table. Après P6.5 et P6.6.
+      de zéro ; équivalence « A puis B » / « A+B » conservée table par table. Après P6.5 et P6.6. Aussi : très courte
+      fenêtre entre le dernier contrôle du drapeau `import.append_running` dans `upgrade` et le lancement des étapes ;
+      pas de test moteur d'un échec avant la première écriture (P5.13, 2026-12-06).
 
 ### Vague 6.C — Compléments fonctionnels (parallèle, après 6.A)
 
@@ -950,14 +661,157 @@ Préalable (orchestrateur) : `./x.sh bench` sur machine au repos, liste à jour 
 - [ ] **P6.10** `feat/watch-rotation` — Surveillance de dossier (ADR-041) : noms réutilisés (`tcpdump -C -W`),
       compression après rotation, action « Terminer la surveillance » qui ajoute les derniers chunks fermés.
 - [ ] **P6.11** `feat/protocol-detection` — Détection hors port connu de FTP et SIP (heuristique stricte, comme MQTT) ;
-      STARTTLS (SMTP, IMAP, POP3, FTP) vu comme passage en TLS dans la session et l'onglet TLS.
+      STARTTLS (SMTP, IMAP, POP3, FTP) vu comme passage en TLS dans la session et l'onglet TLS. Aussi : les émetteurs
+      d'identifiants (FTP, POP3, IMAP, SMTP, LDAP, SNMP) ne reconnaissent leur protocole que par port connu (P3.7,
+      2026-11-14).
 
 ### Vague 6.D — Finition de l'UI (après 6.A, relue par `ui-reviewer`)
 
 - [ ] **P6.12** `fix/ui-mobile` — Défauts à 375 et 768 px relevés par les revues : défilements imbriqués, tableaux
       faits main (DNS, Open Ports, Servers, SMB, Credentials) en mode cartes de `DataTable`, frise des chunks lisible et
       trou d'un fichier manquant visible, détails qui défilent dans la liste (SSDP, SIP), placeholders et badges coupés.
+      Relevés précis : tableau des conversations sans indice de défilement à 375/768 px (P3.4, 2026-11-08) ; IP/port
+      tronqués dans les chemins Credentials à 768 px, placeholder de recherche TLS coupé à 375 px (P4.4, 2026-11-15) ;
+      segmenté des versions TLS sur deux lignes à 375 px, cartes mobiles hautes (Conversations, Sources), règle « pas de
+      tri sous `md` en mode cartes » à écrire dans `UI_GUIDELINES.md` (P5.1, 2026-11-22) ; indicateur d'import à côté
+      de la pastille de plage jamais capturé à 375 px, colonne Rôles SMB étroite à 768 px (P5.2a, 2026-11-22) ;
+      StatCards sur 2 colonnes à 375 px (P5.4, 2026-11-22) ; `<pre>` brut de SSDP encore en `max-h` (défilement
+      imbriqué, P5.6, 2026-11-23).
 - [ ] **P6.13** `fix/ui-consistency` — Une seule forme de la mention « Session entière » (y compris Credentials et
       Open Ports) ; pastille de `Badge` visible sur une rangée dépliée ; couleurs distinctes SMB/NetBIOS et DNS/DHCP ;
       voile des dialogues visible en sombre ; « Captures » hors de l'intitulé « Session » de la barre latérale ;
       alignement des cartes de Paramètres ; libellé de `StatCard` tronqué avec infobulle. Après P6.12.
+      Relevés de la revue visuelle de P5.1 (2026-11-22) : couleur des barres `BarList` sans logique entre vues ;
+      bandes de filtres de Network (bascules), Pictures (deux `select`) et Servers (pas de recherche) ; légendes des
+      catégories d'adresses différentes entre Connections et Network ; flèche `→` en caractère dans SMB ; IP du titre
+      du panneau des flux (Connections) hors `Endpoint` ; donut SMB sans total ; couleur de `Timestamp` inégale ;
+      drapeau en double dans `NodePanel` ; cellule « smb, tcp, tls » collée au bord et nom de certificat très court
+      dans TLS à 1280 px. Aussi : badge « Auto-signé » coupé à 1280 px (P4.4, 2026-11-15) ; colonne Source de
+      Credentials très large à 1920 px (P3.7, 2026-11-14) ; badges de méthode SIP en couleur d'accent (P5.6,
+      2026-11-23) ; « Session entière » sur deux lignes dans le détail SMB de Servers à 1280 px (P5.20, 2026-11-23) et
+      rognée d'un caractère dans les colonnes Paires d'Ethernet à 768 px (P5.4, 2026-11-22).
+
+### Non planifié (reliquat du tri P6.0)
+
+Suivis encore ouverts au 2026-12-10, sans tâche de la phase 6 adaptée ou trop petits pour en justifier une ; à reprendre
+à la demande ou dans une tâche voisine. Source entre parenthèses.
+
+Robustesse et sécurité :
+
+- Captures hostiles : l'inventaire d'un dossier suit un lien symbolique vers un fichier hors de la racine autorisée
+  (`fs/browse` est réglé ; vague 2.A, 2026-11-08) ; blobs écrits sans `fsync` (P3.3, 2026-11-08) ; l'API lit l'original
+  d'un objet avant de prendre le jeton du sémaphore de décodage (P3.6, 2026-11-09).
+- Secrets : URI gardées avec leur chaîne de requête (`?password=`) dans `http_transactions` et son FTS (masquer ou
+  assumer), test d'absence des secrets dans les journaux limité à l'import, pas aux routes de l'API (P3.7, 2026-11-14) ;
+  jeton passé en nom d'utilisateur MQTT affiché en clair (P5.15a, 2026-11-23) ; clé Digest SIP non token et mot de
+  passe d'URI coupé par une borne laissés en clair dans le brut (messages malformés, P5.6, 2026-11-23) ; `Debug`
+  dérivé de `Side.buf` et `Probe.data` d'IBM MQ (P5.17, 2026-12-06) ; fuites Telnet documentées (frappe anticipée,
+  invite absente ou non reconnue sans écho négocié, mot de passe tapé à `login:`, P5.9, 2026-11-23).
+- Bornes par shard au lieu de globales (ADR-023) : Telnet 32 Mio (P5.9, 2026-11-23), FTP sur une paire très chargée
+  (P5.8, 2026-11-23) ; budget mémoire global des lecteurs en fusion k-voies (64 x 32 Mio en zstd, P5.7, 2026-11-22) ;
+  pas de plafond disque global des bases de plages (P5.2b, 2026-11-22).
+- Lecture compressée (P5.7, 2026-11-22) : mot de bloc LZ4 `0x80000000` lu comme bloc vide ; `skip_leading_frames`
+  accepte un pcap non compressé précédé d'une trame ignorable ; taille de contenu zstd non comparée sans somme de
+  contrôle ; codec non exposé par l'API (`ChunkInfo.compressed` booléen, fichier sans suffixe connu) ; snapshot de
+  déterminisme des fixtures lié aux versions des encodeurs, à dire dans le test.
+- Desktop : session restée `importing` si le writer dépasse `STOP_LIMIT` (récupérée au lancement suivant), démarrage
+  refusé sur `catalog.db` corrompu sans réparation dans l'app, second lancement pendant l'arrêt de l'API (~15 s) qui
+  quitte sans fenêtre (vague 2.B, 2026-11-08) ; arrêt pendant des constructions de plages en file (P5.2b, 2026-11-22).
+- GeoIP hors Unix : pas d'identifiant de fichier (inode 0), un remplacement externe de même taille et même date
+  reste invisible pour `/server-info` (G1 et vague 2.B, 2026-11-08) ; pas de test d'une coupure en cours de corps
+  d'un téléchargement (G1, 2026-11-08).
+- Sessions et API : `Stats::read` avale les erreurs ; `SessionGate` laisse passer une session au schéma trop récent ;
+  Connections et Open Ports vides au lieu de « non analysé » sur une session migrée ; messages d'erreur génériques
+  hors Overview (`fix/session-migrate-on-open`, 2026-11-08) ; identifiants de conversations instables après un import
+  interrompu, chemins UNC Windows, `OnceLock` du dossier temporaire en `--read-only` (P5.2b, 2026-11-22) ;
+  `useSessions` ignore `truncated` (liste coupée à 5 000 sans avertissement), coût de `GET /sessions?limit=1000` non
+  mesuré, trous et chevauchements publiés en fin de lecture seulement (vague 2.A, 2026-11-08) ; une borne de plage
+  seule acceptée par l'API mais pas par l'UI (P5.2a, 2026-11-22) ; objet classé sans blob jamais reclassé (P5.11,
+  2026-12-06).
+- Fixtures : `TsResolution::units_from_ns` multiplie sans contrôle (débordement au-delà de 10^-29 s) ; nommages
+  tcpdump `-W` et `-G` (vague 1.A, 2026-11-08) ; `netsift-store/tests/writer.rs` utilise `"link-local"` au lieu de
+  `link_local` (vague 2.A, 2026-11-08).
+
+Performance hors vague 6.B :
+
+- Fin d'import 44,5 s (index, DNS, FTS HTTP, réseau) et writer pendant la lecture 41 s ; neuf requêtes entre 150 et
+  300 ms ; premier `setOption` ECharts environ 90 ms et mesures dans WebKitGTK ; miniatures sans phase propre dans la
+  progression (sous « Finalisation n/N », aussi P3.6) ; plan Probe/Lookup choisi sur la catégorie seule (P4.8,
+  2026-11-15).
+- Repli `server_evidence_source` très lent sans `flows_service` ; repli `LIKE` sans pliage de casse Unicode ;
+  définitions d'index invalides détectées par le texte d'erreur ; test « import sans étapes » qui retouche une base
+  finie au lieu d'arrêter le writer ; pic disque en fin d'import (WAL de la taille des index) ; rapports de bench en
+  français (P4.2, 2026-11-15).
+- Étape réseau lente au-delà de 2 M conversations (33 s, P3.9, 2026-11-14) ; coût de `lift` à mesurer au prochain
+  bench et `Credential` non boxé (P5.23, 2026-12-03) ; coût de la migration 2400 à la première ouverture d'une grosse
+  session ancienne (P5.12, 2026-12-06) ; recherche `q` de Telnet linéaire en volume de texte (P5.9, 2026-11-23).
+
+Compléments d'analyse :
+
+- HTTP : aperçu de corps de 4 Kio au lieu de 64 ; un seul `Content-Encoding` décodé ; compteurs de méthodes qui
+  ignorent la recherche ; connexion prise en cours de route sans SYN-ACK orientée par son premier paquet (P3.2,
+  2026-11-08).
+- TLS : DTLS non traité, une session TLS par flux (P3.3, 2026-11-08). MQTT : pas de resynchronisation des trames
+  WebSocket après une perte, HTTP/2 et WebSocket chiffré non reconnus (P5.15b, 2026-12-06).
+- SMB1 sans extended security (défi dans la réponse NEGOTIATE), dialecte et signature SMB1 non extraits (P3.5,
+  2026-11-08).
+- Servers : DHCPv6, option overload, options longues et NTP broadcast non décodés (P3.8, 2026-11-09).
+- Credentials : formulaires JSON, HTTP Digest, SASL NTLM/GSS dans LDAP/SMTP, littéraux IMAP `{n}`, APOP sans ligne
+  hashcat ; entrée repliée = détails de la première observation (SNMP Set non distingué de Get) (P3.7, 2026-11-14).
+- FTP : `LPRT`/`LPSV` (P5.8, 2026-11-23). SSDP : réponses depuis un port autre que 1900, ordre des appareils à égalité
+  selon `rowid` (P5.5, 2026-11-22). SIP : raison d'un statut = `min(reason)`, SIP sur WebSocket, octets RTP en compte
+  exact (P5.6, 2026-11-23). ARP : signes limités aux 16 premières MAC, « simultané » jugé sur l'étendue
+  premier-dernier message, filtre `ip` sur une IP très présente (P5.3, 2026-11-22). IBM MQ : segments de continuation
+  inutilement en tampon, validation sur une capture réelle (P5.17, 2026-12-06). Libellés stockés `mqtt_sn` et
+  `ibm_mq` au lieu du tiret des specs (P5.16, 2026-12-06).
+- Save PCAP, limites écrites dans `netsift-engine/src/export.rs` : flux de même 5-tuple aux fenêtres qui se
+  recouvrent exportés ensemble, fichier unique relu depuis le début (pas d'index d'offsets), fragments arrivés avant
+  le premier et erreurs ICMP non inclus, snaplen 0 hors première interface d'un chunk pcapng (P4.3, 2026-11-15).
+
+UI et vues :
+
+- Connections : cartes choroplèthes absentes (top 5 pays), pas de sélecteur de tri ni de filtre protocole/catégorie
+  (l'API les propose), étiquettes du chord masquées par collision, conversations orientées par l'initiateur, routes
+  `/open-ports*` contre `/ports*` de `specs/open-ports.md` ; badges de la barre latérale jamais alimentés (P3.4,
+  2026-11-08).
+- Network : formes de nœud par catégorie et forme « serveur » (encore dans la spec), export PNG/SVG, captures du mode
+  Countries, du nœud cluster et de la couleur Public, rôles affichés quand Servers est « non analysé » (P3.9,
+  2026-11-14) ; les captures acceptent la liste sans WebGL même à 1280 px (P5.1, 2026-11-22).
+- DNS : Sankey optionnel, carte du monde hors du test de fumée desktop (P3.1, 2026-11-08). SSDP : graphe facultatif
+  (P5.5, 2026-11-22). SMB : ni filtre ni recherche dans l'en-tête de carte (P3.5, 2026-11-08).
+- Credentials : `SecretValue` affiche la longueur du secret alors que la spec parle de points (à trancher) ; captures
+  du badge « Metadata only », de l'état vide et de « non analysé » (P3.7, 2026-11-14).
+- Pictures : objet FTP affiché « Hôte / Type déclaré : Inconnu », aide de recherche « URL or host » (P5.8,
+  2026-11-23). SIP : vue vide si l'étape `sip` n'a pas tourné, indicateur « en attente » à prévoir (P5.6,
+  2026-11-23). Telnet : option « déplié au départ » d'`ExpandableList`, session tronquée longue à parcourir dans la
+  liste de 640 px, écrans plein écran non rejoués (P5.9, 2026-11-23).
+- Composants : `DataTable` virtualisé sans `scrollMargin` pour l'en-tête collant, redimensionnement des colonnes au
+  clavier (phase 0, 2026-11-07) ; navigateur de fichiers de `GeoipSection` dupliqué de celui de l'import (G1,
+  2026-11-08) ; libellé accessible des lignes `BarList` sans valeur ni raison de faiblesse (P5.1, 2026-11-22).
+- i18n (P4.4, 2026-11-15) : raisons `read_error`/`skipped_record` envoyées en anglais par le moteur (codes stables à
+  traduire par l'UI) ; `limit` des anomalies non groupé ; `Intl.DisplayNames` recréé à chaque appel
+  (`lib/countries.ts`) ; dépendance circulaire `i18n/index.ts` <-> `lib/format.ts` ; faux négatifs connus de
+  `hardcoded.test.ts` ; espaces insécables littérales dans `OverviewView.tsx` et `ProgressStep.tsx`.
+
+Outillage, release et dépendances :
+
+- Hook `.claude/hooks/guard-toolchain.sh` qui découpe la commande sans tenir compte des guillemets (commandes passées
+  au conteneur, heredocs) : modification réservée à l'utilisateur (phase 0, 2026-11-07).
+- `release.sh` propose de pousser un tag présent seulement en local sans inviter à vérifier son commit ; proc-macros
+  et outils de build listés sans être embarqués, preflight Tailwind et polyfill Vite non listés (P4.5, 2026-11-15).
+- Base GeoIP du bundle sans mois DB-IP enregistré (`scripts/ci/geoip.sh` pourrait l'écrire, P4.9, 2026-11-15) ;
+  `wait_imports` partage une seule borne `IMPORT_GRACE` entre imports et téléchargement (P4.10, 2026-11-15).
+- Override `minimatch` de `ui/package.json` à retirer quand eslint l'acceptera (vague 3.A, 2026-11-08).
+- `tokio` en dépendance normale des crates de vues `local`, `web`, `messaging`, `traffic` pour leurs seuls tests
+  (P5.21, 2026-11-30) ; `netsift-engine` et `netsift-api-files` recompilés à chaque modification d'un groupe,
+  `ModuleRows` liste centrale du socle, `Assembly::CORE_ONLY` réservé aux tests (P5.22, 2026-12-03).
+- Pièges à reporter dans `docs/GIT_WORKFLOW.md` ou le skill `dev-env` : `./x.sh -C <worktree> check` exécute le
+  `x.sh` de la racine, une branche qui modifie le gate le teste avec celui du worktree (P4.1, 2026-11-15) ; passer `t`
+  en paramètre d'un helper peut faire échouer `tsc` (type trop profond), passer plutôt les libellés (P3.2,
+  2026-11-08) ; noms de journaux uniques dans le scratchpad partagé entre agents (P5.6, 2026-11-23).
+
+Vérifications manuelles hors de la liste « À faire par l'utilisateur » :
+
+- Sur un bundle : téléchargements `<a download>` de Pictures, Documents et des exports d'identifiants (P3.6,
+  2026-11-09) ; téléchargement réel de la base GeoIP (G1, 2026-11-08) et réponse de DB-IP au `HEAD` (P4.9,
+  2026-11-15) ; export Save PCAP de plusieurs Go, progression et annulation (P4.3, 2026-11-15).

@@ -636,3 +636,75 @@ fn stats_equal_the_former_statements() {
         );
     }
 }
+
+/// More distinct (suite, version) cells than [`MAX_CELLS`] (both are 16-bit fields that a hostile
+/// capture chooses): the cells are dropped past the bound and the matrix comes from a second pass,
+/// with the same figures as the former statements.
+#[test]
+fn stats_past_the_cell_bound_equal_the_former_statements() {
+    let conn = db();
+    let side = 70_u16;
+    for v in 0..side {
+        for s in 0..side {
+            let id = u64::from(v) * u64::from(side) + u64::from(s) + 1;
+            let mut row = session(
+                id,
+                i64::try_from(id).unwrap() * 1_000_000,
+                Some(0x1000 + v),
+                Some(0x2000 + s),
+            );
+            row.cipher_names.clear();
+            row.client_hello = None;
+            row.server_hello = None;
+            if v < 3 {
+                // A few frequent suites and versions.
+                row.cipher_suite = Some(0x1301);
+            }
+            put(&conn, row);
+        }
+    }
+    let cells: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM (SELECT 1 FROM tls_sessions GROUP BY cipher_suite, version)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(usize::try_from(cells).unwrap() > MAX_CELLS, "{cells}");
+    for range in [None, TimeRange::new(0, 2_000_000_000)] {
+        for (versions, suites, sni) in [(5, 5, 5), (8, 15, 15)] {
+            let limits = StatsLimits {
+                versions,
+                suites,
+                sni,
+            };
+            let mut got = stats(&conn, limits, range).unwrap();
+            got.pairs.sort_unstable();
+            assert_eq!(
+                got,
+                stats_before(&conn, limits, range),
+                "{range:?} {limits:?}"
+            );
+            assert!(
+                got.pairs.len()
+                    <= (usize::try_from(versions).unwrap() + 1)
+                        * (usize::try_from(suites).unwrap() + 1)
+            );
+        }
+    }
+}
+
+/// The tally keeps one entry per suite and per version, and its cells up to [`MAX_CELLS`] only.
+#[test]
+fn suite_tally_is_bounded() {
+    let mut tally = SuiteTally::new();
+    for v in 0..300_u16 {
+        for s in 0..300_u16 {
+            tally.add((Some(s), Some(v)), Some("NAME"), None, 1, 0);
+            assert!(tally.cells.as_ref().is_none_or(|c| c.len() <= MAX_CELLS));
+        }
+    }
+    assert!(tally.cells.is_none());
+    assert_eq!((tally.versions.len(), tally.suites.len()), (300, 300));
+    assert_eq!(tally.sessions, 90_000);
+}

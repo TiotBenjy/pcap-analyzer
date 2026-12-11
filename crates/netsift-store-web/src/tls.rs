@@ -289,14 +289,16 @@ impl TlsSessionRow {
         }
         for (position, c) in self.certificates.iter().enumerate() {
             c.insert(conn)?;
+            // The time of the session, for the certificates of a time range (migration 2600).
             conn.prepare_cached(
-                "INSERT OR IGNORE INTO tls_session_certificates (session_id, position, sha256) \
-                 VALUES (?1, ?2, ?3)",
+                "INSERT OR IGNORE INTO tls_session_certificates (session_id, position, sha256, ts) \
+                 VALUES (?1, ?2, ?3, ?4)",
             )?
             .execute(params![
                 id,
                 i64::try_from(position).unwrap_or(i64::MAX),
-                c.sha256
+                c.sha256,
+                self.ts
             ])?;
         }
         for n in &self.cipher_names {

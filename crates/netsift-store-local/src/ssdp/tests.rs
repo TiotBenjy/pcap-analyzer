@@ -118,14 +118,85 @@ fn devices_fold_per_uuid_and_address() {
     assert_eq!(gw.location, "http://192.168.1.1/d21.xml");
     assert_eq!(page.items[1].uuid, "tv");
     assert_eq!(
-        device_targets(&conn, "gw", v4(1), 16).unwrap(),
+        devices_targets(&conn, &page.items, 16).unwrap(),
         vec![
-            "upnp:rootdevice".to_owned(),
-            IGD.to_owned(),
-            "uuid:gw".to_owned()
+            vec![
+                "upnp:rootdevice".to_owned(),
+                IGD.to_owned(),
+                "uuid:gw".to_owned()
+            ],
+            vec!["urn:schemas-upnp-org:device:MediaRenderer:1".to_owned()],
         ]
     );
-    assert_eq!(device_targets(&conn, "gw", v4(1), 1).unwrap().len(), 1);
+    let first = devices_targets(&conn, &page.items, 1).unwrap();
+    assert_eq!(first.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1]);
+    assert_eq!(
+        devices_targets(&conn, &[], 16).unwrap(),
+        Vec::<Vec<String>>::new()
+    );
+}
+
+/// The former query of the targets of one device (P5.5), the reference of [`devices_targets`].
+fn device_targets(conn: &Connection, uuid: &str, ip: IpAddr, limit: u32) -> Vec<String> {
+    conn.prepare(
+        "SELECT DISTINCT target FROM ssdp_messages \
+         WHERE uuid = ?1 AND src_ip = ?2 AND target IS NOT NULL ORDER BY target LIMIT ?3",
+    )
+    .unwrap()
+    .query_map(params![uuid, ip.to_string(), limit], |r| r.get(0))
+    .unwrap()
+    .map(Result::unwrap)
+    .collect()
+}
+
+#[test]
+fn page_targets_answer_like_one_query_per_device() {
+    let conn = db();
+    conn.execute_batch("BEGIN").unwrap();
+    // Devices with 0 to 40 distinct targets, repeated, some without target, a search with a USN
+    // from a device address (its target counts, as before), and the same uuid at two addresses.
+    for i in 0..3_000_i64 {
+        let dev = i % 30;
+        let last = u8::try_from(dev % 7 + 1).unwrap();
+        let mut row = response(
+            i,
+            last,
+            &format!("dev{dev}"),
+            &format!("t{:02}", i * 7 % (dev + 11)),
+        );
+        if i % 13 == 0 {
+            row.target = None;
+        }
+        if dev == 0 && i % 2 == 0 {
+            row.src_ip = v4(200);
+        }
+        row.insert(&conn).unwrap();
+    }
+    SsdpRow {
+        uuid: Some("dev3".to_owned()),
+        usn: Some("uuid:dev3".to_owned()),
+        ..search(5_000, 4, "ssdp:searched")
+    }
+    .insert(&conn)
+    .unwrap();
+    conn.execute_batch("COMMIT").unwrap();
+    for limit in [1, 3, 16, 100] {
+        let mut request = PageRequest::first(7);
+        loop {
+            let page = devices_page(&conn, None, None, &request).unwrap();
+            let got = devices_targets(&conn, &page.items, limit).unwrap();
+            let want: Vec<Vec<String>> = page
+                .items
+                .iter()
+                .map(|d| device_targets(&conn, &d.uuid, d.ip, limit))
+                .collect();
+            assert_eq!(got, want, "limit {limit}");
+            match page.next_cursor {
+                Some(c) => request.cursor = Some(c),
+                None => break,
+            }
+        }
+    }
 }
 
 #[test]
@@ -499,14 +570,115 @@ fn timings() {
         let search_time = t.elapsed();
         let t = std::time::Instant::now();
         let page = devices_page(&conn, None, range, &PageRequest::first(200)).unwrap();
-        for d in &page.items {
-            device_targets(&conn, &d.uuid, d.ip, 16).unwrap();
-        }
+        devices_targets(&conn, &page.items, 16).unwrap();
         count_devices(&conn, None, range).unwrap();
         let devices_time = t.elapsed();
         println!(
             "{name}: stats {stats_time:?}, messages {messages_time:?}, search+q {search_time:?}, \
              devices {devices_time:?}"
+        );
+    }
+}
+
+/// Forged worst case of `docs/perf/ssdp.md`: an SSDP reflection seen by its victim, 2 000 000
+/// responses over two days from 5 000 reflectors (public addresses, 50 router models, five
+/// targets each, one of them the `uuid:` of the reflector), within 7 days of announcements of a
+/// LAN of 2 000 devices. Run on demand in release mode:
+/// `./x.sh cargo test --release -p netsift-store-local --lib ssdp::tests::reflection_timings -- --ignored --nocapture`.
+#[test]
+#[ignore = "measurement, run on demand in release mode"]
+fn reflection_timings() {
+    const S: i64 = 1_000_000_000;
+    const REFLECTED: i64 = 2_000_000;
+    const LAN: i64 = 200_000;
+    let total = 7 * 86_400 * S;
+    let conn = db();
+    let victim = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 7));
+    conn.execute_batch("BEGIN").unwrap();
+    for i in 0..LAN {
+        let dev = i % 2000;
+        let last = u8::try_from(dev % 250).unwrap();
+        SsdpRow {
+            server: Some(format!("Linux/5.10 UPnP/1.0 Product{}/1.0", dev % 40)),
+            location: Some(format!("http://192.168.1.{last}:5000/{dev}.xml")),
+            ..notify(
+                i * (total / LAN),
+                last,
+                &format!("dev{dev}"),
+                "upnp:rootdevice",
+                "alive",
+            )
+        }
+        .insert(&conn)
+        .unwrap();
+    }
+    let start = total / 2 - 86_400 * S;
+    let step = 2 * 86_400 * S / REFLECTED;
+    for i in 0..REFLECTED {
+        let reflector = i / 5 % 5_000;
+        let [_, _, a, b] = u32::try_from(reflector).unwrap().to_be_bytes();
+        let uuid = format!("r{reflector}");
+        let target = match i % 5 {
+            0 => "upnp:rootdevice".to_owned(),
+            1 => format!("uuid:{uuid}"),
+            2 => IGD.to_owned(),
+            3 => "urn:schemas-upnp-org:service:WANIPConnection:1".to_owned(),
+            _ => "urn:schemas-upnp-org:service:WANCommonInterfaceConfig:1".to_owned(),
+        };
+        SsdpRow {
+            src_ip: IpAddr::V4(Ipv4Addr::new(203, a, b, 1)),
+            dst_ip: victim,
+            server: Some(format!("Router{} UPnP/1.0", reflector % 50)),
+            location: Some(format!("http://203.{a}.{b}.1:1900/igd.xml")),
+            ..response(start + i * step, 1, &uuid, &target)
+        }
+        .insert(&conn)
+        .unwrap();
+    }
+    conn.execute_batch("COMMIT; ANALYZE").unwrap();
+    for (name, range) in [
+        ("whole", None),
+        ("1 h", TimeRange::new(total / 2, total / 2 + 3_600 * S)),
+        ("half", TimeRange::new(total / 4, total * 3 / 4)),
+        ("6 days", TimeRange::new(total / 14, total * 13 / 14)),
+    ] {
+        let time = |f: &dyn Fn()| {
+            let mut v: Vec<std::time::Duration> = (0..5)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    f();
+                    t.elapsed()
+                })
+                .collect();
+            v.sort();
+            v[2]
+        };
+        let stats_time = time(&|| {
+            stats(&conn, 10, range).unwrap();
+        });
+        let devices_time = time(&|| {
+            let page = devices_page(&conn, None, range, &PageRequest::first(200)).unwrap();
+            devices_targets(&conn, &page.items, 16).unwrap();
+            count_devices(&conn, None, range).unwrap();
+        });
+        let devices_before = time(&|| {
+            let page = devices_page(&conn, None, range, &PageRequest::first(200)).unwrap();
+            for d in &page.items {
+                device_targets(&conn, &d.uuid, d.ip, 16);
+            }
+            count_devices(&conn, None, range).unwrap();
+        });
+        let messages_time = time(&|| {
+            let filter = SsdpMessageFilter {
+                range,
+                ..SsdpMessageFilter::default()
+            };
+            messages_page(&conn, &filter, &PageRequest::first(200)).unwrap();
+            count_messages(&conn, &filter).unwrap();
+        });
+        println!(
+            "{name}: stats {stats_time:?}, devices {devices_time:?} (one query per device: \
+             {devices_before:?}), messages {messages_time:?}"
         );
     }
 }

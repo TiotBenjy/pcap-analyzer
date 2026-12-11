@@ -44,3 +44,48 @@ grandeur, à remesurer au repos).
   - recherche (`q`) 84 ms, 0,3 ms, 40 ms.
   Les deux requêtes passent par l'index partiel `tls_sessions_mqtt` (vérifié par `EXPLAIN QUERY PLAN` dans
   `mqtt::tests::tls_sessions_of_mqtt`) : leur coût suit le nombre de sessions MQTT, pas celui de `tls_sessions`.
+
+## Arbre et nombre de topics sous plage (P6.5, 2026-12-11, `perf/messaging-ranges`)
+
+Même jeu que P5.15a (`mqtt::tests::timings` de `netsift-store-messaging`, ignoré, mode release, store seul, machine
+de `docs/PERFORMANCE.md` partagée avec un autre agent, charge 2 à 3,5 sur 22 threads) ; médiane de 5 appels après un
+premier. Avant : `main` 2276e36, un passage ; après : commit 41d65ce, avec l'ancien regroupement mesuré dans le même
+passage. Moitié de la session :
+
+| Requête | Avant | Après |
+|---|---|---|
+| `/mqtt/stats` | 709 ms | 178 ms |
+| nombre de topics seul (dans `/stats`) | 640 ms | 65 ms |
+| arbre des topics, racine | 656 ms (642 ms dans le même passage) | 189 ms |
+| arbre, niveau profond | 99 ms (94 ms) | 35 ms |
+
+- Sur 1 h : racine 8,6 ms avant, 1,7 ms après ; `/stats` 7,9 ms. Sans plage, rien ne change (`/stats` 202 ms,
+  racine 0,07 ms : `mqtt_topics`). Le détail d'un nœud de 20 000 topics (code inchangé, 249 ms, 97 ms, 299 ms)
+  reste au bord de 300 ms sur la moitié, comme avant (283 ms en P5.15a).
+- Ce qui a changé : l'étape `mqtt` (version 2) classe les topics dans l'ordre de l'arbre (`mqtt_topics.seq`, les
+  topics d'un nœud sont un intervalle de rangs) et copie les 1 000 000 de lignes de `mqtt_topic_flows` dans
+  `mqtt_topic_spans`, clé = début de l'intersection de la ligne et de sa connexion (la condition des lectures
+  d'avant : la connexion et la ligne chevauchent la plage). Sous plage, une lecture de la clé (lignes commencées au
+  plus une heure avant la plage) et de l'index partiel des lignes plus longues (`EXPLAIN QUERY PLAN` vérifié par
+  `rows_by_time_plan`), puis des sommes en mémoire par rang : 500 000 lignes lues en 130 ms (64 ms pour un simple
+  `count(*)` SQL), au lieu du tri de ces lignes par nom de topic. Le nombre de topics n'a besoin que des rangs (un
+  bit par topic de l'arbre).
+- Nœuds lus par un niveau : ses enfants par nom jusqu'à remplir la page, mais au plus 1 024 au-delà de la page ;
+  ensuite (beaucoup d'enfants, peu dans la plage), les enfants qui portent les rangs de la plage, une recherche
+  dans l'index `mqtt_topics_seq (parent, seq)` chacun, triés par nom. Les enfants de chaque nœud de la page sont
+  comptés par la moins chère des deux voies. Un niveau lit donc au plus environ autant de nœuds que de topics
+  de la plage sous son parent, plus sa page (`levels_of_many_children_read_few_nodes` : 3 000 enfants, 2 dans
+  la plage, au plus 1 134 nœuds lus, moins de 120 sans marge, au lieu de 6 000).
+- Repli sur l'ancien regroupement : étape d'une version antérieure (rejouée à l'ouverture de la session, ADR-014),
+  topics hors de l'arbre (`mqtt.topics_folded`, `mqtt_topic_spans` alors laissée vide), sous-arbre coupé par un
+  topic contenant U+0001 ou U+0000, triés dans le sous-arbre d'un autre nœud (`mqtt.tree_split`, nœuds rencontrés
+  une seconde fois ; table laissée vide), ou plus de 100 000 topics du sous-arbre du parent présents dans la plage
+  (réponse `partial` comme avant). Équivalence vérifiée par `rows_by_time_answer_like_the_regrouping` (topics
+  imbriqués, niveaux vides, au-delà de 32 niveaux, lignes qui débordent de leur connexion, lignes de plus d'une
+  heure, ligne sans connexion, 43 plages, pages de 1, 2 et 500, enfants lus par nom puis par rang seulement) et
+  `split_subtrees_fall_back_to_the_regrouping`.
+- Coût : étape `mqtt` de 2,1 à 2,2 s à 4,3 à 4,9 s sur cette session (arbre 1,9 s, `mqtt_topic_spans` 2,0 à 2,3 s,
+  dont environ 1 s de jointures aux connexions et aux nœuds) ; `mqtt_topic_spans` occupe 58 Mo pour 1 000 000 de
+  lignes. Rien à la construction d'une plage (la base des plages n'est pas utilisée, ADR-050).
+- Après la revue (lecture bornée des niveaux, index `mqtt_topics_seq`, sous-arbres coupés), même passage :
+  racine 188 ms et niveau profond 38 ms sur la moitié, `/stats` 188 ms, étape `mqtt` 5,0 s.

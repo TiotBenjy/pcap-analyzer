@@ -31,3 +31,20 @@ Mesures de performance de cette vue ou fonction ; outillage, machine et cibles :
 - Import : une ligne par message stocké (au plus 10 000 par session, accusés rattachés, PING comptés), une ligne par
   topic et sens de chaque session ; les messages qui attendent un accusé (au plus 256 par session) et les PUBLISH en
   QoS 0 et -1 pendant 10 s restent en mémoire, dans le budget d'état de 32 Mio partagé par les shards.
+
+## Passerelles sous plage (P6.5, 2026-12-11, `perf/messaging-ranges`)
+
+Même jeu que P5.16 (`mqtt_sn::tests::timings`, ignoré, mode release, store seul, machine de `docs/PERFORMANCE.md`,
+charge 2,4 à 3,5) ; médiane de 5 appels après un premier, commit c1ca519 (l'ancienne route, page puis total,
+mesurée dans le même passage) :
+
+| Passerelles (page et total) | Avant | Après |
+|---|---|---|
+| session | 43 ms | 43 ms |
+| 1 h | 51 ms | 47 ms |
+| moitié | 207 ms (240 ms sur `main` 2276e36) | 124 ms |
+
+- Sous plage, la route regroupait les passerelles deux fois (page, puis total) ; `gateways_page_counted` les
+  regroupe une fois pour les deux (environ 80 ms de regroupement, puis les compléments des passerelles de la page).
+  Les autres requêtes ne changent pas (`/mqtt/sn/stats` 182 ms sur la moitié, topics 98 ms).
+- Aucun coût à l'import ni à la construction d'une plage.

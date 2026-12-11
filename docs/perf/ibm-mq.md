@@ -36,3 +36,31 @@ Mesures de performance de cette vue ou fonction ; outillage, machine et cibles :
 - Import : une ligne par opération stockée (au plus 10 000 par connexion), une ligne par objet et connexion ; les
   requêtes attendent leur réponse en mémoire (1 024 par connexion, budget d'état de 64 Mio par import partagé entre
   les shards), tampons de segments de 64 Kio au plus au-delà des 4 premiers Kio sur un budget de 64 Mio.
+
+## Gestionnaires et files (P6.5, 2026-12-11, `perf/messaging-ranges`)
+
+Même jeu que P5.17 (`ibm_mq::tests::timings`, ignoré, mode release, store seul, machine de `docs/PERFORMANCE.md`,
+charge 2,2 à 4,9) ; médiane de 5 appels après un premier, commit 4005258, l'ancien regroupement mesuré dans le même
+passage :
+
+| Requête (page de 200 et total) | Avant | Après |
+|---|---|---|
+| gestionnaires, session | 251 ms (260 ms sur `main` 2276e36 ; 260 à 480 ms en P5.17) | 0,6 ms |
+| files, session | 249 ms (322 ms ; 410 ms en P5.17) | 1,0 ms |
+| gestionnaires, moitié | 148 ms | 146 ms |
+| files, moitié | 271 ms (276 ms ; 311 ms en P5.17) | 125 ms |
+| `/ibm-mq/stats`, session et moitié | 269 ms, 272 ms (`main`, un passage) | 235 ms, 245 ms |
+
+- Sur 1 h, tout reste sous 10 ms (gestionnaires 8 ms, files 6 ms).
+- Ce qui a changé : nouvelle étape `ibm_mq` (`2501_messaging_ibm_mq.sql`) qui stocke gestionnaires et files de la
+  session entière avec les valeurs que les listes calculaient (mêmes requêtes, mêmes traitements) ; listes, totaux
+  et compteurs de `/stats` sans plage les lisent dans l'ordre de leur clé (sans tri, vérifié par
+  `tables_of_the_step_plans`). La recherche des gestionnaires garde le regroupement (elle filtre les connexions
+  avant de les regrouper). Sous plage, les files sont sommées en un parcours des lignes de `mq_objects` des
+  connexions de la plage, qui donne la page (les 201 plus petites clés après le curseur) et le total (clés notées,
+  au plus 200 000, sinon regroupement SQL) ; `/stats` sous plage compte les files par le même parcours.
+  Équivalence vérifiée contre le regroupement (`tables_of_the_step_give_the_same_lists`,
+  `queues_under_a_range_answer_like_the_regrouping` : 27 plages, 4 filtres, pages de 1 à 500).
+- Coût : étape `ibm_mq` 0,7 s sur cette session (100 000 connexions, 200 000 lignes d'objets), tables de 50 et
+  400 lignes. Rien à la construction d'une plage. Restent linéaires : gestionnaires sous plage (146 ms sur la
+  moitié) et le reste de `/stats` (compteurs des connexions et des messages, déjà couverts par des index).

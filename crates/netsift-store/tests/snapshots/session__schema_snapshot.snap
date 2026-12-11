@@ -1806,6 +1806,50 @@ SELECT 'smb', src_ip FROM smb_announces WHERE server_type & 26 <> 0
 UNION
 SELECT 'http', server_ip FROM http_transactions WHERE resp_ts IS NOT NULL;
 
+-- table sip_bucket_agents
+CREATE TABLE sip_bucket_agents (
+    width    INTEGER NOT NULL,
+    bucket   INTEGER NOT NULL,
+    software TEXT NOT NULL,
+    scanner  TEXT,
+    messages INTEGER NOT NULL
+);
+
+-- index sip_bucket_agents_bucket
+CREATE INDEX sip_bucket_agents_bucket ON sip_bucket_agents (width, bucket, software, scanner, messages);
+
+-- table sip_bucket_methods
+CREATE TABLE sip_bucket_methods (
+    width    INTEGER NOT NULL,
+    bucket   INTEGER NOT NULL,
+    kind     TEXT NOT NULL,
+    method   TEXT,
+    messages INTEGER NOT NULL
+);
+
+-- index sip_bucket_methods_bucket
+CREATE INDEX sip_bucket_methods_bucket ON sip_bucket_methods (width, bucket, kind, method, messages);
+
+-- table sip_bucket_scanners
+CREATE TABLE sip_bucket_scanners (
+    width    INTEGER NOT NULL,
+    bucket   INTEGER NOT NULL,
+    messages INTEGER NOT NULL,
+    PRIMARY KEY (width, bucket)
+) WITHOUT ROWID;
+
+-- table sip_bucket_statuses
+CREATE TABLE sip_bucket_statuses (
+    width    INTEGER NOT NULL,
+    bucket   INTEGER NOT NULL,
+    status   INTEGER NOT NULL,
+    reason   TEXT,
+    messages INTEGER NOT NULL
+);
+
+-- index sip_bucket_statuses_bucket
+CREATE INDEX sip_bucket_statuses_bucket ON sip_bucket_statuses (width, bucket, status, reason, messages);
+
 -- table sip_dialogs
 CREATE TABLE sip_dialogs (
     id            INTEGER PRIMARY KEY,

@@ -506,6 +506,270 @@ fn volume(calls: i64) -> Connection {
     conn
 }
 
+// ---- counters by bucket of the step `sip` (P6.5) --------------------------------------------------
+
+/// The step `sip` run and recorded, as at the end of an import (the statistics then read the
+/// counters by bucket).
+fn finalized(conn: &Connection) {
+    crate::finalize::run_steps(
+        conn,
+        &[netsift_store_core::deferred::FINALIZER, FINALIZER],
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(FINALIZER.done(conn).unwrap());
+}
+
+const M: i64 = 60 * S;
+const H: i64 = 3_600 * S;
+const D: i64 = 86_400 * S;
+
+#[test]
+fn parts_of_a_range_cover_it_exactly() {
+    let parts = |from: i64, to: i64| buckets::parts(TimeRange::new(from, to));
+    let p = |buckets: &[(i64, i64, i64)], edges: &[(i64, i64)]| buckets::Parts {
+        buckets: buckets.to_vec(),
+        edges: edges.to_vec(),
+    };
+    // Whole minutes, and the rest on each side.
+    assert_eq!(
+        parts(90 * S, 10 * M + 1),
+        p(&[(60, 2, 10)], &[(90 * S, 2 * M), (10 * M, 10 * M + 1)])
+    );
+    // Aligned on minutes: nothing read from the messages.
+    assert_eq!(parts(M, 3 * M), p(&[(60, 1, 3)], &[]));
+    // Less than a whole minute: the messages only.
+    assert_eq!(parts(M + 1, 2 * M + 5), p(&[], &[(M + 1, 2 * M + 5)]));
+    // Days, then hours and minutes on each side.
+    assert_eq!(
+        parts(D - H - M - 1, 3 * D + 2 * H + 3 * M + 4),
+        p(
+            &[
+                (86_400, 1, 3),
+                (3_600, 23, 24),
+                (60, 1_379, 1_380),
+                (3_600, 72, 74),
+                (60, 4_440, 4_443),
+            ],
+            &[
+                (D - H - M - 1, D - H - M),
+                (3 * D + 2 * H + 3 * M, 3 * D + 2 * H + 3 * M + 4)
+            ]
+        )
+    );
+    // Before 1970: never by bucket.
+    assert_eq!(parts(-5 * M, 2 * M), p(&[(60, 0, 2)], &[(-5 * M, 0)]));
+    assert_eq!(parts(-5 * M, -M), p(&[], &[(-5 * M, -M)]));
+    // Whole session: every day, and the messages before 1970.
+    assert_eq!(
+        buckets::parts(None),
+        p(&[(86_400, 0, i64::MAX)], &[(i64::MIN, 0)])
+    );
+    // The widest range.
+    let widest = buckets::parts(TimeRange::new(i64::MIN, i64::MAX));
+    assert_eq!(widest.buckets.first(), Some(&(86_400, 0, i64::MAX / D)));
+    assert_eq!(widest.edges.first(), Some(&(i64::MIN, 0)));
+}
+
+/// Deterministic xorshift draws.
+struct Draws(u64);
+
+impl Draws {
+    fn next(&mut self, n: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 % n
+    }
+}
+
+/// 3 900 messages around bucket boundaries (minutes, hours, days), before 1970, without method,
+/// status, reason or user agent, of scanners.
+fn bucket_messages(conn: &Connection, rng: &mut Draws) {
+    let methods = ["INVITE", "ACK", "BYE", "REGISTER", "OPTIONS", ""];
+    let agents = ["Phone A", "Phone B", "friendly-scanner", "x"];
+    for i in 0..3_900_i64 {
+        let ts = match (i >= 3_000, rng.next(5)) {
+            // Both sides of the first two day boundaries, and three days.
+            (true, 0 | 1) => D - 2 * H + i64::try_from(rng.next(4 * 3_600)).unwrap() * S,
+            (true, 2) => {
+                2 * D - 30 * M
+                    + i64::try_from(rng.next(3_600)).unwrap() * S
+                    + i64::try_from(rng.next(1_000)).unwrap()
+            }
+            (true, _) => i64::try_from(rng.next(3 * 86_400)).unwrap() * S,
+            // On a minute boundary, or just around it.
+            (false, 0) => {
+                i64::try_from(rng.next(300)).unwrap() * M + i64::try_from(rng.next(3)).unwrap() - 1
+            }
+            (false, 1) => -i64::try_from(rng.next(5 * 60)).unwrap() * S,
+            (false, _) => {
+                i64::try_from(rng.next(300 * 60)).unwrap() * S
+                    + i64::try_from(rng.next(1_000)).unwrap()
+            }
+        };
+        let src = u8::try_from(rng.next(40)).unwrap();
+        let method = methods[usize::try_from(rng.next(6)).unwrap()];
+        let mut row = if rng.next(2) == 0 {
+            request(ts, src, 2, method, &format!("c{i}"))
+        } else {
+            let mut r = response(
+                ts,
+                2,
+                src,
+                [100, 180, 200, 401, 486][usize::try_from(rng.next(5)).unwrap()],
+                method,
+                &format!("c{i}"),
+            );
+            if rng.next(4) == 0 {
+                r.status = None;
+            }
+            r.reason = match rng.next(3) {
+                0 => None,
+                1 => Some(format!("R{}", rng.next(3))),
+                _ => r.reason,
+            };
+            r
+        };
+        if rng.next(6) == 0 {
+            row.method = None;
+        }
+        row.user_agent =
+            (rng.next(5) != 0).then(|| agents[usize::try_from(rng.next(4)).unwrap()].to_owned());
+        row.server = None;
+        row.scanner = (rng.next(9) == 0).then(|| "SIPVicious".to_owned());
+        row.insert(conn).unwrap();
+    }
+}
+
+/// Messages around bucket boundaries (minutes, hours, days), before 1970, without method, status,
+/// reason or user agent, of scanners: the statistics from the counters by bucket equal the count of
+/// the messages under any range, empty ones included.
+#[test]
+fn counters_by_bucket_answer_like_the_messages() {
+    let conn = db();
+    let mut rng = Draws(0x2545_f491_4f6c_dd1d);
+    bucket_messages(&conn, &mut rng);
+    let mut next = |n: u64| rng.next(n);
+    finalized(&conn);
+    let n: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sip_bucket_methods WHERE width = 60",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(n > 100);
+    // Days with messages on both sides of their boundaries.
+    let days: Vec<(i64, i64)> = conn
+        .prepare(
+            "SELECT bucket, sum(messages) FROM sip_bucket_methods WHERE width = 86400 \
+             GROUP BY bucket ORDER BY bucket",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(days.iter().map(|d| d.0).collect::<Vec<_>>(), [0, 1, 2]);
+    assert!(days.iter().all(|d| d.1 > 100), "{days:?}");
+    let compare = |range: Option<TimeRange>| {
+        for limit in [1, 3, 100] {
+            let mut by_bucket = SipStatsRows::default();
+            buckets::message_stats(&conn, limit, range, &mut by_bucket).unwrap();
+            let mut scanned = SipStatsRows::default();
+            scanned_message_stats(&conn, limit, range, &mut scanned).unwrap();
+            assert_eq!(by_bucket, scanned, "{range:?} limit {limit}");
+        }
+    };
+    compare(None);
+    for (from, to) in [
+        (i64::MIN, i64::MAX),
+        (0, M),
+        (M, 3 * M),
+        (M - 1, 3 * M + 1),
+        (M + 1, M + 2),
+        (-3 * M, 5 * M + 7),
+        (-3 * M, -M),
+        (299 * M, 400 * M),
+        (17 * S, 250 * M + 3),
+        // Across a day boundary, without and with whole days.
+        (D - H - 7, D + H + 3),
+        (D - 3 * H - 1, 2 * D + 31 * M + 5),
+        (0, 3 * D),
+        (D + 1, 3 * D - 1),
+        (-M, 2 * D),
+        // Empty ranges.
+        (D, D),
+        (M + 1, M + 1),
+        (2 * D - 5, 2 * D - 5),
+    ] {
+        compare(TimeRange::new(from, to));
+    }
+    // A range over two day boundaries reads the day between them by bucket.
+    let across = buckets::parts(TimeRange::new(D - 3 * H - 1, 2 * D + 31 * M + 5));
+    assert!(
+        across.buckets.contains(&(86_400, 1, 2)),
+        "{:?}",
+        across.buckets
+    );
+    assert_eq!(
+        buckets::parts(TimeRange::new(D, D)),
+        buckets::Parts::default()
+    );
+    for _ in 0..20 {
+        let from =
+            i64::try_from(next(3 * 86_400)).unwrap() * S - H + i64::try_from(next(1_000)).unwrap();
+        let to = from + i64::try_from(next(2 * 86_400)).unwrap() * S;
+        compare(TimeRange::new(from, to));
+    }
+    for _ in 0..40 {
+        let from = i64::try_from(next(310 * 60)).unwrap() * S - 6 * M
+            + i64::try_from(next(1_000)).unwrap();
+        let to = from + i64::try_from(next(120 * 60)).unwrap() * S;
+        compare(TimeRange::new(from, to));
+    }
+    // `stats` takes this path once the step is recorded, and still counts the senders and the
+    // dialogs.
+    let all = stats(&conn, 10, None).unwrap();
+    assert_eq!(all.messages, 3_900);
+    assert!(all.senders > 30);
+    assert!(all.dialogs > 0);
+    // Idempotent.
+    buckets::build(&conn).unwrap();
+    assert_eq!(stats(&conn, 10, None).unwrap(), all);
+}
+
+/// The edges of a range read the index of `ts` (a few messages), the buckets their index.
+#[test]
+fn counters_by_bucket_plans() {
+    let conn = build(&rows());
+    finalized(&conn);
+    conn.execute_batch("ANALYZE").unwrap();
+    let plan: Vec<String> = conn
+        .prepare(
+            "EXPLAIN QUERY PLAN SELECT kind, method, sum(n) FROM (SELECT kind, method, messages AS n \
+             FROM sip_bucket_methods WHERE width = ?1 AND bucket >= ?2 AND bucket < ?3 UNION ALL \
+             SELECT kind, method, count(*) FROM sip_messages WHERE ts >= ?4 AND ts < ?5 \
+             GROUP BY kind, method) GROUP BY kind, method",
+        )
+        .unwrap()
+        .query_map([60, 0, 1, 2, 3], |r| r.get::<_, String>(3))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(
+        plan.iter()
+            .any(|p| p.contains("sip_bucket_methods_bucket (width=? AND bucket>? AND bucket<?)")),
+        "{plan:?}"
+    );
+    assert!(
+        plan.iter()
+            .any(|p| p.contains("sip_messages_ts (ts>? AND ts<?)")),
+        "{plan:?}"
+    );
+}
+
 /// Time and query plan of each aggregate of `/sip/stats` without range (measurement only).
 #[allow(clippy::print_stdout)]
 fn print_plans(conn: &Connection) {
@@ -539,10 +803,13 @@ fn print_plans(conn: &Connection) {
     }
 }
 
-/// `cargo test -p netsift-store --release sip::tests::timings -- --ignored --nocapture`.
+/// Timings of the view on 1 000 000 messages (`docs/perf/sip.md`): `/sip/stats` as the median of
+/// 5 calls after a first one, with the count of the messages used before P6.5 too. Run with
+/// `./x.sh test --cargo-profile release -p netsift-store-messaging --run-ignored only
+/// --no-capture sip::tests::timings`.
 #[test]
 #[ignore = "measurement"]
-#[allow(clippy::print_stdout)]
+#[allow(clippy::print_stdout, clippy::too_many_lines)] // Data generation, then one timing per query.
 fn timings() {
     let calls = 125_000_i64;
     let conn = volume(calls);
@@ -551,6 +818,13 @@ fn timings() {
     finalize(&conn).unwrap();
     conn.execute_batch("COMMIT; ANALYZE").unwrap();
     println!("finalize {:?}", t.elapsed());
+    let t = std::time::Instant::now();
+    conn.execute_batch("BEGIN").unwrap();
+    buckets::build(&conn).unwrap();
+    conn.execute_batch("COMMIT").unwrap();
+    println!("counters by bucket alone {:?}", t.elapsed());
+    finalized(&conn);
+    conn.execute_batch("ANALYZE").unwrap();
     let t = std::time::Instant::now();
     conn.execute_batch("BEGIN").unwrap();
     join_media_flows(&conn).unwrap();
@@ -567,9 +841,31 @@ fn timings() {
         ("1 h", TimeRange::new(total / 2, total / 2 + 3_600 * S)),
         ("half", TimeRange::new(total / 4, total * 3 / 4)),
     ] {
-        let t = std::time::Instant::now();
-        stats(&conn, 10, range).unwrap();
-        let stats_time = t.elapsed();
+        let median = |f: &mut dyn FnMut()| {
+            f();
+            let mut runs: Vec<std::time::Duration> = (0..5)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    f();
+                    t.elapsed()
+                })
+                .collect();
+            runs.sort();
+            runs[2]
+        };
+        let stats_time = median(&mut || {
+            stats(&conn, 10, range).unwrap();
+        });
+        let counters_time = median(&mut || {
+            buckets::message_stats(&conn, 10, range, &mut SipStatsRows::default()).unwrap();
+        });
+        let before_time = median(&mut || {
+            scanned_message_stats(&conn, 10, range, &mut SipStatsRows::default()).unwrap();
+        });
+        println!(
+            "{name}: message counters by bucket {counters_time:?}, by the messages (before \
+             P6.5) {before_time:?}"
+        );
         let t = std::time::Instant::now();
         let filter = SipMessageFilter {
             range,

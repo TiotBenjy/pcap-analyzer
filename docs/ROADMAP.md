@@ -652,7 +652,7 @@ de sa taille. Ordre : P6.5 et P6.6b en parallèle, puis P6.6a, puis P6.7.
       aléatoires dans Ethernet (`count(DISTINCT)`, `q LIKE` ; le banc mixte est sous 150 ms, le pire cas forgé n'est
       pas mesuré, P5.4, 2026-11-22) ; ARP jamais mesuré sur le banc, `top_senders` environ 500 ms dans le pire cas
       forgé (P5.3, 2026-11-22).
-- [~] **P6.6b** `perf/web-traffic-ranges` — Groupes `web` et `traffic` sous plage : `/dns/servers` à 6 jours
+- [x] **P6.6b** `perf/web-traffic-ranges` — Groupes `web` et `traffic` sous plage : `/dns/servers` à 6 jours
       (1 325 ms, 166 ms à 24 h) ; `/summary` à 6 jours (651 ms, 200 ms à 24 h) ; `/http/stats` (286 ms à 6 jours),
       `/tls/stats`, `/dns/stats` et `/dns/pairs` (264 à 276 ms à 6 jours), `/tls/certificates` (218 ms à 24 h) ;
       coût de `RANGE_PAIRS` (paires DNS) sur un gros LAN mDNS/LLMNR (P5.2a, 2026-11-22) ; tables du graphe

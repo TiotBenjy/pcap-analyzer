@@ -334,8 +334,11 @@ port, comme MQTT.
   (object_qmgr, object_name)` (keyset de `/queues`), `(first_ts, last_ts)`, `(flow_id)` ; `tls_sessions
   (ts, id) WHERE server_port = 1414 OR mq_channel IS NOT NULL` (`1901_ibm_mq_tls.sql`).
 
-Pas d'étape de fin d'import : files et gestionnaires sont agrégés à la lecture par ces index (bornés par le
-nombre de connexions et d'objets).
+Étape de fin d'import `ibm_mq` (P6.5, `2501_messaging_ibm_mq.sql`) : `mq_queue_managers` et `mq_queues`,
+gestionnaires et files de la session entière avec les valeurs que les listes calculaient à la lecture, lues par
+les listes et les statistiques sans plage (la recherche des gestionnaires filtre les connexions avant de les
+regrouper : elle garde le regroupement). Sous plage, gestionnaires regroupés par ces index ; files sommées en un
+parcours des lignes de `mq_objects` des connexions de la plage, qui donne aussi leur nombre.
 
 ### API (`crates/netsift-api-messaging/src/ibm_mq.rs`)
 

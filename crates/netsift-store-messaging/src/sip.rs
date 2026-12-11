@@ -7,7 +7,10 @@
 //! text), so the result does not depend on arrival order nor on the shard count.
 //!
 //! Under a time range (ADR-030, `docs/specs/sip.md`): messages are point records (`ts`),
-//! dialogs are folded rows (overlap of `first_ts` / `last_ts`, counters of the session).
+//! dialogs are folded rows (overlap of `first_ts` / `last_ts`, counters of the session). The
+//! step also counts the messages by time bucket for the statistics ([`buckets`], P6.5).
+
+pub(crate) mod buckets;
 
 use std::net::IpAddr;
 
@@ -544,17 +547,26 @@ impl Dialog {
 /// `netsift_store::finalize::SESSION_FINALIZERS` (ADR-014, ADR-036).
 pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
     id: "sip",
-    version: 1,
+    // 2: message counters by time bucket (`sip_bucket_*`, P6.5).
+    version: 2,
     // Reads the messages by `sip_messages_call` and the flows by their address indexes.
     after: &["indexes"],
-    fills: &["sip_dialogs", "sip_media"],
+    fills: &[
+        "sip_dialogs",
+        "sip_media",
+        "sip_bucket_agents",
+        "sip_bucket_methods",
+        "sip_bucket_scanners",
+        "sip_bucket_statuses",
+    ],
     reads: &["sip_messages", "flows"],
     run: finalize,
 };
 
 /// End-of-import step `sip` ([`FINALIZER`]): rebuilds `sip_dialogs` and
 /// `sip_media` from `sip_messages`, then joins each media to the UDP flows of its address and
-/// port. One pass over the messages by the index `(call_id, ts)`, memory bounded by one dialog.
+/// port, then counts the messages by time bucket ([`buckets::build`]). One pass over the messages
+/// by the index `(call_id, ts)`, memory bounded by one dialog.
 pub(crate) fn finalize(conn: &Connection) -> Result<()> {
     conn.execute_batch("DELETE FROM sip_media; DELETE FROM sip_dialogs;")?;
     let mut stmt = conn.prepare(
@@ -604,7 +616,7 @@ pub(crate) fn finalize(conn: &Connection) -> Result<()> {
         done.write(conn)?;
     }
     join_media_flows(conn)?;
-    Ok(())
+    buckets::build(conn)
 }
 
 /// Joins each media of `sip_media` to the UDP flows of its address and port that overlap
@@ -1255,20 +1267,35 @@ pub struct SipStatsRows {
     pub top_agents: Vec<(String, Option<String>, u64)>,
 }
 
-/// Aggregates for the view, bounded to `limit` entries per ranking. Message aggregates read the
-/// covering indexes ending with `ts` (migration 1300); dialog ones read the overlap index.
+/// Aggregates for the view, bounded to `limit` entries per ranking. The message counters are read
+/// from the counters by bucket of the step `sip` ([`buckets`]) once it ran in its version 2, else
+/// from the covering indexes ending with `ts` (migration 1300); the senders from the index
+/// `(src_ip, ts)`; the dialog ones from the overlap index.
 pub fn stats(conn: &Connection, limit: u32, range: Option<TimeRange>) -> Result<SipStatsRows> {
-    let plan = PointSql::new(conn, "sip_messages", "ts", range)?;
-    let where_ts = plan.where_();
-    let and_ts = plan.and();
     let mut out = SipStatsRows::default();
-    let kinds: Vec<(String, Option<String>, i64)> = query_ranged(
+    if FINALIZER.done(conn)? {
+        buckets::message_stats(conn, limit, range, &mut out)?;
+    } else {
+        scanned_message_stats(conn, limit, range, &mut out)?;
+    }
+    let plan = PointSql::new(conn, "sip_messages", "ts", range)?;
+    out.senders = unsigned(query_row_ranged(
         conn,
-        &format!("SELECT kind, method, count(*) FROM sip_messages{where_ts} GROUP BY kind, method"),
+        &format!(
+            "SELECT count(DISTINCT src_ip) FROM sip_messages{}",
+            plan.where_()
+        ),
         &[],
         range,
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )?;
+        |r| r.get(0),
+    )?);
+    dialog_stats(conn, range, &mut out)?;
+    Ok(out)
+}
+
+/// Adds the message counts by kind and method to `out` (totals, then the `limit` most frequent
+/// request methods).
+fn add_kinds(out: &mut SipStatsRows, kinds: Vec<(String, Option<String>, i64)>, limit: u32) {
     for (kind, method, n) in kinds {
         let n = unsigned(n);
         out.messages += n;
@@ -1282,6 +1309,34 @@ pub fn stats(conn: &Connection, limit: u32, range: Option<TimeRange>) -> Result<
     out.methods
         .sort_by(|x, y| y.1.cmp(&x.1).then_with(|| x.0.cmp(&y.0)));
     out.methods.truncate(limit as usize);
+}
+
+/// Sets the top user agents of `out` from rows `(agent, tool, messages, distinct agents)`.
+fn add_agents(out: &mut SipStatsRows, agents: Vec<(String, Option<String>, u64, i64)>) {
+    out.agents = agents.first().map_or(0, |a| unsigned(a.3));
+    out.top_agents = agents.into_iter().map(|(a, t, n, _)| (a, t, n)).collect();
+}
+
+/// The message counters of [`stats`] (everything but the senders and the dialogs) by counting
+/// the messages of the range in the covering indexes ending with `ts`: before the step `sip` of
+/// version 2.
+pub(crate) fn scanned_message_stats(
+    conn: &Connection,
+    limit: u32,
+    range: Option<TimeRange>,
+    out: &mut SipStatsRows,
+) -> Result<()> {
+    let plan = PointSql::new(conn, "sip_messages", "ts", range)?;
+    let where_ts = plan.where_();
+    let and_ts = plan.and();
+    let kinds: Vec<(String, Option<String>, i64)> = query_ranged(
+        conn,
+        &format!("SELECT kind, method, count(*) FROM sip_messages{where_ts} GROUP BY kind, method"),
+        &[],
+        range,
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    add_kinds(out, kinds, limit);
 
     // Top statuses in SQL, each with one of its reason phrases (the smallest: reasons are the
     // standard phrase in practice), in one pass over the covering index.
@@ -1309,13 +1364,6 @@ pub fn stats(conn: &Connection, limit: u32, range: Option<TimeRange>) -> Result<
         range,
         |r| r.get(0),
     )?);
-    out.senders = unsigned(query_row_ranged(
-        conn,
-        &format!("SELECT count(DISTINCT src_ip) FROM sip_messages{where_ts}"),
-        &[],
-        range,
-        |r| r.get(0),
-    )?);
     // Top user agents in SQL, with the number of distinct ones in the same pass (the scanner tool
     // is a function of the user agent: one group per user agent).
     let agents: Vec<(String, Option<String>, u64, i64)> = query_ranged(
@@ -1330,11 +1378,8 @@ pub fn stats(conn: &Connection, limit: u32, range: Option<TimeRange>) -> Result<
         range,
         |r| Ok((r.get(0)?, r.get(1)?, unsigned(r.get(2)?), r.get(3)?)),
     )?;
-    out.agents = agents.first().map_or(0, |a| unsigned(a.3));
-    out.top_agents = agents.into_iter().map(|(a, t, n, _)| (a, t, n)).collect();
-
-    dialog_stats(conn, range, &mut out)?;
-    Ok(out)
+    add_agents(out, agents);
+    Ok(())
 }
 
 /// Dialog counters of [`stats`]: dialogs overlapping `range`, by method and state.

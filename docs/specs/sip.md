@@ -130,6 +130,10 @@ ports des flux RTP de la voix, sans qu'il soit besoin de lire l'audio.
   `sip_dialogs (first_ts, last_ts, method, state, duration_ns)` (ordre de la liste, chevauchement et
   compteurs sous plage, couvrant), `(method, first_ts)` (liste d'un type), `(method, state, duration_ns)`
   (compteurs sans plage, couvrant) ; `sip_media (dialog_id, ...)` (contrainte d'unicité).
+- `sip_bucket_methods`, `sip_bucket_statuses`, `sip_bucket_agents`, `sip_bucket_scanners` (même étape, version 2,
+  P6.5, `2502_messaging_sip.sql`) : messages comptés par minute, heure et jour (`width` en secondes, `bucket`)
+  pour `/sip/stats` : une plage est lue en jours entiers, puis en heures et minutes entières de ses côtés, et le
+  reste (moins d'une minute de chaque côté, messages d'avant 1970) dans `sip_messages`.
 
 ### API (`crates/netsift-api-messaging/src/sip.rs`)
 

@@ -916,6 +916,45 @@ CREATE INDEX mq_operations_reasons ON mq_operations (rc, ts) WHERE rc != 0;
 -- index mq_operations_seq
 CREATE UNIQUE INDEX mq_operations_seq ON mq_operations (flow_id, seq);
 
+-- table mq_queue_managers
+CREATE TABLE mq_queue_managers (
+    qkey          TEXT PRIMARY KEY,   -- '<server_ip> <server_port> <qmgr>', cursor of the list
+    server_ip     TEXT NOT NULL,
+    server_port   INTEGER NOT NULL,
+    qmgr          TEXT NOT NULL,      -- empty when no initial data named it
+    versions      TEXT NOT NULL,      -- JSON array, sorted
+    channels      TEXT NOT NULL,      -- JSON array, sorted, at most MAX_QMGR_CHANNELS
+    channel_count INTEGER NOT NULL,
+    clients       INTEGER NOT NULL,
+    connections   INTEGER NOT NULL,
+    rejected      INTEGER NOT NULL,
+    messages      INTEGER NOT NULL,
+    first_ts      INTEGER NOT NULL,
+    last_ts       INTEGER NOT NULL
+) WITHOUT ROWID;
+
+-- index mq_queue_managers_order
+CREATE INDEX mq_queue_managers_order ON mq_queue_managers (connections DESC, qkey);
+
+-- table mq_queues
+CREATE TABLE mq_queues (
+    object_qmgr   TEXT NOT NULL,
+    object_name   TEXT NOT NULL,
+    object_type   INTEGER,
+    connections   INTEGER NOT NULL,
+    applications  TEXT NOT NULL,      -- JSON array, sorted, at most MAX_QUEUE_APPLICATIONS
+    opens         INTEGER NOT NULL,
+    puts          INTEGER NOT NULL,
+    gets          INTEGER NOT NULL,
+    put_bytes     INTEGER NOT NULL,
+    get_bytes     INTEGER NOT NULL,
+    failures      INTEGER NOT NULL,
+    formats       TEXT NOT NULL,      -- JSON [format, count], most frequent first, at most 8
+    first_ts      INTEGER NOT NULL,
+    last_ts       INTEGER NOT NULL,
+    PRIMARY KEY (object_qmgr, object_name)
+) WITHOUT ROWID;
+
 -- table mqtt_connect_secrets
 CREATE TABLE mqtt_connect_secrets (
     flow_id  INTEGER PRIMARY KEY,                   -- mqtt_connections.flow_id
@@ -1090,6 +1129,25 @@ CREATE INDEX mqtt_topic_flows_span ON mqtt_topic_flows (first_ts, last_ts);
 -- index mqtt_topic_flows_topic
 CREATE INDEX mqtt_topic_flows_topic ON mqtt_topic_flows (topic, dir);
 
+-- table mqtt_topic_spans
+CREATE TABLE mqtt_topic_spans (
+    span_first    INTEGER NOT NULL,
+    flow_id       INTEGER NOT NULL,
+    dir           INTEGER NOT NULL,                 -- 1: client to broker, 0: broker to client
+    seq           INTEGER NOT NULL,                 -- mqtt_topics.seq of the topic
+    span_last     INTEGER NOT NULL,
+    first_ts      INTEGER NOT NULL,
+    last_ts       INTEGER NOT NULL,
+    messages      INTEGER NOT NULL,
+    payload_bytes INTEGER NOT NULL,
+    retained      INTEGER NOT NULL,
+    PRIMARY KEY (span_first, flow_id, dir, seq)
+) WITHOUT ROWID;
+
+-- index mqtt_topic_spans_long
+CREATE INDEX mqtt_topic_spans_long ON mqtt_topic_spans (span_last, span_first)
+    WHERE span_last - span_first > 3600000000000;
+
 -- table mqtt_topics
 CREATE TABLE mqtt_topics (
     path          TEXT PRIMARY KEY,
@@ -1105,10 +1163,13 @@ CREATE TABLE mqtt_topics (
     retained      INTEGER NOT NULL DEFAULT 0,
     first_ts      INTEGER NOT NULL,
     last_ts       INTEGER NOT NULL
-) WITHOUT ROWID;
+, seq INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
 
 -- index mqtt_topics_parent
 CREATE INDEX mqtt_topics_parent ON mqtt_topics (parent, name);
+
+-- index mqtt_topics_seq
+CREATE INDEX mqtt_topics_seq ON mqtt_topics (parent, seq);
 
 -- table mqttsn_discovery
 CREATE TABLE mqttsn_discovery (
@@ -1744,6 +1805,50 @@ UNION
 SELECT 'smb', src_ip FROM smb_announces WHERE server_type & 26 <> 0
 UNION
 SELECT 'http', server_ip FROM http_transactions WHERE resp_ts IS NOT NULL;
+
+-- table sip_bucket_agents
+CREATE TABLE sip_bucket_agents (
+    width    INTEGER NOT NULL,
+    bucket   INTEGER NOT NULL,
+    software TEXT NOT NULL,
+    scanner  TEXT,
+    messages INTEGER NOT NULL
+);
+
+-- index sip_bucket_agents_bucket
+CREATE INDEX sip_bucket_agents_bucket ON sip_bucket_agents (width, bucket, software, scanner, messages);
+
+-- table sip_bucket_methods
+CREATE TABLE sip_bucket_methods (
+    width    INTEGER NOT NULL,
+    bucket   INTEGER NOT NULL,
+    kind     TEXT NOT NULL,
+    method   TEXT,
+    messages INTEGER NOT NULL
+);
+
+-- index sip_bucket_methods_bucket
+CREATE INDEX sip_bucket_methods_bucket ON sip_bucket_methods (width, bucket, kind, method, messages);
+
+-- table sip_bucket_scanners
+CREATE TABLE sip_bucket_scanners (
+    width    INTEGER NOT NULL,
+    bucket   INTEGER NOT NULL,
+    messages INTEGER NOT NULL,
+    PRIMARY KEY (width, bucket)
+) WITHOUT ROWID;
+
+-- table sip_bucket_statuses
+CREATE TABLE sip_bucket_statuses (
+    width    INTEGER NOT NULL,
+    bucket   INTEGER NOT NULL,
+    status   INTEGER NOT NULL,
+    reason   TEXT,
+    messages INTEGER NOT NULL
+);
+
+-- index sip_bucket_statuses_bucket
+CREATE INDEX sip_bucket_statuses_bucket ON sip_bucket_statuses (width, bucket, status, reason, messages);
 
 -- table sip_dialogs
 CREATE TABLE sip_dialogs (

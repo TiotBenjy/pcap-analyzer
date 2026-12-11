@@ -305,7 +305,15 @@ de `tls_sessions`).
   tout autre caractère : un sous-arbre est contigu), avec la pile des ancêtres du topic courant (mémoire
   bornée par la profondeur). Au plus 1 000 000 topics distincts dans l'arbre : les suivants (dans l'ordre de
   l'arbre) n'y sont pas, `meta` (`mqtt.topics_folded`) en note le nombre. Le résultat ne dépend ni des chunks
-  ni du nombre de shards.
+  ni du nombre de shards. `seq` (P6.5, `2500_messaging.sql`) : rang du premier topic du sous-arbre dans l'ordre de
+  l'arbre (les topics d'un nœud sont les rangs `[seq, seq + topics)`), index `(parent, seq)`. Un topic contenant
+  U+0001 ou U+0000 se trie dans le sous-arbre d'un autre nœud et le coupe : `meta` (`mqtt.tree_split`) compte les
+  nœuds rencontrés une seconde fois (non réécrits).
+- `mqtt_topic_spans` (même étape, P6.5) : une ligne étroite par ligne de `mqtt_topic_flows` d'une connexion
+  connue et d'un topic de l'arbre, clé `(span_first, flow_id, dir, seq)` où `span_first` / `span_last` bornent
+  l'intersection de la ligne et de sa connexion ; index partiel des lignes de plus d'une heure. Lue par l'arbre et
+  le nombre de topics sous plage ; vide quand `mqtt.topics_folded` ou `mqtt.tree_split` n'est pas nul (les
+  lectures sous plage regroupent alors `mqtt_topic_flows`).
 - Index (différés pendant l'import, ADR-023, sauf ceux de `mqtt_topics` remplie par l'étape) :
   `mqtt_connections (first_ts, flow_id)` (liste), `(first_ts, last_ts)` (chevauchement),
   `(server_ip, server_port, transport)` (brokers), `(client_id, first_ts)` (clients),
@@ -321,7 +329,8 @@ connexion bornent une connexion de télémétrie de plusieurs jours à quelques 
 ### Étape de fin d'import `mqtt`
 
 Après `indexes` (lit `mqtt_topic_flows` par son index `(topic, dir)`). Construit `mqtt_topics` en un
-parcours ordonné par topic (préfixes communs cumulés à la volée, mémoire bornée par la profondeur).
+parcours ordonné par topic (préfixes communs cumulés à la volée, mémoire bornée par la profondeur), puis
+`mqtt_topic_spans` (version 2, P6.5).
 Rejouée à l'ouverture si elle manque (ADR-014). Une session sans connexion MQTT la marque faite sans
 rien écrire.
 
@@ -378,7 +387,7 @@ Le manifeste de la vue (`ui/src/views/<vue>/<id>.view.ts`) déclare `timeRange: 
 |---|---|
 | `/mqtt/connections` | *chevauche(`first_ts`, `last_ts`)* ; compteurs (PUBLISH, octets) **de la connexion entière** |
 | `/mqtt/clients`, `/mqtt/brokers` | regroupés sur les connexions qui *chevauchent* ; compteurs des connexions entières |
-| `/mqtt/topics`, `/mqtt/topics/node` | sous plage, nœuds recalculés depuis les lignes de `mqtt_topic_flows` qui *chevauchent(`first_ts`, `last_ts`)* (enfants d'un préfixe par parcours de l'index `(topic)` sur ce préfixe) ; compteurs de ces lignes entières ; sans plage, `mqtt_topics` |
+| `/mqtt/topics`, `/mqtt/topics/node` | sous plage, nœuds recalculés depuis les lignes de `mqtt_topic_flows` qui *chevauchent(`first_ts`, `last_ts`)* (enfants d'un préfixe par parcours de l'index `(topic)` sur ce préfixe ; niveaux et nombre de topics lus dans `mqtt_topic_spans`, P6.5, mêmes réponses) ; compteurs de ces lignes entières ; sans plage, `mqtt_topics` |
 | `/mqtt/messages` | *ponctuel(`ts`)* |
 | `/mqtt/connections/{flow}/packets` | *ponctuel(`ts`)* (la transcription d'une connexion suit la plage, avec la mention « paquets de la plage ») |
 | `/mqtt/stats` | connexions, clients, brokers, logins, signalements : connexions qui *chevauchent* ; PUBLISH et octets : agrégats de `mqtt_topic_flows` qui *chevauchent* (session entière) ; TLS : *ponctuel(`ts`)* ; `unfollowed` : non daté, session entière |

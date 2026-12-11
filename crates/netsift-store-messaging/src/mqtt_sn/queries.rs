@@ -1350,9 +1350,29 @@ pub fn gateways_page(
     filter: &GroupFilter,
     request: &PageRequest,
 ) -> Result<Page<GatewayEntry>> {
+    gateways_of(conn, &gateway_aggs(conn, filter)?, request)
+}
+
+/// [`gateways_page`] and [`count_gateways`] from one computation of the gateways (the list of
+/// the view: under a range, the gateways are regrouped from the sessions once per request).
+pub fn gateways_page_counted(
+    conn: &Connection,
+    filter: &GroupFilter,
+    request: &PageRequest,
+) -> Result<(Page<GatewayEntry>, u64)> {
+    let all = gateway_aggs(conn, filter)?;
+    let page = gateways_of(conn, &all, request)?;
+    Ok((page, u64::try_from(all.len()).unwrap_or(u64::MAX)))
+}
+
+/// One page of `all` (ordered as [`gateway_aggs`] returns them).
+fn gateways_of(
+    conn: &Connection,
+    all: &[((String, u16), GatewayAgg)],
+    request: &PageRequest,
+) -> Result<Page<GatewayEntry>> {
     let cursor = read_group_cursor(request.cursor.as_deref())?;
     let limit = limit_of(request);
-    let all = gateway_aggs(conn, filter)?;
     let start = match &cursor {
         None => 0,
         Some((n, key)) => all

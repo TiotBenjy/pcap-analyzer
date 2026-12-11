@@ -4,7 +4,8 @@
 //! (`ON CONFLICT DO NOTHING`): the tables do not depend on the arrival order nor on the number of
 //! shards. The password of a CONNECT is stored apart (`mqtt_connect_secrets`) and only read by
 //! [`queries::connection_detail`]. The step `mqtt` ([`finalize`]) builds the topic tree
-//! (`mqtt_topics`) from the per-connection topic aggregates.
+//! (`mqtt_topics`) from the per-connection topic aggregates, and their narrow copy by time
+//! (`mqtt_topic_spans`) that the reads under a time range walk (P6.5).
 
 pub mod queries;
 
@@ -24,6 +25,11 @@ pub const MAX_DEPTH: usize = 32;
 pub const MAX_TREE_TOPICS: u64 = 1_000_000;
 /// `meta` key of the topics left out of the tree.
 pub const META_TOPICS_FOLDED: &str = "mqtt.topics_folded";
+/// `meta` key: nodes of the topic tree met again after their subtree was closed (written once,
+/// the second time ignored). Only a topic holding U+0001, the stand-in of `/` in the tree order,
+/// splits a subtree; the ranks of the topics are then not intervals, and the reads under a range
+/// regroup `mqtt_topic_flows` instead of reading `mqtt_topic_spans`.
+pub const META_TREE_SPLIT: &str = "mqtt.tree_split";
 /// `meta` key: MQTT connections detected but not followed (connection maximum or state budget
 /// reached), summed over the shards; a minimum (connections not probed are not detected). Each
 /// shard adds its count: not idempotent, harmless today, but a future resumed import replaying a
@@ -470,6 +476,8 @@ struct NodeAgg {
     first_ts: i64,
     last_ts: i64,
     seen: bool,
+    /// Rank of the first topic of the subtree, in tree order (`mqtt_topics.seq`).
+    seq: u64,
 }
 
 impl NodeAgg {
@@ -500,33 +508,42 @@ struct TopicTotals {
     last_ts: i64,
 }
 
-fn write_node(conn: &Connection, node: &NodeAgg, parent: Option<&str>, depth: usize) -> Result<()> {
-    conn.prepare_cached(
-        "INSERT INTO mqtt_topics (path, parent, name, depth, is_topic, children, topics, \
-         messages_pub, messages_del, payload_bytes, retained, first_ts, last_ts) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
+/// Writes `node`; false when a node of the same path was already written (a split subtree).
+fn write_node(
+    conn: &Connection,
+    node: &NodeAgg,
+    parent: Option<&str>,
+    depth: usize,
+) -> Result<bool> {
+    let written = conn
+        .prepare_cached(
+            "INSERT INTO mqtt_topics (path, parent, name, depth, is_topic, children, topics, \
+         messages_pub, messages_del, payload_bytes, retained, first_ts, last_ts, seq) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) \
          ON CONFLICT (path) DO NOTHING",
-    )?
-    .execute(params![
-        node.path,
-        parent,
-        node.name,
-        i64::try_from(depth).unwrap_or(i64::MAX),
-        node.is_topic,
-        sat(node.children),
-        sat(node.topics),
-        sat(node.messages_pub),
-        sat(node.messages_del),
-        sat(node.payload_bytes),
-        sat(node.retained),
-        node.first_ts,
-        node.last_ts,
-    ])?;
-    Ok(())
+        )?
+        .execute(params![
+            node.path,
+            parent,
+            node.name,
+            i64::try_from(depth).unwrap_or(i64::MAX),
+            node.is_topic,
+            sat(node.children),
+            sat(node.topics),
+            sat(node.messages_pub),
+            sat(node.messages_del),
+            sat(node.payload_bytes),
+            sat(node.retained),
+            node.first_ts,
+            node.last_ts,
+            sat(node.seq),
+        ])?;
+    Ok(written > 0)
 }
 
-/// Pops the nodes of `stack` deeper than `keep`, writing them (their parent is the node below).
-fn pop_to(conn: &Connection, stack: &mut Vec<NodeAgg>, keep: usize) -> Result<()> {
+/// Pops the nodes of `stack` deeper than `keep`, writing them (their parent is the node below);
+/// counts in `split` the nodes already written.
+fn pop_to(conn: &Connection, stack: &mut Vec<NodeAgg>, keep: usize, split: &mut u64) -> Result<()> {
     while stack.len() > keep {
         let Some(node) = stack.pop() else { break };
         let depth = stack.len() + 1;
@@ -534,7 +551,9 @@ fn pop_to(conn: &Connection, stack: &mut Vec<NodeAgg>, keep: usize) -> Result<()
         if let Some(p) = stack.last_mut() {
             p.children = p.children.saturating_add(1);
         }
-        write_node(conn, &node, parent.as_deref(), depth)?;
+        if !write_node(conn, &node, parent.as_deref(), depth)? {
+            *split = split.saturating_add(1);
+        }
     }
     Ok(())
 }
@@ -543,23 +562,63 @@ fn pop_to(conn: &Connection, stack: &mut Vec<NodeAgg>, keep: usize) -> Result<()
 /// `netsift_store::finalize::SESSION_FINALIZERS` (ADR-014, ADR-036).
 pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
     id: "mqtt",
-    version: 1,
+    // 2: ranks of the topics (`mqtt_topics.seq`) and their rows by time (`mqtt_topic_spans`, P6.5).
+    version: 2,
     // Reads the topic aggregates in tree order through `mqtt_topic_flows_topic`.
     after: &["indexes"],
-    fills: &["mqtt_topics"],
-    reads: &["mqtt_topic_flows"],
+    fills: &["mqtt_topics", "mqtt_topic_spans"],
+    reads: &["mqtt_topic_flows", "mqtt_connections"],
     run: finalize,
 };
 
 /// End-of-import step `mqtt`: the topic tree, in one pass over the topic aggregates in tree order
 /// (`/` sorted before any other character, so that a subtree is contiguous): a stack of the
-/// ancestors of the current topic, memory bounded by [`MAX_DEPTH`]. Idempotent.
+/// ancestors of the current topic, memory bounded by [`MAX_DEPTH`]; then the rows of the topics
+/// of the tree by time ([`build_spans`]), only when the reads under a range can use them (every
+/// topic in the tree, no split subtree). Idempotent.
 pub(crate) fn finalize(conn: &Connection) -> Result<()> {
-    build_tree(conn, MAX_TREE_TOPICS)
+    finalize_with(conn, MAX_TREE_TOPICS)
 }
 
-/// The tree of at most `max_topics` topics (the following ones counted in `meta`).
-fn build_tree(conn: &Connection, max_topics: u64) -> Result<()> {
+/// [`finalize`] with a tree of at most `max_topics` topics.
+fn finalize_with(conn: &Connection, max_topics: u64) -> Result<()> {
+    let tree = build_tree(conn, max_topics)?;
+    conn.execute("DELETE FROM mqtt_topic_spans", [])?;
+    if tree.folded == 0 && tree.split == 0 {
+        build_spans(conn)?;
+    }
+    Ok(())
+}
+
+/// `mqtt_topic_spans`: one narrow row per topic aggregate of a known connection whose topic is in
+/// the tree, keyed by the start of the intersection of its span with the span of its connection,
+/// so that the rows of a time range are read in one walk (`queries::spans::scan`), with exactly
+/// the condition of the reads from `mqtt_topic_flows` (the connection and the row overlap the
+/// range). Inserted in key order into the emptied table.
+fn build_spans(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "INSERT INTO mqtt_topic_spans (span_first, flow_id, dir, seq, span_last, first_ts, \
+         last_ts, messages, payload_bytes, retained) \
+         SELECT max(t.first_ts, c.first_ts), t.flow_id, t.dir = 'c', n.seq, \
+         min(t.last_ts, c.last_ts), t.first_ts, t.last_ts, t.messages, t.payload_bytes, t.retained \
+         FROM mqtt_topic_flows t JOIN mqtt_connections c ON c.flow_id = t.flow_id \
+         JOIN mqtt_topics n ON n.path = t.topic AND n.is_topic = 1 \
+         WHERE t.topic != '' ORDER BY 1, 2, 3, 4;",
+    )?;
+    Ok(())
+}
+
+/// What [`build_tree`] left out: topics beyond the bound ([`META_TOPICS_FOLDED`]), nodes of split
+/// subtrees ([`META_TREE_SPLIT`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TreeOutcome {
+    folded: u64,
+    split: u64,
+}
+
+/// The tree of at most `max_topics` topics (the following ones and the split nodes counted in
+/// `meta`).
+fn build_tree(conn: &Connection, max_topics: u64) -> Result<TreeOutcome> {
     conn.execute("DELETE FROM mqtt_topics", [])?;
     let mut stmt = conn.prepare(
         "SELECT topic, sum(CASE WHEN dir = 'c' THEN messages ELSE 0 END), \
@@ -571,6 +630,7 @@ fn build_tree(conn: &Connection, max_topics: u64) -> Result<()> {
     let mut stack: Vec<NodeAgg> = Vec::new();
     let mut topics: u64 = 0;
     let mut folded: u64 = 0;
+    let mut split: u64 = 0;
     while let Some(row) = rows.next()? {
         topics = topics.saturating_add(1);
         if topics > max_topics {
@@ -596,7 +656,9 @@ fn build_tree(conn: &Connection, max_topics: u64) -> Result<()> {
             .zip(&parts)
             .take_while(|(node, part)| node.name == **part)
             .count();
-        pop_to(conn, &mut stack, common)?;
+        pop_to(conn, &mut stack, common, &mut split)?;
+        // This topic is the next one in tree order: its rank opens every node pushed for it.
+        let seq = topics.saturating_sub(1);
         for (i, part) in parts.iter().enumerate().skip(common) {
             let path = parts
                 .get(..=i)
@@ -604,6 +666,7 @@ fn build_tree(conn: &Connection, max_topics: u64) -> Result<()> {
             stack.push(NodeAgg {
                 path,
                 name: (*part).to_owned(),
+                seq,
                 ..NodeAgg::default()
             });
         }
@@ -615,13 +678,15 @@ fn build_tree(conn: &Connection, max_topics: u64) -> Result<()> {
             }
         }
     }
-    pop_to(conn, &mut stack, 0)?;
-    conn.execute(
-        "INSERT INTO meta (key, value) VALUES (?1, ?2) \
-         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-        params![META_TOPICS_FOLDED, folded.to_string()],
-    )?;
-    Ok(())
+    pop_to(conn, &mut stack, 0, &mut split)?;
+    for (key, n) in [(META_TOPICS_FOLDED, folded), (META_TREE_SPLIT, split)] {
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![key, n.to_string()],
+        )?;
+    }
+    Ok(TreeOutcome { folded, split })
 }
 
 #[cfg(test)]

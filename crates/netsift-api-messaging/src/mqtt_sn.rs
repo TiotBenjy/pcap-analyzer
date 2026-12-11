@@ -1370,11 +1370,11 @@ async fn gateways(
             range: range.resolve(&session)?,
         };
         let conn = session.conn();
-        let page = store::gateways_page(conn, &filter, &request)?;
+        let (page, total) = store::gateways_page_counted(conn, &filter, &request)?;
         Ok(Page {
             items: page.items.into_iter().map(gateway_info).collect(),
             next_cursor: page.next_cursor,
-            total_estimate: Some(store::count_gateways(conn, &filter)?),
+            total_estimate: Some(total),
         })
     })
     .await

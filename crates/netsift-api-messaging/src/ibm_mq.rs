@@ -1212,11 +1212,11 @@ async fn queues(
         let (_, session) = open_ready(s, &id)?;
         filter.range = range.resolve(&session)?;
         let conn = session.conn();
-        let page = mq::queues_page(conn, &filter, &request)?;
+        let (page, total) = mq::queues_page_counted(conn, &filter, &request)?;
         Ok(Page {
             items: page.items.into_iter().map(queue_info).collect(),
             next_cursor: page.next_cursor,
-            total_estimate: Some(mq::count_queues(conn, &filter)?),
+            total_estimate: Some(total),
         })
     })
     .await

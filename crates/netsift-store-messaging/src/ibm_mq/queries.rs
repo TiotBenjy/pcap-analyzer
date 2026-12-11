@@ -1,7 +1,17 @@
 //! Read queries of the IBM MQ view. Time range (ADR-030): connections, queue managers and
 //! signals are folded rows (overlap, counters of whole connections), the object aggregates of
 //! `/queues` too (rows that overlap); stored operations, messages and TLS sessions are point
-//! records (`ts`).
+//! records (`ts`). Without range, the queue managers and the queues are read from the tables of
+//! the step `ibm_mq` ([`stored`]); under a range, the queues are summed in one pass over the rows
+//! of the range ([`ranged`], P6.5).
+
+pub(super) mod ranged;
+pub(super) mod stored;
+
+/// End-of-import step `ibm_mq` ([`super::FINALIZER`]).
+pub(super) fn build_tables(conn: &Connection) -> Result<()> {
+    stored::build(conn)
+}
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -27,6 +37,8 @@ pub const MAX_SIGNAL_ITEMS: usize = 50;
 pub const MAX_QMGR_CHANNELS: usize = 8;
 /// Applications listed per queue.
 pub const MAX_QUEUE_APPLICATIONS: usize = 4;
+/// Formats listed per queue.
+pub const MAX_QUEUE_FORMATS: usize = 8;
 /// Reason codes of the statistics.
 pub const MAX_REASONS: usize = 10;
 /// Objects of a connection detail.
@@ -890,83 +902,81 @@ fn qmgr_group(range: Option<TimeRange>) -> &'static str {
     }
 }
 
-/// One page of queue managers, by connections (descending) then key: one pass over the
-/// connections, in the order of `mq_connections_qmgr` over the whole session (no sort of the
-/// rows), on the span index under a range.
-#[allow(clippy::items_after_statements, clippy::too_many_lines)] // One grouped query, then the rows.
-pub fn queue_managers_page(
-    conn: &Connection,
-    filter: &GroupFilter,
-    request: &PageRequest,
-) -> Result<Page<QueueManagerEntry>> {
-    let c = group_conditions(filter);
-    let cursor = match request.cursor.as_deref() {
-        None => None,
-        Some(s) => match decode_cursor(s)? {
-            (Value::Integer(n), Value::Text(k)) => Some((n, k)),
-            _ => return Err(StoreError::InvalidCursor),
-        },
-    };
-    let limit = request.effective_limit();
-    let having = if cursor.is_some() {
-        " HAVING (count(*) < ? OR (count(*) = ? AND qkey > ?))"
-    } else {
-        ""
-    };
-    let sql = format!(
-        "SELECT {QMGR_KEY} AS qkey, c.server_ip, c.server_port, {QMGR}, \
+/// Columns of a queue manager row ([`QmgrRaw`]) grouped by [`qmgr_group`] over `c`.
+fn qmgr_columns() -> String {
+    format!(
+        "{QMGR_KEY} AS qkey, c.server_ip, c.server_port, {QMGR}, \
          json_group_array(DISTINCT c.server_version) FILTER (WHERE c.server_version IS NOT NULL), \
          json_group_array(DISTINCT c.channel) FILTER (WHERE c.channel IS NOT NULL), \
          count(DISTINCT c.channel), count(DISTINCT c.client_ip), count(*), \
          coalesce(sum(c.login = 'rejected'), 0), sum(c.puts + c.gets), min(c.first_ts), \
-         max(c.last_ts) FROM mq_connections c{} GROUP BY {}{having} \
-         ORDER BY count(*) DESC, qkey LIMIT ?",
-        where_sql(&c),
-        qmgr_group(filter.range)
-    );
-    let fetch = i64::from(limit) + 1;
-    let mut all: Vec<&dyn ToSql> = c.params();
-    if let Some((n, key)) = &cursor {
-        all.push(n);
-        all.push(n);
-        all.push(key);
+         max(c.last_ts)"
+    )
+}
+
+/// A queue manager row: key, address, port, name, versions and channels (JSON arrays), distinct
+/// channels, clients, connections, refused, messages, first and last timestamps.
+type QmgrRaw = (
+    String,
+    String,
+    u16,
+    String,
+    Option<String>,
+    Option<String>,
+    i64,
+    i64,
+    i64,
+    i64,
+    i64,
+    i64,
+    i64,
+);
+
+fn qmgr_raw(r: &Row<'_>) -> rusqlite::Result<QmgrRaw> {
+    Ok((
+        r.get(0)?,
+        r.get(1)?,
+        r.get(2)?,
+        r.get(3)?,
+        r.get(4)?,
+        r.get(5)?,
+        r.get(6)?,
+        r.get(7)?,
+        r.get(8)?,
+        r.get(9)?,
+        r.get(10)?,
+        r.get(11)?,
+        r.get(12)?,
+    ))
+}
+
+/// Versions (sorted) and channels (sorted, at most [`MAX_QMGR_CHANNELS`]) of a queue manager
+/// from their JSON arrays.
+fn qmgr_lists(
+    versions: Option<String>,
+    channels: Option<String>,
+) -> rusqlite::Result<(Vec<String>, Vec<String>)> {
+    let mut versions: Vec<String> = json_strings(versions, 0)?;
+    versions.sort();
+    let mut channels: Vec<String> = json_strings(channels, 0)?;
+    channels.sort();
+    channels.truncate(MAX_QMGR_CHANNELS);
+    Ok((versions, channels))
+}
+
+/// Cursor of the queue manager list: connections and key of the last row.
+fn qmgr_cursor(request: &PageRequest) -> Result<Option<(i64, String)>> {
+    match request.cursor.as_deref() {
+        None => Ok(None),
+        Some(s) => match decode_cursor(s)? {
+            (Value::Integer(n), Value::Text(k)) => Ok(Some((n, k))),
+            _ => Err(StoreError::InvalidCursor),
+        },
     }
-    all.push(&fetch);
-    type Raw = (
-        String,
-        String,
-        u16,
-        String,
-        Option<String>,
-        Option<String>,
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-    );
-    let raws: Vec<Raw> = conn
-        .prepare(&sql)?
-        .query_map(all.as_slice(), |r| {
-            Ok((
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get(4)?,
-                r.get(5)?,
-                r.get(6)?,
-                r.get(7)?,
-                r.get(8)?,
-                r.get(9)?,
-                r.get(10)?,
-                r.get(11)?,
-                r.get(12)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+}
+
+/// A page of queue managers from the first `limit + 1` rows of the list.
+fn qmgr_page(conn: &Connection, raws: Vec<QmgrRaw>, limit: u32) -> Result<Page<QueueManagerEntry>> {
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
     let more = raws.len() > take;
     let mut items = Vec::new();
@@ -987,11 +997,7 @@ pub fn queue_managers_page(
             first,
             last_ts,
         ) = raw;
-        let mut versions: Vec<String> = json_strings(versions, 0)?;
-        versions.sort();
-        let mut channels: Vec<String> = json_strings(channels, 0)?;
-        channels.sort();
-        channels.truncate(MAX_QMGR_CHANNELS);
+        let (versions, channels) = qmgr_lists(versions, channels)?;
         items.push(QueueManagerEntry {
             ip: parse_ip(&server, "server_ip")?,
             port,
@@ -1016,8 +1022,68 @@ pub fn queue_managers_page(
     Ok(Page { items, next_cursor })
 }
 
+/// One page of queue managers, by connections (descending) then key. Without range nor search,
+/// from the table of the step `ibm_mq`; otherwise one pass over the connections, on the span
+/// index under a range.
+pub fn queue_managers_page(
+    conn: &Connection,
+    filter: &GroupFilter,
+    request: &PageRequest,
+) -> Result<Page<QueueManagerEntry>> {
+    let cursor = qmgr_cursor(request)?;
+    let limit = request.effective_limit();
+    let raws = match stored::queue_managers(conn, filter, cursor.as_ref(), limit)? {
+        Some(raws) => raws,
+        None => grouped_queue_managers(conn, filter, cursor.as_ref(), limit)?,
+    };
+    qmgr_page(conn, raws, limit)
+}
+
+/// The first `limit + 1` queue managers after `cursor` grouped from the connections (in the order
+/// of `mq_connections_qmgr` over the whole session, without sort of the rows).
+pub(super) fn grouped_queue_managers(
+    conn: &Connection,
+    filter: &GroupFilter,
+    cursor: Option<&(i64, String)>,
+    limit: u32,
+) -> Result<Vec<QmgrRaw>> {
+    let c = group_conditions(filter);
+    let having = if cursor.is_some() {
+        " HAVING (count(*) < ? OR (count(*) = ? AND qkey > ?))"
+    } else {
+        ""
+    };
+    let sql = format!(
+        "SELECT {} FROM mq_connections c{} GROUP BY {}{having} \
+         ORDER BY count(*) DESC, qkey LIMIT ?",
+        qmgr_columns(),
+        where_sql(&c),
+        qmgr_group(filter.range)
+    );
+    let fetch = i64::from(limit) + 1;
+    let mut all: Vec<&dyn ToSql> = c.params();
+    if let Some((n, key)) = cursor {
+        all.push(n);
+        all.push(n);
+        all.push(key);
+    }
+    all.push(&fetch);
+    Ok(conn
+        .prepare(&sql)?
+        .query_map(all.as_slice(), qmgr_raw)?
+        .collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
 /// Number of queue managers matching `filter`.
 pub fn count_queue_managers(conn: &Connection, filter: &GroupFilter) -> Result<u64> {
+    if let Some(n) = stored::count_queue_managers(conn, filter)? {
+        return Ok(n);
+    }
+    grouped_count_queue_managers(conn, filter)
+}
+
+/// [`count_queue_managers`] by grouping the connections.
+pub(super) fn grouped_count_queue_managers(conn: &Connection, filter: &GroupFilter) -> Result<u64> {
     let c = group_conditions(filter);
     count(
         conn,
@@ -1086,7 +1152,7 @@ pub struct QueueEntry {
     pub put_bytes: u64,
     pub get_bytes: u64,
     pub failures: u64,
-    /// Formats with their count, most frequent first (at most 8).
+    /// Formats with their count, most frequent first (at most [`MAX_QUEUE_FORMATS`]).
     pub formats: Vec<(String, u64)>,
     pub first_ts: i64,
     pub last_ts: i64,
@@ -1110,13 +1176,8 @@ fn queue_entry(r: &Row<'_>) -> rusqlite::Result<QueueEntry> {
     let lists: Vec<Vec<(String, u64)>> =
         serde_json::from_str(&format!("[{lists}]")).map_err(|e| conversion(11, e))?;
     let mut merged: BTreeMap<String, u64> = BTreeMap::new();
-    for (f, n) in lists.into_iter().flatten() {
-        let e = merged.entry(f).or_insert(0);
-        *e = e.saturating_add(n);
-    }
-    let mut formats: Vec<(String, u64)> = merged.into_iter().collect();
-    formats.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    formats.truncate(8);
+    merge_formats(&mut merged, lists.into_iter().flatten());
+    let formats = top_formats(merged);
     Ok(QueueEntry {
         qmgr: r.get(0)?,
         name: r.get(1)?,
@@ -1135,23 +1196,93 @@ fn queue_entry(r: &Row<'_>) -> rusqlite::Result<QueueEntry> {
     })
 }
 
-/// One page of queues, by queue manager then name. Over the whole session the groups come in the
-/// order of the index `mq_objects_name` and the page stops after its last key (cost of the rows
-/// of the keys of the page); under a range, the rows of the connections of the range first.
+/// Cursor of the queue list: queue manager and name of the last row.
+fn queue_cursor(request: &PageRequest) -> Result<Option<(String, String)>> {
+    match request.cursor.as_deref() {
+        None => Ok(None),
+        Some(s) => match decode_cursor(s)? {
+            (Value::Text(q), Value::Text(n)) => Ok(Some((q, n))),
+            _ => Err(StoreError::InvalidCursor),
+        },
+    }
+}
+
+/// Cursor after `items` when more rows follow.
+fn queue_next(items: &[QueueEntry], more: bool) -> Result<Option<String>> {
+    match (more, items.last()) {
+        (true, Some(last)) => Ok(Some(group_cursor(
+            &Value::Text(last.qmgr.clone()),
+            &last.name,
+        )?)),
+        _ => Ok(None),
+    }
+}
+
+/// Adds format counts to `merged`.
+fn merge_formats(
+    merged: &mut BTreeMap<String, u64>,
+    formats: impl IntoIterator<Item = (String, u64)>,
+) {
+    for (f, n) in formats {
+        let e = merged.entry(f).or_insert(0);
+        *e = e.saturating_add(n);
+    }
+}
+
+/// Formats of a queue with their count, most frequent first, at most [`MAX_QUEUE_FORMATS`].
+fn top_formats(merged: BTreeMap<String, u64>) -> Vec<(String, u64)> {
+    let mut formats: Vec<(String, u64)> = merged.into_iter().collect();
+    formats.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    formats.truncate(MAX_QUEUE_FORMATS);
+    formats
+}
+
+/// One page of queues, by queue manager then name: without range, from the table of the step
+/// `ibm_mq` when it ran ([`stored`]); under a range, one pass over the rows of the connections of
+/// the range ([`ranged`]); otherwise by regrouping `mq_objects` ([`grouped_queues_page`]).
 pub fn queues_page(
     conn: &Connection,
     filter: &QueueFilter,
     request: &PageRequest,
 ) -> Result<Page<QueueEntry>> {
+    if let Some(page) = stored::queues_page(conn, filter, request)? {
+        return Ok(page);
+    }
+    if let Some((page, _)) = ranged::queues(conn, filter, Some(request), ranged::MAX_QUEUES)? {
+        return Ok(page);
+    }
+    grouped_queues_page(conn, filter, request)
+}
+
+/// [`queues_page`] and [`count_queues`] of the list of the view, from one pass under a range.
+pub fn queues_page_counted(
+    conn: &Connection,
+    filter: &QueueFilter,
+    request: &PageRequest,
+) -> Result<(Page<QueueEntry>, u64)> {
+    if let Some(both) = ranged::queues(conn, filter, Some(request), ranged::MAX_QUEUES)? {
+        return Ok(both);
+    }
+    Ok((
+        queues_page(conn, filter, request)?,
+        count_queues(conn, filter)?,
+    ))
+}
+
+/// [`queues_page`] by regrouping `mq_objects`. Over the whole session the groups come in the
+/// order of the index `mq_objects_name` and the page stops after its last key (cost of the rows
+/// of the keys of the page); under a range, the rows of the connections of the range first.
+pub(super) fn grouped_queues_page(
+    conn: &Connection,
+    filter: &QueueFilter,
+    request: &PageRequest,
+) -> Result<Page<QueueEntry>> {
     let mut c = queue_conditions(filter);
-    if let Some(s) = request.cursor.as_deref() {
-        match decode_cursor(s)? {
-            (Value::Text(q), Value::Text(n)) => c.push(
-                "(o.object_qmgr, o.object_name) > (?, ?)",
-                [Value::Text(q), Value::Text(n)],
-            ),
-            _ => return Err(StoreError::InvalidCursor),
-        }
+    if let Some((q, n)) = queue_cursor(request)? {
+        c.push(
+            "(o.object_qmgr, o.object_name) > (?, ?)",
+            [Value::Text(q), Value::Text(n)],
+        );
     }
     let limit = request.effective_limit();
     let take = usize::try_from(limit).unwrap_or(usize::MAX);
@@ -1168,15 +1299,23 @@ pub fn queues_page(
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let more = items.len() > take;
     items.truncate(take);
-    let next_cursor = match (more, items.last()) {
-        (true, Some(last)) => Some(group_cursor(&Value::Text(last.qmgr.clone()), &last.name)?),
-        _ => None,
-    };
+    let next_cursor = queue_next(&items, more)?;
     Ok(Page { items, next_cursor })
 }
 
-/// Number of queues matching `filter`.
+/// Number of queues matching `filter` (same paths as [`queues_page`]).
 pub fn count_queues(conn: &Connection, filter: &QueueFilter) -> Result<u64> {
+    if let Some(n) = stored::count_queues(conn, filter)? {
+        return Ok(n);
+    }
+    if let Some((_, n)) = ranged::queues(conn, filter, None, ranged::MAX_QUEUES)? {
+        return Ok(n);
+    }
+    grouped_count_queues(conn, filter)
+}
+
+/// [`count_queues`] by regrouping `mq_objects`.
+pub(super) fn grouped_count_queues(conn: &Connection, filter: &QueueFilter) -> Result<u64> {
     let c = queue_conditions(filter);
     count(
         conn,

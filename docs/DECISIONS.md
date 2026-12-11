@@ -2364,3 +2364,43 @@ acceptée : la remplacer par une nouvelle qui la référence.
 - Conséquences : `netsift-store-files` compile `netsift-dissect` (déjà compilé par toute l'application,
   `etherparse` compris). Un classement d'un autre type d'objet (SMB, ADR-042) s'ajoute dans
   `netsift_dissect::documents` ; ce qui lit un fichier ou la base reste dans le store.
+
+## ADR-050 — Vues de messagerie sous plage : agrégats de fin d'import plutôt que la base des plages
+
+- Contexte : P6.5. Sous une plage de la moitié de la session, plusieurs requêtes du groupe `messaging`
+  dépassaient 300 ms parce qu'elles regroupaient à la lecture toutes les lignes de la plage : arbre et nombre de
+  topics MQTT (environ 650 ms, tri des lignes par nom de topic), files IBM MQ (regroupées deux fois, page et total),
+  passerelles MQTT-SN (idem), `/sip/stats` (comptage de chaque message de la plage). Sur la session entière,
+  gestionnaires et files IBM MQ regroupaient aussi toutes les lignes. La base des plages de P5.2b (ADR-030)
+  aurait demandé d'étendre la construction partagée des plages (socle et groupe `traffic`, travaillés en même
+  temps par P6.6b) et garde une première requête de plusieurs secondes par plage.
+- Décision : chaque vue garde ses réponses exactes (mêmes sémantiques ADR-030, tests d'équivalence contre
+  l'ancien regroupement) et lit des tables remplies par les étapes de fin d'import de son groupe, versionnées
+  (ADR-014 : une session existante les reçoit à l'ouverture), avec repli sur l'ancien regroupement tant que
+  l'étape manque ou qu'une borne est dépassée :
+  - **lignes repliées lues par plage** (MQTT) : copie étroite des agrégats par topic (`mqtt_topic_spans`), clé
+    = début de l'intersection de la ligne et de sa connexion, plus l'index partiel des lignes de plus d'une heure
+    (même astuce que `flows_long`) ; les topics d'un nœud sont un intervalle de rangs dans l'ordre de l'arbre
+    (`mqtt_topics.seq`), sommés en mémoire (au plus `MAX_RANGE_TOPICS` topics) ; un niveau lit ses enfants par
+    nom avec une marge bornée, puis par rang (index `(parent, seq)`) ; table laissée vide et regroupement si un
+    topic est hors de l'arbre ou si un sous-arbre est coupé (topic contenant U+0001 ou U+0000) ;
+  - **compteurs ponctuels par seau temporel** (SIP) : messages comptés par minute, heure et jour ; une plage est
+    lue en au plus cinq intervalles de seaux et deux bords de moins d'une minute comptés dans la table source
+    (horodatages négatifs jamais mis en seau), sommés en SQL (mémoire bornée quel que soit le nombre de
+    valeurs) ;
+  - **listes groupées de la session entière** (IBM MQ) : une ligne par gestionnaire et par file ; sous plage, un
+    seul parcours des lignes de la plage donne la page (les `limit + 1` plus petites clés après le curseur) et le
+    total (au plus 200 000 clés en mémoire, sinon regroupement SQL) ;
+  - une route qui affiche une page et son total les calcule en une fois (`*_page_counted`).
+- Alternatives écartées : tables de messagerie dans la base des plages (modification du socle et du constructeur
+  `traffic`, première requête lente, empreinte disque par plage) ; agrégats tenus en mémoire par le serveur
+  (perdus au redémarrage, non bornés) ; seaux d'une seule largeur (la minute laisse des centaines de milliers de
+  lignes d'user-agents sur une longue session, l'heure laisse des bords d'une heure sur une capture dense).
+- Conséquences : coût ajouté aux étapes, mesuré dans `docs/perf/{mqtt,ibm-mq,sip}.md` (environ 2 s par million de
+  lignes de topics MQTT, 2 s par million de messages SIP) et un peu de disque (par exemple 23 Mo de seaux pour
+  450 Mo de messages SIP). Ces étapes reconstruisent leurs tables en entier : ce coût est payé de nouveau à chaque
+  ajout de chunks (ADR-040, P6.7) et à la première ouverture d'une session importée avant elles (ADR-014) ; les
+  autres ouvertures de la session attendent alors le verrou au plus `UPGRADE_BUSY_TIMEOUT` (30 s, puis 503,
+  ADR-013), quelques secondes par million de lignes d'après les mesures. Le nombre d'émetteurs SIP reste un `count(DISTINCT)` linéaire sous plage. Le même
+  schéma vaut pour les autres groupes : seaux pour des enregistrements ponctuels comptés, table étroite par
+  intersection pour des lignes repliées, tables de session entière pour des listes groupées.

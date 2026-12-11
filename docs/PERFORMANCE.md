@@ -306,6 +306,48 @@ passées dans le navigateur, environ 240 ms d'attente sans calcul, puis 130 ms d
 
 Le renderer SVG est gardé, l'aspect est inchangé (`./x.sh shots` en `en` et `fr`, relues).
 
+## Mesure préalable à la vague 6.B (2026-12-11, `89d9ce1`)
+
+Même machine, même jeu (8 894 735 paquets), commandes `BENCH_FULL=0 ./x.sh bench ingest` puis
+`./x.sh bench queries`, machine au repos, fin de la vague 6.A. Le banc ne couvre ni MQTT, MQTT-SN, IBM MQ,
+SIP, SSDP, FTP, ARP, Documents ni Hosts : leurs chiffres restent ceux de leur page `docs/perf/<sujet>.md`,
+mesurés sur des jeux dédiés.
+
+### Import
+
+| Mesure | Valeur | Cible |
+|---|---|---|
+| durée totale | 114,5 s | < 120 s |
+| débit (total) / lecture + analyse | 46,3 Mo/s / 81,2 Mo/s | ≥ 80 Mo/s |
+| lecture + analyse / fin d'import | 65,3 s / 49,2 s | |
+| étapes de fin d'import | index 22,3 s, DNS 12,1 s, HTTP 7,7 s, réseau 2,7 s, autres < 1 s chacune | |
+| pic mémoire (VmHWM) | 404 Mio | < 1,5 Gio |
+| session | 1 824 Mo, 5,96 M lignes écrites | |
+
+Le writer reste le seul thread saturé (111,6 s de CPU, 97 %) ; `eth_pairs` (P5.4) est devenu le premier poste
+d'insertion (11,4 s pour 1,04 M lignes), devant `tls_sessions` (7,3 s), `conversations` (7,3 s),
+`http_transactions` (6,1 s) et `hosts` (6,0 s) ; commits 7,5 s.
+
+### Requêtes de vue
+
+3 requêtes au-dessus de 300 ms (médiane de 9 appels), toutes sous la plage de 6 jours :
+
+| Vue | Requête | Médiane (ms) | Tâche |
+|---|---|---|---|
+| dns | `/dns/servers?limit=500&{r6d}` | **1 325** | P6.6b |
+| overview | `/summary?{r6d}` | **651** | P6.6b |
+| pictures | `/objects/stats?{r6d}` | **408** | P6.6a |
+
+Entre 150 et 300 ms : sans plage, `/open-ports/stats?category=public` 294, `/dns/messages?q=ab` 262,
+`/connections?from=` 255, `/http/headers?q=curl` 201, `/open-ports?q=ssh` 184, `/http/stats` 184,
+`/connections?protocol=dns` 182, `/tls/stats` 182, `/dns/stats` 156 ; à 6 jours, `/http/stats` 286,
+`/dns/pairs` 276, `/tls/stats` 267, `/dns/stats` 264, `/objects` 246, `/http/headers/stats` 166 ; à 24 h,
+`/tls/certificates` 218, `/summary` 200, `/http/stats` 191, `/dns/servers` 166, `/dns/stats` 151 ; à 1 h,
+`/tls/certificates` 183, `/http/stats` 152.
+
+Première requête d'une plage (construction de sa base, exception d'ADR-030, mesurée sur
+`/connections?limit=50`) : 637 ms (1 h), 2,2 s (24 h), 10,8 s (6 jours), comme en P5.2b (2,4 s et 11 s).
+
 ## Mesures par vue ou fonction
 
 Les mesures propres à une vue, un protocole ou une fonction sont dans `docs/perf/<sujet>.md`, une page
@@ -328,19 +370,19 @@ complète sa page.
 
 ## Suivis restants (chiffres de la dernière mesure)
 
-1. **Fin d'import : 44,5 s**, publiée mais pas réduite : index secondaires 18,5 s (environ 90 index, un
-   tri chacun), DNS 11,9 s (appariement des requêtes de groupe, `dns_pairs`, reconstruction trigram, noms
-   d'hôtes ; à découper avec un chronométrage par sous-étape), FTS HTTP 7,6 s (1,3 M en-têtes), réseau
-   2,7 s. Pistes : supprimer les index qu'aucune requête n'utilise, construire les index d'une table en
+1. **Fin d'import : 49,2 s** (44,5 s en P4.8), publiée mais pas réduite : index secondaires 22,3 s (environ
+   90 index, un tri chacun), DNS 12,1 s (appariement des requêtes de groupe, `dns_pairs`, reconstruction
+   trigram, noms d'hôtes ; à découper avec un chronométrage par sous-étape), FTS HTTP 7,7 s (1,3 M en-têtes),
+   réseau 2,7 s. Pistes : supprimer les index qu'aucune requête n'utilise, construire les index d'une table en
    un parcours (non disponible dans SQLite), ne reconstruire que l'index trigram utile.
-2. **Writer pendant la lecture : 41 s d'insertions + 5 s de commits** : `tls_sessions` 7,4 s,
-   `conversations` 7,2 s (upsert avec union JSON des protocoles), `http_transactions` 6,3 s, `hosts` 5,9 s
-   (0,58 M upserts pour 79 k hôtes). Non traité dans P4.8.
-3. Requêtes entre 150 et 300 ms : `/open-ports/stats?category=public` 289 (comptes par (catégorie,
-   transport, port) à stocker), `/dns/messages?q=ab` 258 (recherche de moins de trois caractères par
-   `LIKE`), `/dns/stats` 251 (compteurs par parcours de `dns_messages`), `/connections?from=` 247 (sous-chaîne
-   d'adresse ou de nom : parcours), `/http/headers?q=curl` 199, `/connections?protocol=dns` 181,
-   `/open-ports?q=ssh` 181, `/tls/stats` 173, `/http/stats` 170.
+2. **Writer pendant la lecture** (mesure du 2026-12-11) : `eth_pairs` 11,4 s, `tls_sessions` 7,3 s,
+   `conversations` 7,3 s (upsert avec union JSON des protocoles), `http_transactions` 6,1 s, `hosts` 6,0 s
+   (0,58 M upserts pour 79 k hôtes), commits 7,5 s. Non traité.
+3. Requêtes au-dessus de 300 ms et entre 150 et 300 ms : liste de la section « Mesure préalable à la vague
+   6.B ». Pistes notées en P4.8 : `/open-ports/stats?category=public` (comptes par (catégorie, transport,
+   port) à stocker), `/dns/messages?q=ab` (recherche de moins de trois caractères par `LIKE`), `/dns/stats`
+   (compteurs par parcours de `dns_messages`), `/connections?from=` (sous-chaîne d'adresse ou de nom :
+   parcours).
 4. Affichage de l'Overview : 298 ms dans Chromium sans GPU (cible 500 ms atteinte) ; `setOption` à froid
    (environ 90 ms, indépendant du nombre de points) reste le plus gros poste ; mesure à refaire dans
    WebKitGTK (desktop).

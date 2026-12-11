@@ -457,11 +457,12 @@ async fn header_stats(
         let range = range.resolve(&session)?;
         let conn = session.conn();
         let methods = counts(store::method_counts(conn, range)?);
+        let (names, header_count) = store::header_names(conn, MAX_HEADER_NAMES, range)?;
         Ok(HttpHeaderStats {
             transactions: methods.iter().map(|m| m.count).sum(),
-            header_count: store::header_count(conn, range)?,
+            header_count,
             methods,
-            names: counts(store::header_names(conn, MAX_HEADER_NAMES, range)?),
+            names: counts(names),
         })
     })
     .await

@@ -167,11 +167,11 @@ fn insert_writes_headers_and_derived_columns() {
         )
         .unwrap();
     assert_eq!((group.as_str(), class.as_str()), ("other", "none"));
-    assert_eq!(header_count(&conn, None).unwrap(), 11);
+    assert_eq!(header_names(&conn, 0, None).unwrap().1, 11);
     // Duplicate (flow, seq): rejected as a whole, headers included.
     let err = row(0, 10, Some("GET"), "a", "/", None, None, 0, &[("A", "b")]).insert(&conn);
     assert!(err.is_err());
-    assert_eq!(header_count(&conn, None).unwrap(), 11);
+    assert_eq!(header_names(&conn, 0, None).unwrap().1, 11);
 }
 
 #[test]
@@ -409,7 +409,7 @@ fn stats_are_ordered_and_bounded() {
     assert_eq!(keys(&s.rare_headers)[0], ("authorization".into(), 1));
     assert_eq!(s.header_count, 11);
     assert_eq!(
-        keys(&header_names(&conn, 1, None).unwrap()),
+        keys(&header_names(&conn, 1, None).unwrap().0),
         vec![("host".into(), 4)]
     );
 }
@@ -658,4 +658,99 @@ fn pages_read_their_hosts_after_the_sort_with_the_same_rows() {
         "{plan}"
     );
     assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+}
+
+/// Header names as counted before P6.6b: the covering name index read whole, one statement per
+/// figure. `(rare names, most frequent names, lines)`.
+fn header_figures_before(
+    conn: &Connection,
+    range: Option<TimeRange>,
+) -> (Vec<Count>, Vec<Count>, u64) {
+    let hw = PointSql::scan("ts", range).where_();
+    let rare = counts(
+        conn,
+        &format!(
+            "SELECT name_lc, count(DISTINCT transaction_id) c FROM http_headers{hw} \
+             GROUP BY name_lc ORDER BY c, name_lc LIMIT ?1"
+        ),
+        TOP,
+        range,
+    )
+    .unwrap();
+    let names = counts(
+        conn,
+        &format!(
+            "SELECT name_lc, count(*) c FROM http_headers{hw} GROUP BY name_lc \
+             ORDER BY c DESC, name_lc LIMIT ?1"
+        ),
+        TOP,
+        range,
+    )
+    .unwrap();
+    let lines = scalar(
+        conn,
+        &format!("SELECT count(*) FROM http_headers{hw}"),
+        range,
+    )
+    .unwrap();
+    (rare, names, lines)
+}
+
+/// Rare and frequent header names and lines in one pass (P6.6b), through the name index (session,
+/// wide range) or the transactions of a narrow range: the figures of the former statements.
+#[test]
+fn header_figures_equal_the_former_statements() {
+    let conn = db();
+    let names = [
+        "Host",
+        "Accept",
+        "Cookie",
+        "X-Trace",
+        "Authorization",
+        "Via",
+        "DNT",
+    ];
+    for i in 0..300_u32 {
+        let ts = i64::from(i) * 1_000;
+        let headers: Vec<(&str, &str)> = names
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| (usize::try_from(i).unwrap() + k * 3).is_multiple_of(k + 2))
+            .map(|(_, n)| (*n, "v"))
+            .collect();
+        row(
+            i,
+            ts,
+            Some("GET"),
+            "h.test",
+            "/",
+            Some(200),
+            None,
+            10,
+            &headers,
+        )
+        .insert(&conn)
+        .unwrap();
+    }
+    let mut ranges = vec![None];
+    for (from, to) in [
+        (0, 300),
+        (0, 2),
+        (150, 152),
+        (10, 200),
+        (299, 400),
+        (500, 600),
+    ] {
+        ranges.push(TimeRange::new(from * 1_000, to * 1_000));
+    }
+    for range in ranges {
+        let (rare, frequent, lines) = header_figures_before(&conn, range);
+        let s = stats(&conn, range).unwrap();
+        assert_eq!((s.rare_headers, s.header_count), (rare, lines), "{range:?}");
+        assert_eq!(
+            header_names(&conn, TOP, range).unwrap(),
+            (frequent, lines),
+            "{range:?}"
+        );
+    }
 }

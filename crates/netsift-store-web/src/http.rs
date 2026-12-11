@@ -799,8 +799,6 @@ pub fn stats(conn: &Connection, range: Option<TimeRange>) -> Result<HttpStats> {
     let plan = PointSql::new(conn, "http_transactions", "ts", range)?;
     let w = plan.where_();
     let a = plan.and();
-    // Header lines have no index on their time: the covering name index is read whole.
-    let hw = PointSql::scan("ts", range).where_();
     let transactions = scalar(
         conn,
         &format!("SELECT count(*) FROM http_transactions{w}"),
@@ -844,6 +842,12 @@ pub fn stats(conn: &Connection, range: Option<TimeRange>) -> Result<HttpStats> {
         range,
     )?;
     let shown: u64 = content_types.iter().map(|c| c.count).sum();
+    // Least frequent header names: fewest transactions first, then by name (`ORDER BY c, name_lc`).
+    let wide = plan.wide();
+    let mut names = header_name_counts(conn, range, wide, true)?;
+    names.sort_by(|a, b| a.count.cmp(&b.count).then_with(|| a.key.cmp(&b.key)));
+    names.truncate(TOP);
+    let lines = header_lines(conn, range, wide)?;
     Ok(HttpStats {
         transactions,
         methods: method_counts(conn, range)?,
@@ -880,46 +884,82 @@ pub fn stats(conn: &Connection, range: Option<TimeRange>) -> Result<HttpStats> {
             &format!("SELECT count(DISTINCT user_agent) FROM http_transactions{w}"),
             range,
         )?,
-        rare_headers: counts(
-            conn,
-            &format!(
-                "SELECT name_lc, count(DISTINCT transaction_id) c FROM http_headers{hw} \
-                 GROUP BY name_lc ORDER BY c, name_lc LIMIT ?1"
-            ),
-            TOP,
-            range,
-        )?,
-        header_count: header_count(conn, range)?,
+        rare_headers: names,
+        header_count: lines,
     })
 }
 
-/// Header names (lower case) by number of occurrences, most frequent first. Header lines carry
-/// the time of their transaction (`ts`, migration 0202).
+/// Every header name (lower case) of the transactions within `range`, with its number of lines, or
+/// of distinct transactions (`transactions`), unordered.
+///
+/// Header lines carry the time of their transaction (`ts`, migration 0202) but have no index on
+/// it. Over the session or a wide range (`wide`, the plan of the transactions), the covering name
+/// index `(name_lc, transaction_id, ts)` is read whole, one figure per pass: SQLite counts the
+/// distinct transactions of a name in the order of the index, but sorts them in a temporary tree
+/// as soon as a second figure is asked (250 ms instead of 100 on the bench). Over a narrow range,
+/// the lines of the transactions of the range, found by the time index of the transactions (the
+/// whole name index cost 100 ms on the bench, whatever the range; P6.6b).
+fn header_name_counts(
+    conn: &Connection,
+    range: Option<TimeRange>,
+    wide: bool,
+    transactions: bool,
+) -> Result<Vec<Count>> {
+    let figure = if transactions {
+        "count(DISTINCT transaction_id)"
+    } else {
+        "count(*)"
+    };
+    let sql = match range {
+        Some(_) if !wide => format!(
+            "SELECT h.name_lc, {} FROM http_transactions t \
+             JOIN http_headers h ON h.transaction_id = t.id \
+             WHERE t.ts >= ?98 AND t.ts < ?99 AND h.ts >= ?98 AND h.ts < ?99 \
+             GROUP BY h.name_lc",
+            figure.replace("transaction_id", "h.transaction_id")
+        ),
+        _ => format!(
+            "SELECT name_lc, {figure} FROM http_headers{} GROUP BY name_lc",
+            PointSql::scan("ts", range).where_()
+        ),
+    };
+    query_ranged(conn, &sql, &[], range, |r| {
+        Ok(Count {
+            key: r.get(0)?,
+            count: u64::try_from(r.get::<_, i64>(1)?).unwrap_or(0),
+        })
+    })
+}
+
+/// Header lines of the transactions within `range` (the plans of [`header_name_counts`]).
+fn header_lines(conn: &Connection, range: Option<TimeRange>, wide: bool) -> Result<u64> {
+    let sql = match range {
+        Some(_) if !wide => "SELECT count(*) FROM http_transactions t \
+             JOIN http_headers h ON h.transaction_id = t.id \
+             WHERE t.ts >= ?98 AND t.ts < ?99 AND h.ts >= ?98 AND h.ts < ?99"
+            .to_owned(),
+        _ => format!(
+            "SELECT count(*) FROM http_headers{}",
+            PointSql::scan("ts", range).where_()
+        ),
+    };
+    scalar(conn, &sql, range)
+}
+
+/// The `limit` most frequent header names (lower case, by number of lines, then by name) and the
+/// number of header lines, of the transactions within `range` when set: one pass, the lines being
+/// the sum over the names.
 pub fn header_names(
     conn: &Connection,
     limit: usize,
     range: Option<TimeRange>,
-) -> Result<Vec<Count>> {
-    let w = PointSql::scan("ts", range).where_();
-    counts(
-        conn,
-        &format!(
-            "SELECT name_lc, count(*) c FROM http_headers{w} GROUP BY name_lc \
-             ORDER BY c DESC, name_lc LIMIT ?1"
-        ),
-        limit,
-        range,
-    )
-}
-
-/// Number of header lines.
-pub fn header_count(conn: &Connection, range: Option<TimeRange>) -> Result<u64> {
-    let w = PointSql::scan("ts", range).where_();
-    scalar(
-        conn,
-        &format!("SELECT count(*) FROM http_headers{w}"),
-        range,
-    )
+) -> Result<(Vec<Count>, u64)> {
+    let wide = PointSql::new(conn, "http_transactions", "ts", range)?.wide();
+    let mut names = header_name_counts(conn, range, wide, false)?;
+    let lines = names.iter().map(|n| n.count).sum();
+    names.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.key.cmp(&b.key)));
+    names.truncate(limit);
+    Ok((names, lines))
 }
 
 #[cfg(test)]

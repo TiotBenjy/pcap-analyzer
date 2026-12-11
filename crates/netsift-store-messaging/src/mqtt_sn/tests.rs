@@ -522,10 +522,18 @@ fn timings() {
         ("1 h", TimeRange::new(total / 2, total / 2 + 3_600 * S)),
         ("half", TimeRange::new(total / 4, total * 3 / 4)),
     ] {
+        // Median of 5 calls after a first one.
         let time = |f: &mut dyn FnMut()| {
-            let t = std::time::Instant::now();
             f();
-            t.elapsed()
+            let mut runs: Vec<std::time::Duration> = (0..5)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    f();
+                    t.elapsed()
+                })
+                .collect();
+            runs.sort();
+            runs[2]
         };
         let first = PageRequest {
             limit: 200,
@@ -563,9 +571,13 @@ fn timings() {
             clients_page(&conn, &group, &first).unwrap();
             count_clients(&conn, &group).unwrap();
         });
-        let gateways_time = time(&mut || {
+        // Before P6.5, the route computed the page and the count apart.
+        let gateways_before = time(&mut || {
             gateways_page(&conn, &group, &first).unwrap();
             count_gateways(&conn, &group).unwrap();
+        });
+        let gateways_time = time(&mut || {
+            gateways_page_counted(&conn, &group, &first).unwrap();
         });
         let discovery = DiscoveryFilter {
             gateway: None,
@@ -615,7 +627,8 @@ fn timings() {
         });
         println!(
             "{name}: stats {stats_time:?}, sessions {sessions_time:?}, signal filter {signal_time:?}, \
-             signals {signals_time:?}, clients {clients_time:?}, gateways {gateways_time:?}, discovery \
+             signals {signals_time:?}, clients {clients_time:?}, gateways {gateways_time:?} (before P6.5 \
+             {gateways_before:?}), discovery \
              {discovery_time:?}, topics {topics_time:?}, messages {messages_time:?}, messages of a topic \
              {topic_time:?}, detail and transcript {detail_time:?}"
         );
@@ -642,6 +655,24 @@ fn tables_of_the_step_give_the_same_lists() {
         stats(&conn, None).unwrap().topics,
     );
     assert_eq!(before, after);
+    // The route reads the page and the count from one computation, with or without range.
+    for range in [
+        None,
+        TimeRange::new(0, 1_000 * S),
+        TimeRange::new(i64::MIN, i64::MAX),
+    ] {
+        let groups = GroupFilter { q: None, range };
+        for limit in [1, 500] {
+            let first = PageRequest::first(limit);
+            assert_eq!(
+                gateways_page_counted(&conn, &groups, &first).unwrap(),
+                (
+                    gateways_page(&conn, &groups, &first).unwrap(),
+                    count_gateways(&conn, &groups).unwrap()
+                )
+            );
+        }
+    }
     let unresolved = TopicFilter {
         kind: Some(TopicKind::Unresolved),
         ..TopicFilter::default()

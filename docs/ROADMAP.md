@@ -614,7 +614,7 @@ tolérable (GTK3 de Tauri, vague 3.A). Hors périmètre sauf demande : identifia
       sous forte charge, vague 2.A, 2026-11-08) ; actions tierces de `ci.yml` épinglées par SHA comme dans
       `release.yml` (P4.1, 2026-11-15) ; décider si `wt.sh merge` lance `shots` (ou le test de fumée desktop) pour les
       branches qui touchent l'UI, la CI le fait et le gate local non (vague 2.B, 2026-11-08).
-- [~] **P6.3** `feat/exports-housekeeping` — Liste et suppression des fichiers de `<données>/exports/` depuis l'UI
+- [x] **P6.3** `feat/exports-housekeeping` — Liste et suppression des fichiers de `<données>/exports/` depuis l'UI
       (PCAP et rapports), purge des fichiers d'un job annulé ou en échec ; confirmation de fermeture du desktop pendant
       un export ou un rapport ; nettoyage des `.part` orphelins (téléchargements GeoIP et mises à jour, dont celui d'une
       mise à jour arrêtée entre sa création et la prise du garde, P5.21, 2026-11-30) et des `.tmp` de blobs et de

@@ -588,6 +588,13 @@ fn stats_equal_the_former_statements() {
     ] {
         ranges.push(TimeRange::new(seconds(from), seconds(to)));
     }
+    // Both forms of the certificates of a range are exercised.
+    let forms: std::collections::BTreeSet<bool> = ranges
+        .iter()
+        .flatten()
+        .map(|r| narrow_for_certificates(&conn, *r).unwrap())
+        .collect();
+    assert_eq!(forms.len(), 2);
     for range in ranges {
         for (versions, suites, sni) in [(5, 5, 5), (1, 2, 3), (0, 0, 0), (10, 10, 20)] {
             let limits = StatsLimits {

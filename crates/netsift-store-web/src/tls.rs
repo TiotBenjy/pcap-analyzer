@@ -872,17 +872,13 @@ pub fn stats(
     // The certificates with a link of the range, by the plans of the certificates list.
     let certificates: i64 = match range {
         None => conn.query_row("SELECT count(*) FROM tls_certificates", [], |r| r.get(0))?,
-        Some(_) => query_row_ranged(
+        Some(r) => query_row_ranged(
             conn,
             &format!(
                 "SELECT count(*) FROM tls_certificates c WHERE {}",
-                if plan.wide() {
-                    CERT_WIDE_RANGE_FILTER
-                } else {
-                    CERT_NARROW_RANGE_FILTER
-                }
-                .replace("?5", "?98")
-                .replace("?6", "?99")
+                cert_range_filter(conn, r)?
+                    .replace("?5", "?98")
+                    .replace("?6", "?99")
             ),
             &[],
             range,
@@ -1071,6 +1067,37 @@ const CERT_RANGE_SELECT: &str = "c.sha256, c.sha1, c.size, c.stored, c.parsed, c
     (SELECT count(*) FROM tls_session_certificates AS sc \
      WHERE sc.sha256 = c.sha256 AND sc.ts >= ?5 AND sc.ts < ?6)";
 
+/// True when `range` covers less than a twentieth of the time span of the sessions: its
+/// certificates are then read from its sessions ([`CERT_NARROW_RANGE_FILTER`]). Two reads of the
+/// ends of the time index, where counting the sessions of a wide range (`PointSql`) read most of it
+/// for the list and again for its count (17 ms over six days on the bench).
+fn narrow_for_certificates(conn: &Connection, range: TimeRange) -> Result<bool> {
+    let (first, last): (Option<i64>, Option<i64>) = conn.query_row(
+        "SELECT (SELECT min(ts) FROM tls_sessions), (SELECT max(ts) FROM tls_sessions)",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let (Some(first), Some(last)) = (first, last) else {
+        return Ok(true);
+    };
+    let end = last.saturating_add(1);
+    let inside = range
+        .to_ns()
+        .min(end)
+        .saturating_sub(range.from_ns().max(first))
+        .max(0);
+    Ok(inside.saturating_mul(20) < end.saturating_sub(first))
+}
+
+/// [`CERT_NARROW_RANGE_FILTER`] or [`CERT_WIDE_RANGE_FILTER`] for `range`.
+fn cert_range_filter(conn: &Connection, range: TimeRange) -> Result<&'static str> {
+    Ok(if narrow_for_certificates(conn, range)? {
+        CERT_NARROW_RANGE_FILTER
+    } else {
+        CERT_WIDE_RANGE_FILTER
+    })
+}
+
 /// Filter and values of the certificates list.
 fn cert_filter(conn: &Connection, f: &CertificateFilter) -> Result<(String, Vec<Value>)> {
     let mut values = cert_params(f).to_vec();
@@ -1078,11 +1105,7 @@ fn cert_filter(conn: &Connection, f: &CertificateFilter) -> Result<(String, Vec<
         None => (CERT_FILTER.to_owned(), values),
         Some(r) => {
             values.extend(r.values());
-            let range = if PointSql::new(conn, "tls_sessions", "ts", Some(r))?.wide() {
-                CERT_WIDE_RANGE_FILTER
-            } else {
-                CERT_NARROW_RANGE_FILTER
-            };
+            let range = cert_range_filter(conn, r)?;
             (format!("{CERT_FILTER} AND {range}"), values)
         }
     })

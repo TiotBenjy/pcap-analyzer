@@ -81,3 +81,97 @@ machine presque au repos (charge moyenne de 3 à 6 sur 22 threads).
 - `/dns/servers` sous plage : 173 ms (24 h) et 1,39 s (6 jours) sur la branche, **identique sur main**
   (189 ms et 1,39 s, même jeu, même machine au repos) : régression de P5.2a indépendante de cette tâche (74 ms
   notés à sa fusion), à reprendre à part.
+
+## Vues web et trafic sous plage (P6.6b, 2026-12-11, `perf/web-traffic-ranges`)
+
+Requêtes des vues DNS, HTTP, TLS, Overview, Credentials et de la fiche d'un hôte sous plage. Chiffres du banc
+avant et après : `docs/PERFORMANCE.md`, section « P6.6b » ; fiche d'un hôte : `docs/perf/hosts.md`. Ici, les
+plans qui justifient chaque choix, le coût de la migration 2600 et ce qui n'a pas été fait.
+
+### Plans (`EXPLAIN QUERY PLAN` sur la session du banc, avant et après la migration)
+
+| Requête | Avant | Après |
+|---|---|---|
+| `/dns/stats`, comptes par protocole, réponse et type | 9 requêtes ; celles qui testent `is_error` : `SCAN dns_messages USING INDEX dns_messages_proto_error` puis `USE TEMP B-TREE FOR GROUP BY`, ligne lue pour chaque message | une requête groupée, `SCAN dns_messages USING COVERING INDEX dns_messages_proto_error` dans l'ordre de l'index, totaux, erreurs et classements faits en Rust |
+| `/dns/stats`, percentiles de latence | `OFFSET` dans l'index des latences | deux parcours bornés de cet index, depuis chaque bout |
+| paires et serveurs (`RANGE_PAIRS`), sondage d'une paire | `SEARCH dns_messages USING INDEX dns_messages_pair_ts (pair_id=? AND ts>? AND ts<?)` : `dns_messages_pair_cover` n'était pas couvrant, ligne lue par message | `SEARCH dns_messages USING COVERING INDEX dns_messages_pair_cover (pair_id=? AND ts>? AND ts<?)` |
+| `/tls/stats` | 6 passages, dont la matrice version x suite qui reclassait versions et suites avant de grouper | un `SCAN tls_sessions USING COVERING INDEX tls_sessions_suite_version`, groupé par (suite, version) sans arbre temporaire, classé et replié en Rust |
+| `/tls/stats` et `/tls/certificates`, certificats d'une plage | sessions de la plage jointes à leurs liens, `count(DISTINCT sha256)` dans un arbre temporaire | `SCAN c` puis `SEARCH sc USING COVERING INDEX tls_session_certificates_sha256 (sha256=? AND ts>? AND ts<?)`, à toute largeur de plage |
+| Overview, comptes Pictures et Documents | `SEARCH t USING INDEX http_transactions_ts (ts>? AND ts<?)`, ligne lue par transaction de la plage pour tester `resp_sha256` | `SEARCH t USING COVERING INDEX http_transactions_bodies (ts>? AND ts<?)`, index partiel des seules réponses avec corps (0,9 Mio) |
+| Overview, volumes de la plage | somme des secondes (300 000 lignes à 6 jours, 54 ms) | heures entières lues dans `timeseries_hour`, minutes et secondes aux bords seulement (au plus 7 lectures de clés primaires) |
+| `/http/stats` et `/http/headers/stats`, noms d'en-têtes d'une plage étroite | lecture entière de l'index des noms (100 ms quelle que soit la plage) | `SEARCH t USING COVERING INDEX http_transactions_ts (ts>? AND ts<?)` puis `SEARCH h USING INDEX http_headers_transaction (transaction_id=?)` ; plage large : l'index des noms entier, une mesure par passage (une seconde mesure dans la même requête fait trier les transactions distinctes dans un arbre temporaire : 250 ms au lieu de 100) |
+| `/credentials` et `/credentials/stats` | `SEARCH credentials USING INDEX credentials_state (ANY(secret_state) AND first_ts<?)`, ligne lue pour `last_ts` | `SCAN credentials USING COVERING INDEX credentials_state` ; de même pour `_protocol` et `_first_ts` |
+
+La colonne générée `dns_messages.is_error` (`VIRTUAL`) n'est jamais lue dans un index par SQLite : tout index
+qui la contenait obligeait à lire la ligne. Les index DNS de la migration portent `rcode` à sa place, et les
+requêtes testent `rcode IS NOT NULL AND rcode <> 'NOERROR'` (même définition).
+
+Paires et serveurs d'une plage qui contient la plupart des messages (plus de la moitié de l'étendue de
+`dns_messages`) : les comptes d'une paire sont son total (`dns_pairs`) moins ses messages avant et après la
+plage, lus dans le même index ; mêmes résultats, moins d'entrées lues (les 9 300 paires du réseau local
+ci-dessous sur cinq de ses six heures : 100 ms en lisant la plage, 64 ms par le complément).
+
+Toutes ces formes sont vérifiées par des tests d'équivalence avec les anciennes requêtes (statistiques DNS, TLS
+et en-têtes, paires et serveurs, volumes par les agrégats, sur des plages de toutes largeurs) ; les réponses JSON
+de 25 routes, sans plage et sous les trois plages du banc (100 réponses), sont identiques avant et après.
+
+### Coût de la migration 2600
+
+- **Première ouverture** d'une session importée avant la migration : 4,9 s sur la session du banc, machine
+  peu chargée (7,1 s sous une charge de 9), une fois (ADR-013) ; 11 index reconstruits ou ajoutés et heure des
+  sessions copiée sur les 84 503 liens de certificats.
+- **Taille** : +32 Mio de pages (1 739 -> 1 771 Mio, +1,9 %) ; une session importée par la branche fait
+  1 861 Mo au lieu de 1 824 :
+
+| Index | Avant (Mio) | Après (Mio) |
+|---|---|---|
+| `dns_messages_proto_error` | 9,0 | 14,0 |
+| `dns_messages_pair_cover` | 15,8 | 16,9 |
+| `http_transactions_client` | 3,8 | 8,3 |
+| `http_transactions_server_host` (nouveau) | — | 8,3 |
+| `http_transactions_bodies` (nouveau, partiel) | — | 0,9 |
+| `tls_sessions_client` | 4,5 | 9,7 |
+| `tls_sessions_server_ip` | 3,6 | 9,7 |
+| `tls_session_certificates_sha256` | 6,1 | 6,8 |
+| `credentials_first_ts`, `_protocol`, `_state` | 5,2 | 5,7 |
+
+- **Import** : mêmes index construits à l'étape `indexes` ; durée et mémoire dans `docs/PERFORMANCE.md`
+  (section « P6.6b »).
+- Les bases des plages publiées avant la migration sont obsolètes (l'empreinte compte les migrations) et
+  reconstruites à la première requête de chaque plage, comme après toute migration (ADR-030).
+
+### Grand réseau local mDNS/LLMNR (`RANGE_PAIRS`)
+
+Test ignoré `dns::tests::big_lan_timings` (`netsift-api-web`, jeu forgé par `netsift-fixtures`, release) :
+3 000 machines qui demandent chacune un service mDNS, un nom LLMNR et un nom NBNS toutes les cinq minutes pendant
+six heures, une sur dix répondant en mDNS (multicast) et en LLMNR (unicast) : 691 200 trames, 669 600 messages,
+9 300 paires. Médianes de cinq appels après un premier :
+
+| Requête | Session | 1 h | 5 h, avant | 5 h, après |
+|---|---|---|---|---|
+| `/dns/stats` | 133 ms | 117 ms | 238 ms | 208 ms |
+| `/dns/pairs` | 7,6 ms | 116 ms | 215 ms | 136 ms |
+| `/dns/servers` | 14,8 ms | 88 ms | 175 ms | 107 ms |
+| `/dns/messages?errors=true` | 37 ms | 50 ms | 241 ms | 72 ms |
+
+Tout reste sous 300 ms ; « 5 h, avant » est mesuré sur la branche avant le complément et le décompte des
+erreurs par parcours de l'index du temps (`messages?errors=true` sous une plage large). L'import de ce jeu
+(59 s, autant sur main que sur la branche) montre un autre coût, préexistant et hors du périmètre des plages :
+l'étape `dns` de fin d'import prend environ 39,5 s (appariement des requêtes de groupe, une requête par question
+multicast ou broadcast) et l'étape `indexes` environ 10 s. Suivi noté dans `docs/PERFORMANCE.md`.
+
+### Tables du graphe à la demande : non fait
+
+Suivi de P5.2b : construire les tables de Network à la première requête Network seulement (environ 2,4 s de
+moins pour la première requête d'une plage à 6 jours) et les 7 index des conversations à la demande d'un tri
+(1,1 s). Non fait, sans changer ADR-030 :
+
+- une base de plage publiée est immuable (« aucune écriture dans un fichier lu ») : ajouter tables ou index
+  plus tard demande un second fichier par plage, avec sa construction unique (vol), son empreinte et une
+  éviction coordonnée dans `RangeCache`, plus l'ouverture des deux fichiers par `api-core` ;
+- `/modules` compte `network_hosts` dans la base de la plage : l'Overview déclencherait de toute façon la
+  construction du graphe, sauf à dériver ce compte des tables de base ;
+- la branche parallèle `perf/messaging-ranges` (P6.5) étend les bases des plages : risque de conflit élevé
+  sur le même code.
+
+À reprendre après P6.5, avec une couche « réseau » dans un second fichier ; pas d'ADR tant que ce n'est pas fait.

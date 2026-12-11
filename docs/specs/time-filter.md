@@ -288,11 +288,18 @@ index de tri sert aussi aux statistiques.
 | `flows` | `flows_first_ts` remplacé par `(first_ts, last_ts)` | flux actifs (comptage du résumé, branche A) |
 | `flows` | `flows_long (last_ts, first_ts) WHERE last_ts - first_ts > 3600000000000` (partiel) | branche B : flux de plus d'une heure |
 | `hosts` | `hosts_first_ts` remplacé par `(first_ts, last_ts)` | hôtes actifs du résumé (lecture de l'index seul) |
-| `dns_messages` | `dns_messages_proto_error` -> `(proto, is_error, has_query, has_response, ts)` ; `dns_messages_rcode` -> `(rcode, ts)` ; `dns_messages_qtype` -> `(qtype, has_query, ts)` ; `dns_messages_latency` -> `(latency_ns, ts) WHERE latency_ns IS NOT NULL` | `/dns/stats` |
-| `dns_messages` | nouveau `(pair_id, ts, is_error, qname)` (`dns_messages_pair_ts` reste pour la liste d'une paire) | paires et serveurs regroupés |
+| `dns_messages` | `dns_messages_proto_error` -> `(proto, is_error, has_query, has_response, ts)`, puis `(proto, rcode, qtype, has_query, has_response, ts, latency_ns)` (P6.6b) ; `dns_messages_rcode` -> `(rcode, ts)` ; `dns_messages_qtype` -> `(qtype, has_query, ts)` ; `dns_messages_latency` -> `(latency_ns, ts) WHERE latency_ns IS NOT NULL` | `/dns/stats` |
+| `dns_messages` | nouveau `(pair_id, ts, is_error, qname)`, puis `(pair_id, ts, rcode, qname)` (P6.6b) (`dns_messages_pair_ts` reste pour la liste d'une paire) | paires et serveurs regroupés |
 | `http_transactions` | `method_group`, `status_class`, `content_type`, `host`, `user_agent` : `ts` ajouté en dernière colonne ; nouveau `(status_key, ts)` (l'index de tri `status_key` reste) | `/http/stats`, `/http/headers/stats` (méthodes) |
 | `http_headers` | colonne `ts` (copie de l'heure de la transaction, écrite par le writer ; remplie par la migration 0202 elle-même sur une session existante, 1,1 s sur le banc) ; `http_headers_name` -> `(name_lc, transaction_id, ts)` | noms d'en-têtes sous plage (120 ms à 6 j au lieu de 811) |
 | `tls_sessions` | `tls_sessions_suite_version` et `tls_sessions_cert_status` : `ts` ajouté en dernière colonne ; `tls_sessions_sni` -> `(sni, ts)` | `/tls/stats` |
+
+P6.6b (migration 2600, `docs/perf/time-filter.md`) : les index DNS portent `rcode` et non la colonne générée
+`is_error`, qu'aucun index ne couvre (SQLite lit la ligne de toute colonne générée `VIRTUAL`) ; heure de la
+session copiée sur `tls_session_certificates` (`(sha256, ts)`), pour les certificats d'une plage ; index partiel
+`http_transactions_bodies (ts, resp_sha256, resp_mime_magic) WHERE resp_sha256 IS NOT NULL` pour les images et
+documents de l'Overview ; `credentials_first_ts`, `_protocol` et `_state` terminés par `(first_ts, last_ts)`
+(chevauchement couvert).
 
 Flux actifs, en deux branches disjointes réunies par `UNION ALL` (`Δ` = 1 h, constante du code) :
 

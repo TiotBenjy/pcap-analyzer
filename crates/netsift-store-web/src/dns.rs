@@ -17,6 +17,7 @@
 //!
 //! The result does not depend on the arrival order of the rows.
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 use rusqlite::types::Value;
@@ -422,24 +423,82 @@ fn is_error(rcode: Option<&str>) -> bool {
     rcode.is_some_and(|r| r != "NOERROR")
 }
 
-/// Messages of one (protocol, outcome, query type, sides) group of [`stats`].
-struct Group {
-    proto: String,
-    rcode: Option<String>,
-    qtype: String,
-    has_query: bool,
-    has_response: bool,
-    messages: i64,
+/// Sums of the groups of [`stats`], folded as SQLite returns them: one entry per protocol, outcome
+/// and query type, never one per group. A hostile capture can make millions of groups (4 protocols x
+/// thousands of outcomes `RCODE{n}` x 65 536 types `TYPE{n}`), but at most a few thousand outcomes
+/// and 65 536 types: a few megabytes whatever the capture.
+#[derive(Default)]
+struct Tally {
+    total: i64,
+    errors: i64,
+    answered: i64,
     /// Messages with a response time.
     timed: i64,
+    /// Messages and errors per protocol.
+    protocols: BTreeMap<String, (i64, i64)>,
+    /// Messages per outcome, those without one (`NULL`) apart.
+    rcodes: BTreeMap<String, i64>,
+    no_rcode: i64,
+    /// Queries per type (groups with a query and a type).
+    qtypes: BTreeMap<String, i64>,
+}
+
+/// Adds `n` to the entry of `key`, allocating the key only for a new entry.
+fn add_to<V: Default>(map: &mut BTreeMap<String, V>, key: &str, add: impl FnOnce(&mut V)) {
+    if let Some(v) = map.get_mut(key) {
+        add(v);
+    } else {
+        let mut v = V::default();
+        add(&mut v);
+        map.insert(key.to_owned(), v);
+    }
+}
+
+impl Tally {
+    /// Adds one group: `messages` of `proto`, `rcode` and `qtype`, `timed` of them with a
+    /// response time.
+    #[allow(clippy::too_many_arguments)] // One column of the grouping each.
+    fn add(
+        &mut self,
+        proto: &str,
+        rcode: Option<&str>,
+        qtype: &str,
+        has_query: bool,
+        has_response: bool,
+        messages: i64,
+        timed: i64,
+    ) {
+        let error = is_error(rcode);
+        self.total = self.total.saturating_add(messages);
+        self.timed = self.timed.saturating_add(timed);
+        if error {
+            self.errors = self.errors.saturating_add(messages);
+        }
+        if has_query && has_response {
+            self.answered = self.answered.saturating_add(messages);
+        }
+        add_to(&mut self.protocols, proto, |(all, errors)| {
+            *all = all.saturating_add(messages);
+            if error {
+                *errors = errors.saturating_add(messages);
+            }
+        });
+        match rcode {
+            Some(rcode) => add_to(&mut self.rcodes, rcode, |n| *n = n.saturating_add(messages)),
+            None => self.no_rcode = self.no_rcode.saturating_add(messages),
+        }
+        if has_query && !qtype.is_empty() {
+            add_to(&mut self.qtypes, qtype, |n| *n = n.saturating_add(messages));
+        }
+    }
 }
 
 /// Sums per key, sorted most first, then by key (`None` first: SQLite's `ORDER BY 2 DESC, 1`).
 fn sorted_buckets(rows: impl Iterator<Item = (Option<String>, i64)>) -> Vec<Bucket> {
-    let mut sums: std::collections::BTreeMap<Option<String>, i64> =
-        std::collections::BTreeMap::new();
+    let mut sums: BTreeMap<Option<String>, i64> = BTreeMap::new();
     for (key, n) in rows {
-        *sums.entry(key).or_default() += n;
+        let e = sums.entry(key).or_default();
+        *e = e.saturating_add(n);
     }
     let mut out: Vec<Bucket> = sums
         .into_iter()
@@ -454,12 +513,14 @@ fn sorted_buckets(rows: impl Iterator<Item = (Option<String>, i64)>) -> Vec<Buck
 ///
 /// Totals, protocols, outcomes, query types and the number of response times come from one pass
 /// over the covering index `(proto, rcode, qtype, has_query, has_response, ts, latency_ns)`
-/// (migration 2600), grouped per protocol, outcome, type and sides, then summed here: four passes
-/// before P6.6b, the first of them reading every row (264 ms over six days on the bench).
+/// (migration 2600), grouped per protocol, outcome, type and sides, then folded here as the rows
+/// come ([`Tally`], bounded): four passes before P6.6b, the first of them reading every row (264 ms
+/// over six days on the bench).
 pub fn stats(conn: &Connection, range: Option<TimeRange>) -> Result<DnsStats> {
     let plan = PointSql::new(conn, "dns_messages", "ts", range)?;
     let w = plan.where_();
-    let groups: Vec<Group> = query_ranged(
+    let mut tally = Tally::default();
+    query_ranged(
         conn,
         &format!(
             "SELECT proto, rcode, qtype, has_query, has_response, count(*), count(latency_ns) \
@@ -468,47 +529,46 @@ pub fn stats(conn: &Connection, range: Option<TimeRange>) -> Result<DnsStats> {
         &[],
         range,
         |r| {
-            Ok(Group {
-                proto: r.get(0)?,
-                rcode: r.get(1)?,
-                qtype: r.get(2)?,
-                has_query: r.get(3)?,
-                has_response: r.get(4)?,
-                messages: r.get(5)?,
-                timed: r.get(6)?,
-            })
+            // Folded row by row, nothing kept per group (the result is a vector of `()`).
+            tally.add(
+                r.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?,
+                r.get_ref(1)?
+                    .as_str_or_null()
+                    .map_err(rusqlite::Error::from)?,
+                r.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            );
+            Ok(())
         },
     )?;
-    let total: i64 = groups.iter().map(|g| g.messages).sum();
-    let errors: i64 = groups
-        .iter()
-        .filter(|g| is_error(g.rcode.as_deref()))
-        .map(|g| g.messages)
-        .sum();
-    let answered: i64 = groups
-        .iter()
-        .filter(|g| g.has_query && g.has_response)
-        .map(|g| g.messages)
-        .sum();
-    let timed: i64 = groups.iter().map(|g| g.timed).sum();
-    let protocols = sorted_buckets(groups.iter().map(|g| (Some(g.proto.clone()), g.messages)));
+    let Tally {
+        total,
+        errors,
+        answered,
+        timed,
+        protocols: per_protocol,
+        rcodes: per_rcode,
+        no_rcode,
+        qtypes: per_qtype,
+    } = tally;
+    let protocols = sorted_buckets(per_protocol.iter().map(|(p, &(n, _))| (Some(p.clone()), n)));
     let protocol_errors = sorted_buckets(
-        groups
-            .iter()
-            .filter(|g| is_error(g.rcode.as_deref()))
-            .map(|g| (Some(g.proto.clone()), g.messages)),
+        per_protocol
+            .into_iter()
+            .map(|(p, (_, errors))| (Some(p), errors)),
     );
     let (rcodes, rcode_other) = top(
-        sorted_buckets(groups.iter().map(|g| (g.rcode.clone(), g.messages))),
+        sorted_buckets(
+            std::iter::once((None, no_rcode))
+                .chain(per_rcode.into_iter().map(|(r, n)| (Some(r), n))),
+        ),
         STATS_TOP,
     );
     let (qtypes, qtype_other) = top(
-        sorted_buckets(
-            groups
-                .iter()
-                .filter(|g| g.has_query && !g.qtype.is_empty())
-                .map(|g| (Some(g.qtype.clone()), g.messages)),
-        ),
+        sorted_buckets(per_qtype.into_iter().map(|(q, n)| (Some(q), n))),
         STATS_TOP,
     );
     let (countries, country_unknown) = server_countries(conn, range)?;

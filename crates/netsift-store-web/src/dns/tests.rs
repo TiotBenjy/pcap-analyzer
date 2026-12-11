@@ -890,3 +890,58 @@ fn stats_pairs_and_servers_equal_a_grouping_of_the_messages() {
     // Both forms of the pairs of a range are exercised.
     assert_eq!(forms.len(), 2, "{forms:?}");
 }
+
+/// Statistics of a capture with many distinct outcomes and query types (a hostile one can forge
+/// thousands of `RCODE{n}` and 65 536 `TYPE{n}`): the same figures as the former statements, and
+/// the fold keeps one entry per outcome and per type, never one per group.
+#[test]
+fn stats_fold_many_outcomes_and_types_in_bounded_maps() {
+    let mut v = hosts();
+    let (rcodes, qtypes) = (40_i64, 150_i64);
+    for i in 0..rcodes * qtypes {
+        let mut r = row(
+            T0 + i * MS,
+            ["dns", "mdns", "llmnr", "nbns"][usize::try_from(i % 4).unwrap()],
+            "192.168.1.10",
+            "192.168.1.1",
+            "x.test",
+        );
+        r.rcode = Some(format!("RCODE{}", i % rcodes));
+        r.qtype = format!("TYPE{}", i / rcodes);
+        r.txid = u16::try_from(i % 65_536).unwrap();
+        v.push(StoreRecord::Dns(Box::new(r)));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let session = import(dir.path(), v);
+    let conn = session.conn();
+    for range in [
+        None,
+        TimeRange::new(T0, T0 + 3_000 * MS),
+        TimeRange::new(T0 + 100 * MS, T0 + 200 * MS),
+    ] {
+        assert_eq!(
+            stats(conn, range).unwrap(),
+            stats_before(conn, range),
+            "{range:?}"
+        );
+    }
+    // Every (protocol, outcome, type, sides) group is distinct here, the maps are not.
+    let mut tally = Tally::default();
+    for i in 0..400_i64 * 1_000 {
+        let rcode = format!("RCODE{}", i % 400);
+        let qtype = format!("TYPE{}", i / 400);
+        tally.add(
+            ["dns", "mdns"][usize::try_from(i % 2).unwrap()],
+            Some(&rcode),
+            &qtype,
+            true,
+            i % 3 == 0,
+            1,
+            0,
+        );
+        assert!(tally.rcodes.len() <= 400 && tally.qtypes.len() <= 1_000);
+    }
+    assert_eq!(tally.total, 400_000);
+    assert_eq!((tally.rcodes.len(), tally.qtypes.len()), (400, 1_000));
+    assert_eq!(tally.protocols.len(), 2);
+}

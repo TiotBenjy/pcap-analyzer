@@ -2,8 +2,9 @@
 //! asked and answered over DNS, HTTP and TLS, read from the tables of the web group by address.
 //!
 //! Every query reads one host through an index that starts with its address (`dns_messages_pairing`,
-//! `dns_messages_responder`, `http_transactions_client` / `_server`, `tls_sessions_client` /
-//! `_server_ip`), point records filtered by their timestamp under a range (ADR-030). The names that
+//! `dns_messages_responder`, `http_transactions_client` / `_server_host`, `tls_sessions_client` /
+//! `_server_ip`, covering since migration 2600), point records filtered by their timestamp under a
+//! range (ADR-030). The names that
 //! resolve to the address are found through the full-text index of the answers (`dns_fts`), bounded
 //! to the most recent [`MAX_RESOLVED_ROWS`] answers.
 
@@ -259,14 +260,21 @@ fn read(
     )?;
     out.resolved = resolved(conn, &text, range)?;
 
-    let top = |table: &str, ip_col: &str, value: &str| -> Result<Vec<Named>> {
+    // `ordered`: the index of the address holds the value right after it (server side,
+    // migration 2600), the rows of the address come grouped. Otherwise `+value`: grouped after
+    // reading the rows of the address, never by walking the index of the value over the whole
+    // table.
+    let top = |table: &str, ip_col: &str, value: &str, ordered: bool| -> Result<Vec<Named>> {
+        let v = if ordered {
+            value.to_owned()
+        } else {
+            format!("+{value}")
+        };
         query_ranged(
             conn,
             &format!(
-                // `+value`: grouped after reading the rows of the address, never by walking the
-                // index of the value over the whole table.
-                "SELECT +{value} AS v, count(*) FROM {table} \
-                 WHERE {ip_col} = ?1 AND +{value} IS NOT NULL AND +{value} <> ''{ts} \
+                "SELECT {v} AS v, count(*) FROM {table} \
+                 WHERE {ip_col} = ?1 AND {v} IS NOT NULL AND {v} <> ''{ts} \
                  GROUP BY v ORDER BY 2 DESC, v LIMIT {TOP}"
             ),
             &[&text],
@@ -279,10 +287,10 @@ fn read(
             },
         )
     };
-    out.http_requested = top("http_transactions", "client_ip", "host")?;
-    out.http_served = top("http_transactions", "server_ip", "host")?;
-    out.tls_requested = top("tls_sessions", "client_ip", "sni")?;
-    out.tls_served = top("tls_sessions", "server_ip", "sni")?;
+    out.http_requested = top("http_transactions", "client_ip", "host", false)?;
+    out.http_served = top("http_transactions", "server_ip", "host", true)?;
+    out.tls_requested = top("tls_sessions", "client_ip", "sni", false)?;
+    out.tls_served = top("tls_sessions", "server_ip", "sni", true)?;
     let mut specs = ACTIVITY.to_vec();
     if let Some(dns_client) = specs.first_mut()
         && messages != "dns_messages"

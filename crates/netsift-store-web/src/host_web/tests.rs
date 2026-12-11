@@ -253,6 +253,64 @@ fn the_queries_of_a_client_do_without_their_index() {
     assert!(is_missing_index(&e), "{e}");
 }
 
+/// The HTTP and TLS queries of a host read one index each, covering (migration 2600); on the server
+/// side, the names come grouped and the clients sorted by the index (no temporary tree for the
+/// grouping of the names), over the session and a range.
+#[test]
+fn http_and_tls_queries_of_a_host_are_covered_by_an_index() {
+    let conn = sample();
+    conn.execute_batch("ANALYZE").unwrap();
+    let plan = |sql: &str| -> String {
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let rows = stmt.query_map([], |r| r.get::<_, String>(3)).unwrap();
+        rows.map(Result::unwrap).collect::<Vec<_>>().join("\n")
+    };
+    for (table, value, client, server) in [
+        (
+            "http_transactions",
+            "host",
+            "http_transactions_client",
+            "http_transactions_server_host",
+        ),
+        (
+            "tls_sessions",
+            "sni",
+            "tls_sessions_client",
+            "tls_sessions_server_ip",
+        ),
+    ] {
+        for ts in ["", " AND ts >= 1 AND ts < 2"] {
+            let served = plan(&format!(
+                "SELECT {value} AS v, count(*) FROM {table} WHERE server_ip = 'x' \
+                 AND {value} IS NOT NULL AND {value} <> ''{ts} GROUP BY v ORDER BY 2 DESC, v"
+            ));
+            assert!(
+                served.contains(&format!("COVERING INDEX {server}")),
+                "{served}"
+            );
+            assert!(!served.contains("FOR GROUP BY"), "{served}");
+            let asked = plan(&format!(
+                "SELECT +{value} AS v, count(*) FROM {table} WHERE client_ip = 'x' \
+                 AND +{value} IS NOT NULL AND +{value} <> ''{ts} GROUP BY v ORDER BY 2 DESC, v"
+            ));
+            assert!(
+                asked.contains(&format!("COVERING INDEX {client}")),
+                "{asked}"
+            );
+            for (ip, index) in [("server_ip", server), ("client_ip", client)] {
+                let activity = plan(&format!(
+                    "SELECT count(*), count(DISTINCT client_ip), min(ts), max(ts) FROM {table} \
+                     WHERE {ip} = 'x'{ts}"
+                ));
+                assert!(
+                    activity.contains(&format!("COVERING INDEX {index}")),
+                    "{activity}"
+                );
+            }
+        }
+    }
+}
+
 /// Query timings of the « DNS et web » section on a large synthetic session
 /// (`docs/perf/hosts.md`). Run with
 /// `./x.sh cargo test --release -p netsift-store-web host_web::tests::timings -- --ignored --nocapture`.

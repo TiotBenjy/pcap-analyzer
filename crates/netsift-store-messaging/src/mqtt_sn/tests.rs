@@ -456,7 +456,9 @@ fn detail_has_cycles_and_unknown_ids() {
 }
 
 /// Query times on a large synthetic session (100 000 sessions, 1 000 000 stored messages,
-/// 10 000 topics): `docs/perf/mqtt-sn.md`. Run with `--release -- --ignored --nocapture`.
+/// 10 000 topics): `docs/perf/mqtt-sn.md`, median of 5 calls after a first one. Run with
+/// `./x.sh test --cargo-profile release -p netsift-store-messaging --run-ignored only
+/// --no-capture mqtt_sn::tests::timings`.
 #[test]
 #[ignore = "measure"]
 #[allow(clippy::too_many_lines)] // One fixture, every query.

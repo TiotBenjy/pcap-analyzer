@@ -635,25 +635,33 @@ tolérable (GTK3 de Tauri, vague 3.A). Hors périmètre sauf demande : identifia
 
 ### Vague 6.B — Performance (2 en parallèle au plus, après 6.A)
 
-Préalable (orchestrateur) : `./x.sh bench` sur machine au repos, liste à jour des requêtes au-delà de 300 ms dans
-`docs/PERFORMANCE.md` ; les tâches ci-dessous sont ajustées à cette mesure.
+Préalable (orchestrateur) : fait le 2026-12-11 sur `89d9ce1` (`docs/PERFORMANCE.md`, « Mesure préalable à la
+vague 6.B ») : import de 5 Go en 114,5 s ; 3 requêtes au-delà de 300 ms, toutes à 6 jours (`/dns/servers` 1 325 ms,
+`/summary` 651 ms, `/objects/stats` 408 ms) ; le banc ne couvre pas MQTT, MQTT-SN, IBM MQ, SIP, SSDP, FTP, ARP,
+Documents ni Hosts (chiffres de `docs/perf/<sujet>.md`, jeux dédiés). P6.6 est scindée en P6.6a et P6.6b au vu
+de sa taille. Ordre : P6.5 et P6.6b en parallèle, puis P6.6a, puis P6.7.
 
-- [ ] **P6.5** `perf/messaging-ranges` — Sous une plage de la moitié de la session : `/mqtt/stats` (environ 720 ms) et
+- [~] **P6.5** `perf/messaging-ranges` — Sous une plage de la moitié de la session : `/mqtt/stats` (environ 720 ms) et
       racine de l'arbre des topics (environ 640 ms) par la base des plages (P5.2b) ; passerelles MQTT-SN (206-396 ms) ;
       gestionnaires (260-480 ms) et files (410 ms) d'IBM MQ ; `/sip/stats` linéaire (agrégats précalculés).
-- [ ] **P6.6** `perf/files-traffic` — Statistiques `/objects` et Documents sous large plage ; `/dns/servers` sous plage
-      (1,39 s à 6 jours mesurée en P5.2b, à remesurer) ; SSDP (`/ssdp/devices` en N+1, `/stats` sous réflexion) ;
-      inondation de MAC aléatoires dans Ethernet (`count(DISTINCT)`, `q LIKE`) ; statistiques des sessions FTP.
-      À mesurer ou reprendre aussi : `/objects` trié par `o.id` sous plage alors que `first_ts` est celui de la plage,
-      coût de `RANGE_PAIRS` (paires DNS) sur un gros LAN mDNS/LLMNR, `/summary` et `/http/stats` proches de la cible
-      (P5.2a, 2026-11-22) ; tables du graphe construites à la première requête Network sous plage (environ 2,4 s) et
-      index des conversations à la demande (P5.2b, 2026-11-22) ; ARP jamais mesuré sur le banc, `top_senders` environ
-      500 ms dans le pire cas forgé (P5.3, 2026-11-22) ; Ethernet < 300 ms non mesuré (P5.4, 2026-11-22) ; index par
-      adresse sur `objects` et serveur à 200 000 transactions HTTP au-delà de 300 ms dans la fiche hôte (P5.12,
+      Hors banc : remesurer avec la méthode des pages `docs/perf/{mqtt,mqtt-sn,ibm-mq,sip}.md` et les compléter.
+- [ ] **P6.6a** `perf/files-local` — Groupes `files` et `local` : `/objects/stats` à 6 jours (408 ms) et `/objects`
+      (246 ms, trié par `o.id` sous plage alors que `first_ts` est celui de la plage, P5.2a, 2026-11-22) ; statistiques
+      de Documents sous large plage ; index par adresse sur `objects` pour la fiche hôte (P5.12, 2026-12-06) ;
+      statistiques des sessions FTP ; SSDP (`/ssdp/devices` en N+1, `/stats` sous réflexion) ; inondation de MAC
+      aléatoires dans Ethernet (`count(DISTINCT)`, `q LIKE` ; le banc mixte est sous 150 ms, le pire cas forgé n'est
+      pas mesuré, P5.4, 2026-11-22) ; ARP jamais mesuré sur le banc, `top_senders` environ 500 ms dans le pire cas
+      forgé (P5.3, 2026-11-22).
+- [~] **P6.6b** `perf/web-traffic-ranges` — Groupes `web` et `traffic` sous plage : `/dns/servers` à 6 jours
+      (1 325 ms, 166 ms à 24 h) ; `/summary` à 6 jours (651 ms, 200 ms à 24 h) ; `/http/stats` (286 ms à 6 jours),
+      `/tls/stats`, `/dns/stats` et `/dns/pairs` (264 à 276 ms à 6 jours), `/tls/certificates` (218 ms à 24 h) ;
+      coût de `RANGE_PAIRS` (paires DNS) sur un gros LAN mDNS/LLMNR (P5.2a, 2026-11-22) ; tables du graphe
+      construites à la première requête Network sous plage (environ 2,4 s) et index des conversations à la demande
+      (P5.2b, 2026-11-22) ; serveur à 200 000 transactions HTTP au-delà de 300 ms dans la fiche hôte (P5.12,
       2026-12-06).
 - [ ] **P6.7** `perf/incremental-append` — Un ajout de chunks (ADR-040) ne rejoue plus toutes les étapes de fin
       d'import sur toute la session : étapes incrémentales quand c'est possible, budget des objets qui ne repart plus
-      de zéro ; équivalence « A puis B » / « A+B » conservée table par table. Après P6.5 et P6.6. Aussi : très courte
+      de zéro ; équivalence « A puis B » / « A+B » conservée table par table. Après P6.5, P6.6a et P6.6b. Aussi : très courte
       fenêtre entre le dernier contrôle du drapeau `import.append_running` dans `upgrade` et le lancement des étapes ;
       pas de test moteur d'un échec avant la première écriture (P5.13, 2026-12-06).
 

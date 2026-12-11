@@ -381,21 +381,26 @@ fn stats_queries_read_indexes_only() {
         rows.map(Result::unwrap).collect::<Vec<_>>().join("\n")
     };
     for sql in [
-        "SELECT (SELECT count(*) FROM tls_sessions WHERE cipher_weak IS NOT NULL), \
-         (SELECT coalesce(sum(cert_issues != 0), 0) \
-          FROM tls_sessions), \
-         (SELECT count(*) FROM tls_sessions WHERE cert_status = 'encrypted'), \
-         (SELECT count(*) FROM tls_sessions WHERE cipher_suite IS NOT NULL)",
-        "SELECT cipher_suite, max(cipher_name), max(cipher_weak), count(*) AS n FROM tls_sessions \
-         WHERE cipher_suite IS NOT NULL GROUP BY cipher_suite ORDER BY n DESC, cipher_suite LIMIT 10",
-        "SELECT version, cipher_suite, count(*) FROM tls_sessions WHERE cipher_suite IS NOT NULL \
-         GROUP BY version, cipher_suite",
+        "SELECT cipher_suite, version, max(cipher_name), max(cipher_weak), count(*), \
+         count(cipher_weak) FROM tls_sessions GROUP BY cipher_suite, version",
+        "SELECT cipher_suite, version, max(cipher_name), max(cipher_weak), count(*), \
+         count(cipher_weak) FROM tls_sessions WHERE +ts >= 1 AND +ts < 2 \
+         GROUP BY cipher_suite, version",
+        "SELECT (SELECT coalesce(sum(cert_issues != 0), 0) FROM tls_sessions), \
+         (SELECT count(*) FROM tls_sessions WHERE cert_status = 'encrypted')",
+        "SELECT count(*) FROM tls_certificates c WHERE EXISTS (SELECT 1 \
+         FROM tls_session_certificates sc WHERE sc.sha256 = c.sha256 AND sc.ts >= 1 AND sc.ts < 2)",
     ] {
         let p = plan(sql);
-        // Every read of tls_sessions goes through an index (no row lookup, no full table scan).
-        for line in p.lines().filter(|l| l.contains("tls_sessions")) {
+        // Every read of the sessions and of their links goes through an index (no row lookup, no
+        // full table scan); the grouping follows the index (no temporary tree).
+        for line in p
+            .lines()
+            .filter(|l| l.contains("tls_session") || l.contains(" sc "))
+        {
             assert!(line.contains("COVERING INDEX"), "{sql}\n{p}");
         }
+        assert!(!p.contains("TEMP B-TREE"), "{sql}\n{p}");
     }
     // Without its secondary indexes (import interrupted before the step `indexes`), the same
     // queries still run: no plan names an index.
@@ -418,4 +423,216 @@ fn stats_queries_read_indexes_only() {
         sni: 5,
     };
     assert_eq!(stats(&conn, limits, None).unwrap().sessions, 0);
+}
+
+/// The aggregates as computed before P6.6b (one statement per figure), for the equivalence test.
+#[allow(clippy::too_many_lines)] // One former statement per figure.
+fn stats_before(conn: &Connection, limits: StatsLimits, range: Option<TimeRange>) -> TlsStatsRows {
+    let plan = PointSql::new(conn, "tls_sessions", "ts", range).unwrap();
+    let w = plan.where_();
+    let a = plan.and();
+    let (sessions, weak, issues, encrypted, with_suite): (i64, i64, i64, i64, i64) =
+        query_row_ranged(
+            conn,
+            &format!(
+                "SELECT (SELECT count(*) FROM tls_sessions{w}), \
+                 (SELECT count(*) FROM tls_sessions WHERE cipher_weak IS NOT NULL{a}), \
+                 (SELECT coalesce(sum(cert_issues != 0), 0) FROM tls_sessions{w}), \
+                 (SELECT count(*) FROM tls_sessions WHERE cert_status = 'encrypted'{a}), \
+                 (SELECT count(*) FROM tls_sessions WHERE cipher_suite IS NOT NULL{a})"
+            ),
+            &[],
+            range,
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .unwrap();
+    let certificates: i64 = match range {
+        None => conn
+            .query_row("SELECT count(*) FROM tls_certificates", [], |r| r.get(0))
+            .unwrap(),
+        Some(_) => query_row_ranged(
+            conn,
+            "SELECT count(DISTINCT sc.sha256) FROM tls_sessions s \
+             JOIN tls_session_certificates sc ON sc.session_id = s.id \
+             WHERE s.ts >= ?98 AND s.ts < ?99",
+            &[],
+            range,
+            |r| r.get(0),
+        )
+        .unwrap(),
+    };
+    let versions: Vec<(Option<u16>, u64)> = query_ranged(
+        conn,
+        &format!(
+            "SELECT version, count(*) AS n FROM tls_sessions{w} GROUP BY version \
+             ORDER BY n DESC, version LIMIT ?1"
+        ),
+        &[&limits.versions],
+        range,
+        |r| Ok((r.get(0)?, unsigned(r.get(1)?))),
+    )
+    .unwrap();
+    let listed: u64 = versions.iter().map(|(_, n)| n).sum();
+    let suites: Vec<SuiteCount> = query_ranged(
+        conn,
+        &format!(
+            "SELECT cipher_suite, max(cipher_name), max(cipher_weak), count(*) AS n \
+             FROM tls_sessions WHERE cipher_suite IS NOT NULL{a} GROUP BY cipher_suite \
+             ORDER BY n DESC, cipher_suite LIMIT ?1"
+        ),
+        &[&limits.suites],
+        range,
+        |r| {
+            Ok(SuiteCount {
+                suite: r.get(0)?,
+                name: r.get(1)?,
+                weak: r.get(2)?,
+                count: unsigned(r.get(3)?),
+            })
+        },
+    )
+    .unwrap();
+    let listed_suites: u64 = suites.iter().map(|s| s.count).sum();
+    let mut pairs: Vec<(Option<u16>, Option<u16>, u64)> = query_ranged(
+        conn,
+        &format!(
+            "WITH tv AS (SELECT version FROM tls_sessions WHERE version IS NOT NULL{a} \
+                         GROUP BY version ORDER BY count(*) DESC, version LIMIT ?1), \
+                  ts AS (SELECT cipher_suite FROM tls_sessions WHERE cipher_suite IS NOT NULL{a} \
+                         GROUP BY cipher_suite ORDER BY count(*) DESC, cipher_suite LIMIT ?2) \
+             SELECT CASE WHEN version IN (SELECT version FROM tv) THEN version END AS v, \
+                    CASE WHEN cipher_suite IN (SELECT cipher_suite FROM ts) THEN cipher_suite END \
+                    AS c, count(*) FROM tls_sessions WHERE cipher_suite IS NOT NULL{a} \
+             GROUP BY v, c"
+        ),
+        &[&limits.versions, &limits.suites],
+        range,
+        |r| Ok((r.get(0)?, r.get(1)?, unsigned(r.get(2)?))),
+    )
+    .unwrap();
+    pairs.sort_unstable();
+    let sni = query_ranged(
+        conn,
+        &format!(
+            "SELECT sni, count(*) AS n FROM tls_sessions WHERE sni IS NOT NULL{a} \
+             GROUP BY sni ORDER BY n DESC, sni LIMIT ?1"
+        ),
+        &[&limits.sni],
+        range,
+        |r| Ok((r.get(0)?, unsigned(r.get(1)?))),
+    )
+    .unwrap();
+    TlsStatsRows {
+        sessions: unsigned(sessions),
+        weak_sessions: unsigned(weak),
+        cert_issue_sessions: unsigned(issues),
+        encrypted_cert_sessions: unsigned(encrypted),
+        certificates: unsigned(certificates),
+        other_versions: unsigned(sessions).saturating_sub(listed),
+        versions,
+        other_suites: unsigned(with_suite).saturating_sub(listed_suites),
+        suites,
+        pairs,
+        sni,
+    }
+}
+
+/// Sessions of mixed versions, suites (some with several names), weaknesses, certificate states
+/// and chains over a hundred seconds: the one-pass aggregates (P6.6b) equal the former statements,
+/// over the session and over ranges of every width (narrow and wide plans), with every limit.
+#[test]
+fn stats_equal_the_former_statements() {
+    let conn = db();
+    let certs: Vec<CertificateRow> = "abcdef"
+        .chars()
+        .map(|c| cert(c, &format!("{c}.example.test"), c == 'f', 1_000))
+        .collect();
+    for i in 0..400_u64 {
+        let ts = i64::try_from(i).unwrap() * 250_000_000;
+        let version = [None, Some(0x0303), Some(0x0304), Some(0x0302), Some(0x0304)]
+            [usize::try_from(i % 5).unwrap()];
+        let suite = [
+            None,
+            Some(0x1301),
+            Some(0x000a),
+            Some(0xc02f),
+            Some(0x1302),
+            Some(0x1301),
+        ][usize::try_from(i % 6).unwrap()];
+        let mut row = session(i + 1, ts, version, suite);
+        // Two names for one suite: the largest is kept, as SQLite's max().
+        if suite == Some(0x1301) && i % 4 == 0 {
+            row.cipher_name = Some("TLS_AES_128_GCM_SHA256".to_owned());
+        }
+        row.sni = (i % 7 != 0).then(|| format!("h{}.example.test", i % 13));
+        row.cert_issues = u32::from(i % 9 == 0);
+        row.cert_status = if i % 8 == 0 {
+            CertStatus::Encrypted
+        } else {
+            CertStatus::Present
+        };
+        let chain = usize::try_from(i % 4).unwrap();
+        row.certificates = certs.iter().skip(chain).take(2).cloned().collect();
+        put(&conn, row);
+    }
+    let seconds = |s: i64| s * 1_000_000_000;
+    let mut ranges = vec![None];
+    for (from, to) in [
+        (0, 100),
+        (0, 1),
+        (10, 11),
+        (3, 60),
+        (40, 41),
+        (99, 200),
+        (500, 600),
+    ] {
+        ranges.push(TimeRange::new(seconds(from), seconds(to)));
+    }
+    for range in ranges {
+        for (versions, suites, sni) in [(5, 5, 5), (1, 2, 3), (0, 0, 0), (10, 10, 20)] {
+            let limits = StatsLimits {
+                versions,
+                suites,
+                sni,
+            };
+            let mut got = stats(&conn, limits, range).unwrap();
+            got.pairs.sort_unstable();
+            assert_eq!(
+                got,
+                stats_before(&conn, limits, range),
+                "{range:?} {limits:?}"
+            );
+        }
+        // Certificates of the range and their sessions in it, through the time copied on the
+        // links (migration 2600): those of the sessions of the range, joined as before.
+        let filter = CertificateFilter {
+            range,
+            ..CertificateFilter::default()
+        };
+        let listed: Vec<(String, u64)> = certificates_page(&conn, &filter, &PageRequest::first(50))
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|c| (c.certificate.sha256, c.sessions))
+            .collect();
+        let (from, to) = range.map_or((i64::MIN, i64::MAX), |r| (r.from_ns(), r.to_ns()));
+        let expected: Vec<(String, u64)> = conn
+            .prepare(
+                "SELECT sc.sha256, count(*) FROM tls_sessions s \
+                 JOIN tls_session_certificates sc ON sc.session_id = s.id \
+                 JOIN tls_certificates c ON c.sha256 = sc.sha256 \
+                 WHERE s.ts >= ?1 AND s.ts < ?2 \
+                 GROUP BY sc.sha256 ORDER BY lower(coalesce(min(c.subject_cn), '')), sc.sha256",
+            )
+            .unwrap()
+            .query_map([from, to], |r| Ok((r.get(0)?, unsigned(r.get(1)?))))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(listed, expected, "{range:?}");
+        assert_eq!(
+            count_certificates(&conn, &filter).unwrap(),
+            u64::try_from(expected.len()).unwrap()
+        );
+    }
 }

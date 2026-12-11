@@ -3,8 +3,9 @@
 //! Every row of a connection is written once by the shard of its TCP connection
 //! (`ON CONFLICT DO NOTHING`): the tables do not depend on the arrival order nor on the number of
 //! shards. The password of the user ID data is stored apart (`mq_connect_secrets`) and only read by
-//! [`queries::connection_detail`]. No end-of-import step: queue managers and queues are grouped
-//! at read time through the indexes of `1900_ibm_mq.sql`.
+//! [`queries::connection_detail`]. The step `ibm_mq` ([`FINALIZER`]) stores the queue managers
+//! and the queues of the whole session (`2501_messaging_ibm_mq.sql`); under a range they are
+//! grouped at read time through the indexes of `1900_ibm_mq.sql`.
 
 pub mod queries;
 
@@ -17,6 +18,19 @@ use crate::error::Result;
 use crate::records::sat;
 
 pub use queries::*;
+
+/// End-of-import step `ibm_mq` (P6.5): the queue managers and the queues of the whole session
+/// (`mq_queue_managers`, `mq_queues`), read by the lists without range. Registered in
+/// `netsift_store::finalize::SESSION_FINALIZERS` (ADR-014, ADR-036).
+pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
+    id: "ibm_mq",
+    version: 1,
+    // Groups in the order of `mq_connections_qmgr` and `mq_objects_name`.
+    after: &["indexes"],
+    fills: &["mq_queue_managers", "mq_queues"],
+    reads: &["mq_connections", "mq_objects"],
+    run: queries::build_tables,
+};
 
 /// `meta` key: IBM MQ connections detected but not followed (connection maximum or state budget
 /// reached), summed over the shards; a minimum (connections not probed are not detected).

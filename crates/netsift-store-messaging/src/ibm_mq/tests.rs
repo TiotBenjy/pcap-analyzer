@@ -2,9 +2,10 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use rusqlite::Connection;
 
+use super::queries::{ranged, stored};
 use super::*;
 use crate::migrate::migrate;
-use crate::query::PageRequest;
+use crate::query::{Page, PageRequest};
 use crate::range::{ModuleRows, TimeRange};
 use crate::schema::SESSION_SCHEMA;
 
@@ -421,10 +422,313 @@ fn bad_cursor_is_an_error() {
     assert!(queue_managers_page(&conn, &GroupFilter::default(), &request).is_err());
 }
 
+// ---- tables of the step `ibm_mq` and pass under a range (P6.5) -------------------------------------
+
+/// The step `ibm_mq` run and recorded, as at the end of an import.
+fn finalized(conn: &Connection) {
+    crate::finalize::run_steps(
+        conn,
+        &[netsift_store_core::deferred::FINALIZER, FINALIZER],
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(FINALIZER.done(conn).unwrap());
+}
+
+/// A deterministic mix of connections (endpoints with and without queue manager name, versions,
+/// channels, refusals) and object rows (empty names, types and applications sometimes absent,
+/// formats, rows that outlast their connection, rows without connection).
+fn mixed_session() -> Connection {
+    let conn = db();
+    let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    let pick = |i: u64, xs: &[&str]| xs[usize::try_from(i).unwrap() % xs.len()].to_owned();
+    let mut rows = Vec::new();
+    for flow in 0..300_i64 {
+        let first = i64::try_from(next(5_000)).unwrap();
+        let len = i64::try_from(next(400)).unwrap();
+        let mut c = connection(
+            flow,
+            v4(10, 0, 1, u8::try_from(next(20)).unwrap()),
+            first,
+            first + len,
+        );
+        c.server_ip = v4(10, 0, 0, u8::try_from(next(4)).unwrap());
+        c.server_port = if next(5) == 0 { 1415 } else { 1414 };
+        c.qmgr = (next(4) != 0).then(|| pick(next(3), &["QM1", "QM2", "QM 3"]));
+        c.qmgr_requested = (next(3) != 0).then(|| pick(next(2), &["QM1", "QMX"]));
+        c.channel = (next(6) != 0).then(|| format!("CH{}", next(12)));
+        c.server_version = (next(3) != 0).then(|| pick(next(3), &["9.4.0.0", "9.3.0.5", "8.0"]));
+        c.login = match next(3) {
+            0 => Some("rejected"),
+            1 => None,
+            _ => Some("accepted"),
+        };
+        c.puts = next(5);
+        c.gets = next(3);
+        if flow != 13 {
+            rows.push(IbmMqRow::Connection(Box::new(c)));
+        }
+        for _ in 0..next(5) {
+            let name = pick(
+                next(9),
+                &["", "A.Q", "B.Q", "B.Q2", "C", "SYSTEM.ADMIN", "Z", "a", "B"],
+            );
+            let start = first + i64::try_from(next(u64::try_from(len + 20).unwrap())).unwrap() - 10;
+            let mut o = object(flow, &name, start, start + i64::try_from(next(50)).unwrap());
+            o.object_qmgr = pick(next(3), &["QM1", "QM2", ""]);
+            o.object_type = [None, Some(1), Some(2), Some(8)][usize::try_from(next(4)).unwrap()];
+            o.appl_name = (next(4) != 0).then(|| format!("app{}", next(7)));
+            o.opens = next(3);
+            o.puts = next(10);
+            o.gets = next(10);
+            o.put_bytes = next(1_000);
+            o.get_bytes = next(1_000);
+            o.failures = next(2);
+            o.formats = (0..next(4))
+                .map(|_| {
+                    (
+                        pick(
+                            next(10),
+                            &[
+                                "MQSTR", "MQHRF2", "", "MQADMIN", "F4", "F5", "F6", "F7", "F8",
+                                "F9",
+                            ],
+                        ),
+                        1 + next(3),
+                    )
+                })
+                .collect();
+            o.formats.sort();
+            o.formats.dedup_by(|a, b| a.0 == b.0);
+            rows.push(IbmMqRow::Object(Box::new(o)));
+        }
+    }
+    insert(&conn, &rows);
+    conn
+}
+
+/// Every queue manager page (pages of `limit`), from the grouping or the public path.
+fn qmgr_pages(conn: &Connection, filter: &GroupFilter, limit: u32) -> Vec<Page<QueueManagerEntry>> {
+    let mut out = Vec::new();
+    let mut request = PageRequest::first(limit);
+    loop {
+        let page = queue_managers_page(conn, filter, &request).unwrap();
+        request.cursor.clone_from(&page.next_cursor);
+        out.push(page);
+        if request.cursor.is_none() {
+            return out;
+        }
+    }
+}
+
+/// Every queue page (pages of `limit`) with `page`.
+fn queue_pages(
+    limit: u32,
+    mut page: impl FnMut(&PageRequest) -> Page<QueueEntry>,
+) -> Vec<Page<QueueEntry>> {
+    let mut out = Vec::new();
+    let mut request = PageRequest::first(limit);
+    loop {
+        let p = page(&request);
+        request.cursor.clone_from(&p.next_cursor);
+        out.push(p);
+        if request.cursor.is_none() {
+            return out;
+        }
+    }
+}
+
+fn queue_filters(range: Option<TimeRange>) -> Vec<QueueFilter> {
+    vec![
+        QueueFilter {
+            range,
+            ..QueueFilter::default()
+        },
+        QueueFilter {
+            q: Some("B.".to_owned()),
+            range,
+            ..QueueFilter::default()
+        },
+        QueueFilter {
+            qmgr: Some("QM2".to_owned()),
+            range,
+            ..QueueFilter::default()
+        },
+        QueueFilter {
+            q: Some("nothing".to_owned()),
+            qmgr: Some("QM1".to_owned()),
+            range,
+        },
+    ]
+}
+
+/// The lists without range read from the tables of the step equal the grouping of the rows.
+#[test]
+fn tables_of_the_step_give_the_same_lists() {
+    let conn = mixed_session();
+    let groups = [
+        GroupFilter::default(),
+        GroupFilter {
+            q: Some("CH1".to_owned()),
+            range: None,
+        },
+    ];
+    let lists = |conn: &Connection| {
+        let mut out = Vec::new();
+        for g in &groups {
+            for limit in [1, 3, 500] {
+                out.push(format!("{:?}", qmgr_pages(conn, g, limit)));
+            }
+            out.push(count_queue_managers(conn, g).unwrap().to_string());
+        }
+        for f in queue_filters(None) {
+            for limit in [1, 3, 500] {
+                out.push(format!(
+                    "{:?}",
+                    queue_pages(limit, |r| queues_page(conn, &f, r).unwrap())
+                ));
+            }
+            out.push(count_queues(conn, &f).unwrap().to_string());
+        }
+        out.push(format!("{:?}", stats(conn, None).unwrap()));
+        out
+    };
+    let before = lists(&conn);
+    assert!(!stored::queues_stored(&conn, &QueueFilter::default()).unwrap());
+    finalized(&conn);
+    assert!(stored::queues_stored(&conn, &QueueFilter::default()).unwrap());
+    let n: i64 = conn
+        .query_row("SELECT count(*) FROM mq_queues", [], |r| r.get(0))
+        .unwrap();
+    assert!(n > 10);
+    assert_eq!(before, lists(&conn));
+    // Idempotent.
+    build_tables(&conn).unwrap();
+    assert_eq!(before, lists(&conn));
+    // Stored rows: one per queue manager endpoint, one per named queue.
+    let qmgrs: i64 = conn
+        .query_row("SELECT count(*) FROM mq_queue_managers", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        u64::try_from(qmgrs).unwrap(),
+        grouped_count_queue_managers(&conn, &GroupFilter::default()).unwrap()
+    );
+}
+
+/// Under a range, the pass over the rows of the range gives the regrouping's pages and counts.
+#[test]
+fn queues_under_a_range_answer_like_the_regrouping() {
+    let conn = mixed_session();
+    finalized(&conn);
+    let mut ranges = vec![
+        (0, 6_000),
+        (0, 1),
+        (100, 200),
+        (2_500, 2_600),
+        (4_990, 5_500),
+        (-50, 10),
+        (6_000, 7_000),
+    ];
+    ranges.extend((0..20).map(|i| (i * 250, i * 250 + 40 * i + 1)));
+    for (from, to) in ranges {
+        for f in queue_filters(range(from, to)) {
+            for limit in [1, 2, 7, 500] {
+                let pass = queue_pages(limit, |r| {
+                    ranged::queues(&conn, &f, Some(r), ranged::MAX_QUEUES)
+                        .unwrap()
+                        .unwrap()
+                        .0
+                });
+                let grouped = queue_pages(limit, |r| grouped_queues_page(&conn, &f, r).unwrap());
+                assert_eq!(pass, grouped, "{from}..{to} {f:?} limit {limit}");
+                let first = PageRequest::first(limit);
+                assert_eq!(
+                    queues_page_counted(&conn, &f, &first).unwrap(),
+                    (
+                        grouped_queues_page(&conn, &f, &first).unwrap(),
+                        grouped_count_queues(&conn, &f).unwrap()
+                    ),
+                    "{from}..{to} {f:?} limit {limit}"
+                );
+            }
+            assert_eq!(
+                count_queues(&conn, &f).unwrap(),
+                grouped_count_queues(&conn, &f).unwrap(),
+                "{from}..{to} {f:?}"
+            );
+        }
+    }
+    // Beyond the bound of queues in memory: the regrouping.
+    let all = QueueFilter {
+        range: range(0, 6_000),
+        ..QueueFilter::default()
+    };
+    let distinct = grouped_count_queues(&conn, &all).unwrap();
+    assert!(distinct > 10);
+    let bound = usize::try_from(distinct).unwrap();
+    let first = PageRequest::first(5);
+    assert!(
+        ranged::queues(&conn, &all, Some(&first), bound - 1)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        ranged::queues(&conn, &all, Some(&first), bound)
+            .unwrap()
+            .is_some()
+    );
+    // Without range, the pass does not apply.
+    assert!(
+        ranged::queues(&conn, &QueueFilter::default(), Some(&first), bound)
+            .unwrap()
+            .is_none()
+    );
+}
+
+/// The lists of the tables walk their order (index of the queue managers, primary key of the
+/// queues): no sort, no scan of the connections or of the objects.
+#[test]
+fn tables_of_the_step_plans() {
+    let conn = fixture();
+    finalized(&conn);
+    let plan = |sql: &str| -> Vec<String> {
+        conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let qmgrs = plan(
+        "SELECT qkey FROM mq_queue_managers WHERE connections < 5 OR (connections = 5 AND \
+         qkey > 'k') ORDER BY connections DESC, qkey LIMIT 201",
+    );
+    assert!(
+        qmgrs.iter().all(|p| !p.contains("TEMP B-TREE")),
+        "{qmgrs:?}"
+    );
+    let queues = plan(
+        "SELECT o.object_name FROM mq_queues o WHERE (o.object_name != '') AND \
+         ((o.object_qmgr, o.object_name) > ('QM1', 'A')) ORDER BY o.object_qmgr, o.object_name \
+         LIMIT 201",
+    );
+    assert!(
+        queues.iter().all(|p| !p.contains("TEMP B-TREE")),
+        "{queues:?}"
+    );
+}
+
 /// Query times on a large synthetic session: 100 000 connections (50 queue managers, 10 000
 /// clients), 1 000 000 stored messages, 200 000 object aggregates over 2 000 queues and 10 000 TLS
-/// sessions (`docs/perf/ibm-mq.md`). Run with
-/// `./x.sh cargo test --release -p netsift-store-messaging ibm_mq::tests::timings -- --ignored --nocapture`.
+/// sessions (`docs/perf/ibm-mq.md`): median of 5 calls after a first one, and the grouping of
+/// the rows used before P6.5. Run with `./x.sh test --cargo-profile release -p
+/// netsift-store-messaging --run-ignored only --no-capture ibm_mq::tests::timings`.
 #[test]
 #[ignore = "measurement, run on demand in release mode"]
 #[allow(clippy::too_many_lines)] // Data generation, then one timing per query.
@@ -496,16 +800,27 @@ fn timings() {
         .unwrap();
     }
     conn.execute_batch("COMMIT; ANALYZE").unwrap();
+    let t = std::time::Instant::now();
+    finalized(&conn);
+    println!("step ibm_mq (with the step indexes): {:?}", t.elapsed());
     let total = 1_000_000 * S;
     for (name, range) in [
         ("whole", None),
         ("1 h", TimeRange::new(total / 2, total / 2 + 3_600 * S)),
         ("half", TimeRange::new(total / 4, total * 3 / 4)),
     ] {
+        // Median of 5 calls after a first one.
         let time = |f: &mut dyn FnMut()| {
-            let t = std::time::Instant::now();
             f();
-            t.elapsed()
+            let mut runs: Vec<std::time::Duration> = (0..5)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    f();
+                    t.elapsed()
+                })
+                .collect();
+            runs.sort();
+            runs[2]
         };
         let stats_time = time(&mut || {
             stats(&conn, range).unwrap();
@@ -540,9 +855,18 @@ fn timings() {
             ..QueueFilter::default()
         };
         let queues_time = time(&mut || {
-            queues_page(&conn, &queues, &PageRequest::first(200)).unwrap();
-            count_queues(&conn, &queues).unwrap();
+            queues_page_counted(&conn, &queues, &PageRequest::first(200)).unwrap();
         });
+        // The grouping of the rows used before P6.5.
+        let qmgr_before = time(&mut || {
+            grouped_queue_managers(&conn, &group, None, 200).unwrap();
+            grouped_count_queue_managers(&conn, &group).unwrap();
+        });
+        let queues_before = time(&mut || {
+            grouped_queues_page(&conn, &queues, &PageRequest::first(200)).unwrap();
+            grouped_count_queues(&conn, &queues).unwrap();
+        });
+        println!("{name} before P6.5: queue managers {qmgr_before:?}, queues {queues_before:?}");
         let messages = MessageFilter {
             range,
             ..MessageFilter::default()

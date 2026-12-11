@@ -641,7 +641,7 @@ vague 6.B ») : import de 5 Go en 114,5 s ; 3 requêtes au-delà de 300 ms, tout
 Documents ni Hosts (chiffres de `docs/perf/<sujet>.md`, jeux dédiés). P6.6 est scindée en P6.6a et P6.6b au vu
 de sa taille. Ordre : P6.5 et P6.6b en parallèle, puis P6.6a, puis P6.7.
 
-- [~] **P6.5** `perf/messaging-ranges` — Sous une plage de la moitié de la session : `/mqtt/stats` (environ 720 ms) et
+- [x] **P6.5** `perf/messaging-ranges` — Sous une plage de la moitié de la session : `/mqtt/stats` (environ 720 ms) et
       racine de l'arbre des topics (environ 640 ms) par la base des plages (P5.2b) ; passerelles MQTT-SN (206-396 ms) ;
       gestionnaires (260-480 ms) et files (410 ms) d'IBM MQ ; `/sip/stats` linéaire (agrégats précalculés).
       Hors banc : remesurer avec la méthode des pages `docs/perf/{mqtt,mqtt-sn,ibm-mq,sip}.md` et les compléter.

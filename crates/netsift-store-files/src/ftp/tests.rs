@@ -542,3 +542,85 @@ fn objects_timings() {
         println!("{name}: objects page + count {page:?}, stats {stats_time:?}");
     }
 }
+
+/// Forged worst case of `docs/perf/ftp.md`: 1 000 000 control sessions over 7 days (a
+/// distributed password guessing: 100 000 clients, 1 000 servers, 50 000 user names, half of
+/// the logins rejected), one transfer per ten sessions. Run on demand in release mode:
+/// `./x.sh cargo test --release -p netsift-store-files --lib ftp::tests::session_timings -- --ignored --nocapture`.
+#[test]
+#[ignore = "measurement, run on demand in release mode"]
+fn session_timings() {
+    const N: i64 = 1_000_000;
+    let conn = db();
+    let total = 7 * 86_400 * S;
+    let step = total / N;
+    conn.execute_batch("BEGIN").unwrap();
+    for i in 0..N {
+        let first = i * step;
+        let [_, c1, c2, c3] = u32::try_from(i % 100_000).unwrap().to_be_bytes();
+        let [_, _, s1, s2] = u32::try_from(i % 1_000).unwrap().to_be_bytes();
+        let login = ["accepted", "rejected"][usize::try_from(i % 2).unwrap()];
+        FtpRow::Session(FtpSessionRow {
+            client_ip: IpAddr::V4(Ipv4Addr::new(10, c1, c2, c3)),
+            server_ip: IpAddr::V4(Ipv4Addr::new(172, 16, s1, s2)),
+            tls: i % 7 == 0,
+            ..session_row(
+                i * 100,
+                first,
+                first + 30 * S,
+                &format!("user{}", i % 50_000),
+                Some(login),
+            )
+        })
+        .insert(&conn)
+        .unwrap();
+        if i % 10 == 0 {
+            FtpRow::Transfer(FtpTransferRow {
+                sha256: Some(format!("{i:064x}")),
+                ..transfer_row(i * 100, 0, first + S, "download")
+            })
+            .insert(&conn)
+            .unwrap();
+        }
+    }
+    conn.execute_batch("COMMIT; ANALYZE").unwrap();
+    for (name, range) in [
+        ("whole", None),
+        ("1 h", TimeRange::new(total / 2, total / 2 + 3_600 * S)),
+        ("half", TimeRange::new(total / 4, total * 3 / 4)),
+        ("6 days", TimeRange::new(total / 14, total * 13 / 14)),
+    ] {
+        let time = |f: &dyn Fn()| {
+            let mut v: Vec<std::time::Duration> = (0..5)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    f();
+                    t.elapsed()
+                })
+                .collect();
+            v.sort();
+            v[2]
+        };
+        let stats_time = time(&|| {
+            stats(&conn, range).unwrap();
+        });
+        let sessions_time = time(&|| {
+            let f = FtpSessionFilter {
+                range,
+                ..FtpSessionFilter::default()
+            };
+            sessions_page(&conn, &f, &PageRequest::first(100)).unwrap();
+            count_sessions(&conn, &f).unwrap();
+        });
+        let client = time(&|| {
+            crate::host_files::host_files(&conn, "10.0.0.42".parse().unwrap(), range).unwrap();
+        });
+        let server = time(&|| {
+            crate::host_files::host_files(&conn, "172.16.0.42".parse().unwrap(), range).unwrap();
+        });
+        println!(
+            "{name}: stats {stats_time:?}, sessions {sessions_time:?}, host page client \
+             {client:?}, server {server:?}"
+        );
+    }
+}

@@ -558,3 +558,221 @@ fn module_count_over_a_range() {
         .unwrap();
     assert_eq!(n, 3);
 }
+
+/// Forged worst case of `docs/perf/ethernet.md`: a flood of frames with random source and
+/// destination addresses (`macof`), one address row per end and one pair row per frame, as the
+/// analyzer writes them when every address is new, over 7 days, plus a LAN of 200 devices. About
+/// one random universally administered address in 64 falls in a registered prefix. Run on demand
+/// in release mode:
+/// `./x.sh cargo test --release -p netsift-store-local --lib ethernet::tests::timings -- --ignored --nocapture`.
+#[test]
+#[ignore = "measurement, run on demand in release mode"]
+#[allow(clippy::too_many_lines)]
+fn timings() {
+    const S: i64 = 1_000_000_000;
+    const FRAMES: u64 = 1_000_000;
+    let conn = db();
+    let total = 7 * 86_400 * S;
+    let step = total / i64::try_from(FRAMES).unwrap();
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let mac_of = |r: u64| -> EthMacRow {
+        let b = r.to_be_bytes();
+        let mac = [b[0], b[1], b[2], b[3], b[4], b[5]];
+        let group = mac[0] & 1 == 1;
+        let local = mac[0] & 2 == 2;
+        let vendor =
+            (!group && !local && b[6].is_multiple_of(64)).then(|| format!("Vendor {}", b[7]));
+        EthMacRow {
+            mac,
+            registry: vendor.as_ref().map(|_| "ma-l".to_owned()),
+            vendor,
+            kind: if group { "multicast" } else { "unicast" }.to_owned(),
+            local,
+            group: None,
+            frames_sent: 0,
+            bytes_sent: 0,
+            frames_received: 0,
+            bytes_received: 0,
+            first_ts: 0,
+            last_ts: 0,
+            vlans: Vec::new(),
+        }
+    };
+    conn.execute_batch("BEGIN").unwrap();
+    for i in 0..FRAMES {
+        let ts = i64::try_from(i).unwrap() * step;
+        let (src, dst) = if i % 10 == 0 {
+            // The LAN: 200 devices of one vendor.
+            let a = [0x08, 0x00, 0x27, 0, 0, u8::try_from(i / 10 % 200).unwrap()];
+            let b = [0x08, 0x00, 0x27, 0, 0, u8::try_from(i / 7 % 200).unwrap()];
+            let row = |mac| EthMacRow {
+                mac,
+                ..mac_row(0, Some("PCS Systemtechnik GmbH"), 0, (ts, ts))
+            };
+            (row(a), row(b))
+        } else {
+            (mac_of(next()), mac_of(next()))
+        };
+        let sent = EthMacRow {
+            frames_sent: 1,
+            bytes_sent: 60,
+            first_ts: ts,
+            last_ts: ts,
+            ..src.clone()
+        };
+        let received = EthMacRow {
+            frames_received: 1,
+            bytes_received: 60,
+            first_ts: ts,
+            last_ts: ts,
+            ..dst.clone()
+        };
+        insert(&conn, &EthernetRow::Mac(sent));
+        insert(&conn, &EthernetRow::Mac(received));
+        insert(
+            &conn,
+            &EthernetRow::Pair(EthPairRow {
+                src: src.mac,
+                dst: dst.mac,
+                frames: 1,
+                bytes: 60,
+                first_ts: ts,
+                last_ts: ts,
+                ethertypes: vec![0x0800],
+                vlans: Vec::new(),
+            }),
+        );
+    }
+    insert(
+        &conn,
+        &EthernetRow::Type(
+            0x0800,
+            EthVolume {
+                frames: FRAMES,
+                bytes: FRAMES * 60,
+                first_ts: 0,
+                last_ts: total,
+            },
+        ),
+    );
+    conn.execute_batch("COMMIT; ANALYZE").unwrap();
+    let rows: i64 = conn
+        .query_row("SELECT count(*) FROM eth_macs", [], |r| r.get(0))
+        .unwrap();
+    println!("{rows} addresses, {FRAMES} frames");
+    for (name, range) in [
+        ("whole", None),
+        ("1 h", TimeRange::new(total / 2, total / 2 + 3_600 * S)),
+        ("half", TimeRange::new(total / 4, total * 3 / 4)),
+        ("6 days", TimeRange::new(total / 14, total * 13 / 14)),
+    ] {
+        let time = |f: &dyn Fn()| {
+            let mut v: Vec<std::time::Duration> = (0..5)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    f();
+                    t.elapsed()
+                })
+                .collect();
+            v.sort();
+            v[2]
+        };
+        let stats = time(&|| {
+            counts(&conn, range).unwrap();
+            vendor_counts(&conn, 12, range).unwrap();
+            ethertypes(&conn, range).unwrap();
+            vlans(&conn, range).unwrap();
+        });
+        let mac_list = |filter: MacFilter, sort: MacSort| {
+            let filter = MacFilter { range, ..filter };
+            time(&|| {
+                macs_page(&conn, &filter, sort, &PageRequest::first(100)).unwrap();
+                count_macs(&conn, &filter).unwrap();
+            })
+        };
+        let pair_list = |filter: PairFilter, sort: PairSort| {
+            let filter = PairFilter { range, ..filter };
+            time(&|| {
+                pairs_page(&conn, &filter, sort, &PageRequest::first(100)).unwrap();
+                count_pairs(&conn, &filter).unwrap();
+            })
+        };
+        let text = |s: &str| Some(s.to_owned());
+        println!(
+            "{name}: stats {stats:?}, macs {:?}, unicast by bytes {:?}, q oui {:?}, q vendor {:?}, \
+             vendor filter {:?}, local {:?}, vlan {:?}; pairs {:?}, last seen + q {:?}, mac {:?}, \
+             ethertype {:?}",
+            mac_list(MacFilter::default(), MacSort::Frames),
+            mac_list(
+                MacFilter {
+                    class: Some(MacClass::Unicast),
+                    ..MacFilter::default()
+                },
+                MacSort::Bytes
+            ),
+            mac_list(
+                MacFilter {
+                    q: text("08-00-27"),
+                    ..MacFilter::default()
+                },
+                MacSort::Frames
+            ),
+            mac_list(
+                MacFilter {
+                    q: text("Vendor 7"),
+                    ..MacFilter::default()
+                },
+                MacSort::Frames
+            ),
+            mac_list(
+                MacFilter {
+                    vendor: Some(VendorKey::Named("Vendor 12".to_owned())),
+                    ..MacFilter::default()
+                },
+                MacSort::Frames
+            ),
+            mac_list(
+                MacFilter {
+                    class: Some(MacClass::Local),
+                    ..MacFilter::default()
+                },
+                MacSort::LastSeen
+            ),
+            mac_list(
+                MacFilter {
+                    vlan: text("10"),
+                    ..MacFilter::default()
+                },
+                MacSort::Frames
+            ),
+            pair_list(PairFilter::default(), PairSort::Frames),
+            pair_list(
+                PairFilter {
+                    q: text("08:00:27:00:00:0"),
+                    ..PairFilter::default()
+                },
+                PairSort::LastSeen
+            ),
+            pair_list(
+                PairFilter {
+                    mac: text("08:00:27:00:00:01"),
+                    ..PairFilter::default()
+                },
+                PairSort::Frames
+            ),
+            pair_list(
+                PairFilter {
+                    ethertype: Some(0x86dd),
+                    ..PairFilter::default()
+                },
+                PairSort::Frames
+            ),
+        );
+    }
+}

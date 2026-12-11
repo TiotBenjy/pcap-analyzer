@@ -300,3 +300,109 @@ fn a_range_keeps_the_messages_and_overlapping_bindings() {
     assert_eq!(kind_counts(&conn, Some(empty)).unwrap().total(), 0);
     assert_eq!(period(&conn, Some(empty)).unwrap(), None);
 }
+
+/// Forged worst case of `docs/perf/arp.md`: 1 000 000 binding messages over 7 days, half of them
+/// from distinct (IP, MAC) couples (a sweep of spoofed senders), half claiming one address from
+/// distinct MAC addresses, plus a LAN of 200 hosts. Run on demand in release mode:
+/// `./x.sh cargo test --release -p netsift-store-local --lib arp::tests::timings -- --ignored --nocapture`.
+#[test]
+#[ignore = "measurement, run on demand in release mode"]
+fn timings() {
+    const S: i64 = 1_000_000_000;
+    const N: i64 = 1_000_000;
+    let conn = db();
+    let total = 7 * 86_400 * S;
+    let step = total / N;
+    conn.execute_batch("BEGIN").unwrap();
+    for i in 0..N {
+        let ts = i * step;
+        let [a, b, c, d] = u32::try_from(i).unwrap().to_be_bytes();
+        let row = match i % 4 {
+            // Spoofed senders: a distinct couple each.
+            0 | 1 => ArpRow {
+                kind: "gratuitous",
+                sender_mac: Some([2, a, b, c, d, 1]),
+                sender_ip: Some(IpAddr::V4(Ipv4Addr::new(10, b, c, d))),
+                ..row(ts, "gratuitous", (1, 1), 1, false)
+            },
+            // One address claimed by distinct MAC addresses.
+            2 => ArpRow {
+                sender_mac: Some([2, a, b, c, d, 2]),
+                ..row(ts, "reply", (1, 1), 10, true)
+            },
+            // The LAN.
+            _ => row(ts, "request", (b % 200, b % 200), d % 200, false),
+        };
+        row.insert(&conn).unwrap();
+    }
+    conn.execute_batch("COMMIT; ANALYZE").unwrap();
+    for (name, range) in [
+        ("whole", None),
+        ("1 h", TimeRange::new(total / 2, total / 2 + 3_600 * S)),
+        ("half", TimeRange::new(total / 4, total * 3 / 4)),
+        ("6 days", TimeRange::new(total / 14, total * 13 / 14)),
+    ] {
+        let time = |label: &str, f: &dyn Fn()| {
+            let mut v: Vec<std::time::Duration> = (0..3)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    f();
+                    t.elapsed()
+                })
+                .collect();
+            v.sort();
+            println!("{name}: {label} {:?}", v[1]);
+        };
+        time("kinds + period", &|| {
+            kind_counts(&conn, range).unwrap();
+            period(&conn, range).unwrap();
+        });
+        time("figures", &|| {
+            binding_figures(&conn, range).unwrap();
+        });
+        time("top senders", &|| {
+            top_senders(&conn, 10, range).unwrap();
+        });
+        time("bindings page + count", &|| {
+            bindings_page(
+                &conn,
+                &BindingFilters::default(),
+                &PageRequest::first(200),
+                range,
+            )
+            .unwrap();
+            count_bindings(&conn, &BindingFilters::default(), range).unwrap();
+        });
+        let search = BindingFilters {
+            conflicts: false,
+            q: Some("10.1.2".to_owned()),
+        };
+        time("search page + count", &|| {
+            bindings_page(&conn, &search, &PageRequest::first(200), range).unwrap();
+            count_bindings(&conn, &search, range).unwrap();
+        });
+        time("conflicts", &|| {
+            conflicts(&conn, 100, 16, range).unwrap();
+        });
+        time("messages page + count", &|| {
+            messages_page(
+                &conn,
+                &MessageFilters::default(),
+                &PageRequest::first(200),
+                range,
+            )
+            .unwrap();
+            count_messages(&conn, &MessageFilters::default(), range).unwrap();
+        });
+        let only = BindingFilters {
+            conflicts: true,
+            q: None,
+        };
+        time("conflict filter page", &|| {
+            bindings_page(&conn, &only, &PageRequest::first(200), range).unwrap();
+        });
+        time("conflict filter count", &|| {
+            count_bindings(&conn, &only, range).unwrap();
+        });
+    }
+}

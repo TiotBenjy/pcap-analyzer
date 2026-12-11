@@ -645,7 +645,7 @@ de sa taille. Ordre : P6.5 et P6.6b en parallèle, puis P6.6a, puis P6.7.
       racine de l'arbre des topics (environ 640 ms) par la base des plages (P5.2b) ; passerelles MQTT-SN (206-396 ms) ;
       gestionnaires (260-480 ms) et files (410 ms) d'IBM MQ ; `/sip/stats` linéaire (agrégats précalculés).
       Hors banc : remesurer avec la méthode des pages `docs/perf/{mqtt,mqtt-sn,ibm-mq,sip}.md` et les compléter.
-- [ ] **P6.6a** `perf/files-local` — Groupes `files` et `local` : `/objects/stats` à 6 jours (408 ms) et `/objects`
+- [~] **P6.6a** `perf/files-local` — Groupes `files` et `local` : `/objects/stats` à 6 jours (408 ms) et `/objects`
       (246 ms, trié par `o.id` sous plage alors que `first_ts` est celui de la plage, P5.2a, 2026-11-22) ; statistiques
       de Documents sous large plage ; index par adresse sur `objects` pour la fiche hôte (P5.12, 2026-12-06) ;
       statistiques des sessions FTP ; SSDP (`/ssdp/devices` en N+1, `/stats` sous réflexion) ; inondation de MAC

@@ -1,6 +1,9 @@
 //! Read queries of the MQTT view. Time range (ADR-030): connections, clients, brokers, topic
 //! aggregates and signals are folded rows (overlap, counters of the whole connection); stored
-//! packets and messages are point records (`ts`).
+//! packets and messages are point records (`ts`). Under a range, the topic tree and the topic
+//! count read the rows by time of the step `mqtt` ([`spans`], P6.5).
+
+pub(super) mod spans;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
@@ -1388,7 +1391,8 @@ pub struct TopicLevel {
 
 /// Children of `parent` (`None`: first level), by name. Without range they are read from the
 /// tree of the step `mqtt`; under a range they are recomputed from the topic flows that overlap
-/// it (counters of whole connections).
+/// it (counters of whole connections): from the rows by time of the step ([`spans::children`])
+/// when it can, else by regrouping `mqtt_topic_flows` ([`regrouped_children`]).
 pub fn topic_children(
     conn: &Connection,
     parent: Option<&str>,
@@ -1415,6 +1419,21 @@ pub fn topic_children(
             partial: false,
         });
     };
+    if let Some(level) = spans::children(conn, parent, range, request)? {
+        return Ok(level);
+    }
+    regrouped_children(conn, parent, range, request)
+}
+
+/// [`topic_children`] under `range` by regrouping the rows of `mqtt_topic_flows` by topic name:
+/// before the step `mqtt` of version 2, with topics left out of the tree, or beyond
+/// [`MAX_RANGE_TOPICS`] topics in the level.
+pub(super) fn regrouped_children(
+    conn: &Connection,
+    parent: Option<&str>,
+    range: TimeRange,
+    request: &PageRequest,
+) -> Result<TopicLevel> {
     let depth = parent.map_or(0, |p| levels(p).len());
     let mut nodes: BTreeMap<String, (TopicNode, BTreeSet<String>)> = BTreeMap::new();
     let (sums, partial) = topic_sums(conn, parent, None, range)?;
@@ -1833,19 +1852,10 @@ pub fn stats(conn: &Connection, range: Option<TimeRange>) -> Result<StatsRow> {
             params![super::META_TOPICS_FOLDED],
             |r| r.get(0),
         )?,
-        Some(r) => {
-            let mut tc = Conditions::new();
-            tc.push("t.topic != ''", []);
-            push_topic_range(&mut tc, r);
-            conn.query_row(
-                &format!(
-                    "SELECT count(DISTINCT t.topic) FROM mqtt_topic_flows t{}",
-                    where_sql(&tc)
-                ),
-                tc.params().as_slice(),
-                |row| row.get(0),
-            )?
-        }
+        Some(range) => match spans::topic_count(conn, range)? {
+            Some(count) => i64::try_from(count).unwrap_or(i64::MAX),
+            None => regrouped_topic_count(conn, range)?,
+        },
     };
     s.topics = unsigned(topics);
     let unfollowed: Option<i64> = conn
@@ -1857,6 +1867,22 @@ pub fn stats(conn: &Connection, range: Option<TimeRange>) -> Result<StatsRow> {
         .optional()?;
     s.unfollowed = unsigned(unfollowed.unwrap_or(0));
     Ok(s)
+}
+
+/// Distinct topics of the topic flows overlapping `range`, by regrouping `mqtt_topic_flows` (the
+/// stats without the rows by time of the step `mqtt`).
+pub(super) fn regrouped_topic_count(conn: &Connection, range: TimeRange) -> Result<i64> {
+    let mut tc = Conditions::new();
+    tc.push("t.topic != ''", []);
+    push_topic_range(&mut tc, range);
+    Ok(conn.query_row(
+        &format!(
+            "SELECT count(DISTINCT t.topic) FROM mqtt_topic_flows t{}",
+            where_sql(&tc)
+        ),
+        tc.params().as_slice(),
+        |row| row.get(0),
+    )?)
 }
 
 /// One row of a signal: a broker, a client, a pair, or a subscribed filter.

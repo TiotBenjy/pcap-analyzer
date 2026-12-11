@@ -1090,6 +1090,25 @@ CREATE INDEX mqtt_topic_flows_span ON mqtt_topic_flows (first_ts, last_ts);
 -- index mqtt_topic_flows_topic
 CREATE INDEX mqtt_topic_flows_topic ON mqtt_topic_flows (topic, dir);
 
+-- table mqtt_topic_spans
+CREATE TABLE mqtt_topic_spans (
+    span_first    INTEGER NOT NULL,
+    flow_id       INTEGER NOT NULL,
+    dir           INTEGER NOT NULL,                 -- 1: client to broker, 0: broker to client
+    seq           INTEGER NOT NULL,                 -- mqtt_topics.seq of the topic
+    span_last     INTEGER NOT NULL,
+    first_ts      INTEGER NOT NULL,
+    last_ts       INTEGER NOT NULL,
+    messages      INTEGER NOT NULL,
+    payload_bytes INTEGER NOT NULL,
+    retained      INTEGER NOT NULL,
+    PRIMARY KEY (span_first, flow_id, dir, seq)
+) WITHOUT ROWID;
+
+-- index mqtt_topic_spans_long
+CREATE INDEX mqtt_topic_spans_long ON mqtt_topic_spans (span_last, span_first)
+    WHERE span_last - span_first > 3600000000000;
+
 -- table mqtt_topics
 CREATE TABLE mqtt_topics (
     path          TEXT PRIMARY KEY,
@@ -1105,10 +1124,13 @@ CREATE TABLE mqtt_topics (
     retained      INTEGER NOT NULL DEFAULT 0,
     first_ts      INTEGER NOT NULL,
     last_ts       INTEGER NOT NULL
-) WITHOUT ROWID;
+, seq INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
 
 -- index mqtt_topics_parent
 CREATE INDEX mqtt_topics_parent ON mqtt_topics (parent, name);
+
+-- index mqtt_topics_seq
+CREATE INDEX mqtt_topics_seq ON mqtt_topics (parent, seq);
 
 -- table mqttsn_discovery
 CREATE TABLE mqttsn_discovery (

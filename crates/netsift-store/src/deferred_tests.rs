@@ -44,7 +44,8 @@ fn an_import_drops_the_secondary_indexes_and_the_step_restores_them() {
                 || name.starts_with("server_")
                 || name.starts_with("open_port_hosts")
                 || name.starts_with("sip_dialogs")
-                || name.starts_with("mqtt_topics")),
+                || name.starts_with("mqtt_topics")
+                || name.starts_with("mqtt_topic_spans")),
         "{during:?}"
     );
     finalize(conn).unwrap();

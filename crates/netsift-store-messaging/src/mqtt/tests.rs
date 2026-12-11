@@ -507,9 +507,496 @@ fn messages_and_packets() {
     );
 }
 
+// ---- rows by time of the step `mqtt` (P6.5) ------------------------------------------------------
+
+/// The step `mqtt` run and recorded, as at the end of an import (the reads under a range then use
+/// `mqtt_topic_spans`).
+fn finalized(conn: &Connection) {
+    crate::finalize::run_steps(
+        conn,
+        &[netsift_store_core::deferred::FINALIZER, FINALIZER],
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(FINALIZER.done(conn).unwrap());
+}
+
+/// Every page of a level (pages of `limit`), with the partial flag of each: from the rows by time
+/// with children read by name up to `slack` beyond the page (`Some`), or from the regrouping.
+fn level_pages(
+    conn: &Connection,
+    parent: Option<&str>,
+    range: TimeRange,
+    limit: u32,
+    slack: Option<usize>,
+) -> Vec<(Vec<TopicNode>, bool, Option<String>)> {
+    let mut out = Vec::new();
+    let mut request = PageRequest::first(limit);
+    loop {
+        let level = if let Some(slack) = slack {
+            super::queries::spans::children_bounded(
+                conn,
+                parent,
+                range,
+                &request,
+                super::queries::MAX_RANGE_TOPICS,
+                slack,
+            )
+            .unwrap()
+            .expect("the rows by time serve the level")
+        } else {
+            super::queries::regrouped_children(conn, parent, range, &request).unwrap()
+        };
+        let next = level.page.next_cursor.clone();
+        out.push((level.page.items, level.partial, next.clone()));
+        let Some(cursor) = next else { break };
+        request = PageRequest {
+            limit,
+            cursor: Some(cursor),
+        };
+    }
+    out
+}
+
+/// Paths of every node of the tree, plus paths that are not nodes.
+fn parents(conn: &Connection) -> Vec<Option<String>> {
+    let mut out: Vec<Option<String>> = conn
+        .prepare("SELECT path FROM mqtt_topics ORDER BY path")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(|p| Some(p.unwrap()))
+        .collect();
+    out.extend([None, Some("nothing".to_owned()), Some("a/".to_owned())]);
+    out
+}
+
+/// The levels and the topic count under `range` read from the rows by time equal the regrouping
+/// of `mqtt_topic_flows`, for every parent and page size, children read by name (default slack)
+/// or found by rank (no slack).
+fn assert_same_under(conn: &Connection, range: TimeRange) {
+    for parent in parents(conn) {
+        for limit in [1, 2, 500] {
+            let regrouped = level_pages(conn, parent.as_deref(), range, limit, None);
+            for slack in [super::queries::spans::WALK_SLACK, 0] {
+                assert_eq!(
+                    level_pages(conn, parent.as_deref(), range, limit, Some(slack)),
+                    regrouped,
+                    "parent {parent:?}, limit {limit}, slack {slack}, range {range:?}"
+                );
+            }
+        }
+    }
+    assert_eq!(
+        super::queries::spans::topic_count(conn, range).unwrap(),
+        Some(u64::try_from(super::queries::regrouped_topic_count(conn, range).unwrap()).unwrap()),
+        "range {range:?}"
+    );
+}
+
+#[test]
+fn rows_by_time_of_the_step() {
+    let conn = fixture();
+    finalized(&conn);
+    // Ranks in tree order: a subtree is `[seq, seq + topics)`.
+    let nodes: Vec<(String, i64, i64)> = conn
+        .prepare("SELECT path, seq, topics FROM mqtt_topics ORDER BY seq, depth")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        nodes,
+        [
+            (String::new(), 0, 1),
+            ("/x".to_owned(), 0, 1),
+            ("a".to_owned(), 1, 4),
+            ("a/b".to_owned(), 1, 2),
+            ("a/b/c".to_owned(), 2, 1),
+            ("a/b!".to_owned(), 3, 1),
+            ("a/c".to_owned(), 4, 1),
+        ]
+    );
+    // One row per topic aggregate of a topic of the tree (not the bucket of the other topics).
+    let spans: Vec<(i64, i64, bool, i64, i64)> = conn
+        .prepare(
+            "SELECT span_first / 1000000000, flow_id, dir, seq, messages FROM mqtt_topic_spans \
+             ORDER BY span_first, flow_id, dir, seq",
+        )
+        .unwrap()
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        spans,
+        [
+            (10, 1, true, 1, 3),
+            (11, 1, true, 2, 1),
+            (30, 2, true, 4, 2),
+            (31, 2, false, 4, 4),
+            (32, 2, true, 0, 1),
+            (33, 2, true, 3, 1),
+        ]
+    );
+    // Idempotent.
+    finalize(&conn).unwrap();
+    let n: i64 = conn
+        .query_row("SELECT count(*) FROM mqtt_topic_spans", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 6);
+    for (from, to) in [
+        (0, 100),
+        (0, 25),
+        (11, 12),
+        (30, 31),
+        (32, 40),
+        (21, 29),
+        (0, 0),
+    ] {
+        assert_same_under(&conn, TimeRange::new(from * S, to * S).unwrap());
+    }
+    // The public functions take this path once the step is recorded.
+    let late = TimeRange::new(30 * S, 40 * S).unwrap();
+    let a_late = topic_children(&conn, Some("a"), Some(late), &PageRequest::first(100)).unwrap();
+    let names: Vec<(String, u64, u64)> = a_late
+        .page
+        .items
+        .iter()
+        .map(|n| (n.name.clone(), n.topics, n.messages_pub))
+        .collect();
+    assert_eq!(names, [("b!".to_owned(), 1, 1), ("c".to_owned(), 1, 2)]);
+    assert_eq!(stats(&conn, Some(late)).unwrap().topics, 3);
+}
+
+/// A deterministic mix: nested topics (some topics are prefixes of others, empty levels,
+/// beyond `MAX_DEPTH`), rows that outlast their connection, rows longer than an hour, a row
+/// without connection: the reads by time give the regrouping's answers under any range.
+#[test]
+fn rows_by_time_answer_like_the_regrouping() {
+    let conn = db();
+    let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+    let mut next = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    let deep = (0..40).map(|i| i.to_string()).collect::<Vec<_>>().join("/");
+    let vocabulary = [
+        "a",
+        "a/b",
+        "a/b/c",
+        "a/b/d",
+        "a/bc",
+        "a//e",
+        "/x",
+        "/x/y",
+        "b/1/2/3",
+        "b/1/2/4",
+        "b/2",
+        "c",
+        "$SYS/broker/load",
+        deep.as_str(),
+    ];
+    let mut rows = Vec::new();
+    for flow in 0..200_i64 {
+        let first = i64::try_from(next(20_000)).unwrap();
+        let len = i64::try_from(next(if flow % 10 == 0 { 9_000 } else { 300 })).unwrap();
+        let c = connection(
+            flow,
+            v4(10, 0, 0, u8::try_from(flow % 50).unwrap()),
+            v4(192, 168, 1, 1),
+            first,
+            first + len,
+        );
+        if flow != 7 {
+            rows.push(MqttRow::Connection(Box::new(c)));
+        }
+        let mut used = std::collections::BTreeSet::new();
+        for _ in 0..next(6) {
+            let name = vocabulary[usize::try_from(next(14)).unwrap()];
+            let dir = if next(3) == 0 { "b" } else { "c" };
+            if !used.insert((name, dir)) {
+                continue;
+            }
+            // Mostly inside the connection, sometimes a few seconds past either end.
+            let start = first + i64::try_from(next(u64::try_from(len + 20).unwrap())).unwrap() - 10;
+            let mut t = topic(flow, dir, name, 1 + next(5), start);
+            t.last_ts =
+                (start + i64::try_from(next(u64::try_from(len + 10).unwrap())).unwrap()) * S;
+            t.retained = next(2);
+            rows.push(MqttRow::TopicFlow(t));
+        }
+    }
+    insert(&conn, rows);
+    finalized(&conn);
+    // Rows longer than an hour exist (the second branch of the walk).
+    let long: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM mqtt_topic_spans WHERE span_last - span_first > 3600000000000",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(long > 0);
+    for _ in 0..40 {
+        let from = i64::try_from(next(30_000)).unwrap() - 2_000;
+        let to = from + i64::try_from(next(12_000)).unwrap();
+        assert_same_under(&conn, TimeRange::new(from * S, to * S).unwrap());
+    }
+    for (from, to) in [(i64::MIN, i64::MAX), (0, 1), (19_999, 20_001)] {
+        let range = TimeRange::new(from.saturating_mul(S), to.saturating_mul(S)).unwrap();
+        assert_same_under(&conn, range);
+    }
+}
+
+/// Without the step of version 2, with topics left out of the tree, or beyond the bound of
+/// topics in memory, the levels regroup `mqtt_topic_flows` (same answers, slower).
+#[test]
+fn levels_fall_back_to_the_regrouping() {
+    let conn = fixture();
+    let all = TimeRange::new(0, 100 * S).unwrap();
+    let request = PageRequest::first(100);
+    // Step run without its marker (an older session, or a session served before its steps).
+    assert!(!super::queries::spans::ready(&conn).unwrap());
+    assert!(
+        super::queries::spans::children(&conn, None, all, &request)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        super::queries::spans::topic_count(&conn, all).unwrap(),
+        None
+    );
+    finalized(&conn);
+    assert!(super::queries::spans::ready(&conn).unwrap());
+    // More topics in the range than the bound: the regrouping, which marks the level partial.
+    assert!(
+        super::queries::spans::children_bounded(&conn, Some("a"), all, &request, 3, 0)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        super::queries::spans::children_bounded(&conn, Some("a"), all, &request, 4, 0)
+            .unwrap()
+            .is_some()
+    );
+    // Topics left out of the tree.
+    build_tree(&conn, 2).unwrap();
+    assert!(!super::queries::spans::ready(&conn).unwrap());
+    let root = topic_children(&conn, None, Some(all), &request).unwrap();
+    assert_eq!(root.page.items.len(), 2);
+    assert_eq!(stats(&conn, Some(all)).unwrap().topics, 5);
+}
+
+/// Many children, few of them in the range (at the end of the name order): a level reads its
+/// children by name only up to its slack, then finds those of the range by rank, and counts the
+/// children of its nodes the same way. Same answers as the regrouping.
+#[test]
+fn levels_of_many_children_read_few_nodes() {
+    let conn = db();
+    let mut rows = vec![MqttRow::Connection(Box::new(connection(
+        1,
+        v4(10, 0, 0, 1),
+        v4(192, 168, 1, 1),
+        0,
+        100,
+    )))];
+    // 3 000 first-level topics and 3 000 children of `zz`, early; two of each late (on a second
+    // connection).
+    for i in 0..3_000_i64 {
+        rows.push(MqttRow::TopicFlow(topic(
+            1,
+            "c",
+            &format!("t{i:05}"),
+            1,
+            10,
+        )));
+        rows.push(MqttRow::TopicFlow(topic(
+            1,
+            "c",
+            &format!("zz/{i:05}"),
+            1,
+            10,
+        )));
+    }
+    rows.push(MqttRow::Connection(Box::new(connection(
+        2,
+        v4(10, 0, 0, 2),
+        v4(192, 168, 1, 1),
+        4_500,
+        5_500,
+    ))));
+    for name in ["t02998", "t02999", "zz/00001", "zz/02999"] {
+        rows.push(MqttRow::TopicFlow(topic(2, "c", name, 1, 5_000)));
+    }
+    insert(&conn, rows);
+    finalized(&conn);
+    let late = TimeRange::new(4_000 * S, 6_000 * S).unwrap();
+    let request = PageRequest::first(100);
+    for parent in [None, Some("zz")] {
+        super::queries::spans::NODES_READ.with(|c| c.set(0));
+        let level = super::queries::spans::children(&conn, parent, late, &request)
+            .unwrap()
+            .unwrap();
+        let read = super::queries::spans::NODES_READ.with(std::cell::Cell::get);
+        let limit = usize::try_from(request.limit).unwrap();
+        assert!(
+            read <= u64::try_from(super::queries::spans::WALK_SLACK + limit + 10).unwrap(),
+            "{parent:?}: {read} nodes read"
+        );
+        assert_eq!(
+            level_pages(
+                &conn,
+                parent,
+                late,
+                100,
+                Some(super::queries::spans::WALK_SLACK)
+            ),
+            level_pages(&conn, parent, late, 100, None),
+        );
+        let names: Vec<(&str, u64)> = level
+            .page
+            .items
+            .iter()
+            .map(|n| (n.name.as_str(), n.children))
+            .collect();
+        match parent {
+            None => assert_eq!(names, [("t02998", 0), ("t02999", 0), ("zz", 2)]),
+            Some(_) => assert_eq!(names, [("00001", 0), ("02999", 0)]),
+        }
+    }
+    // Without slack, by rank only: a few lookups.
+    super::queries::spans::NODES_READ.with(|c| c.set(0));
+    super::queries::spans::children_bounded(
+        &conn,
+        None,
+        late,
+        &request,
+        super::queries::MAX_RANGE_TOPICS,
+        0,
+    )
+    .unwrap()
+    .unwrap();
+    let read = super::queries::spans::NODES_READ.with(std::cell::Cell::get);
+    assert!(read < 120, "{read} nodes read");
+}
+
+/// A topic holding U+0001 (the stand-in of `/` in the tree order) or U+0000 sorts inside the
+/// subtree of another node and splits it: the step counts the nodes met again, writes no rows by
+/// time, and the reads under a range regroup `mqtt_topic_flows`.
+#[test]
+fn split_subtrees_fall_back_to_the_regrouping() {
+    for odd in ["a\u{1}c", "a\u{0}c"] {
+        let conn = db();
+        let mut rows = vec![MqttRow::Connection(Box::new(connection(
+            1,
+            v4(10, 0, 0, 1),
+            v4(192, 168, 1, 1),
+            0,
+            100,
+        )))];
+        for (i, name) in ["a", "a/b", odd, "a/d"].into_iter().enumerate() {
+            let at = 10 * i64::try_from(i).unwrap();
+            rows.push(MqttRow::TopicFlow(topic(1, "c", name, 1, at)));
+        }
+        insert(&conn, rows);
+        finalized(&conn);
+        let split = crate::query::get_meta(&conn, META_TREE_SPLIT).unwrap();
+        assert_eq!(split.as_deref(), Some("1"), "{odd:?}");
+        assert!(!super::queries::spans::ready(&conn).unwrap());
+        let n: i64 = conn
+            .query_row("SELECT count(*) FROM mqtt_topic_spans", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0);
+        let range = TimeRange::new(5 * S, 100 * S).unwrap();
+        assert!(
+            super::queries::spans::children(&conn, None, range, &PageRequest::first(10))
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(stats(&conn, Some(range)).unwrap().topics, 3);
+        let root = topic_children(&conn, None, Some(range), &PageRequest::first(10)).unwrap();
+        assert_eq!(
+            root.page.items,
+            super::queries::regrouped_children(&conn, None, range, &PageRequest::first(10))
+                .unwrap()
+                .page
+                .items
+        );
+    }
+    // Topics left out of the tree: no rows by time either (they would never be read), the rows of
+    // the previous run removed.
+    let conn = fixture();
+    finalized(&conn);
+    let spans = |conn: &Connection| -> i64 {
+        conn.query_row("SELECT count(*) FROM mqtt_topic_spans", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(spans(&conn), 6);
+    finalize_with(&conn, 2).unwrap();
+    assert_eq!(spans(&conn), 0);
+    assert!(!super::queries::spans::ready(&conn).unwrap());
+    finalize_with(&conn, MAX_TREE_TOPICS).unwrap();
+    assert_eq!(spans(&conn), 6);
+    assert!(super::queries::spans::ready(&conn).unwrap());
+}
+
+/// The walk reads the primary key (rows started at most an hour before the range) and the
+/// partial index of the longer rows: never a scan of the table nor a sort.
+#[test]
+fn rows_by_time_plan() {
+    let conn = fixture();
+    finalized(&conn);
+    let sql = super::queries::spans::plan_sql();
+    let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+    let plan: Vec<String> = stmt
+        .query_map([1_i64, 2, 1, 0, 9], |r| r.get::<_, String>(3))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(
+        plan.iter()
+            .any(|p| p.contains("USING PRIMARY KEY (span_first>? AND span_first<?)")),
+        "{plan:?}"
+    );
+    assert!(
+        plan.iter()
+            .any(|p| p.contains("USING INDEX mqtt_topic_spans_long (span_last>?)")),
+        "{plan:?}"
+    );
+    assert!(
+        !plan
+            .iter()
+            .any(|p| p.starts_with("SCAN") || p.contains("TEMP B-TREE")),
+        "{plan:?}"
+    );
+    // The child that holds a rank: one seek of `(parent, seq)`, first level included.
+    for (root, parent) in [(true, None), (false, Some("a"))] {
+        let sql = super::queries::spans::lookup_plan_sql(root);
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let plan: Vec<String> = stmt
+            .query_map(rusqlite::params![parent, 3_i64], |r| r.get::<_, String>(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            plan,
+            ["SEARCH mqtt_topics USING INDEX mqtt_topics_seq (parent=? AND seq<?)"],
+            "root {root}"
+        );
+    }
+}
+
 /// Timings of the queries of the view on 100 000 connections (200 brokers, 10 000 clients),
-/// 1 000 000 stored PUBLISH and 100 000 topics (`docs/perf/mqtt.md`). Run with
-/// `./x.sh cargo test --release -p netsift-store mqtt::tests::timings -- --ignored --nocapture`.
+/// 1 000 000 stored PUBLISH and 100 000 topics (`docs/perf/mqtt.md`): median of 5 calls after a
+/// first one; under a range, the regrouping of `mqtt_topic_flows` used before P6.5 too. Run with
+/// `./x.sh test --cargo-profile release -p netsift-store-messaging --run-ignored only
+/// --no-capture mqtt::tests::timings`.
 #[test]
 #[ignore = "measurement, run on demand in release mode"]
 #[allow(clippy::too_many_lines)] // Data generation, then one timing per query.
@@ -553,8 +1040,8 @@ fn timings() {
     }
     conn.execute_batch("COMMIT; ANALYZE").unwrap();
     let t = std::time::Instant::now();
-    finalize(&conn).unwrap();
-    println!("step mqtt: {:?}", t.elapsed());
+    finalized(&conn);
+    println!("step mqtt (with the step indexes): {:?}", t.elapsed());
     let total = 1_000_000 * S;
     for (name, range) in [
         ("whole", None),
@@ -562,10 +1049,39 @@ fn timings() {
         ("half", TimeRange::new(total / 4, total * 3 / 4)),
     ] {
         let time = |f: &mut dyn FnMut()| {
-            let t = std::time::Instant::now();
             f();
-            t.elapsed()
+            let mut runs: Vec<std::time::Duration> = (0..5)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    f();
+                    t.elapsed()
+                })
+                .collect();
+            runs.sort();
+            runs[2]
         };
+        if let Some(r) = range {
+            let before_stats = time(&mut || {
+                super::queries::regrouped_topic_count(&conn, r).unwrap();
+            });
+            let before_root = time(&mut || {
+                super::queries::regrouped_children(&conn, None, r, &PageRequest::first(200))
+                    .unwrap();
+            });
+            let before_deep = time(&mut || {
+                super::queries::regrouped_children(
+                    &conn,
+                    Some("site/7/line3"),
+                    r,
+                    &PageRequest::first(200),
+                )
+                .unwrap();
+            });
+            println!(
+                "{name} before P6.5: topic count {before_stats:?}, topics root {before_root:?}, \
+                 topics deep {before_deep:?}"
+            );
+        }
         let stats_time = time(&mut || {
             stats(&conn, range).unwrap();
         });

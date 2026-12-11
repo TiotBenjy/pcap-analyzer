@@ -844,9 +844,7 @@ pub fn stats(conn: &Connection, range: Option<TimeRange>) -> Result<HttpStats> {
     let shown: u64 = content_types.iter().map(|c| c.count).sum();
     // Least frequent header names: fewest transactions first, then by name (`ORDER BY c, name_lc`).
     let wide = plan.wide();
-    let mut names = header_name_counts(conn, range, wide, true)?;
-    names.sort_by(|a, b| a.count.cmp(&b.count).then_with(|| a.key.cmp(&b.key)));
-    names.truncate(TOP);
+    let (names, _) = header_name_counts(conn, range, wide, true, Keep::Rarest, TOP)?;
     let lines = header_lines(conn, range, wide)?;
     Ok(HttpStats {
         transactions,
@@ -889,8 +887,77 @@ pub fn stats(conn: &Connection, range: Option<TimeRange>) -> Result<HttpStats> {
     })
 }
 
-/// Every header name (lower case) of the transactions within `range`, with its number of lines, or
-/// of distinct transactions (`transactions`), unordered.
+/// Which header names [`header_name_counts`] keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Keep {
+    /// The least frequent first (rare headers of the statistics).
+    Rarest,
+    /// The most frequent first (names of the headers chart).
+    MostFrequent,
+}
+
+/// The `limit` best names by `keep`, ties by name (ascending), kept while the rows come: a heap
+/// of at most `limit` entries, a name copied only when it enters it. Header names are free text
+/// chosen by the capture (up to 128 per message): a hostile capture can hold millions of distinct
+/// ones, never held at once here.
+struct TopNames {
+    keep: Keep,
+    limit: usize,
+    /// `(rank, name)`, the worst kept on top; `rank` is the count, negated for
+    /// [`Keep::MostFrequent`], so that the smallest pair is the best.
+    heap: std::collections::BinaryHeap<(i64, String)>,
+}
+
+impl TopNames {
+    fn new(keep: Keep, limit: usize) -> Self {
+        Self {
+            keep,
+            limit,
+            heap: std::collections::BinaryHeap::with_capacity(limit.min(1024).saturating_add(1)),
+        }
+    }
+
+    fn offer(&mut self, name: &str, count: i64) {
+        if self.limit == 0 {
+            return;
+        }
+        let rank = match self.keep {
+            Keep::Rarest => count,
+            Keep::MostFrequent => count.saturating_neg(),
+        };
+        if self.heap.len() < self.limit {
+            self.heap.push((rank, name.to_owned()));
+        } else if self
+            .heap
+            .peek()
+            .is_some_and(|(worst, worst_name)| (rank, name) < (*worst, worst_name.as_str()))
+        {
+            self.heap.pop();
+            self.heap.push((rank, name.to_owned()));
+        }
+    }
+
+    /// The names kept, best first.
+    fn into_counts(self) -> Vec<Count> {
+        let keep = self.keep;
+        self.heap
+            .into_sorted_vec()
+            .into_iter()
+            .map(|(rank, key)| Count {
+                key,
+                count: u64::try_from(match keep {
+                    Keep::Rarest => rank,
+                    Keep::MostFrequent => rank.saturating_neg(),
+                })
+                .unwrap_or(0),
+            })
+            .collect()
+    }
+}
+
+/// The `limit` header names (lower case) of the transactions within `range` kept by `keep`, by
+/// number of lines, or of distinct transactions (`transactions`), and the sum of these numbers
+/// over every name.
 ///
 /// Header lines carry the time of their transaction (`ts`, migration 0202) but have no index on
 /// it. Over the session or a wide range (`wide`, the plan of the transactions), the covering name
@@ -898,13 +965,16 @@ pub fn stats(conn: &Connection, range: Option<TimeRange>) -> Result<HttpStats> {
 /// distinct transactions of a name in the order of the index, but sorts them in a temporary tree
 /// as soon as a second figure is asked (250 ms instead of 100 on the bench). Over a narrow range,
 /// the lines of the transactions of the range, found by the time index of the transactions (the
-/// whole name index cost 100 ms on the bench, whatever the range; P6.6b).
+/// whole name index cost 100 ms on the bench, whatever the range; P6.6b). The names are ranked as
+/// they come ([`TopNames`]): memory bounded by `limit`, whatever the number of distinct names.
 fn header_name_counts(
     conn: &Connection,
     range: Option<TimeRange>,
     wide: bool,
     transactions: bool,
-) -> Result<Vec<Count>> {
+    keep: Keep,
+    limit: usize,
+) -> Result<(Vec<Count>, u64)> {
     let figure = if transactions {
         "count(DISTINCT transaction_id)"
     } else {
@@ -923,12 +993,19 @@ fn header_name_counts(
             PointSql::scan("ts", range).where_()
         ),
     };
+    let mut top = TopNames::new(keep, limit);
+    let mut sum: u64 = 0;
+    // Folded row by row, nothing kept per name (the result is a vector of `()`).
     query_ranged(conn, &sql, &[], range, |r| {
-        Ok(Count {
-            key: r.get(0)?,
-            count: u64::try_from(r.get::<_, i64>(1)?).unwrap_or(0),
-        })
-    })
+        let count: i64 = r.get(1)?;
+        sum = sum.saturating_add(u64::try_from(count).unwrap_or(0));
+        top.offer(
+            r.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?,
+            count,
+        );
+        Ok(())
+    })?;
+    Ok((top.into_counts(), sum))
 }
 
 /// Header lines of the transactions within `range` (the plans of [`header_name_counts`]).
@@ -955,11 +1032,7 @@ pub fn header_names(
     range: Option<TimeRange>,
 ) -> Result<(Vec<Count>, u64)> {
     let wide = PointSql::new(conn, "http_transactions", "ts", range)?.wide();
-    let mut names = header_name_counts(conn, range, wide, false)?;
-    let lines = names.iter().map(|n| n.count).sum();
-    names.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.key.cmp(&b.key)));
-    names.truncate(limit);
-    Ok((names, lines))
+    header_name_counts(conn, range, wide, false, Keep::MostFrequent, limit)
 }
 
 #[cfg(test)]

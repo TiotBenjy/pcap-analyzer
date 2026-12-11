@@ -754,3 +754,90 @@ fn header_figures_equal_the_former_statements() {
         );
     }
 }
+
+/// Thousands of distinct header names (free text chosen by the capture): the names kept are those
+/// of the former `ORDER BY ... LIMIT` statements, whatever the limit, and so is the line count.
+#[test]
+fn many_distinct_header_names_are_ranked_like_the_former_statements() {
+    let conn = db();
+    let names: Vec<String> = (0..3_000_u32).map(|n| format!("x-h{n}")).collect();
+    for i in 0..1_500_u32 {
+        let idx = |k: u32| usize::try_from((i * 7_919 + k * 104_729) % 3_000).unwrap();
+        // Three names drawn over 3 000, plus a few frequent ones (ties among them).
+        let mut headers: Vec<(&str, &str)> =
+            (0..3).map(|k| (names[idx(k)].as_str(), "v")).collect();
+        headers.push((
+            ["Host", "Accept", "Via"][usize::try_from(i % 3).unwrap()],
+            "v",
+        ));
+        row(
+            i,
+            i64::from(i) * 1_000,
+            Some("GET"),
+            "h.test",
+            "/",
+            Some(200),
+            None,
+            10,
+            &headers,
+        )
+        .insert(&conn)
+        .unwrap();
+    }
+    for range in [
+        None,
+        TimeRange::new(0, 1_500_000),
+        TimeRange::new(100_000, 160_000),
+    ] {
+        let (rare, _, lines) = header_figures_before(&conn, range);
+        let s = stats(&conn, range).unwrap();
+        assert_eq!((s.rare_headers, s.header_count), (rare, lines), "{range:?}");
+        let hw = PointSql::scan("ts", range).where_();
+        for limit in [0, 1, 3, TOP, 2_000, 5_000] {
+            let frequent = counts(
+                &conn,
+                &format!(
+                    "SELECT name_lc, count(*) c FROM http_headers{hw} GROUP BY name_lc \
+                     ORDER BY c DESC, name_lc LIMIT ?1"
+                ),
+                limit,
+                range,
+            )
+            .unwrap();
+            let (got, got_lines) = header_names(&conn, limit, range).unwrap();
+            assert!(got.len() <= limit);
+            assert_eq!((got, got_lines), (frequent, lines), "{range:?} {limit}");
+        }
+    }
+}
+
+/// The ranking keeps at most `limit` names whatever the number offered, and the best ones.
+#[test]
+fn top_names_never_hold_more_than_their_limit() {
+    for keep in [Keep::Rarest, Keep::MostFrequent] {
+        for limit in [0, 1, 7, 100] {
+            let mut top = TopNames::new(keep, limit);
+            let mut all = Vec::new();
+            for n in 0..20_000_i64 {
+                let name = format!("n{}", (n * 7_919) % 20_000);
+                let count = (n * 104_729) % 37;
+                top.offer(&name, count);
+                assert!(top.heap.len() <= limit);
+                all.push(Count {
+                    key: name,
+                    count: u64::try_from(count).unwrap(),
+                });
+            }
+            match keep {
+                Keep::Rarest => {
+                    all.sort_by(|a, b| a.count.cmp(&b.count).then_with(|| a.key.cmp(&b.key)));
+                }
+                Keep::MostFrequent => {
+                    all.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.key.cmp(&b.key)));
+                }
+            }
+            all.truncate(limit);
+            assert_eq!(top.into_counts(), all, "{keep:?} {limit}");
+        }
+    }
+}

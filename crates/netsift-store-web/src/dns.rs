@@ -17,6 +17,7 @@
 //!
 //! The result does not depend on the arrival order of the rows.
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 use rusqlite::types::Value;
@@ -26,7 +27,7 @@ use serde_json::json;
 use crate::error::Result;
 use crate::query::EndpointInfo;
 use crate::query::{Conditions, Keyset, Page, PageRequest, keyset_page};
-use crate::range::{PointSql, TimeRange, query_ranged, query_row_ranged};
+use crate::range::{PointSql, TimeRange, query_ranged};
 use crate::records::{MAX_HOST_NAMES, conversion};
 
 /// Response window of the end-of-import pairing (same as the analyzer's default).
@@ -398,15 +399,6 @@ fn u(v: i64) -> u64 {
     u64::try_from(v).unwrap_or(0)
 }
 
-fn buckets(conn: &Connection, sql: &str, range: Option<TimeRange>) -> Result<Vec<Bucket>> {
-    query_ranged(conn, sql, &[], range, |r| {
-        Ok(Bucket {
-            key: r.get(0)?,
-            count: u(r.get(1)?),
-        })
-    })
-}
-
 /// Keeps the `n` largest buckets (already sorted) and sums the rest.
 fn top(mut all: Vec<Bucket>, n: usize) -> (Vec<Bucket>, u64) {
     let rest = all.split_off(n.min(all.len()));
@@ -418,87 +410,205 @@ const RANGE_PAIR_COUNTS: &str = "(SELECT p.*, \
     (SELECT count(*) FROM dns_messages m WHERE m.pair_id = p.id AND m.ts >= ?98 \
      AND m.ts < ?99) AS rn FROM dns_pairs p)";
 
-/// `(total, errors, answered, messages per protocol, errors per protocol)`.
-type ProtocolCounts = (i64, i64, i64, Vec<Bucket>, Vec<Bucket>);
+/// [`RANGE_PAIR_COUNTS`] read from outside the range (see [`RANGE_PAIRS_OUTSIDE`]).
+const RANGE_PAIR_COUNTS_OUTSIDE: &str = "(SELECT p.*, p.messages \
+    - (SELECT count(*) FROM dns_messages m WHERE m.pair_id = p.id AND m.ts < ?98) \
+    - (SELECT count(*) FROM dns_messages m WHERE m.pair_id = p.id AND m.ts >= ?99) AS rn \
+    FROM dns_pairs p)";
 
-/// Totals, answered transactions and the messages and errors per protocol, from one pass over
-/// the covering index `(proto, is_error, has_query, has_response, ts)` (three passes before
-/// P5.2). `w`: the range condition of the plan (` WHERE ...`, or nothing).
-fn protocol_counts(conn: &Connection, w: &str, range: Option<TimeRange>) -> Result<ProtocolCounts> {
-    let groups: Vec<(String, bool, bool, i64)> = query_ranged(
-        conn,
-        &format!(
-            "SELECT proto, is_error, has_query AND has_response, count(*) FROM dns_messages{w} \
-             GROUP BY proto, is_error, has_query, has_response"
-        ),
-        &[],
-        range,
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-    )?;
-    let (mut total, mut errors, mut answered) = (0_i64, 0_i64, 0_i64);
-    let mut per_proto: std::collections::BTreeMap<String, (i64, i64)> =
-        std::collections::BTreeMap::default();
-    for (proto, is_error, both, n) in groups {
-        total += n;
-        let entry = per_proto.entry(proto).or_default();
-        entry.0 += n;
-        if is_error {
-            errors += n;
-            entry.1 += n;
+/// `is_error` of an outcome, as the generated column computes it. The queries test `rcode`
+/// rather than `is_error`, so that an index holding `rcode` covers them: SQLite never counts an
+/// index as covering for a query that reads a VIRTUAL column (migration 2600).
+fn is_error(rcode: Option<&str>) -> bool {
+    rcode.is_some_and(|r| r != "NOERROR")
+}
+
+/// Sums of the groups of [`stats`], folded as SQLite returns them: one entry per protocol, outcome
+/// and query type, never one per group. A hostile capture can make millions of groups (4 protocols x
+/// thousands of outcomes `RCODE{n}` x 65 536 types `TYPE{n}`), but at most a few thousand outcomes
+/// and 65 536 types: a few megabytes whatever the capture.
+#[derive(Default)]
+struct Tally {
+    total: i64,
+    errors: i64,
+    answered: i64,
+    /// Messages with a response time.
+    timed: i64,
+    /// Messages and errors per protocol.
+    protocols: BTreeMap<String, (i64, i64)>,
+    /// Messages per outcome, those without one (`NULL`) apart.
+    rcodes: BTreeMap<String, i64>,
+    no_rcode: i64,
+    /// Queries per type (groups with a query and a type).
+    qtypes: BTreeMap<String, i64>,
+}
+
+/// Adds `n` to the entry of `key`, allocating the key only for a new entry.
+fn add_to<V: Default>(map: &mut BTreeMap<String, V>, key: &str, add: impl FnOnce(&mut V)) {
+    if let Some(v) = map.get_mut(key) {
+        add(v);
+    } else {
+        let mut v = V::default();
+        add(&mut v);
+        map.insert(key.to_owned(), v);
+    }
+}
+
+impl Tally {
+    /// Adds one group: `messages` of `proto`, `rcode` and `qtype`, `timed` of them with a
+    /// response time.
+    #[allow(clippy::too_many_arguments)] // One column of the grouping each.
+    fn add(
+        &mut self,
+        proto: &str,
+        rcode: Option<&str>,
+        qtype: &str,
+        has_query: bool,
+        has_response: bool,
+        messages: i64,
+        timed: i64,
+    ) {
+        let error = is_error(rcode);
+        self.total = self.total.saturating_add(messages);
+        self.timed = self.timed.saturating_add(timed);
+        if error {
+            self.errors = self.errors.saturating_add(messages);
         }
-        if both {
-            answered += n;
+        if has_query && has_response {
+            self.answered = self.answered.saturating_add(messages);
+        }
+        add_to(&mut self.protocols, proto, |(all, errors)| {
+            *all = all.saturating_add(messages);
+            if error {
+                *errors = errors.saturating_add(messages);
+            }
+        });
+        match rcode {
+            Some(rcode) => add_to(&mut self.rcodes, rcode, |n| *n = n.saturating_add(messages)),
+            None => self.no_rcode = self.no_rcode.saturating_add(messages),
+        }
+        if has_query && !qtype.is_empty() {
+            add_to(&mut self.qtypes, qtype, |n| *n = n.saturating_add(messages));
         }
     }
-    let ranked = |pick: fn(&(i64, i64)) -> i64| -> Vec<Bucket> {
-        let mut out: Vec<Bucket> = per_proto
-            .iter()
-            .filter(|(_, c)| pick(c) > 0)
-            .map(|(p, c)| Bucket {
-                key: Some(p.clone()),
-                count: u(pick(c)),
-            })
-            .collect();
-        // Most first, then by name (the order of the former `ORDER BY 2 DESC, 1`).
-        out.sort_by(|x, y| y.count.cmp(&x.count).then_with(|| x.key.cmp(&y.key)));
-        out
-    };
-    let protocols = ranked(|c| c.0);
-    let protocol_errors = ranked(|c| c.1);
-    Ok((total, errors, answered, protocols, protocol_errors))
+}
+
+/// Sums per key, sorted most first, then by key (`None` first: SQLite's `ORDER BY 2 DESC, 1`).
+fn sorted_buckets(rows: impl Iterator<Item = (Option<String>, i64)>) -> Vec<Bucket> {
+    let mut sums: BTreeMap<Option<String>, i64> = BTreeMap::new();
+    for (key, n) in rows {
+        let e = sums.entry(key).or_default();
+        *e = e.saturating_add(n);
+    }
+    let mut out: Vec<Bucket> = sums
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(key, n)| Bucket { key, count: u(n) })
+        .collect();
+    out.sort_by(|x, y| y.count.cmp(&x.count).then_with(|| x.key.cmp(&y.key)));
+    out
 }
 
 /// Statistics of the session, or of the messages within `range` (ADR-030).
+///
+/// Totals, protocols, outcomes, query types and the number of response times come from one pass
+/// over the covering index `(proto, rcode, qtype, has_query, has_response, ts, latency_ns)`
+/// (migration 2600), grouped per protocol, outcome, type and sides, then folded here as the rows
+/// come ([`Tally`], bounded): four passes before P6.6b, the first of them reading every row (264 ms
+/// over six days on the bench).
 pub fn stats(conn: &Connection, range: Option<TimeRange>) -> Result<DnsStats> {
     let plan = PointSql::new(conn, "dns_messages", "ts", range)?;
     let w = plan.where_();
-    let a = plan.and();
-    let (total, errors, answered, protocols, protocol_errors) = protocol_counts(conn, &w, range)?;
+    let mut tally = Tally::default();
+    query_ranged(
+        conn,
+        &format!(
+            "SELECT proto, rcode, qtype, has_query, has_response, count(*), count(latency_ns) \
+             FROM dns_messages{w} GROUP BY proto, rcode, qtype, has_query, has_response"
+        ),
+        &[],
+        range,
+        |r| {
+            // Folded row by row, nothing kept per group (the result is a vector of `()`).
+            tally.add(
+                r.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?,
+                r.get_ref(1)?
+                    .as_str_or_null()
+                    .map_err(rusqlite::Error::from)?,
+                r.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            );
+            Ok(())
+        },
+    )?;
+    let Tally {
+        total,
+        errors,
+        answered,
+        timed,
+        protocols: per_protocol,
+        rcodes: per_rcode,
+        no_rcode,
+        qtypes: per_qtype,
+    } = tally;
+    let protocols = sorted_buckets(per_protocol.iter().map(|(p, &(n, _))| (Some(p.clone()), n)));
+    let protocol_errors = sorted_buckets(
+        per_protocol
+            .into_iter()
+            .map(|(p, (_, errors))| (Some(p), errors)),
+    );
     let (rcodes, rcode_other) = top(
-        buckets(
-            conn,
-            &format!(
-                "SELECT rcode, count(*) FROM dns_messages{w} GROUP BY rcode ORDER BY 2 DESC, 1"
-            ),
-            range,
-        )?,
+        sorted_buckets(
+            std::iter::once((None, no_rcode))
+                .chain(per_rcode.into_iter().map(|(r, n)| (Some(r), n))),
+        ),
         STATS_TOP,
     );
     let (qtypes, qtype_other) = top(
-        buckets(
-            conn,
-            &format!(
-                "SELECT qtype, count(*) FROM dns_messages WHERE qtype <> '' AND has_query = 1{a} \
-                 GROUP BY qtype ORDER BY 2 DESC, 1"
-            ),
-            range,
-        )?,
+        sorted_buckets(per_qtype.into_iter().map(|(q, n)| (Some(q), n))),
         STATS_TOP,
     );
-    let countries_sql = if range.is_some() {
+    let (countries, country_unknown) = server_countries(conn, range)?;
+    let (latency_p50_ns, latency_p95_ns) = if answered > 0 {
+        latency_percentiles(conn, timed, plan)?
+    } else {
+        (None, None)
+    };
+    Ok(DnsStats {
+        total: u(total),
+        errors: u(errors),
+        answered: u(answered),
+        protocols,
+        protocol_errors,
+        rcodes,
+        rcode_other,
+        qtypes,
+        qtype_other,
+        countries,
+        country_unknown,
+        latency_p50_ns,
+        latency_p95_ns,
+    })
+}
+
+/// Countries of the servers (the [`STATS_TOP`] with the most messages) and the servers of unknown
+/// country, of the messages within `range` when set.
+fn server_countries(
+    conn: &Connection,
+    range: Option<TimeRange>,
+) -> Result<(Vec<CountryBucket>, CountryBucket)> {
+    let countries_sql = if let Some(r) = range {
+        let pairs = if mostly_inside(conn, r)? {
+            RANGE_PAIR_COUNTS_OUTSIDE
+        } else {
+            RANGE_PAIR_COUNTS
+        };
         format!(
             "SELECT h.country, count(DISTINCT p.server_ip), sum(p.rn) \
-             FROM {RANGE_PAIR_COUNTS} p LEFT JOIN hosts h ON h.ip = p.server_ip \
+             FROM {pairs} p LEFT JOIN hosts h ON h.ip = p.server_ip \
              WHERE p.rn > 0 GROUP BY h.country ORDER BY 3 DESC, 1"
         )
     } else {
@@ -517,70 +627,43 @@ pub fn stats(conn: &Connection, range: Option<TimeRange>) -> Result<DnsStats> {
     let unknown_pos = countries.iter().position(|c| c.country.is_none());
     let country_unknown = unknown_pos.map_or_else(CountryBucket::default, |i| countries.remove(i));
     countries.truncate(STATS_TOP);
-    let (latency_p50_ns, latency_p95_ns) = latency_percentiles(conn, answered, plan)?;
-    Ok(DnsStats {
-        total: u(total),
-        errors: u(errors),
-        answered: u(answered),
-        protocols,
-        protocol_errors,
-        rcodes,
-        rcode_other,
-        qtypes,
-        qtype_other,
-        countries,
-        country_unknown,
-        latency_p50_ns,
-        latency_p95_ns,
-    })
+    Ok((countries, country_unknown))
 }
 
+/// Median and 95th percentile of the `n` response times of the plan (counted by [`stats`]): the
+/// median from the shortest, the 95th percentile from the longest, so that the latency index is
+/// walked over about 55 % of its entries (95 % before P6.6b, after a count of its own).
 fn latency_percentiles(
     conn: &Connection,
-    answered: i64,
+    n: i64,
     plan: PointSql,
 ) -> Result<(Option<i64>, Option<i64>)> {
-    if answered <= 0 {
+    if n <= 0 {
         return Ok((None, None));
     }
     let range = plan.range();
     let a = plan.and();
-    let n: i64 = query_row_ranged(
-        conn,
-        &format!("SELECT count(*) FROM dns_messages WHERE latency_ns IS NOT NULL{a}"),
-        &[],
-        range,
-        |r| r.get(0),
-    )?;
-    if n == 0 {
-        return Ok((None, None));
-    }
-    // Both percentiles from one walk of the latency index, stopped at the 95th (two `OFFSET`
-    // walks before P5.2).
+    // Position (ascending) of each percentile; the 95th is read at `n - 1 - i95` descending.
     let at = |percent: i64| n.saturating_sub(1).saturating_mul(percent) / 100;
-    let (i50, i95) = (at(50), at(95));
-    let (mut row, mut p50, mut p95) = (0_i64, None, None);
-    // Rows are read one by one (nothing kept but the two values).
-    query_ranged(
-        conn,
-        &format!(
-            "SELECT latency_ns FROM dns_messages WHERE latency_ns IS NOT NULL{a} \
-             ORDER BY latency_ns LIMIT ?1"
-        ),
-        &[&(i95 + 1)],
-        range,
-        |r| {
-            if row == i50 {
-                p50 = Some(r.get::<_, i64>(0)?);
-            }
-            if row == i95 {
-                p95 = Some(r.get::<_, i64>(0)?);
-            }
-            row += 1;
-            Ok(())
-        },
-    )?;
-    Ok((p50, p95))
+    let nth = |order: &str, index: i64| -> Result<Option<i64>> {
+        // Rows are read one by one (nothing kept but the last value).
+        let mut last = None;
+        query_ranged(
+            conn,
+            &format!(
+                "SELECT latency_ns FROM dns_messages WHERE latency_ns IS NOT NULL{a} \
+                 ORDER BY latency_ns {order} LIMIT ?1"
+            ),
+            &[&(index + 1)],
+            range,
+            |r| {
+                last = Some(r.get::<_, i64>(0)?);
+                Ok(())
+            },
+        )?;
+        Ok(last)
+    };
+    Ok((nth("ASC", at(50))?, nth("DESC", n - 1 - at(95))?))
 }
 
 /// Filters of the pair and message lists.
@@ -688,6 +771,16 @@ fn push_search(c: &mut Conditions, search: &Search) {
 /// The active filters of the message list only (P4.2): with every protocol and no other
 /// filter, the count reads the table without evaluating anything per row.
 fn message_conditions(filter: &DnsFilter, pair: Option<i64>, fts_ready: bool) -> Conditions {
+    message_conditions_with(filter, pair, fts_ready, false)
+}
+
+/// [`message_conditions`], the range kept off the time index when `scan` (`+m.ts`).
+fn message_conditions_with(
+    filter: &DnsFilter,
+    pair: Option<i64>,
+    fts_ready: bool,
+    scan: bool,
+) -> Conditions {
     let mut c = Conditions::new();
     if let Some(p) = pair {
         c.push("m.pair_id = ?", [Value::Integer(p)]);
@@ -699,10 +792,14 @@ fn message_conditions(filter: &DnsFilter, pair: Option<i64>, fts_ready: bool) ->
         );
     }
     if filter.errors_only {
-        c.push("m.is_error = 1", []);
+        c.push("m.rcode IS NOT NULL AND m.rcode <> 'NOERROR'", []);
     }
     if let Some(r) = filter.range {
-        r.push_point(&mut c, "m.ts");
+        if scan {
+            r.push_point_scan(&mut c, "m.ts");
+        } else {
+            r.push_point(&mut c, "m.ts");
+        }
     }
     push_search(&mut c, &filter.search(fts_ready));
     c
@@ -807,14 +904,61 @@ fn pair_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DnsPairRow> {
 }
 
 /// Pairs with their messages (`rn`) and errors (`re`) within the range, bound to (from, to,
-/// from, to), by a probe of the covering index `(pair_id, ts, ...)` of each pair: 29 ms for the
-/// 2 988 pairs of the bench over six days, where grouping the messages took 1.6 s.
+/// from, to), by a probe of the covering index `(pair_id, ts, rcode, qname)` of each pair: 29 ms
+/// for the 2 988 pairs of the bench over six days, where grouping the messages took 1.6 s. The
+/// errors test `rcode`, never `is_error` (a VIRTUAL column: the index would not cover it, and
+/// every message of the range was read, 1.3 s for /dns/servers over six days before P6.6b).
 const RANGE_PAIRS: &str = "(SELECT p.*, \
     (SELECT count(*) FROM dns_messages m WHERE m.pair_id = p.id AND m.ts >= ? \
      AND m.ts < ?) AS rn, \
     (SELECT count(*) FROM dns_messages m WHERE m.pair_id = p.id AND m.ts >= ? \
-     AND m.ts < ? AND m.is_error = 1) AS re \
+     AND m.ts < ? AND m.rcode IS NOT NULL AND m.rcode <> 'NOERROR') AS re \
     FROM dns_pairs p)";
+
+/// [`RANGE_PAIRS`] read from outside the range: the messages and errors of each pair (every
+/// message of the pair, step `dns`) less those before and after the range, bound to (from, to,
+/// from, to) as well. Same counts, fewer index entries read for a range that holds most of the
+/// messages (the 9 300 pairs of a forged mDNS/LLMNR network over five of its six hours: 100 ms
+/// read inside the range, 64 ms from outside, P6.6b).
+const RANGE_PAIRS_OUTSIDE: &str = "(SELECT p.*, \
+    p.messages - (SELECT count(*) FROM dns_messages m WHERE m.pair_id = p.id AND m.ts < ?) \
+    - (SELECT count(*) FROM dns_messages m WHERE m.pair_id = p.id AND m.ts >= ?) AS rn, \
+    p.errors - (SELECT count(*) FROM dns_messages m WHERE m.pair_id = p.id AND m.ts < ? \
+     AND m.rcode IS NOT NULL AND m.rcode <> 'NOERROR') \
+    - (SELECT count(*) FROM dns_messages m WHERE m.pair_id = p.id AND m.ts >= ? \
+     AND m.rcode IS NOT NULL AND m.rcode <> 'NOERROR') AS re \
+    FROM dns_pairs p)";
+
+/// True when `range` holds more than half of the time span of the messages: the counts of the
+/// pairs are then read from outside the range ([`RANGE_PAIRS_OUTSIDE`]). Two reads of the ends of
+/// the time index.
+fn mostly_inside(conn: &Connection, range: TimeRange) -> Result<bool> {
+    let (first, last): (Option<i64>, Option<i64>) = conn.query_row(
+        "SELECT (SELECT min(ts) FROM dns_messages), (SELECT max(ts) FROM dns_messages)",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let (Some(first), Some(last)) = (first, last) else {
+        return Ok(false);
+    };
+    let end = last.saturating_add(1);
+    let inside = range
+        .to_ns()
+        .min(end)
+        .saturating_sub(range.from_ns().max(first))
+        .max(0);
+    Ok(inside.saturating_mul(2) > end.saturating_sub(first))
+}
+
+/// Pairs with their counts within `range`: [`RANGE_PAIRS`] or [`RANGE_PAIRS_OUTSIDE`], both
+/// bound to [`range_values`].
+fn range_pairs(conn: &Connection, range: TimeRange) -> Result<&'static str> {
+    Ok(if mostly_inside(conn, range)? {
+        RANGE_PAIRS_OUTSIDE
+    } else {
+        RANGE_PAIRS
+    })
+}
 
 fn range_values(r: TimeRange) -> [Value; 4] {
     let [a, b] = r.values();
@@ -844,8 +988,9 @@ pub fn pairs_page(
         let total = count(conn, "dns_pairs p", where_sql.as_deref(), &refs)?;
         return Ok((page, total));
     };
+    let pairs = range_pairs(conn, range)?;
     let from = format!(
-        "{RANGE_PAIRS} p LEFT JOIN hosts hc ON hc.ip = p.client_ip \
+        "{pairs} p LEFT JOIN hosts hc ON hc.ip = p.client_ip \
          LEFT JOIN hosts hs ON hs.ip = p.server_ip"
     );
     let query = Keyset {
@@ -863,12 +1008,7 @@ pub fn pairs_page(
     for row in &mut page.items {
         fill_range_pair(conn, row, range)?;
     }
-    let total = count(
-        conn,
-        &format!("{RANGE_PAIRS} p"),
-        where_sql.as_deref(),
-        &refs,
-    )?;
+    let total = count(conn, &format!("{pairs} p"), where_sql.as_deref(), &refs)?;
     Ok((page, total))
 }
 
@@ -879,7 +1019,7 @@ const RANGE_PAIR_SELECT: &str = "p.id, p.proto, p.client_ip, p.server_ip, p.rn, 
     hs.country, hs.category, hs.names";
 
 /// Distinct names, the [`TOP_NAMES`] most frequent ones and the first and last message
-/// time of a pair within `range` (index `(pair_id, ts, is_error, qname)`).
+/// time of a pair within `range` (index `(pair_id, ts, rcode, qname)`).
 fn fill_range_pair(conn: &Connection, row: &mut DnsPairRow, range: TimeRange) -> Result<()> {
     let (names, first, last): (i64, Option<i64>, Option<i64>) = conn
         .prepare_cached(
@@ -999,7 +1139,18 @@ pub fn messages_page(
     };
     let refs = cond.params();
     let page = keyset_page(conn, &query, &refs, request, message_row)?;
-    let total = count(conn, "dns_messages m", where_sql.as_deref(), &refs)?;
+    // The errors of a wide range are counted through the covering index of the outcomes
+    // (`+m.ts`: not the time index, which reads every message of the range; 265 ms instead of
+    // 45 for 340 000 errors over five hours of an mDNS/LLMNR network, P6.6b).
+    let scan = filter.errors_only
+        && pair.is_none()
+        && PointSql::new(conn, "dns_messages", "ts", filter.range)?.wide();
+    let total = if scan {
+        let c = message_conditions_with(filter, pair, FINALIZER.done(conn)?, true);
+        count(conn, "dns_messages m", c.sql().as_deref(), &c.params())?
+    } else {
+        count(conn, "dns_messages m", where_sql.as_deref(), &refs)?
+    };
     Ok((page, total))
 }
 
@@ -1021,6 +1172,10 @@ pub fn servers_page(
     request: &PageRequest,
     range: Option<TimeRange>,
 ) -> Result<(Page<DnsServerRow>, u64)> {
+    let pairs = match range {
+        Some(r) => range_pairs(conn, r)?,
+        None => RANGE_PAIRS,
+    };
     let from = match range {
         None => "(SELECT server_ip, sum(messages) AS messages, sum(errors) AS errors, \
                count(DISTINCT client_ip) AS clients, \
@@ -1033,7 +1188,7 @@ pub fn servers_page(
             "(SELECT server_ip, sum(rn) AS messages, sum(re) AS errors, \
                count(DISTINCT client_ip) AS clients, \
                json_group_array(DISTINCT proto) AS protocols \
-               FROM {RANGE_PAIRS} p WHERE p.rn > 0 GROUP BY server_ip) s \
+               FROM {pairs} p WHERE p.rn > 0 GROUP BY server_ip) s \
              LEFT JOIN hosts h ON h.ip = s.server_ip"
         ),
     };
@@ -1066,7 +1221,7 @@ pub fn servers_page(
     })?;
     let total_sql = match range {
         None => "SELECT count(DISTINCT server_ip) FROM dns_pairs".to_owned(),
-        Some(_) => format!("SELECT count(DISTINCT server_ip) FROM {RANGE_PAIRS} p WHERE p.rn > 0"),
+        Some(_) => format!("SELECT count(DISTINCT server_ip) FROM {pairs} p WHERE p.rn > 0"),
     };
     let total: i64 = conn.query_row(&total_sql, refs.as_slice(), |r| r.get(0))?;
     Ok((page, u(total)))

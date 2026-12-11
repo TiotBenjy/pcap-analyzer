@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use super::*;
+use crate::range::query_row_ranged;
 use crate::records::HostRow;
 use crate::session::{OpenMode, Session};
 use crate::testing::{STEPS, StoreRecord};
@@ -637,4 +638,310 @@ fn filled_tables_leave_the_list_of_tables_added_after_the_import() {
     for dir in [old, derived] {
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+/// Statistics as computed before P6.6b (one statement per figure), for the equivalence test.
+#[allow(clippy::too_many_lines)] // One former statement per figure.
+fn stats_before(conn: &Connection, range: Option<TimeRange>) -> DnsStats {
+    let plan = PointSql::new(conn, "dns_messages", "ts", range).unwrap();
+    let w = plan.where_();
+    let a = plan.and();
+    let buckets = |sql: &str| -> Vec<Bucket> {
+        query_ranged(conn, sql, &[], range, |r| {
+            Ok(Bucket {
+                key: r.get(0)?,
+                count: u(r.get(1)?),
+            })
+        })
+        .unwrap()
+    };
+    let protocols = buckets(&format!(
+        "SELECT proto, count(*) FROM dns_messages{w} GROUP BY proto ORDER BY 2 DESC, 1"
+    ));
+    let protocol_errors = buckets(&format!(
+        "SELECT proto, count(*) FROM dns_messages WHERE is_error = 1{a} GROUP BY proto \
+         ORDER BY 2 DESC, 1"
+    ));
+    let (total, errors, answered): (i64, i64, i64) = query_row_ranged(
+        conn,
+        &format!(
+            "SELECT count(*), coalesce(sum(is_error), 0), \
+             coalesce(sum(has_query AND has_response), 0) FROM dns_messages{w}"
+        ),
+        &[],
+        range,
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .unwrap();
+    let (rcodes, rcode_other) = top(
+        buckets(&format!(
+            "SELECT rcode, count(*) FROM dns_messages{w} GROUP BY rcode ORDER BY 2 DESC, 1"
+        )),
+        STATS_TOP,
+    );
+    let (qtypes, qtype_other) = top(
+        buckets(&format!(
+            "SELECT qtype, count(*) FROM dns_messages WHERE qtype <> '' AND has_query = 1{a} \
+             GROUP BY qtype ORDER BY 2 DESC, 1"
+        )),
+        STATS_TOP,
+    );
+    // Percentiles by `OFFSET` over the response times of the plan.
+    let n: i64 = query_row_ranged(
+        conn,
+        &format!("SELECT count(*) FROM dns_messages WHERE latency_ns IS NOT NULL{a}"),
+        &[],
+        range,
+        |r| r.get(0),
+    )
+    .unwrap();
+    let nth = |i: i64| -> Option<i64> {
+        query_row_ranged(
+            conn,
+            &format!(
+                "SELECT latency_ns FROM dns_messages WHERE latency_ns IS NOT NULL{a} \
+                 ORDER BY latency_ns LIMIT 1 OFFSET ?1"
+            ),
+            &[&i],
+            range,
+            |r| r.get(0),
+        )
+        .ok()
+    };
+    let (latency_p50_ns, latency_p95_ns) = if answered > 0 && n > 0 {
+        let at = |percent: i64| (n - 1) * percent / 100;
+        (nth(at(50)), nth(at(95)))
+    } else {
+        (None, None)
+    };
+    // Countries counted inside the range, pair by pair.
+    let countries_sql = if range.is_some() {
+        format!(
+            "SELECT h.country, count(DISTINCT p.server_ip), sum(p.rn) \
+             FROM {RANGE_PAIR_COUNTS} p LEFT JOIN hosts h ON h.ip = p.server_ip \
+             WHERE p.rn > 0 GROUP BY h.country ORDER BY 3 DESC, 1"
+        )
+    } else {
+        "SELECT h.country, count(DISTINCT p.server_ip), sum(p.messages) \
+         FROM dns_pairs p LEFT JOIN hosts h ON h.ip = p.server_ip \
+         GROUP BY h.country ORDER BY 3 DESC, 1"
+            .to_owned()
+    };
+    let mut countries: Vec<CountryBucket> = query_ranged(conn, &countries_sql, &[], range, |r| {
+        Ok(CountryBucket {
+            country: r.get(0)?,
+            servers: u(r.get(1)?),
+            messages: u(r.get(2)?),
+        })
+    })
+    .unwrap();
+    let unknown = countries.iter().position(|c| c.country.is_none());
+    let country_unknown = unknown.map_or_else(CountryBucket::default, |i| countries.remove(i));
+    countries.truncate(STATS_TOP);
+    DnsStats {
+        total: u(total),
+        errors: u(errors),
+        answered: u(answered),
+        protocols,
+        protocol_errors,
+        rcodes,
+        rcode_other,
+        qtypes,
+        qtype_other,
+        countries,
+        country_unknown,
+        latency_p50_ns,
+        latency_p95_ns,
+    }
+}
+
+/// Messages of four protocols, outcomes (errors, timeouts, none expected), query types and
+/// response times over two minutes, from several clients to several servers.
+fn mixed_rows() -> Vec<StoreRecord> {
+    let mut v = hosts();
+    for i in 0..600_i64 {
+        let proto = ["dns", "dns", "mdns", "llmnr", "nbns", "dns"][usize::try_from(i % 6).unwrap()];
+        let client = format!("192.168.1.{}", 10 + i % 7);
+        let server = match proto {
+            "dns" => ["192.168.1.1", "8.8.8.8"][usize::try_from(i % 2).unwrap()].to_owned(),
+            "mdns" => "224.0.0.251".to_owned(),
+            "llmnr" => "224.0.0.252".to_owned(),
+            _ => "192.168.1.255".to_owned(),
+        };
+        let mut r = row(
+            T0 + i * 200 * MS,
+            proto,
+            &client,
+            &server,
+            &format!("n{}.test", i % 11),
+        );
+        r.qtype =
+            ["A", "AAAA", "TXT", "", "A", "SRV", "PTR"][usize::try_from(i % 7).unwrap()].to_owned();
+        r.rcode = match i % 9 {
+            0 => Some("NXDOMAIN".to_owned()),
+            1 | 2 => Some("timeout".to_owned()),
+            3 => None,
+            4 => Some("SERVFAIL".to_owned()),
+            _ => Some("NOERROR".to_owned()),
+        };
+        r.has_response = !matches!(i % 9, 1..=3);
+        r.has_query = i % 13 != 0;
+        r.latency_ns = (r.has_query && r.has_response).then_some((i * 7919 % 97) * MS);
+        r.txid = u16::try_from(i).unwrap();
+        v.push(StoreRecord::Dns(Box::new(r)));
+    }
+    v
+}
+
+/// The one-pass statistics (P6.6b) equal the former statements, over the session and over ranges
+/// of every width (narrow and wide plans); the pairs and servers of a range count the messages
+/// and errors of the range, as a grouping of the messages does, whether read inside the range or
+/// from outside (ranges holding most of the messages).
+#[test]
+fn stats_pairs_and_servers_equal_a_grouping_of_the_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = import(dir.path(), mixed_rows());
+    let conn = session.conn();
+    let mut ranges = vec![None];
+    for (from, to) in [
+        (0, 120),
+        (0, 1),
+        (30, 31),
+        (5, 90),
+        (60, 61),
+        (119, 500),
+        (300, 400),
+    ] {
+        ranges.push(TimeRange::new(T0 + from * 1_000 * MS, T0 + to * 1_000 * MS));
+    }
+    let mut forms = std::collections::BTreeSet::new();
+    for range in ranges {
+        if let Some(r) = range {
+            forms.insert(mostly_inside(conn, r).unwrap());
+        }
+        assert_eq!(
+            stats(conn, range).unwrap(),
+            stats_before(conn, range),
+            "{range:?}"
+        );
+        let (from, to) = range.map_or((i64::MIN, i64::MAX), |r| (r.from_ns(), r.to_ns()));
+        let expected: Vec<(i64, u64, u64)> = conn
+            .prepare(
+                "SELECT pair_id, count(*), sum(is_error) FROM dns_messages \
+                 WHERE ts >= ?1 AND ts < ?2 GROUP BY pair_id ORDER BY 2 DESC, 1 DESC",
+            )
+            .unwrap()
+            .query_map([from, to], |r| Ok((r.get(0)?, u(r.get(1)?), u(r.get(2)?))))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let filter = DnsFilter {
+            range,
+            ..DnsFilter::default()
+        };
+        let (page, total) = pairs_page(conn, &filter, &PageRequest::first(500)).unwrap();
+        let got: Vec<(i64, u64, u64)> = page
+            .items
+            .iter()
+            .map(|p| (p.id, p.messages, p.errors))
+            .collect();
+        assert_eq!(got, expected, "{range:?}");
+        assert_eq!(total, u64::try_from(expected.len()).unwrap());
+        let errors_only = DnsFilter {
+            errors_only: true,
+            ..filter.clone()
+        };
+        let (page, _) = pairs_page(conn, &errors_only, &PageRequest::first(500)).unwrap();
+        assert!(page.items.iter().all(|p| p.errors > 0), "{range:?}");
+        assert_eq!(
+            page.items.len(),
+            expected.iter().filter(|e| e.2 > 0).count(),
+            "{range:?}"
+        );
+        let servers: Vec<(String, u64, u64, u64)> = conn
+            .prepare(
+                "SELECT server_ip, count(*), sum(is_error), count(DISTINCT client_ip) \
+                 FROM dns_messages WHERE ts >= ?1 AND ts < ?2 GROUP BY server_ip \
+                 ORDER BY 2 DESC, 1 DESC",
+            )
+            .unwrap()
+            .query_map([from, to], |r| {
+                Ok((r.get(0)?, u(r.get(1)?), u(r.get(2)?), u(r.get(3)?)))
+            })
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let (page, total) = servers_page(conn, &PageRequest::first(500), range).unwrap();
+        let got: Vec<(String, u64, u64, u64)> = page
+            .items
+            .iter()
+            .map(|s| (s.ip.to_string(), s.messages, s.errors, s.clients))
+            .collect();
+        assert_eq!(got, servers, "{range:?}");
+        assert_eq!(total, u64::try_from(servers.len()).unwrap());
+        // Errors only, through `rcode` (the list of messages).
+        let (_, errors) = messages_page(conn, None, &errors_only, &PageRequest::first(1)).unwrap();
+        assert_eq!(
+            errors,
+            expected.iter().map(|e| e.2).sum::<u64>(),
+            "{range:?}"
+        );
+    }
+    // Both forms of the pairs of a range are exercised.
+    assert_eq!(forms.len(), 2, "{forms:?}");
+}
+
+/// Statistics of a capture with many distinct outcomes and query types (a hostile one can forge
+/// thousands of `RCODE{n}` and 65 536 `TYPE{n}`): the same figures as the former statements, and
+/// the fold keeps one entry per outcome and per type, never one per group.
+#[test]
+fn stats_fold_many_outcomes_and_types_in_bounded_maps() {
+    let mut v = hosts();
+    let (rcodes, qtypes) = (40_i64, 150_i64);
+    for i in 0..rcodes * qtypes {
+        let mut r = row(
+            T0 + i * MS,
+            ["dns", "mdns", "llmnr", "nbns"][usize::try_from(i % 4).unwrap()],
+            "192.168.1.10",
+            "192.168.1.1",
+            "x.test",
+        );
+        r.rcode = Some(format!("RCODE{}", i % rcodes));
+        r.qtype = format!("TYPE{}", i / rcodes);
+        r.txid = u16::try_from(i % 65_536).unwrap();
+        v.push(StoreRecord::Dns(Box::new(r)));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let session = import(dir.path(), v);
+    let conn = session.conn();
+    for range in [
+        None,
+        TimeRange::new(T0, T0 + 3_000 * MS),
+        TimeRange::new(T0 + 100 * MS, T0 + 200 * MS),
+    ] {
+        assert_eq!(
+            stats(conn, range).unwrap(),
+            stats_before(conn, range),
+            "{range:?}"
+        );
+    }
+    // Every (protocol, outcome, type, sides) group is distinct here, the maps are not.
+    let mut tally = Tally::default();
+    for i in 0..400_i64 * 1_000 {
+        let rcode = format!("RCODE{}", i % 400);
+        let qtype = format!("TYPE{}", i / 400);
+        tally.add(
+            ["dns", "mdns"][usize::try_from(i % 2).unwrap()],
+            Some(&rcode),
+            &qtype,
+            true,
+            i % 3 == 0,
+            1,
+            0,
+        );
+        assert!(tally.rcodes.len() <= 400 && tally.qtypes.len() <= 1_000);
+    }
+    assert_eq!(tally.total, 400_000);
+    assert_eq!((tally.rcodes.len(), tally.qtypes.len()), (400, 1_000));
+    assert_eq!(tally.protocols.len(), 2);
 }

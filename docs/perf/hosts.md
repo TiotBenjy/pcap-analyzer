@@ -89,3 +89,32 @@ ajouter si une capture réelle en extrait des centaines de milliers.
 Une fiche ouverte envoie au plus neuf requêtes en parallèle (identité, série, pairs, services, DNS et web,
 couche liaison, fichiers, messagerie, identifiants) ; « Autres protocoles » réutilise celles de DNS et web, de
 la couche liaison et des fichiers (mêmes clés de cache). Une section repliée n'envoie pas la sienne.
+
+## Section « DNS et web » sous index couvrants (P6.6b, 2026-12-11, `perf/web-traffic-ranges`)
+
+Même test (`host_web::tests::timings`, même jeu synthétique), avant (main) et après la migration 2600, machine
+peu chargée (charge de 1 à 4 sur 22 threads). Session entière / 1 h :
+
+| Hôte | Avant | Après |
+|---|---|---|
+| client lourd (100 000 requêtes DNS, 50 000 transactions HTTP) | 242 ms / 2,8 ms | 163 ms / 3,1 ms |
+| serveur résolu (50 000 réponses, 200 000 transactions HTTP servies) | 196 ms / 10,1 ms | 88 ms / 10,7 ms |
+| résolveur | 52 ms / 1,4 ms | 18 ms / 1,4 ms |
+| client ordinaire | 35 ms / 1,4 ms | 0,8 ms / 1,1 ms |
+
+Le serveur de 200 000 transactions, au-delà de 300 ms sous forte charge en P5.12, passe sous 100 ms. Ce qui a
+compté (migration `2600_range_queries.sql`) :
+
+- **côté serveur, un index par adresse** : la ligne « serveur » de l'activité HTTP et TLS (nombre, pairs, dates)
+  et les noms servis n'avaient pas d'index utilisable (celui des rôles est partiel) et lisaient toute la table
+  pour chaque fiche, y compris celle d'un hôte qui n'a rien servi (d'où les 35 ms du client ordinaire). Index
+  couvrants `http_transactions_server_host (server_ip, host, client_ip, ts)` et
+  `tls_sessions_server_ip (server_ip, sni, client_ip, ts)` : les noms servis arrivent groupés dans l'ordre de
+  l'index (le regroupement de 200 000 noms dans un arbre temporaire coûtait 104 ms, 28 ms après) et les clients
+  triés par nom, ce qui rend leur décompte distinct bien moins cher (85 ms, environ 60 ms après) ;
+- **côté client**, `http_transactions_client` et `tls_sessions_client` portent aussi l'autre extrémité et le nom
+  `(client_ip, ts, server_ip, host | sni)` : l'activité et les noms demandés ne lisent plus les lignes.
+
+Contrepartie : sous plage, le côté serveur lit toutes les entrées de l'adresse dans l'index (plus de recherche
+par l'heure) ; pour le serveur de 200 000 transactions, environ 20 ms par requête, quelle que soit la plage.
+Coût des index : voir `docs/perf/time-filter.md` (P6.6b), mesuré avec les autres index de la migration.

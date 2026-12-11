@@ -681,3 +681,64 @@ async fn a_session_of_the_previous_build_answers_time_ranges_after_its_opening()
         .await;
     assert!(headers["header_count"].as_u64().unwrap() > 0, "{headers}");
 }
+
+/// Undoes migration 2600 (queries under a time range, P6.6b): certificate links without the time
+/// of their session, DNS indexes on the generated column `is_error`, no index of the host page or
+/// of the response bodies.
+const BEFORE_2600: &str = "DROP INDEX tls_session_certificates_sha256; \
+    ALTER TABLE tls_session_certificates DROP COLUMN ts; \
+    CREATE INDEX tls_session_certificates_sha256 ON tls_session_certificates (sha256, session_id); \
+    DROP INDEX dns_messages_proto_error; \
+    CREATE INDEX dns_messages_proto_error \
+        ON dns_messages (proto, is_error, has_query, has_response, ts); \
+    DROP INDEX dns_messages_pair_cover; \
+    CREATE INDEX dns_messages_pair_cover ON dns_messages (pair_id, ts, is_error, qname); \
+    DROP INDEX http_transactions_server_host; DROP INDEX http_transactions_bodies; \
+    DELETE FROM schema_migrations WHERE version = 2600;";
+
+#[tokio::test]
+async fn a_session_before_migration_2600_answers_the_same_after_its_opening() {
+    let env = Env::new(false);
+    let current = env.import_showcase();
+    let previous = env.import_showcase();
+    env.tamper(&previous, BEFORE_2600);
+    assert!(env.outdated(&previous));
+    let (_, _, summary) = env
+        .get(&format!("/api/v1/sessions/{current}/summary"))
+        .await;
+    let first = summary["first_ts_us"].as_i64().unwrap();
+    let last = summary["last_ts_us"].as_i64().unwrap();
+    let mut paths = Vec::new();
+    // The second of the three demo rounds, then the whole capture as a range.
+    for range in [
+        format!("from_us={}&to_us={}", first + 900_000, first + 1_900_000),
+        format!("from_us={first}&to_us={last}"),
+    ] {
+        for path in [
+            "summary",
+            "dns/stats",
+            "dns/pairs",
+            "dns/servers",
+            "tls/stats",
+            "tls/certificates",
+            "credentials",
+            "objects/stats",
+        ] {
+            paths.push(format!("{path}?{range}"));
+        }
+    }
+    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    // First opening: migration 2600 copies the time of the sessions onto their certificate links;
+    // same answers as a session imported by this build.
+    env.same_answers(&current, &previous, &refs).await;
+    assert!(!env.outdated(&previous));
+    let (_, _, certificates) = env
+        .get(&format!(
+            "/api/v1/sessions/{previous}/tls/certificates?from_us={first}&to_us={last}"
+        ))
+        .await;
+    assert!(
+        !certificates["items"].as_array().unwrap().is_empty(),
+        "{certificates}"
+    );
+}

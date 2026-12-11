@@ -180,7 +180,7 @@ CREATE TABLE credentials (
 ) WITHOUT ROWID;
 
 -- index credentials_first_ts
-CREATE INDEX credentials_first_ts ON credentials (first_ts, id);
+CREATE INDEX credentials_first_ts ON credentials (first_ts, id, last_ts);
 
 -- index credentials_hashcat
 CREATE INDEX credentials_hashcat ON credentials (hashcat_mode) WHERE hashcat_mode IS NOT NULL;
@@ -189,10 +189,10 @@ CREATE INDEX credentials_hashcat ON credentials (hashcat_mode) WHERE hashcat_mod
 CREATE UNIQUE INDEX credentials_id ON credentials (id);
 
 -- index credentials_protocol
-CREATE INDEX credentials_protocol ON credentials (protocol, first_ts);
+CREATE INDEX credentials_protocol ON credentials (protocol, first_ts, last_ts);
 
 -- index credentials_state
-CREATE INDEX credentials_state ON credentials (secret_state, first_ts);
+CREATE INDEX credentials_state ON credentials (secret_state, first_ts, last_ts);
 
 -- table dhcp_messages
 CREATE TABLE dhcp_messages (
@@ -283,7 +283,7 @@ CREATE INDEX dns_messages_client ON dns_messages (client_ip, ts, qname, qtype, r
 CREATE INDEX dns_messages_latency ON dns_messages (latency_ns, ts) WHERE latency_ns IS NOT NULL;
 
 -- index dns_messages_pair_cover
-CREATE INDEX dns_messages_pair_cover ON dns_messages (pair_id, ts, is_error, qname);
+CREATE INDEX dns_messages_pair_cover ON dns_messages (pair_id, ts, rcode, qname);
 
 -- index dns_messages_pair_ts
 CREATE INDEX dns_messages_pair_ts ON dns_messages (pair_id, ts);
@@ -295,7 +295,8 @@ CREATE INDEX dns_messages_pairing ON dns_messages (client_ip, client_port, txid,
 CREATE INDEX dns_messages_pending ON dns_messages (ts) WHERE pending = 1;
 
 -- index dns_messages_proto_error
-CREATE INDEX dns_messages_proto_error ON dns_messages (proto, is_error, has_query, has_response, ts);
+CREATE INDEX dns_messages_proto_error
+    ON dns_messages (proto, rcode, qtype, has_query, has_response, ts, latency_ns);
 
 -- index dns_messages_qtype
 CREATE INDEX dns_messages_qtype ON dns_messages (qtype, has_query, ts);
@@ -668,8 +669,12 @@ CREATE TABLE http_transactions (
     UNIQUE (flow_id, seq)
 );
 
+-- index http_transactions_bodies
+CREATE INDEX http_transactions_bodies ON http_transactions (ts, resp_sha256, resp_mime_magic)
+    WHERE resp_sha256 IS NOT NULL;
+
 -- index http_transactions_client
-CREATE INDEX http_transactions_client ON http_transactions (client_ip, ts);
+CREATE INDEX http_transactions_client ON http_transactions (client_ip, ts, server_ip, host);
 
 -- index http_transactions_content_type
 CREATE INDEX http_transactions_content_type ON http_transactions (content_type, ts);
@@ -686,6 +691,10 @@ CREATE INDEX http_transactions_resp_sha256 ON http_transactions (resp_sha256, ts
 -- index http_transactions_server
 CREATE INDEX http_transactions_server ON http_transactions (server_ip, client_ip, resp_ts)
     WHERE resp_ts IS NOT NULL;
+
+-- index http_transactions_server_host
+CREATE INDEX http_transactions_server_host
+    ON http_transactions (server_ip, host, client_ip, ts);
 
 -- index http_transactions_size
 CREATE INDEX http_transactions_size ON http_transactions (resp_body_len);
@@ -2275,12 +2284,12 @@ CREATE TABLE tls_server_hellos (
 CREATE TABLE tls_session_certificates (
     session_id INTEGER NOT NULL,                    -- tls_sessions.id
     position   INTEGER NOT NULL,
-    sha256     TEXT NOT NULL,                       -- tls_certificates.sha256
+    sha256     TEXT NOT NULL, ts INTEGER,                       -- tls_certificates.sha256
     PRIMARY KEY (session_id, position)
 ) WITHOUT ROWID;
 
 -- index tls_session_certificates_sha256
-CREATE INDEX tls_session_certificates_sha256 ON tls_session_certificates (sha256, session_id);
+CREATE INDEX tls_session_certificates_sha256 ON tls_session_certificates (sha256, ts);
 
 -- table tls_sessions
 CREATE TABLE tls_sessions (
@@ -2323,7 +2332,7 @@ CREATE INDEX tls_sessions_cert_status ON tls_sessions (cert_status, cert_issues,
 CREATE INDEX tls_sessions_cipher_suite ON tls_sessions (cipher_suite, ts);
 
 -- index tls_sessions_client
-CREATE INDEX tls_sessions_client ON tls_sessions (client_ip, ts);
+CREATE INDEX tls_sessions_client ON tls_sessions (client_ip, ts, server_ip, sni);
 
 -- index tls_sessions_ibm_mq
 CREATE INDEX tls_sessions_ibm_mq ON tls_sessions (ts, id) WHERE server_port = 1414 OR mq_channel IS NOT NULL;
@@ -2337,7 +2346,7 @@ CREATE INDEX tls_sessions_mqtt ON tls_sessions (ts, id)
        OR instr(alpn_offered, '"mqtt"') > 0 OR instr(alpn_offered, '"x-amzn-mqtt-ca"') > 0;
 
 -- index tls_sessions_server_ip
-CREATE INDEX tls_sessions_server_ip ON tls_sessions (server_ip);
+CREATE INDEX tls_sessions_server_ip ON tls_sessions (server_ip, sni, client_ip, ts);
 
 -- index tls_sessions_sni
 CREATE INDEX tls_sessions_sni ON tls_sessions (sni, ts);

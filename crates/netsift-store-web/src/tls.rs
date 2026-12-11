@@ -8,6 +8,7 @@
 //! the DER alone, so whichever session inserts a certificate first writes the same values;
 //! `stored` keeps the maximum (a blob written by any shard). Cipher suite names are static.
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 use rusqlite::types::Value;
@@ -289,14 +290,16 @@ impl TlsSessionRow {
         }
         for (position, c) in self.certificates.iter().enumerate() {
             c.insert(conn)?;
+            // The time of the session, for the certificates of a time range (migration 2600).
             conn.prepare_cached(
-                "INSERT OR IGNORE INTO tls_session_certificates (session_id, position, sha256) \
-                 VALUES (?1, ?2, ?3)",
+                "INSERT OR IGNORE INTO tls_session_certificates (session_id, position, sha256, ts) \
+                 VALUES (?1, ?2, ?3, ?4)",
             )?
             .execute(params![
                 id,
                 i64::try_from(position).unwrap_or(i64::MAX),
-                c.sha256
+                c.sha256,
+                self.ts
             ])?;
         }
         for n in &self.cipher_names {
@@ -651,100 +654,245 @@ fn unsigned(v: i64) -> u64 {
     u64::try_from(v).unwrap_or(0)
 }
 
-/// Aggregates for the charts, grouped and bounded in SQL (of the sessions within `range` when
-/// set: every index read here ends with `ts`, migration 0302).
+/// Distinct (suite, version) cells that [`SuiteTally`] keeps for the matrix; beyond, the grouping
+/// is read again, once the top suites and versions are known. A few dozen in a capture; a hostile
+/// one can forge millions (both are 16-bit fields of the `ServerHello`).
+const MAX_CELLS: usize = 4_096;
+
+/// Sums of the (suite, version) grouping of [`stats`], folded as SQLite returns it: one entry per
+/// suite and per version (at most 65 537 each), the cells only up to [`MAX_CELLS`].
+#[derive(Default)]
+struct SuiteTally {
+    sessions: u64,
+    weak_sessions: u64,
+    with_suite: u64,
+    versions: BTreeMap<Option<u16>, u64>,
+    /// Sessions, largest name and largest weakness of each suite.
+    suites: BTreeMap<u16, (u64, Option<String>, Option<String>)>,
+    /// `(version, suite) -> sessions` of the sessions with a suite; `None` past [`MAX_CELLS`].
+    cells: Option<BTreeMap<(Option<u16>, u16), u64>>,
+}
+
+/// Largest of two optional texts, `None` ignored (SQLite `max()` over the text of the column:
+/// UTF-8 bytes compared like `memcmp`, the order of `str`).
+fn keep_max(kept: &mut Option<String>, other: Option<&str>) {
+    if let Some(other) = other
+        && kept.as_deref().is_none_or(|k| other > k)
+    {
+        *kept = Some(other.to_owned());
+    }
+}
+
+/// The `limit` largest of `sums`, most frequent first, ties by key (ascending, `None` first: the
+/// order of SQLite's `ORDER BY n DESC, key`).
+fn ranked<K: Ord + Copy>(sums: impl Iterator<Item = (K, u64)>, limit: u32) -> Vec<(K, u64)> {
+    let mut out: Vec<(K, u64)> = sums.collect();
+    out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    out.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+    out
+}
+
+impl SuiteTally {
+    fn new() -> Self {
+        Self {
+            cells: Some(BTreeMap::new()),
+            ..Self::default()
+        }
+    }
+
+    /// Adds one cell of the grouping: `sessions` of `suite` and `version`, `weak_sessions` of them
+    /// with a weak suite, `name` and `weak` the largest of the cell.
+    fn add(
+        &mut self,
+        (suite, version): (Option<u16>, Option<u16>),
+        name: Option<&str>,
+        weak: Option<&str>,
+        sessions: u64,
+        weak_sessions: u64,
+    ) {
+        self.sessions = self.sessions.saturating_add(sessions);
+        self.weak_sessions = self.weak_sessions.saturating_add(weak_sessions);
+        let n = self.versions.entry(version).or_default();
+        *n = n.saturating_add(sessions);
+        let Some(suite) = suite else {
+            return;
+        };
+        self.with_suite = self.with_suite.saturating_add(sessions);
+        let (n, kept_name, kept_weak) = self.suites.entry(suite).or_default();
+        *n = n.saturating_add(sessions);
+        keep_max(kept_name, name);
+        keep_max(kept_weak, weak);
+        if let Some(cells) = &mut self.cells {
+            if cells.len() < MAX_CELLS || cells.contains_key(&(version, suite)) {
+                let n = cells.entry((version, suite)).or_default();
+                *n = n.saturating_add(sessions);
+            } else {
+                self.cells = None;
+            }
+        }
+    }
+
+    /// Sessions, weak sessions, versions and suites, with the orderings and bounds of the former
+    /// statements (the rest left at zero), and the top versions (ranked over the sessions with a
+    /// version) and suites of the matrix.
+    fn ranked(&self, limits: StatsLimits) -> (TlsStatsRows, Vec<u16>, Vec<u16>) {
+        let versions = ranked(self.versions.iter().map(|(&v, &n)| (v, n)), limits.versions);
+        let listed: u64 = versions.iter().map(|(_, n)| n).sum();
+        let suites: Vec<SuiteCount> = ranked(
+            self.suites.iter().map(|(&suite, &(n, _, _))| (suite, n)),
+            limits.suites,
+        )
+        .into_iter()
+        .map(|(suite, count)| {
+            let (_, name, weak) = self.suites.get(&suite).cloned().unwrap_or_default();
+            SuiteCount {
+                suite,
+                name,
+                weak,
+                count,
+            }
+        })
+        .collect();
+        let listed_suites: u64 = suites.iter().map(|suite| suite.count).sum();
+        let top_versions = ranked(
+            self.versions
+                .iter()
+                .filter_map(|(&v, &n)| v.map(|v| (v, n))),
+            limits.versions,
+        )
+        .into_iter()
+        .map(|(version, _)| version)
+        .collect();
+        let top_suites = suites.iter().map(|suite| suite.suite).collect();
+        let rows = TlsStatsRows {
+            sessions: self.sessions,
+            weak_sessions: self.weak_sessions,
+            other_versions: self.sessions.saturating_sub(listed),
+            versions,
+            other_suites: self.with_suite.saturating_sub(listed_suites),
+            suites,
+            ..TlsStatsRows::default()
+        };
+        (rows, top_versions, top_suites)
+    }
+}
+
+/// The version x suite matrix: sessions with a suite, a version outside the top versions folded
+/// into `None`, a suite outside the top suites too. At most `(versions + 1) x (suites + 1)` cells.
+struct Matrix<'a> {
+    top_versions: &'a [u16],
+    top_suites: &'a [u16],
+    cells: BTreeMap<(Option<u16>, Option<u16>), u64>,
+}
+
+impl Matrix<'_> {
+    fn add(&mut self, version: Option<u16>, suite: u16, sessions: u64) {
+        let version = version.filter(|v| self.top_versions.contains(v));
+        let suite = Some(suite).filter(|s| self.top_suites.contains(s));
+        let n = self.cells.entry((version, suite)).or_default();
+        *n = n.saturating_add(sessions);
+    }
+
+    fn into_pairs(self) -> Vec<(Option<u16>, Option<u16>, u64)> {
+        self.cells
+            .into_iter()
+            .map(|((version, suite), n)| (version, suite, n))
+            .collect()
+    }
+}
+
+/// Aggregates for the charts, bounded (of the sessions within `range` when set: every index read
+/// here ends with `ts`, migration 0302).
+///
+/// Sessions, weak sessions, versions, suites and the version x suite matrix come from one pass over
+/// the covering index `(cipher_suite, version, cipher_name, cipher_weak, ts)`, grouped per suite and
+/// version, folded here as the rows come ([`SuiteTally`], bounded), then ranked: they were six
+/// passes before P6.6b (267 ms over six days on the bench, half of it the matrix, which ranked
+/// versions and suites again before grouping). Past [`MAX_CELLS`] cells, a second pass of the same
+/// grouping builds the matrix.
 pub fn stats(
     conn: &Connection,
     limits: StatsLimits,
     range: Option<TimeRange>,
 ) -> Result<TlsStatsRows> {
     let plan = PointSql::new(conn, "tls_sessions", "ts", range)?;
-    let w = plan.where_();
-    let a = plan.and();
-    let (sessions, weak, issues, encrypted, with_suite): (i64, i64, i64, i64, i64) =
-        query_row_ranged(
-            conn,
-            // One count per (partial or covering) index rather than a scan of the rows (P4.2). No
-            // `INDEXED BY`: an index may be missing (deferred, ADR-023), the plan is checked by
-            // `stats_queries_read_indexes_only`.
-            &format!(
-                "SELECT (SELECT count(*) FROM tls_sessions{w}), \
-                 (SELECT count(*) FROM tls_sessions WHERE cipher_weak IS NOT NULL{a}), \
-                 (SELECT coalesce(sum(cert_issues != 0), 0) FROM tls_sessions{w}), \
-                 (SELECT count(*) FROM tls_sessions WHERE cert_status = 'encrypted'{a}), \
-                 (SELECT count(*) FROM tls_sessions WHERE cipher_suite IS NOT NULL{a})"
-            ),
-            &[],
-            range,
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        )?;
+    let (all, and) = (plan.where_(), plan.and());
+    // No `INDEXED BY`: an index may be missing (deferred, ADR-023); the plans are checked by
+    // `stats_queries_read_indexes_only`.
+    let grouped = format!(
+        "SELECT cipher_suite, version, max(cipher_name), max(cipher_weak), count(*), \
+         count(cipher_weak) FROM tls_sessions{all} GROUP BY cipher_suite, version"
+    );
+    let mut tally = SuiteTally::new();
+    // Folded row by row, nothing kept per cell beyond [`MAX_CELLS`] (a vector of `()`).
+    query_ranged(conn, &grouped, &[], range, |r| {
+        tally.add(
+            (r.get(0)?, r.get(1)?),
+            r.get_ref(2)?
+                .as_str_or_null()
+                .map_err(rusqlite::Error::from)?,
+            r.get_ref(3)?
+                .as_str_or_null()
+                .map_err(rusqlite::Error::from)?,
+            unsigned(r.get(4)?),
+            unsigned(r.get(5)?),
+        );
+        Ok(())
+    })?;
+    let (mut rows, top_versions, top_suites) = tally.ranked(limits);
+    let mut matrix = Matrix {
+        top_versions: &top_versions,
+        top_suites: &top_suites,
+        cells: BTreeMap::new(),
+    };
+    if let Some(cells) = tally.cells.take() {
+        for ((version, suite), n) in cells {
+            matrix.add(version, suite, n);
+        }
+    } else {
+        // More cells than kept: the same grouping again, folded into the matrix.
+        query_ranged(conn, &grouped, &[], range, |r| {
+            if let Some(suite) = r.get::<_, Option<u16>>(0)? {
+                matrix.add(r.get(1)?, suite, unsigned(r.get(4)?));
+            }
+            Ok(())
+        })?;
+    }
+    rows.pairs = matrix.into_pairs();
+    let (issues, encrypted): (i64, i64) = query_row_ranged(
+        conn,
+        &format!(
+            "SELECT (SELECT coalesce(sum(cert_issues != 0), 0) FROM tls_sessions{all}), \
+             (SELECT count(*) FROM tls_sessions WHERE cert_status = 'encrypted'{and})"
+        ),
+        &[],
+        range,
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    // The certificates with a link of the range, by the plans of the certificates list.
     let certificates: i64 = match range {
         None => conn.query_row("SELECT count(*) FROM tls_certificates", [], |r| r.get(0))?,
-        Some(_) => query_row_ranged(
+        Some(r) => query_row_ranged(
             conn,
-            "SELECT count(DISTINCT sc.sha256) FROM tls_sessions s \
-             JOIN tls_session_certificates sc ON sc.session_id = s.id \
-             WHERE s.ts >= ?98 AND s.ts < ?99",
+            &format!(
+                "SELECT count(*) FROM tls_certificates c WHERE {}",
+                cert_range_filter(conn, r)?
+                    .replace("?5", "?98")
+                    .replace("?6", "?99")
+            ),
             &[],
             range,
             |r| r.get(0),
         )?,
     };
 
-    let versions: Vec<(Option<u16>, u64)> = query_ranged(
-        conn,
-        &format!(
-            "SELECT version, count(*) AS n FROM tls_sessions{w} GROUP BY version \
-             ORDER BY n DESC, version LIMIT ?1"
-        ),
-        &[&limits.versions],
-        range,
-        |r| Ok((r.get(0)?, unsigned(r.get(1)?))),
-    )?;
-    let listed: u64 = versions.iter().map(|(_, n)| n).sum();
-
-    let suites: Vec<SuiteCount> = query_ranged(
-        conn,
-        &format!(
-            "SELECT cipher_suite, max(cipher_name), max(cipher_weak), count(*) AS n \
-             FROM tls_sessions WHERE cipher_suite IS NOT NULL{a} GROUP BY cipher_suite \
-             ORDER BY n DESC, cipher_suite LIMIT ?1"
-        ),
-        &[&limits.suites],
-        range,
-        |r| {
-            Ok(SuiteCount {
-                suite: r.get(0)?,
-                name: r.get(1)?,
-                weak: r.get(2)?,
-                count: unsigned(r.get(3)?),
-            })
-        },
-    )?;
-    let listed_suites: u64 = suites.iter().map(|s| s.count).sum();
-
-    // Same tops as above (same ordering), then every session folded into its cell.
-    let pairs = query_ranged(
-        conn,
-        &format!(
-            "WITH tv AS (SELECT version FROM tls_sessions WHERE version IS NOT NULL{a} \
-                         GROUP BY version ORDER BY count(*) DESC, version LIMIT ?1), \
-                  ts AS (SELECT cipher_suite FROM tls_sessions WHERE cipher_suite IS NOT NULL{a} \
-                         GROUP BY cipher_suite ORDER BY count(*) DESC, cipher_suite LIMIT ?2) \
-             SELECT CASE WHEN version IN (SELECT version FROM tv) THEN version END AS v, \
-                    CASE WHEN cipher_suite IN (SELECT cipher_suite FROM ts) THEN cipher_suite END \
-                    AS c, count(*) FROM tls_sessions WHERE cipher_suite IS NOT NULL{a} \
-             GROUP BY v, c"
-        ),
-        &[&limits.versions, &limits.suites],
-        range,
-        |r| Ok((r.get(0)?, r.get(1)?, unsigned(r.get(2)?))),
-    )?;
-
+    rows.cert_issue_sessions = unsigned(issues);
+    rows.encrypted_cert_sessions = unsigned(encrypted);
+    rows.certificates = unsigned(certificates);
     let sni = query_ranged(
         conn,
         &format!(
-            "SELECT sni, count(*) AS n FROM tls_sessions WHERE sni IS NOT NULL{a} \
+            "SELECT sni, count(*) AS n FROM tls_sessions WHERE sni IS NOT NULL{and} \
              GROUP BY sni ORDER BY n DESC, sni LIMIT ?1"
         ),
         &[&limits.sni],
@@ -752,19 +900,8 @@ pub fn stats(
         |r| Ok((r.get(0)?, unsigned(r.get(1)?))),
     )?;
 
-    Ok(TlsStatsRows {
-        sessions: unsigned(sessions),
-        weak_sessions: unsigned(weak),
-        cert_issue_sessions: unsigned(issues),
-        encrypted_cert_sessions: unsigned(encrypted),
-        certificates: unsigned(certificates),
-        other_versions: unsigned(sessions).saturating_sub(listed),
-        versions,
-        other_suites: unsigned(with_suite).saturating_sub(listed_suites),
-        suites,
-        pairs,
-        sni,
-    })
+    rows.sni = sni;
+    Ok(rows)
 }
 
 /// A session with its decoded hellos and chain.
@@ -906,16 +1043,17 @@ const CERT_FILTER: &str = "(?1 IS NULL OR c.subject LIKE ?1 ESCAPE '\\' \
     OR c.issuer LIKE ?1 ESCAPE '\\' OR c.san LIKE ?1 ESCAPE '\\') \
     AND (?2 = 0 OR (c.self_signed = 1 AND c.is_ca = 0) OR c.not_after < ?3 OR c.not_before > ?4)";
 
-/// Certificates seen in a session of a narrow range (`?5`, `?6`): the sessions of the range,
-/// by the time index, give the set of their certificates.
-const CERT_RANGE_FILTER: &str = "c.sha256 IN (SELECT sc.sha256 FROM tls_sessions s \
+/// Certificates seen in a session of a narrow range (`?5`, `?6`): the sessions of the range, by the
+/// time index, give the set of their certificates (work in proportion to the range, not to the
+/// certificates of the session).
+const CERT_NARROW_RANGE_FILTER: &str = "c.sha256 IN (SELECT sc.sha256 FROM tls_sessions s \
     JOIN tls_session_certificates sc ON sc.session_id = s.id WHERE s.ts >= ?5 AND s.ts < ?6)";
 
-/// Same for a wide range: the sessions of each certificate are probed until one is in the range
-/// (the first one, most of the time), instead of collecting most of the sessions.
+/// Same for a wide range: each certificate is kept by a probe of the index `(sha256, ts)` of the
+/// links (migration 2600: the time of the session is copied on them). Before, the sessions of each
+/// certificate were probed one by one (P5.2a; 118 to 230 ms on the bench).
 const CERT_WIDE_RANGE_FILTER: &str = "EXISTS (SELECT 1 FROM tls_session_certificates sc \
-    JOIN tls_sessions s ON s.id = sc.session_id \
-    WHERE sc.sha256 = c.sha256 AND s.ts >= ?5 AND s.ts < ?6)";
+    WHERE sc.sha256 = c.sha256 AND sc.ts >= ?5 AND sc.ts < ?6)";
 
 const CERT_SELECT: &str = "c.sha256, c.sha1, c.size, c.stored, c.parsed, c.subject, c.subject_cn, \
     c.issuer, c.issuer_cn, c.serial, c.not_before, c.not_after, c.san, \
@@ -926,8 +1064,39 @@ const CERT_SELECT: &str = "c.sha256, c.sha1, c.size, c.stored, c.parsed, c.subje
 const CERT_RANGE_SELECT: &str = "c.sha256, c.sha1, c.size, c.stored, c.parsed, c.subject, \
     c.subject_cn, c.issuer, c.issuer_cn, c.serial, c.not_before, c.not_after, c.san, \
     c.key_algorithm, c.key_bits, c.signature_algorithm, c.self_signed, c.is_ca, \
-    (SELECT count(*) FROM tls_session_certificates AS sc JOIN tls_sessions s \
-     ON s.id = sc.session_id WHERE sc.sha256 = c.sha256 AND s.ts >= ?5 AND s.ts < ?6)";
+    (SELECT count(*) FROM tls_session_certificates AS sc \
+     WHERE sc.sha256 = c.sha256 AND sc.ts >= ?5 AND sc.ts < ?6)";
+
+/// True when `range` covers less than a twentieth of the time span of the sessions: its
+/// certificates are then read from its sessions ([`CERT_NARROW_RANGE_FILTER`]). Two reads of the
+/// ends of the time index, where counting the sessions of a wide range (`PointSql`) read most of it
+/// for the list and again for its count (17 ms over six days on the bench).
+fn narrow_for_certificates(conn: &Connection, range: TimeRange) -> Result<bool> {
+    let (first, last): (Option<i64>, Option<i64>) = conn.query_row(
+        "SELECT (SELECT min(ts) FROM tls_sessions), (SELECT max(ts) FROM tls_sessions)",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let (Some(first), Some(last)) = (first, last) else {
+        return Ok(true);
+    };
+    let end = last.saturating_add(1);
+    let inside = range
+        .to_ns()
+        .min(end)
+        .saturating_sub(range.from_ns().max(first))
+        .max(0);
+    Ok(inside.saturating_mul(20) < end.saturating_sub(first))
+}
+
+/// [`CERT_NARROW_RANGE_FILTER`] or [`CERT_WIDE_RANGE_FILTER`] for `range`.
+fn cert_range_filter(conn: &Connection, range: TimeRange) -> Result<&'static str> {
+    Ok(if narrow_for_certificates(conn, range)? {
+        CERT_NARROW_RANGE_FILTER
+    } else {
+        CERT_WIDE_RANGE_FILTER
+    })
+}
 
 /// Filter and values of the certificates list.
 fn cert_filter(conn: &Connection, f: &CertificateFilter) -> Result<(String, Vec<Value>)> {
@@ -936,11 +1105,7 @@ fn cert_filter(conn: &Connection, f: &CertificateFilter) -> Result<(String, Vec<
         None => (CERT_FILTER.to_owned(), values),
         Some(r) => {
             values.extend(r.values());
-            let range = if PointSql::new(conn, "tls_sessions", "ts", Some(r))?.wide() {
-                CERT_WIDE_RANGE_FILTER
-            } else {
-                CERT_RANGE_FILTER
-            };
+            let range = cert_range_filter(conn, r)?;
             (format!("{CERT_FILTER} AND {range}"), values)
         }
     })

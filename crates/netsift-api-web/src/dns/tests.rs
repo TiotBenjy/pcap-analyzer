@@ -260,3 +260,150 @@ async fn sessions_without_dns_tables_answer_empty() {
         assert_eq!(page["items"], serde_json::json!([]));
     }
 }
+
+/// Cost of the pairs of a range on a large LAN (task P6.6b, `docs/PERFORMANCE.md`): 3 000 machines
+/// that each ask an mDNS service, an LLMNR name and an NBNS name every five minutes for six hours,
+/// one in ten answering (about 700 000 frames, 650 000 messages, 9 000 pairs). Statistics, pairs and
+/// servers of the DNS view, median of five calls after a first one, over the session, one hour and
+/// five hours.
+#[tokio::test]
+#[ignore = "timings: ./x.sh cargo test --release -p netsift-api-web big_lan -- --ignored --nocapture"]
+#[allow(clippy::too_many_lines)] // Data generation, then one timing per query.
+async fn big_lan_timings() {
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::time::Instant;
+
+    use netsift_fixtures::Host;
+    use netsift_fixtures::proto::dns::{
+        DnsAnswer, DnsData, DnsType, encode_query, encode_response,
+    };
+
+    const HOSTS: u32 = 3_000;
+    const ROUNDS: u32 = 72;
+    const T0: i64 = 1_700_000_000_000_000_000;
+    const ROUND_NS: i64 = 300_000_000_000;
+
+    let env = Env::new();
+    let host = |i: u32| {
+        let [_, a, b, c] = i.to_be_bytes();
+        let ip = Ipv4Addr::new(
+            10,
+            20,
+            u8::try_from(i / 250).unwrap(),
+            u8::try_from(i % 250 + 1).unwrap(),
+        );
+        Host::new([0x02, 0, 0, a, b, c], IpAddr::V4(ip))
+    };
+    let mdns = Host::new(
+        [0x01, 0, 0x5e, 0, 0, 0xfb],
+        IpAddr::V4(Ipv4Addr::new(224, 0, 0, 251)),
+    );
+    let llmnr = Host::new(
+        [0x01, 0, 0x5e, 0, 0, 0xfc],
+        IpAddr::V4(Ipv4Addr::new(224, 0, 0, 252)),
+    );
+    let mut sc = Scenario::starting_at(T0).with_seed(11);
+    for round in 0..ROUNDS {
+        let start = sc.now();
+        for i in 0..HOSTS {
+            let h = host(i);
+            let id = u16::try_from((round * HOSTS + i) % 65_536).unwrap();
+            let service = format!("_svc{}._tcp.local", i % 40);
+            sc.udp(
+                h,
+                mdns,
+                5353,
+                5353,
+                &encode_query(0, &service, DnsType::Ptr),
+            );
+            let name = format!("host{}", (i + round) % HOSTS);
+            let port = 49_152 + u16::try_from(i % 10_000).unwrap();
+            sc.udp(h, llmnr, port, 5355, &encode_query(id, &name, DnsType::A));
+            let nb = NetbiosName::new(format!("WS{}", (i * 7 + round) % HOSTS), 0);
+            sc.nbns_query(h, hosts::broadcast(), id, &nb);
+            if i % 10 == 0 {
+                let r = host((i + 1) % HOSTS);
+                let ip = Ipv4Addr::new(10, 20, 0, 1);
+                let ptr = DnsAnswer::new(&service, 120, DnsData::Ptr(format!("printer.{service}")));
+                sc.udp(
+                    r,
+                    mdns,
+                    5353,
+                    5353,
+                    &encode_response(0, &service, DnsType::Ptr, 0, &[ptr]),
+                );
+                let a = DnsAnswer::new(&name, 30, DnsData::A(ip));
+                sc.udp(
+                    r,
+                    h,
+                    5355,
+                    port,
+                    &encode_response(id, &name, DnsType::A, 0, &[a]),
+                );
+            }
+        }
+        sc.advance((start + ROUND_NS - sc.now()).max(0));
+    }
+    let path = env.captures.join("lan.pcap");
+    std::fs::write(&path, encode(sc.packets(), &Encoding::pcap()).unwrap()).unwrap();
+    let frames = sc.len();
+    drop(sc);
+    let started = Instant::now();
+    let report = ingest(
+        &env.catalog(),
+        &path,
+        &IngestOptions::default(),
+        &CancelToken::new(),
+        &mut |_| {},
+    )
+    .unwrap();
+    println!(
+        "{frames} frames imported in {:.1} s",
+        started.elapsed().as_secs_f64()
+    );
+    println!("end-of-import steps: {:?}", report.writer.finalize);
+    let id = report.session.to_string();
+    let (_, stats) = env.get(&format!("{}/stats", base(&id))).await;
+    let (_, pairs) = env.get(&format!("{}/pairs?limit=1", base(&id))).await;
+    println!(
+        "{} messages, {} pairs",
+        stats["total"], pairs["total_estimate"]
+    );
+
+    let us = |ns: i64| ns / 1_000;
+    let hour = format!(
+        "from_us={}&to_us={}",
+        us(T0 + 3 * 3_600_000_000_000),
+        us(T0 + 4 * 3_600_000_000_000)
+    );
+    let five = format!(
+        "from_us={}&to_us={}",
+        us(T0 + 1_800_000_000_000),
+        us(T0 + 19_800_000_000_000)
+    );
+    for (label, range) in [("session", String::new()), ("1 h", hour), ("5 h", five)] {
+        for route in [
+            "stats",
+            "pairs?limit=50",
+            "servers?limit=500",
+            "messages?limit=50&errors=true",
+        ] {
+            let sep = if route.contains('?') { '&' } else { '?' };
+            let uri = if range.is_empty() {
+                format!("{}/{route}", base(&id))
+            } else {
+                format!("{}/{route}{sep}{range}", base(&id))
+            };
+            let (status, body) = env.get(&uri).await;
+            assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+            let mut samples = Vec::new();
+            for _ in 0..5 {
+                let t = Instant::now();
+                env.get(&uri).await;
+                samples.push(t.elapsed().as_secs_f64() * 1_000.0);
+            }
+            samples.sort_by(f64::total_cmp);
+            println!("{label:>8} /dns/{route}: median {:.1} ms", samples[2]);
+        }
+    }
+}

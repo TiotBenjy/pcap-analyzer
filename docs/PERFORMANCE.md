@@ -348,6 +348,129 @@ Entre 150 et 300 ms : sans plage, `/open-ports/stats?category=public` 294, `/dns
 Première requête d'une plage (construction de sa base, exception d'ADR-030, mesurée sur
 `/connections?limit=50`) : 637 ms (1 h), 2,2 s (24 h), 10,8 s (6 jours), comme en P5.2b (2,4 s et 11 s).
 
+## P6.6b : vues web et trafic sous plage (2026-12-11, `perf/web-traffic-ranges`)
+
+Même machine, même jeu (8 894 735 paquets), `./x.sh bench queries` sur une copie intacte de la session de la
+mesure préalable, migrée à la première ouverture. Avant : main (`2276e36`), même banc au début de la tâche ; après : la branche,
+charge moyenne de 2,4 sur 22 threads (une autre branche mesurait en parallèle ; une passe sous une charge de 9
+donnait les mêmes gains, avec du bruit de 10 à 30 ms sur des vues non touchées). Plans, coût des index et grand
+réseau local : `docs/perf/time-filter.md` (P6.6b) ; fiche d'un hôte : `docs/perf/hosts.md` (P6.6b).
+
+### Requêtes de vue
+
+**Aucune requête au-dessus de 300 ms** (3 avant). Toutes les requêtes du banc dont la médiane change de plus
+de 10 ms (médianes de 9 appels, ms) :
+
+| Vue | Requête | Avant | Après |
+|---|---|---|---|
+| dns | `/dns/stats` | 156 | 92 |
+| dns | `/dns/messages?limit=50&errors=true` | 100 | 28 |
+| tls | `/tls/stats` | 179 | 66 |
+| overview | `/summary?{r1h}` | 110 | 79 |
+| http | `/http/stats?{r1h}` | 152 | 60 |
+| http-headers | `/http/headers/stats?{r1h}` | 102 | 6,9 |
+| tls | `/tls/certificates?limit=50&{r1h}` | 185 | 8,3 |
+| credentials | `/credentials?limit=50&{r1h}` | 23 | 5,1 |
+| credentials | `/credentials/stats?{r1h}` | 44 | 7,7 |
+| overview | `/summary?{r24h}` | 193 | 94 |
+| dns | `/dns/stats?{r24h}` | 151 | 92 |
+| dns | `/dns/pairs?limit=50&{r24h}` | 69 | 44 |
+| dns | `/dns/servers?limit=500&{r24h}` | 194 | 32 |
+| http-headers | `/http/headers/stats?{r24h}` | 118 | 68 |
+| tls | `/tls/stats?{r24h}` | 115 | 49 |
+| tls | `/tls/certificates?limit=50&{r24h}` | 230 | 7,6 |
+| credentials | `/credentials?limit=50&{r24h}` | 25 | 5,3 |
+| credentials | `/credentials/stats?{r24h}` | 48 | 6,6 |
+| pictures | `/objects/stats?{r24h}` | 66 | 4,8 |
+| pictures | `/objects?limit=50&{r24h}` | 42 | 12 |
+| overview | `/summary?{r6d}` | **620** | 169 |
+| dns | `/dns/stats?{r6d}` | 265 | 144 |
+| dns | `/dns/pairs?limit=50&{r6d}` | 271 | 60 |
+| dns | `/dns/servers?limit=500&{r6d}` | **1 341** | 42 |
+| http-headers | `/http/headers/stats?{r6d}` | 166 | 112 |
+| tls | `/tls/stats?{r6d}` | 267 | 82 |
+| tls | `/tls/certificates?limit=50&{r6d}` | 118 | 9,6 |
+| credentials | `/credentials?limit=50&{r6d}` | 34 | 6,1 |
+| credentials | `/credentials/stats?{r6d}` | 68 | 8,2 |
+| pictures | `/objects/stats?{r6d}` | **367** | 9,2 |
+| pictures | `/objects?limit=50&{r6d}` | 224 | 47 |
+| open-ports | `/open-ports/stats?{r6d}` | 122 | 106 |
+| ethernet | `/ethernet/pairs?limit=100&{r6d}` | 136 | 154 |
+
+Les deux dernières lignes sont du bruit (code non touché) : `/ethernet/pairs?{r6d}` mesuré de nouveau à 142 ms.
+Après la revue (replis en mémoire bornée, forme étroite des certificats, agrégats lus avec le marqueur de
+l'étape `timeseries`), remesure des vues touchées sous une charge de 4 à 10 : mêmes temps à quelques ms près
+(`/dns/stats` 93 / 94 / 147 sans plage, à 24 h et à 6 jours, `/dns/servers?{r6d}` 47, `/tls/stats` 67 / 52 / 85,
+`/http/stats` 182 / 190 / 286, `/summary?{r6d}` 171), sauf `/tls/certificates` à 1 h (forme étroite rétablie,
+12,6 ms au lieu de 8,3), toujours très loin de l'ancien 185.
+`/http/stats` n'a pas bougé à 24 h et 6 jours (190 et 286 ms) : les noms d'en-têtes et le nombre de lignes lisent
+l'index entier des noms (127 + 64 ms à 6 jours), sans complément possible sans totaux par nom (suivi ci-dessous).
+Pictures (`/objects/stats`, `/objects` sous plage, tâche P6.6a) gagnent par l'index partiel des corps, ajouté pour
+les compteurs de l'Overview.
+
+**Première requête d'une plage** (construction de sa base, `/connections?limit=50`) : 661 ms (1 h), 2,5 s (24 h),
+11,4 s (6 jours), contre 631 ms, 2,3 s et 11,3 s : code de construction inchangé, écarts du bruit (une passe
+intermédiaire de la branche donnait 663 ms, 2,4 s et 11,3 s).
+
+**Première ouverture** d'une session importée avant la migration 2600 : 4,9 s, une fois (42 ms avant ; 11 index
+reconstruits ou ajoutés, heure des sessions copiée sur les liens de certificats). Session : +37 Mo (1 824 ->
+1 861 Mo).
+
+### Import
+
+Deux paires main / branche (même binaire de main que le banc, `taskset -c 0-3`, 2 shards) ; la dernière, machine
+peu chargée (charge de 2) :
+
+| Mesure | main | branche |
+|---|---|---|
+| durée totale | 117,4 s | 119,1 s |
+| lecture + analyse | 66,2 s | 66,6 s |
+| fin d'import / étape `indexes` | 51,2 s / 23,3 s | 52,4 s / 24,6 s |
+| pic mémoire (VmHWM) | 383 Mio | 380 Mio |
+| session | 1 824 Mo | 1 861 Mo |
+
+Coût de la migration à l'import : 1,3 s de plus pour l'étape `indexes` (index DNS élargis, deux index de la fiche
+d'un hôte, index partiel des corps), +2 % de taille ; mémoire inchangée. La première paire, sous une charge de 4
+à 10, donnait des écarts de bruit (main 129,5 et 118,4 s, branche 133,5 et 133,7 s, étape `indexes` 31,3 / 23,5 s
+contre 28,8 / 24,5 s).
+
+### Ce qui a compté
+
+- **Colonne générée `is_error`** : SQLite ne la lit jamais dans un index (colonne `VIRTUAL`), tout index qui la
+  portait faisait lire la ligne de chaque message. Index DNS sur `rcode` à la place : `/dns/servers` et
+  `/dns/pairs` sous plage sondent chaque paire dans un index enfin couvrant (1,34 s -> 42 ms à 6 jours), et la
+  liste des erreurs compte sans lire de ligne.
+- **Un passage groupé au lieu de plusieurs** : `/dns/stats` (9 requêtes -> 1, plus les percentiles par deux
+  parcours bornés au lieu d'un `OFFSET`) et `/tls/stats` (6 -> 1). Les groupes sont repliés en Rust au fil des
+  lignes, en mémoire bornée quelle que soit la capture (une capture forgée peut en produire des millions) : une
+  entrée par protocole, réponse et type de question pour DNS, par suite et par version pour TLS, dont les cellules
+  du tableau version x suite sont gardées jusqu'à 4 096 (au-delà, un second passage du même regroupement). De
+  même, les noms d'en-têtes (texte libre) sont classés dans un tas borné par la limite demandée.
+- **Heure de la session sur les liens de certificats** (`tls_session_certificates.ts`, index `(sha256, ts)`) :
+  les certificats d'une plage sont trouvés par sondage, sans joindre les sessions ni trier (230 -> 8 ms à 24 h).
+- **Overview sous plage** : les comptes Pictures et Documents lisaient chaque transaction de la plage pour tester
+  `resp_sha256` (185 ms chacun à 6 jours), désormais l'index partiel `http_transactions_bodies` ; les volumes
+  passent par les agrégats minute et heure (54 ms -> environ 2 ms à 6 jours). Pendant un ajout de chunks
+  (ADR-040), qui efface les marqueurs des étapes, les volumes, les totaux et le graphique lisent les secondes
+  jusqu'à ce que l'étape `timeseries` soit refaite (agrégats alors périmés).
+- **Noms d'en-têtes d'une plage étroite** par les transactions de la plage (100 -> 7 ms à 1 h). Certificats d'une
+  plage étroite : sessions de la plage jointes à leurs liens (travail proportionnel à la plage) ; plage large :
+  sondage de l'index `(sha256, ts)` des liens pour chaque certificat.
+- **Identifiants** : index du chevauchement terminés par `(first_ts, last_ts)`, couvrants.
+- Paires DNS d'une plage qui contient la plupart des messages : comptes par complément (total moins l'extérieur),
+  utile surtout sur le grand réseau local mDNS/LLMNR forgé (215 -> 136 ms à 5 heures sur 6).
+
+Mêmes réponses : tests d'équivalence avec les anciennes requêtes (statistiques DNS, TLS et en-têtes, paires,
+serveurs, volumes par les agrégats, à toutes largeurs de plage) et réponses JSON de 25 routes sous les trois
+plages du banc et sans plage, identiques avant et après (100 réponses).
+
+### Non fait
+
+- Tables du graphe Network à la première requête Network et index des conversations à la demande : une base de
+  plage publiée est immuable (ADR-030), il faudrait une seconde base par plage ; `/modules` compte les hôtes du
+  graphe et déclencherait la construction depuis l'Overview ; conflit avec P6.5. Détail dans
+  `docs/perf/time-filter.md`.
+
 ## Mesures par vue ou fonction
 
 Les mesures propres à une vue, un protocole ou une fonction sont dans `docs/perf/<sujet>.md`, une page
@@ -358,7 +481,7 @@ complète sa page.
 - [`build.md`](perf/build.md) : temps de compilation, découpage des crates (P5.21, P5.23, P5.22)
 - [`documents.md`](perf/documents.md) : Documents (P5.11)
 - [`ftp.md`](perf/ftp.md) : FTP (P5.8)
-- [`hosts.md`](perf/hosts.md) : Hosts, liste et fiche par hôte (P5.12)
+- [`hosts.md`](perf/hosts.md) : Hosts, liste et fiche par hôte (P5.12, P6.6b)
 - [`ibm-mq.md`](perf/ibm-mq.md) : IBM MQ (P5.17)
 - [`mqtt-sn.md`](perf/mqtt-sn.md) : MQTT-SN (P5.16)
 - [`mqtt.md`](perf/mqtt.md) : MQTT (P5.15a), WebSocket et TLS (P5.15b)
@@ -366,7 +489,7 @@ complète sa page.
 - [`sip.md`](perf/sip.md) : SIP (P5.6)
 - [`ssdp.md`](perf/ssdp.md) : SSDP (P5.5)
 - [`telnet.md`](perf/telnet.md) : Telnet (P5.9)
-- [`time-filter.md`](perf/time-filter.md) : filtre temporel global (P5.2a, P5.2b)
+- [`time-filter.md`](perf/time-filter.md) : filtre temporel global (P5.2a, P5.2b), vues web et trafic sous plage (P6.6b)
 
 ## Suivis restants (chiffres de la dernière mesure)
 
@@ -378,14 +501,33 @@ complète sa page.
 2. **Writer pendant la lecture** (mesure du 2026-12-11) : `eth_pairs` 11,4 s, `tls_sessions` 7,3 s,
    `conversations` 7,3 s (upsert avec union JSON des protocoles), `http_transactions` 6,1 s, `hosts` 6,0 s
    (0,58 M upserts pour 79 k hôtes), commits 7,5 s. Non traité.
-3. Requêtes au-dessus de 300 ms et entre 150 et 300 ms : liste de la section « Mesure préalable à la vague
-   6.B ». Pistes notées en P4.8 : `/open-ports/stats?category=public` (comptes par (catégorie, transport,
-   port) à stocker), `/dns/messages?q=ab` (recherche de moins de trois caractères par `LIKE`), `/dns/stats`
-   (compteurs par parcours de `dns_messages`), `/connections?from=` (sous-chaîne d'adresse ou de nom :
-   parcours).
+3. Requêtes entre 150 et 300 ms après P6.6b (aucune au-dessus) : sans plage, `/open-ports/stats?category=public`
+   296, `/dns/messages?q=ab` 260, `/connections?from=` 253, `/http/headers?q=curl` 202, `/connections?protocol=dns`
+   185, `/open-ports?q=ssh` 184, `/http/stats` 183, `/connections/stats` 151 ; sous plage, `/http/stats` 190 (24 h)
+   et 286 (6 jours), `/summary` 169 (6 jours). Pistes notées en P4.8 : `/open-ports/stats?category=public`
+   (comptes par (catégorie, transport, port) à stocker), `/dns/messages?q=ab` (recherche de moins de trois
+   caractères par `LIKE`), `/connections?from=` (sous-chaîne d'adresse ou de nom : parcours). `/http/stats` sous
+   plage large : totaux par nom d'en-tête (lignes, transactions) calculés en fin d'import, puis complément
+   (total moins l'extérieur) pour une plage qui contient la plupart de la session, environ 150 ms de moins à
+   6 jours pour `/http/stats` et `/http/headers/stats`.
 4. Affichage de l'Overview : 298 ms dans Chromium sans GPU (cible 500 ms atteinte) ; `setOption` à froid
    (environ 90 ms, indépendant du nombre de points) reste le plus gros poste ; mesure à refaire dans
    WebKitGTK (desktop).
 5. Non traités, sans mesure qui les justifie : double décodage (décodeur puis table de flux : 2,8 s de
-   CPU pour tout l'import, 3 %), index d'offsets pour l'export d'un fichier unique, percentiles de
-   latence DNS par `OFFSET` (partie des 251 ms de `/dns/stats`), `paths()` des identifiants (58 ms).
+   CPU pour tout l'import, 3 %), index d'offsets pour l'export d'un fichier unique, `paths()` des
+   identifiants (58 ms).
+6. **Étape `dns` de fin d'import sur un grand réseau local** (P6.6b) : environ 39,5 s pour 669 600 messages
+   d'un réseau de 3 000 machines en mDNS, LLMNR et NBNS (jeu forgé, `docs/perf/time-filter.md`), autant sur
+   main : appariement des requêtes de groupe, une requête SQL par question multicast ou broadcast. À reprendre
+   avec un chronométrage par sous-étape.
+7. Tables du graphe Network et index des conversations construits à la demande dans les bases des plages
+   (environ 3,5 s de la première requête à 6 jours) : seconde base par plage, après P6.5
+   (`docs/perf/time-filter.md`, P6.6b).
+8. Fiche d'un serveur de plusieurs millions de transactions HTTP ou sessions TLS sous plage (P6.6b) : le côté
+   serveur lit toutes les entrées de l'adresse dans `(server_ip, host | sni, client_ip, ts)`, quelle que soit la
+   plage (environ 20 ms pour 200 000 transactions, donc plusieurs centaines de ms au-delà de quelques millions).
+   Piste : index `(server_ip, ts, ...)` pour une plage étroite, choisi comme `PointSql`.
+9. Migration 2600 sur une très grosse session (P6.6b) : 4,9 s sur la session du banc (1,8 Go), environ dix fois
+   plus sur une session dix fois plus grosse. Une seconde ouverture concurrente attend le verrou au plus
+   `UPGRADE_BUSY_TIMEOUT` (30 s) puis répond 503 (`SessionBusy`, à réessayer) : à mesurer sur une session de
+   cette taille, avec une progression de la mise à niveau si l'attente se confirme.

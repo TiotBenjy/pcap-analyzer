@@ -216,8 +216,14 @@ pub(crate) fn finalize(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Totals recorded by [`finalize`], `None` before it has run.
+/// Totals recorded by [`finalize`], `None` before it has run and while its step is not recorded as
+/// done: an append clears the markers of the steps (`append::begin`) while it writes new seconds,
+/// so that the totals and the rollups are stale until the step runs again; the readers then fall
+/// back to the seconds (ADR-023).
 fn recorded_totals(conn: &Connection) -> Result<Option<(u64, u64)>> {
+    if !FINALIZER.done(conn)? {
+        return Ok(None);
+    }
     let read = |key: &str| -> Result<Option<u64>> {
         Ok(crate::query::get_meta(conn, key)?.and_then(|v| v.parse().ok()))
     };
@@ -310,15 +316,60 @@ pub fn traffic_totals(conn: &Connection) -> Result<(u64, u64)> {
 
 /// Bytes and packets of the one-second buckets that intersect `range` (the volumes of the
 /// overview chart over that range).
+///
+/// Once the rollups are complete (the condition of the chart, [`source_table`]), the whole hours of
+/// the range are read from `timeseries_hour`, the whole minutes left at its edges from
+/// `timeseries_minute` and the seconds left from `timeseries`: at most seven short range reads of
+/// primary keys, where summing the seconds of six days read 300 000 rows (54 ms on the bench, the
+/// overview of a range, P6.6b). Same sums, the rollups being folded from the seconds.
 pub fn traffic_totals_in(conn: &Connection, range: crate::range::TimeRange) -> Result<(u64, u64)> {
     let first_s = range.from_ns().div_euclid(1_000_000_000);
     let last_s = range.to_ns().saturating_sub(1).div_euclid(1_000_000_000);
+    let levels: &[(&str, i64)] = if recorded_totals(conn)?.is_some() {
+        &[("timeseries", 1), ROLLUPS[0], ROLLUPS[1]]
+    } else {
+        &[("timeseries", 1)]
+    };
+    let (bytes, packets) = span_totals(conn, first_s, last_s.saturating_add(1), levels)?;
+    Ok((unsigned(bytes), unsigned(packets)))
+}
+
+/// Sums of the buckets of `[from_s, to_s)`: the whole buckets of the coarsest level of `levels`
+/// (finest first) from its table, the edges from the finer levels.
+fn span_totals(
+    conn: &Connection,
+    from_s: i64,
+    to_s: i64,
+    levels: &[(&str, i64)],
+) -> Result<(i64, i64)> {
+    if from_s >= to_s {
+        return Ok((0, 0));
+    }
+    let Some((&(table, width), finer)) = levels.split_last() else {
+        return Ok((0, 0));
+    };
+    // Whole buckets of this level within the span (a finest level of width 1 covers it all).
+    let start = from_s
+        .div_euclid(width)
+        .saturating_add(i64::from(from_s.rem_euclid(width) != 0))
+        .saturating_mul(width);
+    let end = to_s.div_euclid(width).saturating_mul(width);
+    if start >= end {
+        return span_totals(conn, from_s, to_s, finer);
+    }
     let (bytes, packets): (Option<i64>, Option<i64>) = conn.query_row(
-        "SELECT sum(bytes), sum(packets) FROM timeseries WHERE bucket_s >= ?1 AND bucket_s <= ?2",
-        rusqlite::params![first_s, last_s],
+        &format!(
+            "SELECT sum(bytes), sum(packets) FROM {table} WHERE bucket_s >= ?1 AND bucket_s < ?2"
+        ),
+        rusqlite::params![start, end],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    Ok((unsigned(bytes.unwrap_or(0)), unsigned(packets.unwrap_or(0))))
+    let (lb, lp) = span_totals(conn, from_s, start, finer)?;
+    let (rb, rp) = span_totals(conn, end, to_s, finer)?;
+    Ok((
+        bytes.unwrap_or(0).saturating_add(lb).saturating_add(rb),
+        packets.unwrap_or(0).saturating_add(lp).saturating_add(rp),
+    ))
 }
 
 /// Distinct link types of the chunks, ascending.
@@ -538,8 +589,10 @@ mod tests {
             assert_eq!(source_table(&conn, 3_600).unwrap(), "timeseries");
 
             finalize(&conn).unwrap();
-            // Idempotent.
-            finalize(&conn).unwrap();
+            // Not read before the marker of the step (an append under way clears it).
+            assert_eq!(source_table(&conn, 3_600).unwrap(), "timeseries");
+            // Idempotent; the step and its marker, as at the end of an import.
+            crate::finalize::run_steps(&conn, &[FINALIZER], &mut |_| {}).unwrap();
             assert_eq!(source_table(&conn, 7_200).unwrap(), "timeseries_hour");
             assert_eq!(source_table(&conn, 120).unwrap(), "timeseries_minute");
             assert_eq!(source_table(&conn, 30).unwrap(), "timeseries");
@@ -560,6 +613,85 @@ mod tests {
                 .unwrap();
             assert!(minutes > 0);
             assert_eq!(u64::try_from(sum).unwrap(), totals.0);
+        }
+    }
+
+    /// Sums of the seconds of a range, through the rollups (P6.6b): the sums of the one-second
+    /// table, for ranges aligned or not on minutes and hours, inside a minute, across days, at the
+    /// edges of the series, empty, and with negative times.
+    #[test]
+    fn range_totals_through_the_rollups_equal_the_seconds() {
+        let seconds = |conn: &Connection, range: crate::range::TimeRange| -> (u64, u64) {
+            let first_s = range.from_ns().div_euclid(1_000_000_000);
+            let last_s = range.to_ns().saturating_sub(1).div_euclid(1_000_000_000);
+            let (b, p): (Option<i64>, Option<i64>) = conn
+                .query_row(
+                    "SELECT sum(bytes), sum(packets) FROM timeseries \
+                     WHERE bucket_s >= ?1 AND bucket_s <= ?2",
+                    rusqlite::params![first_s, last_s],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            (unsigned(b.unwrap_or(0)), unsigned(p.unwrap_or(0)))
+        };
+        let ns = 1_000_000_000_i64;
+        for start in [1_700_000_123, -50_000] {
+            let conn = db();
+            random_series(&conn, start);
+            let (first, last) = traffic_bounds(&conn).unwrap().unwrap();
+            let mut ranges = Vec::new();
+            for (from, to) in [
+                (first, last + 1),
+                (first - 10_000, last + 10_000),
+                (first + 37, last - 1_234),
+                (first + 4_000, first + 4_000 + 7_200),
+                (3_600 * (first / 3_600 + 2), 3_600 * (first / 3_600 + 30)),
+                (60 * (first / 60 + 3), 60 * (first / 60 + 3) + 59),
+                (first + 100, first + 101),
+                (first + 3_599, first + 3_601),
+                (last + 5, last + 500),
+            ] {
+                ranges.push(crate::range::TimeRange::new(from * ns, to * ns).unwrap());
+                // Bounds within a second.
+                ranges.push(crate::range::TimeRange::new(from * ns + 1, to * ns - 1).unwrap());
+            }
+            let before: Vec<(u64, u64)> = ranges.iter().map(|r| seconds(&conn, *r)).collect();
+            for (range, expected) in ranges.iter().zip(&before) {
+                assert_eq!(
+                    traffic_totals_in(&conn, *range).unwrap(),
+                    *expected,
+                    "{range:?}"
+                );
+            }
+            // The step and its marker, as at the end of an import.
+            crate::finalize::run_steps(&conn, &[FINALIZER], &mut |_| {}).unwrap();
+            for (range, expected) in ranges.iter().zip(&before) {
+                assert_eq!(
+                    traffic_totals_in(&conn, *range).unwrap(),
+                    *expected,
+                    "{range:?}"
+                );
+            }
+            // An append under way: markers cleared, new seconds not yet folded into the rollups,
+            // which are then stale; the totals of a range and of the session come from the seconds.
+            conn.execute(
+                "DELETE FROM meta WHERE key = ?1",
+                [crate::finalize::MARKER_KEY],
+            )
+            .unwrap();
+            for s in (first..last).step_by(997) {
+                insert(&conn, s, "appended", 1_000, 1);
+            }
+            for range in &ranges {
+                assert_eq!(
+                    traffic_totals_in(&conn, *range).unwrap(),
+                    seconds(&conn, *range),
+                    "{range:?}"
+                );
+            }
+            let all = crate::range::TimeRange::new(i64::MIN / 2, i64::MAX / 2).unwrap();
+            assert_eq!(traffic_totals(&conn).unwrap(), seconds(&conn, all));
+            assert_eq!(source_table(&conn, 3_600).unwrap(), "timeseries");
         }
     }
 

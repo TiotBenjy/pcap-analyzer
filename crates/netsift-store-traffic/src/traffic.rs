@@ -216,8 +216,14 @@ pub(crate) fn finalize(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Totals recorded by [`finalize`], `None` before it has run.
+/// Totals recorded by [`finalize`], `None` before it has run and while its step is not recorded as
+/// done: an append clears the markers of the steps (`append::begin`) while it writes new seconds,
+/// so that the totals and the rollups are stale until the step runs again; the readers then fall
+/// back to the seconds (ADR-023).
 fn recorded_totals(conn: &Connection) -> Result<Option<(u64, u64)>> {
+    if !FINALIZER.done(conn)? {
+        return Ok(None);
+    }
     let read = |key: &str| -> Result<Option<u64>> {
         Ok(crate::query::get_meta(conn, key)?.and_then(|v| v.parse().ok()))
     };
@@ -583,8 +589,10 @@ mod tests {
             assert_eq!(source_table(&conn, 3_600).unwrap(), "timeseries");
 
             finalize(&conn).unwrap();
-            // Idempotent.
-            finalize(&conn).unwrap();
+            // Not read before the marker of the step (an append under way clears it).
+            assert_eq!(source_table(&conn, 3_600).unwrap(), "timeseries");
+            // Idempotent; the step and its marker, as at the end of an import.
+            crate::finalize::run_steps(&conn, &[FINALIZER], &mut |_| {}).unwrap();
             assert_eq!(source_table(&conn, 7_200).unwrap(), "timeseries_hour");
             assert_eq!(source_table(&conn, 120).unwrap(), "timeseries_minute");
             assert_eq!(source_table(&conn, 30).unwrap(), "timeseries");
@@ -655,7 +663,8 @@ mod tests {
                     "{range:?}"
                 );
             }
-            finalize(&conn).unwrap();
+            // The step and its marker, as at the end of an import.
+            crate::finalize::run_steps(&conn, &[FINALIZER], &mut |_| {}).unwrap();
             for (range, expected) in ranges.iter().zip(&before) {
                 assert_eq!(
                     traffic_totals_in(&conn, *range).unwrap(),
@@ -663,6 +672,26 @@ mod tests {
                     "{range:?}"
                 );
             }
+            // An append under way: markers cleared, new seconds not yet folded into the rollups,
+            // which are then stale; the totals of a range and of the session come from the seconds.
+            conn.execute(
+                "DELETE FROM meta WHERE key = ?1",
+                [crate::finalize::MARKER_KEY],
+            )
+            .unwrap();
+            for s in (first..last).step_by(997) {
+                insert(&conn, s, "appended", 1_000, 1);
+            }
+            for range in &ranges {
+                assert_eq!(
+                    traffic_totals_in(&conn, *range).unwrap(),
+                    seconds(&conn, *range),
+                    "{range:?}"
+                );
+            }
+            let all = crate::range::TimeRange::new(i64::MIN / 2, i64::MAX / 2).unwrap();
+            assert_eq!(traffic_totals(&conn).unwrap(), seconds(&conn, all));
+            assert_eq!(source_table(&conn, 3_600).unwrap(), "timeseries");
         }
     }
 

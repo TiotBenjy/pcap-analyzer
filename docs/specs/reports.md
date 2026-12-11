@@ -148,7 +148,10 @@ commence à 1) ; un flux porte le numéro de la trame de son premier paquet (ADR
 - `show_credentials` n'est vrai que s'il est envoyé `true` ; faux, la colonne des secrets n'est même pas
   lue en base.
 - Annulation : drapeau vérifié entre les étapes, après le rendu, et interruption SQLite (`sqlite3_interrupt`)
-  d'une requête longue ; rien n'est écrit.
+  d'une requête longue ; rien n'est écrit. Un rapport annulé juste après l'écriture de son fichier, ou en échec, ne
+  laisse aucun fichier ; une panique du thread passe le job `failed` (ADR-047).
+- Les fichiers sont listés, téléchargés (web) et supprimés depuis « Paramètres > Fichiers exportés »
+  (`/export-files`, ADR-047) ; la fermeture du desktop pendant un rapport demande confirmation.
 
 ### CLI
 
@@ -198,7 +201,8 @@ système (un navigateur), le web le télécharge en pièce jointe.
    documenté (annexe) plutôt que réglable, tant qu'aucun cas réel ne le contredit ; les balayages UDP ne
    sont pas couverts (limite écrite).
 7. **Rapports conservés ?** Les jobs vivent en mémoire comme les exports ; les fichiers restent dans
-   `exports/`. Recommandation appliquée : pas d'historique persistant en P5.18.
+   `exports/`. Recommandation appliquée : pas d'historique persistant en P5.18 ; depuis P6.3, les fichiers du
+   dossier sont listés et supprimables dans « Paramètres > Fichiers exportés » (ADR-047).
 
 ## Critères d'acceptation
 

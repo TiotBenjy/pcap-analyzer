@@ -9,6 +9,7 @@ import { PageHeader } from '../../components/PageHeader';
 import { SegmentedControl } from '../../components/SegmentedControl';
 import { type LanguagePref, readLanguagePref, setLanguagePref } from '../../i18n';
 import { type ThemePref, useTheme } from '../../theme/theme';
+import { ExportFilesCard } from './ExportFilesCard';
 import { GeoipSection } from './GeoipSection';
 import { ThirdPartyLicensesDialog } from './licenses/ThirdPartyLicenses';
 import { OnlineCard } from './online/OnlineCard';
@@ -53,6 +54,7 @@ export default function SettingsView() {
         </div>
       </Card>
       <OnlineCard />
+      <ExportFilesCard />
       <AboutCard />
     </div>
   );

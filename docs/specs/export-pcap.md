@@ -81,7 +81,12 @@ lecture, avant de publier le fichier. Aucun fichier partiel ne reste.
   par le serveur (aucun champ du client n'y entre), écrit en `.part` puis renommé ; jamais écrasé.
   Les `.part` orphelins sont supprimés au démarrage du serveur.
 - Les fichiers restent dans `exports/` (les jobs, eux, vivent en mémoire et disparaissent au
-  redémarrage).
+  redémarrage) ; ils sont listés, téléchargés (web) et supprimés depuis « Paramètres > Fichiers exportés »
+  (`/export-files`, ADR-047).
+- Un job annulé ou en échec ne laisse aucun fichier : ni `.part`, ni fichier complet dont l'annulation est arrivée
+  avant la fin (le job est alors `cancelled`) ; une panique du thread passe le job `failed`. Le job n'expose pas
+  le chemin absolu du fichier (`file_name` et `folder` suffisent, ADR-047).
+- La fermeture du desktop pendant un export demande confirmation (même dialogue que pour un import, ADR-047).
 
 ### CLI
 

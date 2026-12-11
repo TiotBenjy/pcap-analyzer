@@ -164,11 +164,19 @@ sessions/<session_id>/
   ranges/*.db         tables des vues agrégées par plage temporelle, 4 dernières plages (ADR-030 ;
                       dossier temporaire du processus pour un serveur `--read-only`)
 catalog.db            liste des sessions (nom, chemins sources, état, tailles)
-exports/              fichiers exportés (seul dossier que l'UI desktop peut ouvrir)
+exports/              fichiers exportés (seul dossier que l'UI desktop peut ouvrir), listés et supprimables
+                      depuis « Paramètres > Fichiers exportés » (ADR-047)
 geoip/                base GeoIP facultative (téléchargée ou importée depuis l'app), prioritaire sur celle du bundle,
                       et mois DB-IP du dernier téléchargement (`dbip-country-lite.month`)
 settings.json         réglages côté serveur : vérifications en ligne, bandeaux masqués (ADR-025)
+update-download.json  destination et PID du téléchargement de mise à jour en cours (ADR-047)
 ```
+
+Fichiers temporaires laissés par un arrêt brutal (ADR-047), supprimés au démarrage d'un serveur non `--read-only` :
+`.part` des exports et des rapports, `.tmp` de l'installation GeoIP et, sur des threads de fond, `.part` d'un
+téléchargement de mise à jour (d'après `update-download.json`, dans le dossier choisi) et `.tmp` des objets et
+miniatures des sessions. Seuls des fichiers réguliers aux noms exacts de ces temporaires, jamais un fichier de ce processus ;
+ceux des mises à jour, objets et miniatures seulement s'ils n'ont pas changé depuis 5 minutes.
 
 Les captures sources ne sont **jamais copiées** : la session référence les chemins des chunks
 (+ taille, mtime, empreinte des 64 premiers Kio pour détecter une modification).
@@ -227,6 +235,10 @@ jusqu'à un réimport (ADR-013).
 - Save PCAP : `POST /sessions/{id}/exports/pcap` -> job (202), polling `GET /exports/{job}`,
   annulation `POST /exports/{job}/cancel`, fichier `GET /exports/{job}/file` (web) ; le fichier est
   écrit par un thread dédié dans `<données>/exports/` sous un nom choisi par le serveur (ADR-021).
+- Fichiers du dossier d'exports (ADR-047) : `GET /export-files` (fichiers `netsift-*.pcapng|html|pdf` réguliers, du
+  plus récent au plus ancien), `GET /export-files/{name}` (pièce jointe), `DELETE /export-files/{name}` (refusé en
+  `--read-only` et pour le fichier d'un job en cours) ; nom validé strictement, aucun lien suivi. Un job annulé ou
+  en échec ne laisse aucun fichier à lui.
 - Rapports : `POST /sessions/{id}/reports { kind, lang, format?, sections?, from_us?, to_us?, show_credentials? }`
   -> job (202), même cycle que Save PCAP (`/reports/{job}`, `/cancel`, `/file`), fichier HTML autonome ou PDF
   (`format`) écrit dans `<données>/exports/` (ADR-045, ADR-046, `docs/specs/reports.md`) ; jamais rendu dans la
@@ -244,10 +256,11 @@ jusqu'à un réimport (ADR-013).
   (`create: false`) sur `ui/dist`. Si une étape échoue, un dialogue natif l'explique, car une release
   Windows n'a pas de console (ADR-012).
 - Instance unique : un second lancement ramène la fenêtre existante au premier plan et quitte.
-- Fermeture (fenêtre ou Cmd+Q sous macOS) : si un import ou une surveillance de dossier tourne, un dialogue
-  natif demande confirmation.
-  À la sortie, l'API arrête les surveillances de dossiers, annule les imports et attend leur writer pendant
-  au plus `STOP_LIMIT` (environ 15 s) ; les sessions annulées passent `incomplete`.
+- Fermeture (fenêtre ou Cmd+Q sous macOS) : si un import, une surveillance de dossier, un export PCAP ou un
+  rapport tourne, un dialogue natif demande confirmation (ADR-047).
+  À la sortie, l'API arrête les surveillances de dossiers, annule les imports, les exports et les rapports, et
+  attend leur fin pendant au plus `STOP_LIMIT` (environ 15 s) ; les sessions annulées passent `incomplete`, les
+  exports et rapports annulés ne laissent aucun fichier.
 - Plugins : `dialog` (choix de dossier ou de fichier, `nativePicker()` côté UI ; enregistrement d'un
   installateur de mise à jour, `nativeSavePicker()`), `opener` (limité au dossier `<données>/exports`).
   Capabilities minimales, sans `core:default` (plus `core:path:allow-resolve-directory` pour ouvrir le
@@ -268,7 +281,8 @@ jusqu'à un réimport (ADR-013).
   `SHA256SUMS.txt` de la release avant renommage, jamais installé automatiquement. Hôtes : `api.github.com`
   (vérification), `github.com` et son stockage d'assets (téléchargement).
 - Réglages côté serveur : `<données>/settings.json` (vérifications en ligne, bandeaux masqués), lu au
-  démarrage de l'API, défauts sûrs si absent ou invalide, écriture atomique, `GET`/`PUT /settings`.
+  démarrage de l'API champ par champ (un champ invalide garde seul son défaut, ADR-047), défauts sûrs si absent ou
+  invalide, écriture atomique, `GET`/`PUT /settings`.
   Les vérifications au démarrage sont lancées par l'API (`netsift_api_online` : `checks::STARTUP_CHECKS`, jamais en
   `--read-only`) : même comportement en desktop et en mode web dev. Leurs résultats s'affichent dans
   des bandeaux discrets sous l'en-tête (`ui/src/notices/`), masquables jusqu'au changement de leur clé.

@@ -420,6 +420,69 @@ async fn malformed_dismissed_notices_only_lose_themselves() {
     }
 }
 
+#[tokio::test]
+async fn malformed_online_settings_only_lose_themselves() {
+    // A malformed field keeps its default (off); the other field and the notices are kept.
+    for (online, geoip, update) in [
+        (
+            json!({ "geoip_check": "yes", "update_check": true }),
+            false,
+            true,
+        ),
+        (
+            json!({ "geoip_check": true, "update_check": 1 }),
+            true,
+            false,
+        ),
+        (
+            json!({ "geoip_check": true, "update_check": null }),
+            true,
+            false,
+        ),
+        (
+            json!({ "geoip_check": [true], "update_check": { "on": true } }),
+            false,
+            false,
+        ),
+        (json!({ "update_check": true, "unknown": "x" }), false, true),
+    ] {
+        let file = json!({
+            "online": online,
+            "dismissed_notices": [{ "id": "geoip", "key": "2026-11" }],
+        });
+        let env = Env::new(false, Some(file.to_string().as_bytes()));
+        let settings = env.state.settings.get();
+        assert_eq!(settings.online.geoip_check, geoip, "{online}");
+        assert_eq!(settings.online.update_check, update, "{online}");
+        assert_eq!(
+            pairs(&env.get().await["dismissed_notices"]),
+            owned(&[("geoip", "2026-11")]),
+            "{online}"
+        );
+    }
+    // A section that is not an object: online settings off, notices kept.
+    for online in [json!(true), json!("on"), json!([true, true]), json!(1)] {
+        let file = json!({
+            "online": online,
+            "dismissed_notices": [{ "id": "update", "key": "0.2.0" }],
+        });
+        let env = Env::new(false, Some(file.to_string().as_bytes()));
+        let settings = env.state.settings.get();
+        assert!(!settings.online.geoip_check, "{online}");
+        assert!(!settings.online.update_check, "{online}");
+        assert_eq!(settings.dismissed_notices.len(), 1, "{online}");
+    }
+    // The next change writes a well-formed file, the kept fields included.
+    let file = json!({ "online": { "geoip_check": "yes", "update_check": true } });
+    let env = Env::new(false, Some(file.to_string().as_bytes()));
+    let (status, _) = env.put(&json!({ "online": { "geoip_check": true } })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        env.file()["online"],
+        json!({ "geoip_check": true, "update_check": true })
+    );
+}
+
 #[test]
 fn temporary_files_have_unique_names() {
     let dir = Path::new("/data");
@@ -497,5 +560,35 @@ fn ids_and_keys_are_restricted() {
     }
     for key in ["", "a b", "é", "a/b"] {
         assert!(!valid_key(key), "{key}");
+    }
+}
+
+#[test]
+fn every_online_setting_is_read_from_the_file() {
+    // The fields read one by one by `read_online` must be all those `OnlineSettings` writes: a
+    // field added later and forgotten there would always be read as its default.
+    let serde_json::Value::Object(fields) =
+        serde_json::to_value(OnlineSettings::default()).unwrap()
+    else {
+        panic!("online settings serialize to an object");
+    };
+    assert!(!fields.is_empty());
+    for (key, value) in &fields {
+        assert_eq!(
+            value,
+            &serde_json::Value::Bool(false),
+            "{key}: off by default"
+        );
+        let read = super::read_online(&serde_json::json!({ key.as_str(): true }));
+        let serde_json::Value::Object(read) = serde_json::to_value(read).unwrap() else {
+            panic!("online settings serialize to an object");
+        };
+        for (other, value) in &read {
+            assert_eq!(
+                value,
+                &serde_json::Value::Bool(other == key),
+                "{key} read as {other}"
+            );
+        }
     }
 }

@@ -24,6 +24,7 @@ mod append;
 mod blobs;
 mod error;
 pub mod export;
+pub mod housekeeping;
 mod ingest;
 mod options;
 mod pipeline;

@@ -10,10 +10,13 @@
 //!   name of an installer of the last checked release for this platform, never a URL. The
 //!   server reads `SHA256SUMS.txt` of the same release, then downloads the installer to `path`
 //!   through `Outbound::download_to` (temporary `.part` file, SHA-256 checked before the rename;
-//!   nothing is left on a mismatch). Progress: `GET /updates/download`. Never installed.
+//!   nothing is left on a mismatch). Progress: `GET /updates/download`. Never installed. The
+//!   download is recorded in the data folder while it runs ([`pending`]), so that a temporary
+//!   file left by a crash is removed at the next start.
 //! - Hosts: `api.github.com` for the check; `github.com` and the asset storage it redirects to
 //!   ([`DOWNLOAD_HOSTS`]) for the downloads.
 
+pub(crate) mod pending;
 mod release;
 #[cfg(test)]
 mod tests;
@@ -527,12 +530,20 @@ async fn start_download(
     });
     let snapshot = lock(&updates.download).clone();
     let shutdown = state.shutdown_signal();
+    let data_dir = state.config.data_dir.clone();
     let task = tokio::spawn(async move {
         let updates = Arc::clone(&guard.0);
+        // A crash during the download leaves its temporary file in the chosen folder: the
+        // record lets the next start remove it (`pending`).
+        if let Err(e) = pending::record(&data_dir, &dest).await {
+            tracing::warn!("cannot record the update download: {e}");
+        }
         let result = tokio::select! {
             r = run_download(&updates, &installer, sums_url.as_deref(), &dest) => r,
             () = shutdown => Err(UpdateDownloadError::Interrupted),
         };
+        // The download future is over (finished or dropped): its temporary file is gone.
+        pending::clear(&data_dir).await;
         match result {
             Ok(()) => {
                 tracing::info!(asset = %installer.name, "update downloaded");

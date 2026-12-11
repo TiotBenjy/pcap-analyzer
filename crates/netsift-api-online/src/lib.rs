@@ -40,7 +40,7 @@ pub struct OnlineState {
 
 impl OnlineState {
     /// Loads the country database and the settings; on a writable server, first removes the
-    /// files left by an interrupted GeoIP update.
+    /// files left by an interrupted GeoIP update or update download (ADR-047).
     pub fn new(core: Arc<AppState>) -> Self {
         let user_geoip = netsift_geo::default_path(&core.config.data_dir);
         if !core.config.read_only {
@@ -48,6 +48,21 @@ impl OnlineState {
                 + netsift_geo::remove_orphan_temp_files(&geoip::month_record_path(&user_geoip));
             if removed > 0 {
                 tracing::info!(removed, "interrupted GeoIP update files removed");
+            }
+            // The record is taken now, before any download can run; its folder, chosen by the
+            // user, is listed off the startup path.
+            if let Some(orphans) = updates::pending::take(&core.config.data_dir) {
+                let spawned = std::thread::Builder::new()
+                    .name("netsift-update-cleanup".to_owned())
+                    .spawn(move || {
+                        let removed = orphans.remove(std::time::SystemTime::now());
+                        if removed > 0 {
+                            tracing::info!(removed, "interrupted update download files removed");
+                        }
+                    });
+                if let Err(e) = spawned {
+                    tracing::warn!("cannot start the update download cleanup: {e}");
+                }
             }
         }
         let geoip = geoip::Geoip::new(user_geoip, core.config.geoip_fallback_path.clone());

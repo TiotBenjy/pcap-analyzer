@@ -4,8 +4,8 @@
 //! start the HTTP API on `127.0.0.1:<random port>` with a random bearer token, then create the
 //! window on the bundled UI (`create: false` in `tauri.conf.json`). The UI obtains URL and token
 //! through the `get_api_endpoint` command (ADR-001). A startup failure is shown in a native
-//! dialog (release builds have no console on Windows). Quitting during an import (window close,
-//! or Cmd+Q on macOS) asks for confirmation; at exit the API stops within
+//! dialog (release builds have no console on Windows). Quitting during an import, a folder watch,
+//! a Save PCAP export or a report (window close, or Cmd+Q on macOS) asks for confirmation; at exit the API stops within
 //! [`embedded::STOP_LIMIT`]. A second launch brings the running window to the front and exits
 //! before its own `setup`, so it never recovers the imports of the first. No other window, no
 //! outbound network access.

@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/client';
+import type * as exportFilesApi from '../../api/exportFiles';
 import type { GeoipDownload } from '../../api/types/GeoipDownload';
 import type { GeoipFreshness } from '../../api/types/GeoipFreshness';
 import type { GeoipInfo } from '../../api/types/GeoipInfo';
@@ -47,6 +48,16 @@ let freshness: GeoipFreshness = {
   offer: 'download',
 };
 vi.mock('../../api/sessions', () => ({ browse: api.browse }));
+vi.mock('../../api/exportFiles', async (importOriginal) => ({
+  ...(await importOriginal<typeof exportFilesApi>()),
+  // One file: an empty list would add a second `status` (its empty state) to the page.
+  listExportFiles: () =>
+    Promise.resolve({
+      folder: '/data/exports',
+      files: [{ name: 'netsift-01jc0ffe-session-k2m3n4p5.pcapng', kind: 'pcap', size: 10, modified_at_us: null }],
+      total: 1,
+    }),
+}));
 vi.mock('../../api/settings', () => ({
   getSettings: () => Promise.resolve({ online: { geoip_check: false, update_check: false }, dismissed_notices: [] }),
   updateSettings: vi.fn(),

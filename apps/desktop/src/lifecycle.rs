@@ -77,8 +77,8 @@ pub struct Texts {
 const EN: Texts = Texts {
     startup_title: "NetSift cannot start",
     startup_intro: "The local analysis service could not be started.",
-    close_title: "Import or folder watch in progress",
-    close_body: "An import or a folder watch is running. If you quit now, it stops: an interrupted import keeps its session as incomplete, and a folder watch is not restarted at the next launch.",
+    close_title: "Work in progress",
+    close_body: "An import, a folder watch, a PCAP export or a report is running. If you quit now, it stops: an interrupted import keeps its session as incomplete, a folder watch is not restarted at the next launch, and an export or a report is cancelled without leaving a file.",
     close_quit: "Quit",
     close_keep: "Keep running",
 };
@@ -86,8 +86,8 @@ const EN: Texts = Texts {
 const FR: Texts = Texts {
     startup_title: "NetSift ne peut pas démarrer",
     startup_intro: "Le service d'analyse local n'a pas pu démarrer.",
-    close_title: "Import ou surveillance en cours",
-    close_body: "Un import ou une surveillance de dossier est en cours. Si vous quittez maintenant, il s'arrête : un import interrompu laisse sa session incomplète, et une surveillance n'est pas relancée au prochain démarrage.",
+    close_title: "Travail en cours",
+    close_body: "Un import, une surveillance de dossier, un export PCAP ou un rapport est en cours. Si vous quittez maintenant, il s'arrête : un import interrompu laisse sa session incomplète, une surveillance n'est pas relancée au prochain démarrage, et un export ou un rapport est annulé sans laisser de fichier.",
     close_quit: "Quitter",
     close_keep: "Continuer",
 };
@@ -108,7 +108,7 @@ pub fn startup_message(lang: Language, error: &anyhow::Error) -> String {
 /// (Cmd+Q on macOS, which bypasses the window close event).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloseDecision {
-    /// Let the application quit (no import running, or the user already confirmed).
+    /// Let the application quit (nothing running, or the user already confirmed).
     Close,
     /// Prevent it and ask for confirmation.
     Ask,
@@ -124,8 +124,9 @@ pub struct CloseGate {
 }
 
 impl CloseGate {
-    pub fn request(&self, running_imports: usize) -> CloseDecision {
-        if running_imports == 0 || self.confirmed.load(Ordering::Acquire) {
+    /// `running`: imports, folder watches, exports and reports running now.
+    pub fn request(&self, running: usize) -> CloseDecision {
+        if running == 0 || self.confirmed.load(Ordering::Acquire) {
             return CloseDecision::Close;
         }
         if self.asking.swap(true, Ordering::AcqRel) {

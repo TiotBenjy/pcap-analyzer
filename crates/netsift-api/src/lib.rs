@@ -10,6 +10,7 @@
 //! features `netsift-api-online` and one crate of views per group of tabs
 //! (`netsift-api-<group>`); [`build`] merges them, one line per crate.
 
+mod export_files;
 mod exports;
 mod imports;
 mod reports;
@@ -73,6 +74,7 @@ impl ServerState {
         if !core.config.read_only {
             exports::remove_orphans(&core.config.data_dir);
             reports::remove_orphans(&core.config.data_dir);
+            spawn_temp_cleanup(&core.config.data_dir);
         }
         Self {
             core,
@@ -106,6 +108,28 @@ impl ServerState {
             netsift_api_online::wait_download(&self.online).await;
         };
         tokio::time::timeout(limit, idle).await.is_ok()
+    }
+}
+
+/// Removes, in the background, the temporary files of objects and thumbnails left in the
+/// session folders by a crash (ADR-047): listing the object folders of every session takes a
+/// moment, the server does not wait for it. Never a file of this process (see
+/// `netsift_engine::housekeeping`).
+fn spawn_temp_cleanup(data_dir: &Path) {
+    let data_dir = data_dir.to_owned();
+    let spawned = std::thread::Builder::new()
+        .name("netsift-cleanup".to_owned())
+        .spawn(move || {
+            let removed = netsift_engine::housekeeping::remove_orphan_temp_files(
+                &data_dir,
+                std::time::SystemTime::now(),
+            );
+            if removed > 0 {
+                tracing::info!(removed, "temporary object files of a crashed run removed");
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::warn!("cannot start the cleanup of temporary files: {e}");
     }
 }
 
@@ -145,6 +169,7 @@ pub(crate) fn build(config: ApiConfig, ingest: IngestOptions) -> (Router, Arc<Se
         .merge(netsift_api_online::routes().with_state(Arc::clone(&state.online)))
         .merge(
             Router::new()
+                .merge(export_files::routes())
                 .merge(exports::routes())
                 .merge(imports::routes())
                 .merge(reports::routes())
@@ -209,6 +234,20 @@ impl ServerMonitor {
         self.0
             .upgrade()
             .map_or(0, |state| state.watches.running_count())
+    }
+
+    /// Number of Save PCAP exports running now (0 once the server is gone).
+    pub fn running_exports(&self) -> usize {
+        self.0
+            .upgrade()
+            .map_or(0, |state| state.exports.running_count())
+    }
+
+    /// Number of reports being written now (0 once the server is gone).
+    pub fn running_reports(&self) -> usize {
+        self.0
+            .upgrade()
+            .map_or(0, |state| state.reports.running_count())
     }
 }
 

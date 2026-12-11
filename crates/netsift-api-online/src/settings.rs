@@ -5,8 +5,10 @@
 //! - Safe defaults: every online setting is off until the user enables it.
 //! - A missing file means the defaults; an unreadable, oversized or invalid file means the
 //!   defaults too, with a warning in the logs (never its contents), and is replaced by the next
-//!   change. Invalid entries of a valid file are dropped one by one: a malformed dismissed notice
-//!   (wrong type, missing field, invalid id or key) never resets the online settings.
+//!   change. The fields of a valid JSON object are read one by one: a malformed online setting
+//!   (not a boolean) keeps its default without touching the other one, and a malformed dismissed
+//!   notice (wrong type, missing field, invalid id or key) is dropped alone and never resets the
+//!   online settings.
 //! - Writes are atomic: temporary file of a unique name created exclusively (never an existing
 //!   file, never through a link), `fsync`, rename. The file is only written by the routes below,
 //!   one change at a time.
@@ -268,18 +270,47 @@ fn read_file(path: &Path) -> Settings {
     }
 }
 
-/// Settings as read from the file: the dismissed notices are read one by one, so that a
-/// malformed entry only loses itself.
+/// Settings as read from the file: every field is read on its own (each online setting, each
+/// dismissed notice), so that a malformed one only loses itself.
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct FileSettings {
-    online: OnlineSettings,
+    online: serde_json::Value,
     dismissed_notices: serde_json::Value,
 }
 
+/// The online settings of the file, field by field: a field that is not a boolean keeps its
+/// default (off), with a warning; a section that is not an object counts as absent.
+fn read_online(value: &serde_json::Value) -> OnlineSettings {
+    let mut online = OnlineSettings::default();
+    let map = match value {
+        serde_json::Value::Object(map) => map,
+        serde_json::Value::Null => return online,
+        _ => {
+            tracing::warn!("malformed online settings, defaults used");
+            return online;
+        }
+    };
+    let mut dropped = 0_usize;
+    for (key, slot) in [
+        ("geoip_check", &mut online.geoip_check),
+        ("update_check", &mut online.update_check),
+    ] {
+        match map.get(key) {
+            None | Some(serde_json::Value::Null) => {}
+            Some(serde_json::Value::Bool(v)) => *slot = *v,
+            Some(_) => dropped += 1,
+        }
+    }
+    if dropped > 0 {
+        tracing::warn!(dropped, "malformed online settings left to their default");
+    }
+    online
+}
+
 impl FileSettings {
-    /// The settings with the well-formed dismissed notices (a list that is not an array counts
-    /// as empty), with a warning for the others.
+    /// The settings with the well-formed fields: online settings one by one, dismissed notices
+    /// one by one (a list that is not an array counts as empty), with a warning for the others.
     fn into_settings(self) -> Settings {
         let (entries, mut dropped) = match self.dismissed_notices {
             serde_json::Value::Array(entries) => (entries, 0_usize),
@@ -299,7 +330,7 @@ impl FileSettings {
             );
         }
         Settings {
-            online: self.online,
+            online: read_online(&self.online),
             dismissed_notices,
         }
     }

@@ -398,6 +398,11 @@ de 10 ms (médianes de 9 appels, ms) :
 | ethernet | `/ethernet/pairs?limit=100&{r6d}` | 136 | 154 |
 
 Les deux dernières lignes sont du bruit (code non touché) : `/ethernet/pairs?{r6d}` mesuré de nouveau à 142 ms.
+Après la revue (replis en mémoire bornée, forme étroite des certificats, agrégats lus avec le marqueur de
+l'étape `timeseries`), remesure des vues touchées sous une charge de 4 à 10 : mêmes temps à quelques ms près
+(`/dns/stats` 93 / 94 / 147 sans plage, à 24 h et à 6 jours, `/dns/servers?{r6d}` 47, `/tls/stats` 67 / 52 / 85,
+`/http/stats` 182 / 190 / 286, `/summary?{r6d}` 171), sauf `/tls/certificates` à 1 h (forme étroite rétablie,
+12,6 ms au lieu de 8,3), toujours très loin de l'ancien 185.
 `/http/stats` n'a pas bougé à 24 h et 6 jours (190 et 286 ms) : les noms d'en-têtes et le nombre de lignes lisent
 l'index entier des noms (127 + 64 ms à 6 jours), sans complément possible sans totaux par nom (suivi ci-dessous).
 Pictures (`/objects/stats`, `/objects` sous plage, tâche P6.6a) gagnent par l'index partiel des corps, ajouté pour
@@ -436,14 +441,21 @@ contre 28,8 / 24,5 s).
   `/dns/pairs` sous plage sondent chaque paire dans un index enfin couvrant (1,34 s -> 42 ms à 6 jours), et la
   liste des erreurs compte sans lire de ligne.
 - **Un passage groupé au lieu de plusieurs** : `/dns/stats` (9 requêtes -> 1, plus les percentiles par deux
-  parcours bornés au lieu d'un `OFFSET`) et `/tls/stats` (6 -> 1), classements et totaux faits en Rust sur
-  quelques centaines de groupes.
+  parcours bornés au lieu d'un `OFFSET`) et `/tls/stats` (6 -> 1). Les groupes sont repliés en Rust au fil des
+  lignes, en mémoire bornée quelle que soit la capture (une capture forgée peut en produire des millions) : une
+  entrée par protocole, réponse et type de question pour DNS, par suite et par version pour TLS, dont les cellules
+  du tableau version x suite sont gardées jusqu'à 4 096 (au-delà, un second passage du même regroupement). De
+  même, les noms d'en-têtes (texte libre) sont classés dans un tas borné par la limite demandée.
 - **Heure de la session sur les liens de certificats** (`tls_session_certificates.ts`, index `(sha256, ts)`) :
   les certificats d'une plage sont trouvés par sondage, sans joindre les sessions ni trier (230 -> 8 ms à 24 h).
 - **Overview sous plage** : les comptes Pictures et Documents lisaient chaque transaction de la plage pour tester
   `resp_sha256` (185 ms chacun à 6 jours), désormais l'index partiel `http_transactions_bodies` ; les volumes
-  passent par les agrégats minute et heure (54 ms -> environ 2 ms à 6 jours).
-- **Noms d'en-têtes d'une plage étroite** par les transactions de la plage (100 -> 7 ms à 1 h).
+  passent par les agrégats minute et heure (54 ms -> environ 2 ms à 6 jours). Pendant un ajout de chunks
+  (ADR-040), qui efface les marqueurs des étapes, les volumes, les totaux et le graphique lisent les secondes
+  jusqu'à ce que l'étape `timeseries` soit refaite (agrégats alors périmés).
+- **Noms d'en-têtes d'une plage étroite** par les transactions de la plage (100 -> 7 ms à 1 h). Certificats d'une
+  plage étroite : sessions de la plage jointes à leurs liens (travail proportionnel à la plage) ; plage large :
+  sondage de l'index `(sha256, ts)` des liens pour chaque certificat.
 - **Identifiants** : index du chevauchement terminés par `(first_ts, last_ts)`, couvrants.
 - Paires DNS d'une plage qui contient la plupart des messages : comptes par complément (total moins l'extérieur),
   utile surtout sur le grand réseau local mDNS/LLMNR forgé (215 -> 136 ms à 5 heures sur 6).
@@ -511,3 +523,11 @@ complète sa page.
 7. Tables du graphe Network et index des conversations construits à la demande dans les bases des plages
    (environ 3,5 s de la première requête à 6 jours) : seconde base par plage, après P6.5
    (`docs/perf/time-filter.md`, P6.6b).
+8. Fiche d'un serveur de plusieurs millions de transactions HTTP ou sessions TLS sous plage (P6.6b) : le côté
+   serveur lit toutes les entrées de l'adresse dans `(server_ip, host | sni, client_ip, ts)`, quelle que soit la
+   plage (environ 20 ms pour 200 000 transactions, donc plusieurs centaines de ms au-delà de quelques millions).
+   Piste : index `(server_ip, ts, ...)` pour une plage étroite, choisi comme `PointSql`.
+9. Migration 2600 sur une très grosse session (P6.6b) : 4,9 s sur la session du banc (1,8 Go), environ dix fois
+   plus sur une session dix fois plus grosse. Une seconde ouverture concurrente attend le verrou au plus
+   `UPGRADE_BUSY_TIMEOUT` (30 s) puis répond 503 (`SessionBusy`, à réessayer) : à mesurer sur une session de
+   cette taille, avec une progression de la mise à niveau si l'attente se confirme.

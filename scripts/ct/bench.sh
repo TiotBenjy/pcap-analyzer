@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# Mesures de docs/PERFORMANCE.md, dans le conteneur : `./x.sh bench [all|gen|ingest|queries|ui]`.
+# Mesures de docs/PERFORMANCE.md, dans le conteneur : `./x.sh bench [all|gen|ingest|queries|append|ui]`.
 #
 #   gen      génère le jeu de chunks synthétiques (netsift-fixtures big) s'il manque
 #   ingest   importe le jeu sur 4 cœurs (taskset, 2 shards = cœurs - 2), puis sur tous les cœurs
 #   queries  chronomètre chaque endpoint de vue sur la session importée sur 4 cœurs
+#   append   ajoute un petit chunk postérieur (même réseau, BENCH_APPEND_SIZE, défaut 20M) à une copie
+#            de la session importée sur 4 cœurs et chronomètre l'ajout ; la copie est supprimée
 #   ui       mesure l'affichage de l'Overview dans Chromium (Playwright) sur cette session
 #   all      gen, ingest, queries puis ui (défaut)
 #
 # Variables : BENCH_SIZE (défaut 5G), BENCH_CHUNK (500M), BENCH_HOURS (168), BENCH_CPUS (0-3),
 # BENCH_SHARDS (2), BENCH_REPEAT (9), BENCH_ONLY (filtre de queries), BENCH_FULL=0 (saute
-# l'import sur tous les cœurs).
+# l'import sur tous les cœurs), BENCH_APPEND_SIZE (20M).
 # Données : captures/bench/mix-<taille>/ (chunks), .artifacts/bench/ (sessions et rapports),
 # ignorés par git. Un seul jeu est gardé : changer BENCH_SIZE remplace l'ancien.
 set -euo pipefail
@@ -66,6 +68,26 @@ queries() {
     | tee "$OUT/queries.md"
 }
 
+append() {
+  [[ -d "$OUT/data-4cpu" ]] || { echo "bench: pas de session, lancer d'abord ./x.sh bench ingest" >&2; exit 1; }
+  local size="${BENCH_APPEND_SIZE:-20M}" later="captures/bench/append-${BENCH_APPEND_SIZE:-20M}"
+  if [[ ! -f "$later/.complete" ]]; then
+    rm -rf captures/bench/append-*
+    echo ">> Génération de $size de trafic, une heure après la fin du jeu, dans $later"
+    "$BIN/netsift-fixtures" big --out "$later" --size "$size" --chunk "$size" --hours 1 \
+      --start-hours "$((HOURS + 1))" --prefix later
+    touch "$later/.complete"
+  fi
+  # Une copie : l'ajout modifie la session (seule la copie est jetée).
+  rm -rf "$OUT/data-append"
+  cp -a "$OUT/data-4cpu" "$OUT/data-append"
+  # shellcheck disable=SC2064 # valeur figée à la pose du piège
+  trap "rm -rf '$OUT/data-append'" EXIT
+  echo ">> Ajout de $size sur les cœurs $CPUS, $SHARDS shards"
+  taskset -c "$CPUS" "$BIN/netsift" bench append "$later" --data-dir "$OUT/data-append" \
+    --shards "$SHARDS" | tee "$OUT/append.md"
+}
+
 ui() {
   [[ -d "$OUT/data-4cpu" ]] || { echo "bench: pas de session, lancer d'abord ./x.sh bench ingest" >&2; exit 1; }
   local port="${NETSIFT_API_PORT:-7999}" token_file
@@ -94,8 +116,9 @@ case "$STEP" in
   gen) build; gen ;;
   ingest) build; gen; ingest ;;
   queries) build; queries ;;
+  append) build; append ;;
   ui) build; ui ;;
   all) build; gen; ingest; queries; ui ;;
-  *) echo "bench: étape inconnue : $STEP (all, gen, ingest, queries, ui)" >&2; exit 2 ;;
+  *) echo "bench: étape inconnue : $STEP (all, gen, ingest, queries, append, ui)" >&2; exit 2 ;;
 esac
 echo ">> Rapports dans $OUT/"

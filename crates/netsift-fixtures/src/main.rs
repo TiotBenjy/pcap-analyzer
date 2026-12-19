@@ -42,6 +42,13 @@ struct BigArgs {
     /// Time covered by the capture, in hours.
     #[arg(long, default_value_t = 168)]
     hours: u32,
+    /// Hours between the default start time and the first packet: a later capture of the same
+    /// network (appended to a session of the default set, `./x.sh bench append`).
+    #[arg(long, default_value_t = 0)]
+    start_hours: u32,
+    /// Prefix of the chunk names.
+    #[arg(long, default_value = "mix")]
+    prefix: String,
     /// LAN workstations.
     #[arg(long, default_value_t = 1_000)]
     lan_hosts: u32,
@@ -171,12 +178,14 @@ fn main() -> Result<()> {
 
 fn gen_big(args: &BigArgs) -> Result<()> {
     let opts = SplitOptions::new(SplitBy::Size(args.chunk), Naming::Dumpcap)
-        .with_prefix("mix")
+        .with_prefix(&args.prefix)
         .with_encoding(Encoding::pcapng());
     let mut sink = ChunkSink::new(&args.out, &opts, &[Interface::ethernet()])
         .with_context(|| format!("cannot create {}", args.out.display()))?;
     let mut generator = MixGen::new(MixOptions {
         seed: args.seed,
+        start_ns: netsift_fixtures::scenario::DEFAULT_START_NS
+            + i64::from(args.start_hours) * 3_600 * NS_PER_SEC,
         span_ns: i64::from(args.hours.max(1)) * 3_600 * NS_PER_SEC,
         target_bytes: args.size,
         lan_hosts: args.lan_hosts.max(1),

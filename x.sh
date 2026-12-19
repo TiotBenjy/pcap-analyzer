@@ -16,7 +16,7 @@
 #   ./x.sh desktop               build Tauri Linux (AppImage + .deb) -> dist/
 #   ./x.sh desktop-win           build Windows via cargo-xwin (expérimental) -> dist/
 #   ./x.sh geoip                 télécharge la base GeoIP (DB-IP Lite) dans .data/geoip/
-#   ./x.sh bench [all|gen|ingest|queries|ui]
+#   ./x.sh bench [all|gen|ingest|queries|append|ui]
 #                                mesures de performance (docs/PERFORMANCE.md, 5 Go synthétiques)
 #   ./x.sh cliff [args]          git-cliff épinglé (CHANGELOG, notes de release ; cliff.toml)
 #   ./x.sh licenses [--check]    licences tierces embarquées (cargo-about + npm) : régénère ou
@@ -402,7 +402,7 @@ case "$CMD" in
   desktop-win) run_in -- "bash scripts/ct/desktop.sh windows" ;;
   geoip)       run_in -- "bash scripts/ct/geoip.sh" ;;
   bench)       run_in -e BENCH_SIZE -e BENCH_CHUNK -e BENCH_HOURS -e BENCH_CPUS -e BENCH_SHARDS \
-                 -e BENCH_REPEAT -e BENCH_ONLY -e BENCH_FULL -- "bash scripts/ct/bench.sh $*" ;;
+                 -e BENCH_REPEAT -e BENCH_ONLY -e BENCH_FULL -e BENCH_APPEND_SIZE -- "bash scripts/ct/bench.sh $*" ;;
   cliff)       mapfile -t gm < <(git_mount_args)
                run_in "${gm[@]}" -- "bash scripts/ct/cliff.sh $*" ;;
   fuzz)        run_in -- "bash scripts/ct/fuzz.sh $*" ;;

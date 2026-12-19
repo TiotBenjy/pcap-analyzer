@@ -316,8 +316,7 @@ fn trusted(pkt: &Decoded<'_>) -> bool {
     if pkt.link.radiotap.is_some_and(|r| r.bad_fcs) {
         return false;
     }
-    !pkt
-        .error
+    !pkt.error
         .is_some_and(|e| matches!(e.layer, Layer::Radiotap | Layer::Ieee80211))
 }
 

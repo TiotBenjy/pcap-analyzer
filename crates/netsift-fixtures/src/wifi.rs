@@ -272,7 +272,13 @@ pub fn wifi_ip_data_on(sc: &mut Scenario, link: WifiLink) -> WifiIpData {
     for i in 0..FRAMES {
         let laptop = Host::v4(STA_LAPTOP, [10, 0, 0, 10 + i]);
         let phone = Host::v4(STA_PHONE, [10, 0, 0, 100 + i]);
-        let packet = ip(udp_frame(&laptop, &phone, 40_000 + u16::from(i), 9, b"wifi"));
+        let packet = ip(udp_frame(
+            &laptop,
+            &phone,
+            40_000 + u16::from(i),
+            9,
+            b"wifi",
+        ));
         air.frame(6, ip_data_frame(STA_PHONE, STA_LAPTOP, IBSS, &packet));
         air.advance(1_000_000);
 

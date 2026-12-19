@@ -4,11 +4,12 @@
 //! Time range (ADR-030): messages are point records (`ts`); bindings are folded rows (their span
 //! overlaps the range, their counters stay those of the session).
 
-use std::collections::BTreeMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap};
 use std::net::IpAddr;
 
 use rusqlite::types::Value;
-use rusqlite::{Connection, ToSql, params};
+use rusqlite::{Connection, params};
 
 use crate::error::Result;
 use crate::query::EndpointInfo;
@@ -306,8 +307,8 @@ pub struct SenderEntry {
 }
 
 /// The `limit` most active (IP, MAC) senders of binding messages: from the bindings without
-/// range, from the messages of the range otherwise (covering index `(binds, sender_ip,
-/// sender_mac, ts)`).
+/// range (index `(messages DESC, ip, mac)`, read up to the limit), from the messages of the range
+/// otherwise (covering index `(binds, sender_ip, sender_mac, ts)`).
 pub fn top_senders(
     conn: &Connection,
     limit: u32,
@@ -356,30 +357,34 @@ pub struct BindingFilters {
     pub conflicts: bool,
 }
 
-/// `%q%` with LIKE wildcards escaped, lower case (MAC addresses are stored in lower case).
-fn like_pattern(q: Option<&str>) -> Option<String> {
-    let q = q.map(str::trim).filter(|q| !q.is_empty())?;
-    let mut out = String::with_capacity(q.len() + 2);
-    out.push('%');
-    for c in q.to_ascii_lowercase().chars() {
-        if matches!(c, '%' | '_' | '\\') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out.push('%');
-    Some(out)
+/// The searched text, lower case (MAC addresses are stored in lower case, IP addresses are IPv4
+/// text): `instr` on it matches like `LIKE '%q%'` without its per-character case folding (P6.6a).
+fn search_text(q: Option<&str>) -> Option<String> {
+    q.map(str::trim)
+        .filter(|q| !q.is_empty())
+        .map(str::to_ascii_lowercase)
 }
 
-/// `EXISTS` another MAC for the IP of `b` (overlapping the range when set).
-fn other_mac(range: Option<TimeRange>) -> &'static str {
-    match range {
-        None => "EXISTS (SELECT 1 FROM arp_bindings o WHERE o.ip = b.ip AND o.mac <> b.mac)",
-        Some(_) => {
-            "EXISTS (SELECT 1 FROM arp_bindings o WHERE o.ip = b.ip AND o.mac <> b.mac \
-             AND o.first_ts < ? AND o.last_ts >= ?)"
-        }
-    }
+/// `EXISTS` another MAC for the IP of `b`, without range: one probe of the unique index
+/// `(ip, mac)` per binding, for a page walked in its sort order.
+const OTHER_MAC: &str =
+    "EXISTS (SELECT 1 FROM arp_bindings o WHERE o.ip = b.ip AND o.mac <> b.mac)";
+
+/// The IP addresses claimed by several bindings (overlapping the range when set), gathered in one
+/// grouped pass over the index `(ip, first_ts, last_ts)`. For a binding of the range, its address
+/// is in the set exactly when another MAC address claims it within the range (`(ip, mac)` is
+/// unique): the correlated `EXISTS` of each binding read, under a range, every binding of a much
+/// claimed address that does not overlap it (minutes on the forged worst case, P6.6a).
+/// `walk_sort`: keep the address out of the index choice (`+b.ip`), for a page walked in its sort
+/// order rather than sorted after reading every binding of the conflicts.
+fn conflicting_ips(range: Option<TimeRange>, walk_sort: bool) -> String {
+    let column = if walk_sort { "+b.ip" } else { "b.ip" };
+    let overlap = if range.is_some() {
+        " WHERE first_ts < ? AND last_ts >= ?"
+    } else {
+        ""
+    };
+    format!("{column} IN (SELECT ip FROM arp_bindings{overlap} GROUP BY ip HAVING count(*) > 1)")
 }
 
 fn overlap_values(range: Option<TimeRange>) -> Vec<Value> {
@@ -389,16 +394,21 @@ fn overlap_values(range: Option<TimeRange>) -> Vec<Value> {
 }
 
 impl BindingFilters {
-    fn conditions(&self, range: Option<TimeRange>) -> Conditions {
+    /// `page`: the conditions of a page (walked in its sort order), else of a count.
+    fn conditions(&self, range: Option<TimeRange>, page: bool) -> Conditions {
         let mut c = Conditions::new();
-        if let Some(p) = like_pattern(self.q.as_deref()) {
+        if let Some(q) = search_text(self.q.as_deref()) {
             c.push(
-                "b.ip LIKE ? ESCAPE '\\' OR b.mac LIKE ? ESCAPE '\\'",
-                [Value::Text(p.clone()), Value::Text(p)],
+                "instr(b.ip, ?) > 0 OR instr(b.mac, ?) > 0",
+                [Value::Text(q.clone()), Value::Text(q)],
             );
         }
         if self.conflicts {
-            c.push(other_mac(range), overlap_values(range));
+            if page && range.is_none() {
+                c.push(OTHER_MAC, []);
+            } else {
+                c.push_owned(conflicting_ips(range, page), overlap_values(range));
+            }
         }
         if let Some(r) = range {
             r.push_overlap(&mut c, "b.first_ts", "b.last_ts");
@@ -426,6 +436,8 @@ pub struct ArpBindingEntry {
 
 const BINDING_FROM: &str = "arp_bindings b LEFT JOIN hosts h ON h.ip = b.ip";
 
+/// Columns of a binding; under a range, its conflict is filled after the page by
+/// [`fill_conflicts`] (`0` here).
 fn binding_select(range: Option<TimeRange>) -> &'static str {
     match range {
         None => {
@@ -435,11 +447,42 @@ fn binding_select(range: Option<TimeRange>) -> &'static str {
         }
         Some(_) => {
             "b.ip, b.mac, b.first_ts, b.last_ts, b.messages, b.requests, b.replies, \
-             b.gratuitous, b.unsolicited, EXISTS (SELECT 1 FROM arp_bindings o WHERE \
-             o.ip = b.ip AND o.mac <> b.mac AND o.first_ts < ? AND o.last_ts >= ?), \
-             h.names, h.category, h.country"
+             b.gratuitous, b.unsolicited, 0, h.names, h.category, h.country"
         }
     }
+}
+
+/// Conflict of each binding of a page of `range`: whether its address has at least two bindings
+/// overlapping the range (the binding itself overlaps it, and `(ip, mac)` is unique), probed once
+/// per distinct address of the page and stopped at the second binding (index `(ip, first_ts,
+/// last_ts)`). The correlated `EXISTS` of each row read the bindings of a much claimed address
+/// that do not overlap the range again for every row of the page (P6.6a).
+fn fill_conflicts(
+    conn: &Connection,
+    items: &mut [ArpBindingEntry],
+    range: TimeRange,
+) -> Result<()> {
+    let mut ips: Vec<String> = items.iter().map(|b| b.ip.to_string()).collect();
+    ips.sort_unstable();
+    ips.dedup();
+    if ips.is_empty() {
+        return Ok(());
+    }
+    let list = serde_json::to_string(&ips)?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT p.value FROM json_each(?1) p WHERE (SELECT count(*) FROM (SELECT 1 \
+         FROM arp_bindings o WHERE o.ip = p.value AND o.first_ts < ?2 AND o.last_ts >= ?3 \
+         LIMIT 2)) = 2",
+    )?;
+    let claimed = stmt
+        .query_map(params![list, range.to_ns(), range.from_ns()], |r| {
+            r.get::<_, String>(0)
+        })?
+        .collect::<rusqlite::Result<std::collections::BTreeSet<String>>>()?;
+    for b in items {
+        b.conflict = claimed.contains(&b.ip.to_string());
+    }
+    Ok(())
 }
 
 fn binding_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<ArpBindingEntry> {
@@ -466,7 +509,7 @@ pub fn bindings_page(
     request: &PageRequest,
     range: Option<TimeRange>,
 ) -> Result<Page<ArpBindingEntry>> {
-    let c = filters.conditions(range);
+    let c = filters.conditions(range, true);
     let where_sql = c.sql();
     let query = Keyset {
         from: BINDING_FROM,
@@ -476,11 +519,11 @@ pub fn bindings_page(
         descending: false,
         filter: where_sql.as_deref(),
     };
-    // The placeholders of the select come first in the statement.
-    let select_values = overlap_values(range);
-    let mut params: Vec<&dyn ToSql> = select_values.iter().map(|v| v as &dyn ToSql).collect();
-    params.extend(c.params());
-    keyset_page(conn, &query, &params, request, binding_entry)
+    let mut page = keyset_page(conn, &query, &c.params(), request, binding_entry)?;
+    if let Some(r) = range {
+        fill_conflicts(conn, &mut page.items, r)?;
+    }
+    Ok(page)
 }
 
 /// Number of bindings matching `filters`.
@@ -489,7 +532,7 @@ pub fn count_bindings(
     filters: &BindingFilters,
     range: Option<TimeRange>,
 ) -> Result<u64> {
-    let c = filters.conditions(range);
+    let c = filters.conditions(range, false);
     let where_sql = c.sql().map(|w| format!(" WHERE {w}")).unwrap_or_default();
     let n: i64 = conn.query_row(
         &format!("SELECT count(*) FROM arp_bindings b{where_sql}"),
@@ -507,15 +550,15 @@ pub struct BindingFigures {
     pub conflicts: u64,
 }
 
+/// One grouped pass over the index `(ip, first_ts, last_ts)` (the unique `(ip, mac)` without
+/// range): bindings and addresses are summed from the groups, no sort.
 pub fn binding_figures(conn: &Connection, range: Option<TimeRange>) -> Result<BindingFigures> {
     let a = and_overlap(range, "first_ts", "last_ts");
     query_row_ranged(
         conn,
         &format!(
-            "SELECT count(*), count(DISTINCT ip), \
-                    (SELECT count(*) FROM (SELECT ip FROM arp_bindings WHERE 1{a} \
-                     GROUP BY ip HAVING count(*) > 1)) \
-             FROM arp_bindings WHERE 1{a}"
+            "SELECT coalesce(sum(n), 0), count(*), coalesce(sum(n > 1), 0) \
+             FROM (SELECT count(*) AS n FROM arp_bindings WHERE 1{a} GROUP BY ip)"
         ),
         &[],
         range,
@@ -605,22 +648,46 @@ pub fn conflicts(
     range: Option<TimeRange>,
 ) -> Result<(Vec<ConflictEntry>, u64)> {
     let a = and_overlap(range, "first_ts", "last_ts");
-    let total = binding_figures(conn, range)?.conflicts;
-    let heads = query_ranged(
+    // One grouped pass (index `(ip, first_ts, last_ts)`, in address order): every conflicting
+    // address is counted, the `limit` first by (MAC addresses descending, address) are kept in a
+    // bounded heap (P6.6a: the count and the heads were two passes, plus a sort of the groups).
+    let mut total = 0_u64;
+    let mut heap: BinaryHeap<(Reverse<u64>, String)> = BinaryHeap::new();
+    let keep = usize::try_from(limit).unwrap_or(usize::MAX);
+    // Rows of a zero-sized type: the groups are folded as they come, nothing is collected.
+    query_ranged(
         conn,
         &format!(
-            "SELECT c.ip, c.n, h.names, h.category, h.country FROM \
-             (SELECT ip, count(*) AS n FROM arp_bindings WHERE 1{a} GROUP BY ip \
-              HAVING count(*) > 1) c LEFT JOIN hosts h ON h.ip = c.ip \
-             ORDER BY c.n DESC, c.ip LIMIT ?1"
+            "SELECT ip, count(*) FROM arp_bindings WHERE 1{a} GROUP BY ip HAVING count(*) > 1"
         ),
-        &[&limit],
+        &[],
         range,
-        |r| {
-            let raw: String = r.get(0)?;
-            Ok((ip(&raw, 0)?, count(r.get(1)?), endpoint(r, 2)?))
+        |row| {
+            total += 1;
+            if keep > 0 {
+                let entry = (Reverse(count(row.get(1)?)), row.get::<_, String>(0)?);
+                if heap.len() < keep {
+                    heap.push(entry);
+                } else if heap.peek().is_some_and(|worst| entry < *worst) {
+                    heap.pop();
+                    heap.push(entry);
+                }
+            }
+            Ok(())
         },
     )?;
+    let mut host = conn.prepare_cached(
+        "SELECT h.names, h.category, h.country FROM (SELECT ?1 AS ip) s \
+         LEFT JOIN hosts h ON h.ip = s.ip",
+    )?;
+    let heads = heap
+        .into_sorted_vec()
+        .into_iter()
+        .map(|(Reverse(n), raw)| {
+            let info = host.query_row([&raw], |r| endpoint(r, 0))?;
+            Ok((ip(&raw, 0)?, n, info))
+        })
+        .collect::<Result<Vec<_>>>()?;
     let sides_sql = format!(
         "SELECT b.mac, b.first_ts, b.last_ts, b.messages, b.gratuitous, b.unsolicited, \
                 (SELECT count(*) FROM arp_bindings o WHERE o.mac = b.mac AND o.ip <> b.ip{oa}) \

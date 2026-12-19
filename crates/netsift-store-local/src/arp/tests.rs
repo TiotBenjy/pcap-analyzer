@@ -301,6 +301,227 @@ fn a_range_keeps_the_messages_and_overlapping_bindings() {
     assert_eq!(period(&conn, Some(empty)).unwrap(), None);
 }
 
+/// Bindings of many senders over time: a few addresses claimed by several MAC addresses, one
+/// MAC address claiming several addresses, couples seen once or along the whole capture.
+fn fill_random(conn: &Connection) {
+    let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+    let mut next = move |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    for i in 0..3_000_i64 {
+        let ts = i * 7 + i64::try_from(next(5)).unwrap();
+        let kind = KINDS[usize::try_from(next(4)).unwrap()];
+        let ip = u8::try_from(next(24)).unwrap();
+        let mac = u8::try_from(next(12)).unwrap();
+        row(
+            ts,
+            kind,
+            (ip, mac),
+            u8::try_from(next(30)).unwrap(),
+            next(9) == 0,
+        )
+        .insert(conn)
+        .unwrap();
+    }
+    conn.execute(
+        "INSERT INTO hosts (ip, first_ts, last_ts, names, category, country) \
+         VALUES ('192.168.1.3', 0, 1, '[\"nas\"]', 'private', NULL)",
+        [],
+    )
+    .unwrap();
+}
+
+/// Ranges of the equivalence tests over [`fill_random`] (about 21 000 ns).
+fn ranges() -> Vec<Option<TimeRange>> {
+    let mut out = vec![None];
+    for (from, to) in [
+        (0, 21_100),
+        (5_000, 5_100),
+        (7_000, 7_007),
+        (10_000, 16_000),
+        (20_990, 30_000),
+        (100, 100),
+        (40_000, 50_000),
+    ] {
+        out.push(TimeRange::new(from, to));
+    }
+    out
+}
+
+/// The figures and the conflicts of the view before P6.6a.
+fn former_figures(conn: &Connection, range: Option<TimeRange>) -> BindingFigures {
+    let a = and_overlap(range, "first_ts", "last_ts");
+    query_row_ranged(
+        conn,
+        &format!(
+            "SELECT count(*), count(DISTINCT ip), \
+                    (SELECT count(*) FROM (SELECT ip FROM arp_bindings WHERE 1{a} \
+                     GROUP BY ip HAVING count(*) > 1)) \
+             FROM arp_bindings WHERE 1{a}"
+        ),
+        &[],
+        range,
+        |r| {
+            Ok(BindingFigures {
+                bindings: count(r.get(0)?),
+                addresses: count(r.get(1)?),
+                conflicts: count(r.get(2)?),
+            })
+        },
+    )
+    .unwrap()
+}
+
+fn former_heads(
+    conn: &Connection,
+    limit: u32,
+    range: Option<TimeRange>,
+) -> Vec<(IpAddr, u64, EndpointInfo)> {
+    let a = and_overlap(range, "first_ts", "last_ts");
+    query_ranged(
+        conn,
+        &format!(
+            "SELECT c.ip, c.n, h.names, h.category, h.country FROM \
+             (SELECT ip, count(*) AS n FROM arp_bindings WHERE 1{a} GROUP BY ip \
+              HAVING count(*) > 1) c LEFT JOIN hosts h ON h.ip = c.ip \
+             ORDER BY c.n DESC, c.ip LIMIT ?1"
+        ),
+        &[&limit],
+        range,
+        |r| {
+            let raw: String = r.get(0)?;
+            Ok((ip(&raw, 0)?, count(r.get(1)?), endpoint(r, 2)?))
+        },
+    )
+    .unwrap()
+}
+
+/// Every binding the former list gave, in its order: (ip, mac, conflict), and their number.
+fn former_bindings(
+    conn: &Connection,
+    filters: &BindingFilters,
+    range: Option<TimeRange>,
+) -> (Vec<(IpAddr, String, bool)>, u64) {
+    let exists = match range {
+        None => "EXISTS (SELECT 1 FROM arp_bindings o WHERE o.ip = b.ip AND o.mac <> b.mac)",
+        Some(_) => {
+            "EXISTS (SELECT 1 FROM arp_bindings o WHERE o.ip = b.ip AND o.mac <> b.mac \
+             AND o.first_ts < ? AND o.last_ts >= ?)"
+        }
+    };
+    // The placeholders of the select come first.
+    let mut values = overlap_values(range);
+    let mut w = vec!["1".to_owned()];
+    if let Some(q) = filters
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|q| !q.is_empty())
+    {
+        let mut p = String::from("%");
+        for c in q.to_ascii_lowercase().chars() {
+            if matches!(c, '%' | '_' | '\\') {
+                p.push('\\');
+            }
+            p.push(c);
+        }
+        p.push('%');
+        w.push("(b.ip LIKE ? ESCAPE '\\' OR b.mac LIKE ? ESCAPE '\\')".to_owned());
+        values.extend([Value::Text(p.clone()), Value::Text(p)]);
+    }
+    if filters.conflicts {
+        w.push(exists.to_owned());
+        values.extend(overlap_values(range));
+    }
+    if range.is_some() {
+        w.push("b.first_ts < ? AND b.last_ts >= ?".to_owned());
+        values.extend(overlap_values(range));
+    }
+    let w = format!(" WHERE {}", w.join(" AND "));
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT b.ip, b.mac, {exists} FROM arp_bindings b{w} ORDER BY b.first_ts, b.rowid"
+        ))
+        .unwrap();
+    let rows: Vec<(IpAddr, String, bool)> = stmt
+        .query_map(rusqlite::params_from_iter(values), |r| {
+            let raw: String = r.get(0)?;
+            Ok((ip(&raw, 0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let n = u64::try_from(rows.len()).unwrap();
+    (rows, n)
+}
+
+/// P6.6a: the figures, the conflicts and the binding list answer as the former queries, under
+/// every range and filter.
+#[test]
+fn bindings_answer_like_the_former_queries() {
+    let conn = db();
+    fill_random(&conn);
+    let mut conflicting = 0;
+    for range in ranges() {
+        assert_eq!(
+            binding_figures(&conn, range).unwrap(),
+            former_figures(&conn, range),
+            "{range:?}"
+        );
+        for limit in [0, 1, 3, 100] {
+            let (entries, total) = conflicts(&conn, limit, 4, range).unwrap();
+            assert_eq!(total, former_figures(&conn, range).conflicts);
+            let heads: Vec<_> = entries
+                .into_iter()
+                .map(|e| (e.ip, e.mac_count, e.info))
+                .collect();
+            assert_eq!(
+                heads,
+                former_heads(&conn, limit, range),
+                "{range:?} {limit}"
+            );
+        }
+        for filters in [
+            BindingFilters::default(),
+            BindingFilters {
+                conflicts: true,
+                q: None,
+            },
+            BindingFilters {
+                conflicts: false,
+                q: Some(" 168.1.1".to_owned()),
+            },
+            BindingFilters {
+                conflicts: true,
+                q: Some(":0A".to_owned()),
+            },
+            BindingFilters {
+                conflicts: false,
+                q: Some("%".to_owned()),
+            },
+        ] {
+            let (expected, n) = former_bindings(&conn, &filters, range);
+            conflicting += expected.iter().filter(|b| b.2).count();
+            assert_eq!(count_bindings(&conn, &filters, range).unwrap(), n);
+            let mut got = Vec::new();
+            let mut request = PageRequest::first(7);
+            loop {
+                let page = bindings_page(&conn, &filters, &request, range).unwrap();
+                got.extend(page.items.into_iter().map(|b| (b.ip, b.mac, b.conflict)));
+                match page.next_cursor {
+                    Some(c) => request.cursor = Some(c),
+                    None => break,
+                }
+            }
+            assert_eq!(got, expected, "{range:?} {filters:?}");
+        }
+    }
+    assert!(conflicting > 100, "{conflicting}");
+}
+
 /// Forged worst case of `docs/perf/arp.md`: 1 000 000 binding messages over 7 days, half of them
 /// from distinct (IP, MAC) couples (a sweep of spoofed senders), half claiming one address from
 /// distinct MAC addresses, plus a LAN of 200 hosts. Run on demand in release mode:

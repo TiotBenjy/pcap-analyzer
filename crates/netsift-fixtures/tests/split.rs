@@ -119,7 +119,13 @@ fn tcpdump_ring_reuses_its_names() {
     let names: Vec<&str> = chunks.iter().map(|c| c.file_name.as_str()).collect();
     assert_eq!(
         &names[..5],
-        &["ring.pcap0", "ring.pcap1", "ring.pcap2", "ring.pcap0", "ring.pcap1"]
+        &[
+            "ring.pcap0",
+            "ring.pcap1",
+            "ring.pcap2",
+            "ring.pcap0",
+            "ring.pcap1"
+        ]
     );
     assert_eq!(chunks[4].number, 1);
     // Padded to the width of the last number, as tcpdump does (`-W 12`: 00 to 11).

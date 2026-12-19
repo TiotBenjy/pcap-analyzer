@@ -4,6 +4,8 @@
 //! A watch lives in memory only: it is not persisted and not restarted with the server. Its
 //! appends count as imports (`max_imports`, `ServerMonitor::running_imports`, shutdown) and
 //! publish their progress through the event stream of the session, like `POST .../append`.
+//! `POST .../watch/finish` finishes the watch: the last files are appended, the one the capture
+//! tool wrote last included once unchanged (ADR-055), then the watch ends and keeps its state.
 //! `DELETE` stops the watch after the append that runs, if any; `POST .../cancel` cancels that
 //! append (the session keeps what it read, `incomplete`) and ends the watch. A watch that stops on
 //! an error keeps its state, error included, until it is restarted or removed by `DELETE`.
@@ -42,7 +44,9 @@ pub(crate) const MAX_WATCHES: usize = 16;
 pub(crate) const STOP_WAIT: Duration = Duration::from_secs(10);
 
 pub(crate) fn routes() -> Router<Arc<ServerState>> {
-    Router::new().route("/sessions/{id}/watch", post(start).delete(stop))
+    Router::new()
+        .route("/sessions/{id}/watch", post(start).delete(stop))
+        .route("/sessions/{id}/watch/finish", post(finish))
 }
 
 /// Engine settings of a request; 400 when out of bounds.
@@ -78,6 +82,8 @@ pub(crate) struct WatchHandle {
     stop: CancelToken,
     /// Cancels the append that runs (also the token of its import handle) and ends the watch.
     cancel: CancelToken,
+    /// Appends the last files, then ends the watch.
+    finish: CancelToken,
     /// `info.active` is true while the thread runs.
     info: Mutex<WatchInfo>,
     /// Removed by the user while its thread ends: hidden, removed by the thread at its end.
@@ -91,6 +97,7 @@ impl WatchHandle {
         Self {
             stop: CancelToken::new(),
             cancel: CancelToken::new(),
+            finish: CancelToken::new(),
             info: Mutex::new(info),
             dismissed: AtomicBool::new(false),
             finished: (Mutex::new(false), Condvar::new()),
@@ -138,6 +145,7 @@ fn apply(info: &mut WatchInfo, status: &WatchStatus) {
     info.pending = count(u64::try_from(status.pending).unwrap_or(u64::MAX));
     info.open_file.clone_from(&status.open_file);
     info.appending = status.appending;
+    info.finishing |= status.finishing;
 }
 
 pub(crate) struct Registry {
@@ -179,6 +187,21 @@ impl Registry {
             watches.remove(id.as_str());
         }
         Some(handle)
+    }
+
+    /// Asks the watch of a session to finish (ADR-055) and returns its state; 409 when the
+    /// session has no watch running (none, stopped, or removed while its thread ends).
+    pub(crate) fn finish(&self, id: &SessionId) -> Result<WatchInfo, ApiError> {
+        let watches = lock(&self.watches);
+        let handle = watches
+            .get(id.as_str())
+            .filter(|h| h.is_alive() && !h.dismissed.load(Ordering::Acquire))
+            .ok_or_else(|| {
+                ApiError::Conflict("no folder watch runs for this session".to_owned())
+            })?;
+        handle.finish.cancel();
+        handle.update(|i| i.finishing = true);
+        Ok(handle.snapshot())
     }
 
     /// Stops the watch of a session and waits at most `limit` for its thread (deleting the
@@ -343,6 +366,7 @@ fn first_info(folder: &std::path::Path, settings: WatchSettings) -> WatchInfo {
         pending: 0,
         open_file: None,
         appending: false,
+        finishing: false,
         error: None,
     }
 }
@@ -394,6 +418,7 @@ fn run(
         clock: &clock as &dyn WatchClock,
         stop: &handle.stop,
         cancel: &handle.cancel,
+        finish: &handle.finish,
     }
     .run(&mut observer);
     if let Some(e) = &error {
@@ -490,6 +515,22 @@ async fn start(
     .await?;
     let info = spawn(&state, &id, folder, settings)?;
     Ok((StatusCode::ACCEPTED, Json(info)))
+}
+
+/// `POST /sessions/{id}/watch/finish`: finishes the watch (ADR-055): its new files, the one the
+/// capture tool wrote last included, are appended once unchanged, then it ends without error and
+/// keeps its state (`finishing`) until removed. 202 with the state; 409 without a watch running.
+async fn finish(
+    State(state): State<Arc<ServerState>>,
+    UrlPath(id): UrlPath<String>,
+) -> Result<(StatusCode, Json<WatchInfo>), ApiError> {
+    let id = parse_id(&id)?;
+    blocking(&state, move |s| {
+        info(s, &id)?;
+        let info = s.watches.finish(&id)?;
+        Ok((StatusCode::ACCEPTED, Json(info)))
+    })
+    .await
 }
 
 /// `DELETE /sessions/{id}/watch`: stops the watch (after the append that runs) and forgets its

@@ -45,8 +45,8 @@ la session (le rapport le dit). Une plage qui couvre la session est abandonnée 
 | `sources` | fichiers (n°, nom seul, format, état, paquets, taille, début, fin, empreinte des 64 premiers Kio), états, types de liaison, ordre de lecture, anomalies par type et premières anomalies | technique |
 | `traffic` | hôtes principaux (nom, pays, catégorie, envoyé, reçu), catégories, pays, conversations, flux les plus volumineux, protocoles applicatifs, serveurs d'infrastructure par rôle, ports ouverts | technique |
 | `web` | DNS, HTTP, TLS | technique |
-| `files` | SMB, FTP, documents | technique |
-| `messaging` | MQTT, MQTT-SN, IBM MQ, SIP, Telnet | technique |
+| `files` | SMB, fichiers SMB (lus, écrits, extraits, incomplets, partages, chemins, sessions chiffrées), FTP, documents (dont leur origine HTTP, FTP ou SMB) | technique |
+| `messaging` | MQTT (dont WebSocket et sessions TLS : port 8883 ou ALPN `mqtt`, brokers joints en TLS), MQTT-SN (sessions, passerelles, clients, messages, refus, sans connexion, topics), IBM MQ (connexions en clair, refus, messages, sessions TLS : port 1414 ou canal annoncé par SNI, canaux, gestionnaires, files), SIP, Telnet | technique |
 | `local` | ARP, Ethernet, SSDP | technique |
 | `indicators` | adresses publiques, noms DNS, noms TLS, hôtes HTTP, JA3, JA4, certificats (SHA-256, sujet, émetteur, expiration), fichiers extraits (SHA-256, nom, format, taille) | technique |
 | `credentials` | totaux (en clair, récupérables), par protocole, 50 identifiants (protocole, type, état, client, serveur, utilisateur, domaine, secret, flux) | technique |
@@ -54,20 +54,24 @@ la session (le rapport le dit). Une plage qui couvre la session est abandonnée 
 
 Une section par protocole est déclarée comme des données (`collect/modules.rs` : table principale,
 chiffres, listes) : « non analysé » si la table manque ou a été ajoutée après l'import (ADR-013), « rien
-observé » si son compteur principal est nul. La synthèse lit en plus quelques chiffres transverses
+observé » si tous ses chiffres sont nuls (MQTT vu seulement en TLS, ou des sessions SMB chiffrées sans fichier, ne
+sont pas « rien »). Les fichiers SMB forment leur propre section (table `smb_files`, migration 2300) : une session
+importée avant P5.25 les dit « non analysés » au lieu de « rien observé ». Les listes ne fusionnent pas des éléments de contextes différents : chemins SMB préfixés par leur partage (`\\serveur\partage\chemin`), files IBM MQ suivies de leur gestionnaire, identifiants de topic MQTT-SN sans nom précédés de leur passerelle (`passerelle id n`). Les sessions TLS de MQTT et d'IBM MQ sont
+lues par les index partiels de leurs vues (`tls_sessions_mqtt`, `tls_sessions_ibm_mq`, même expression, vérifié par
+un test de plan). La synthèse lit en plus quelques chiffres transverses
 (`Observed` : noms DNS distincts, noms de serveurs joints, documents, identifiants, modules vus).
 
 ### Règles de risque
 
 Chaque règle a un identifiant stable, une gravité fixe, une requête de comptage (tous les éléments) et
 une requête de preuves (les 10 premiers) ; sa condition exacte est écrite dans l'annexe. Une règle est sautée
-quand aucune de ses tables n'a été analysée (`cleartext-remote-access` lit Telnet et FTP : l'une suffit).
+quand aucune de ses tables n'a été analysée (`cleartext-remote-access` lit Telnet, FTP et IBM MQ : l'une suffit).
 
 | Identifiant | Gravité | Condition | Preuve |
 |---|---|---|---|
 | `cleartext-credentials` | élevée | identifiant `plaintext` | flux, client, serveur, protocole, utilisateur |
 | `crackable-hashes` | moyenne | identifiant `recoverable` (NTLM...) | flux, utilisateur, type |
-| `cleartext-remote-access` | moyenne | session Telnet, ou FTP jamais passée en TLS | flux, utilisateur, résultat |
+| `cleartext-remote-access` | moyenne | session Telnet, FTP jamais passée en TLS, ou connexion IBM MQ lue en clair (hors TLS, quelle que soit son issue) | flux, protocole, utilisateur, résultat, canal (IBM MQ) |
 | `obsolete-tls` | moyenne | version négociée < TLS 1.2 | flux, nom du serveur, version |
 | `weak-cipher` | moyenne | suite négociée marquée faible | flux, suite |
 | `certificate-issues` | faible | certificat expiré, pas encore valide, auto-signé ou clé courte | flux, problèmes |
@@ -75,9 +79,11 @@ quand aucune de ses tables n'a été analysée (`cleartext-remote-access` lit Te
 | `sip-scanner` | moyenne | message SIP d'un outil de balayage (`scanner`), par source et outil | premier flux, outil, messages |
 | `unusual-port` | faible | service reconnu par son contenu (SSH, HTTP, FTP, SMTP, POP3, IMAP, VNC, SMB, RTSP) hors de ses ports standard ou courants (HTTP aussi sur 81, 631, 3000, 5000, 5985, 8000 à 8888, 9000, 9001, 9090, 9200...) ; TLS non jugé | premier flux vers le port, service |
 | `mqtt-no-auth` | moyenne | connexion MQTT acceptée sans aucune authentification | flux, identifiant client |
+| `mqtt-sn-public` | moyenne | session MQTT-SN dont la passerelle ou le client a une adresse publique (catégorie de `hosts`) : ni authentification ni chiffrement dans MQTT-SN 1.2 | trame qui a ouvert la session, client, passerelle, identifiant client |
 | `ibm-mq-system-channel` | moyenne | connexion IBM MQ sur un canal `SYSTEM.*` non rejetée | flux, canal, gestionnaire, utilisateur |
 | `misleading-document` | moyenne | document dont extension et contenu divergent (ADR-039) | flux, fichier, format réel, type déclaré |
 | `smb1` | moyenne | session SMB1 | flux, dialecte |
+| `smb-executable-write` | moyenne | fichier écrit en SMB2/3, écriture non refusée, dont le nom finit par une extension de programme ou de script (`EXECUTABLE_EXTENSIONS` : exe, dll, ps1, bat, vbs, msi..., lue dans les 16 derniers caractères du chemin ; pas `lnk`, que les profils itinérants et la redirection de dossiers écrivent sans cesse ; un flux de données alternatif `a.exe:flux` n'est pas vu), ou dont le contenu est un programme (PE, ELF, Mach-O), ou écrit sur un partage d'administration (`ADMIN$`, lettre de lecteur suivie de `$`) ; fichier ponctuel (`ts`, première donnée) | flux, partage, fichier, format réel |
 | `arp-conflict` | moyenne | adresse IPv4 liée à plusieurs MAC sur la période | trame du premier message ARP de l'adresse dans la période, MAC |
 
 Les numéros de trame sont ceux de l'application (à partir de 0 dans l'ordre de lecture ; Wireshark
@@ -167,7 +173,8 @@ carte parmi les modules de l'Overview :
 
 - carte « Nouveau rapport » : rapport (Synthèse / Technique, avec une phrase qui décrit chacun), langue
   (celle de l'interface par défaut), format (HTML / PDF, HTML par défaut, avec une phrase qui décrit chacun), étendue (« Toute la session | Plage horaire », mêmes libellés et même
-  ordre que Save PCAP, plage active par défaut ; la période affichée avec le fuseau), sections (technique seulement, cases, Toutes / Aucune, au moins une),
+  ordre que Save PCAP, plage active par défaut ; l'aide donne seulement la période couverte, avec le fuseau,
+  « Période : … », sans répéter le choix), sections (technique seulement, cases, Toutes / Aucune, au moins une),
   interrupteur « Afficher les identifiants » (désactivé par défaut, avertissement quand il est activé),
   bouton « Générer » (désactivé en lecture seule, avec la raison) ;
 - libellés à gauche à partir de 640 px, au-dessus en dessous ;

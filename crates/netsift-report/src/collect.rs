@@ -11,7 +11,7 @@
 
 mod credentials;
 mod indicators;
-mod modules;
+pub(crate) mod modules;
 mod overview;
 mod traffic;
 

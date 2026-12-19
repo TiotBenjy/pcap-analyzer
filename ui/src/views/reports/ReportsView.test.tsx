@@ -134,11 +134,16 @@ describe('Reports view', () => {
     renderApp(`/sessions/${ID}/reports?from_us=${range.fromUs}&to_us=${range.toUs}`);
     await screen.findByText('No report yet');
     expect(screen.getByRole('radio', { name: 'Time range' })).toBeChecked();
+    // The hint gives the period, without repeating the choice of the scope control.
+    expect(screen.getAllByText(/^Period: /)).toHaveLength(1);
+    expect(screen.queryByText(/^(Whole session|Time range): /)).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Generate' }));
     await waitFor(() => {
       expect(reportsApi.startReport).toHaveBeenLastCalledWith(ID, expect.objectContaining({ from_us: range.fromUs, to_us: range.toUs }));
     });
     await user.click(screen.getByText('Whole session', { exact: true }));
+    expect(screen.getAllByText(/^Period: /)).toHaveLength(1);
+    expect(screen.getAllByText('Whole session', { exact: true })).toHaveLength(1);
     await user.click(screen.getByRole('button', { name: 'Generate' }));
     await waitFor(() => {
       expect(reportsApi.startReport).toHaveBeenCalledTimes(2);

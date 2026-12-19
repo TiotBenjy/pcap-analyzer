@@ -12,6 +12,31 @@ use super::{Window, count, top};
 use crate::Result;
 use crate::model::{ListKey, Metric, MetricKey, Module, ModuleData, Observed, TopList};
 
+/// TLS sessions of MQTT: the expression of the partial index `tls_sessions_mqtt`
+/// (`1601_mqtt_tls.sql`), repeated as is so that SQLite reads through it.
+macro_rules! mqtt_tls {
+    () => {
+        "(server_port = 8883 OR alpn IN ('mqtt', 'x-amzn-mqtt-ca') \
+         OR instr(alpn_offered, '\"mqtt\"') > 0 OR instr(alpn_offered, '\"x-amzn-mqtt-ca\"') > 0)"
+    };
+}
+
+/// TLS sessions of IBM MQ: the expression of the partial index `tls_sessions_ibm_mq`
+/// (`1901_ibm_mq_tls.sql`).
+macro_rules! ibm_mq_tls {
+    () => {
+        "(server_port = 1414 OR mq_channel IS NOT NULL)"
+    };
+}
+
+/// `ip:port` of the server of a TLS session (`[ip]:port` for IPv6).
+macro_rules! server_endpoint {
+    () => {
+        "CASE WHEN instr(server_ip, ':') > 0 THEN '[' || server_ip || ']' ELSE server_ip END \
+         || ':' || server_port"
+    };
+}
+
 pub struct Spec {
     pub module: Module,
     /// Main table: absent or added after the import means "not analyzed" (ADR-013).
@@ -186,6 +211,56 @@ pub static SPECS: &[Spec] = &[
         ],
     },
     Spec {
+        module: Module::SmbFiles,
+        table: "smb_files",
+        metrics: &[
+            (
+                MetricKey::SmbFiles,
+                "SELECT count(*) FROM smb_files WHERE ts >= ?1 AND ts < ?2",
+            ),
+            (
+                MetricKey::SmbFilesRead,
+                "SELECT count(*) FROM smb_files WHERE direction = 'read' AND ts >= ?1 AND ts < ?2",
+            ),
+            (
+                MetricKey::SmbFilesWritten,
+                "SELECT count(*) FROM smb_files WHERE direction = 'write' AND ts >= ?1 AND ts < ?2",
+            ),
+            (
+                MetricKey::SmbFilesStored,
+                "SELECT count(*) FROM smb_files WHERE sha256 IS NOT NULL AND ts >= ?1 AND ts < ?2",
+            ),
+            (
+                MetricKey::SmbFilesIncomplete,
+                "SELECT count(*) FROM smb_files WHERE status <> 'complete' AND ts >= ?1 AND ts < ?2",
+            ),
+            (
+                MetricKey::SmbFileBytes,
+                "SELECT sum(bytes) FROM smb_files WHERE ts >= ?1 AND ts < ?2",
+            ),
+            (
+                // Same migration as `smb_files` (2300): not analyzed together.
+                MetricKey::SmbEncryptedSessions,
+                "SELECT count(*) FROM smb_sessions WHERE encrypted <> 0 \
+                 AND first_ts < ?2 AND last_ts >= ?1",
+            ),
+        ],
+        lists: &[
+            (
+                ListKey::SmbFileShares,
+                "SELECT coalesce(share, ''), count(*) FROM smb_files \
+                 WHERE ts >= ?1 AND ts < ?2 GROUP BY 1",
+            ),
+            (
+                // The same path on two shares is two files: `\\server\share\path`, as the
+                // Documents view names them (the path alone when the share was not seen).
+                ListKey::SmbFilePaths,
+                "SELECT coalesce(share || '\\' || path, path), count(*) FROM smb_files \
+                 WHERE ts >= ?1 AND ts < ?2 GROUP BY 1",
+            ),
+        ],
+    },
+    Spec {
         module: Module::Ftp,
         table: "ftp_sessions",
         metrics: &[
@@ -240,11 +315,18 @@ pub static SPECS: &[Spec] = &[
                  AND first_ts < ?2 AND last_ts >= ?1",
             ),
         ],
-        lists: &[(
-            ListKey::DocumentFormats,
-            "SELECT coalesce(format, ''), count(*) FROM documents \
-             WHERE first_ts < ?2 AND last_ts >= ?1 GROUP BY 1",
-        )],
+        lists: &[
+            (
+                ListKey::DocumentFormats,
+                "SELECT coalesce(format, ''), count(*) FROM documents \
+                 WHERE first_ts < ?2 AND last_ts >= ?1 GROUP BY 1",
+            ),
+            (
+                ListKey::DocumentSources,
+                "SELECT source, count(*) FROM documents \
+                 WHERE first_ts < ?2 AND last_ts >= ?1 GROUP BY 1",
+            ),
+        ],
     },
     Spec {
         module: Module::Mqtt,
@@ -269,6 +351,19 @@ pub static SPECS: &[Spec] = &[
                 "SELECT count(DISTINCT topic) FROM mqtt_topic_flows \
                  WHERE first_ts < ?2 AND last_ts >= ?1",
             ),
+            (
+                MetricKey::MqttWebSocket,
+                "SELECT count(*) FROM mqtt_connections WHERE transport = 'ws' \
+                 AND first_ts < ?2 AND last_ts >= ?1",
+            ),
+            (
+                MetricKey::MqttTlsSessions,
+                concat!(
+                    "SELECT count(*) FROM tls_sessions WHERE ",
+                    mqtt_tls!(),
+                    " AND ts >= ?1 AND ts < ?2"
+                ),
+            ),
         ],
         lists: &[
             (
@@ -281,6 +376,17 @@ pub static SPECS: &[Spec] = &[
                 ListKey::MqttTopics,
                 "SELECT topic, sum(messages) FROM mqtt_topic_flows \
                  WHERE first_ts < ?2 AND last_ts >= ?1 GROUP BY 1",
+            ),
+            (
+                ListKey::MqttTlsBrokers,
+                concat!(
+                    "SELECT ",
+                    server_endpoint!(),
+                    " || coalesce(' (' || lower(sni) || ')', ''), count(*) \
+                     FROM tls_sessions WHERE ",
+                    mqtt_tls!(),
+                    " AND ts >= ?1 AND ts < ?2 GROUP BY 1"
+                ),
             ),
         ],
     },
@@ -297,13 +403,47 @@ pub static SPECS: &[Spec] = &[
                 "SELECT count(DISTINCT gateway_ip || ':' || gateway_port) FROM mqttsn_sessions \
                  WHERE first_ts < ?2 AND last_ts >= ?1",
             ),
+            (
+                // A client by its ClientId, else by its address (connectionless, picked up midway).
+                MetricKey::MqttSnClients,
+                "SELECT count(DISTINCT coalesce('id:' || client_id, 'ip:' || client_ip)) \
+                 FROM mqttsn_sessions WHERE first_ts < ?2 AND last_ts >= ?1",
+            ),
+            (
+                MetricKey::MqttSnPublished,
+                "SELECT sum(publish_c2g + publish_g2c) FROM mqttsn_sessions \
+                 WHERE first_ts < ?2 AND last_ts >= ?1",
+            ),
+            (
+                MetricKey::MqttSnRejected,
+                "SELECT count(*) FROM mqttsn_sessions WHERE result = 'rejected' \
+                 AND first_ts < ?2 AND last_ts >= ?1",
+            ),
+            (
+                MetricKey::MqttSnConnectionless,
+                "SELECT count(*) FROM mqttsn_sessions WHERE kind = 'connectionless' \
+                 AND first_ts < ?2 AND last_ts >= ?1",
+            ),
         ],
-        lists: &[(
-            ListKey::MqttSnGateways,
-            "SELECT CASE WHEN instr(gateway_ip, ':') > 0 THEN '[' || gateway_ip || ']' ELSE gateway_ip END \
-             || ':' || gateway_port, count(*) FROM mqttsn_sessions \
-             WHERE first_ts < ?2 AND last_ts >= ?1 GROUP BY 1",
-        )],
+        lists: &[
+            (
+                ListKey::MqttSnGateways,
+                "SELECT CASE WHEN instr(gateway_ip, ':') > 0 THEN '[' || gateway_ip || ']' ELSE gateway_ip END \
+                 || ':' || gateway_port, count(*) FROM mqttsn_sessions \
+                 WHERE first_ts < ?2 AND last_ts >= ?1 GROUP BY 1",
+            ),
+            (
+                // A topic id without a name (predefined or unresolved) only means something to its
+                // gateway: `gateway id n`, never merged with the same id of another gateway. The
+                // bucket of the topics beyond the bound (no type) is left out.
+                ListKey::MqttSnTopics,
+                "SELECT coalesce(topic, (SELECT CASE WHEN instr(s.gateway_ip, ':') > 0 \
+                   THEN '[' || s.gateway_ip || ']' ELSE s.gateway_ip END || ':' || s.gateway_port \
+                   FROM mqttsn_sessions s WHERE s.id = session_id) || ' id ' || topic_id), \
+                   sum(messages) FROM mqttsn_topic_sessions \
+                 WHERE topic_type IS NOT NULL AND first_ts < ?2 AND last_ts >= ?1 GROUP BY 1",
+            ),
+        ],
     },
     Spec {
         module: Module::IbmMq,
@@ -323,6 +463,24 @@ pub static SPECS: &[Spec] = &[
                 "SELECT count(*) FROM mq_connections WHERE upper(channel) LIKE 'SYSTEM.%' \
                  AND first_ts < ?2 AND last_ts >= ?1",
             ),
+            (
+                MetricKey::IbmMqRejected,
+                // `+`: under a range, through the span index rather than the login index.
+                "SELECT count(*) FROM mq_connections WHERE +login = 'rejected' \
+                 AND first_ts < ?2 AND last_ts >= ?1",
+            ),
+            (
+                MetricKey::IbmMqMessages,
+                "SELECT sum(puts + gets) FROM mq_connections WHERE first_ts < ?2 AND last_ts >= ?1",
+            ),
+            (
+                MetricKey::IbmMqTlsSessions,
+                concat!(
+                    "SELECT count(*) FROM tls_sessions WHERE ",
+                    ibm_mq_tls!(),
+                    " AND ts >= ?1 AND ts < ?2"
+                ),
+            ),
         ],
         lists: &[
             (
@@ -334,6 +492,15 @@ pub static SPECS: &[Spec] = &[
                 ListKey::IbmMqQueueManagers,
                 "SELECT coalesce(qmgr, qmgr_requested, ''), count(*) FROM mq_connections \
                  WHERE first_ts < ?2 AND last_ts >= ?1 GROUP BY 1",
+            ),
+            (
+                // A queue belongs to its queue manager: `name (queue manager)`, never merged with
+                // the queue of the same name of another manager. The empty name is the bucket of
+                // the objects beyond the bound.
+                ListKey::IbmMqQueues,
+                "SELECT object_name || CASE WHEN object_qmgr <> '' THEN ' (' || object_qmgr || ')' \
+                   ELSE '' END, sum(puts + gets) FROM mq_objects \
+                 WHERE object_name <> '' AND first_ts < ?2 AND last_ts >= ?1 GROUP BY 1",
             ),
         ],
     },
@@ -469,7 +636,7 @@ pub fn observed(conn: &Connection, w: Window) -> Result<Observed> {
             continue;
         };
         let n = count(conn, sql, w)?;
-        if n > 0 {
+        if n > 0 || seen_besides_main(conn, spec, w)? {
             modules.push((spec.module, n));
         }
         match spec.module {
@@ -517,6 +684,17 @@ pub fn observed(conn: &Connection, w: Window) -> Result<Observed> {
     }
     o.modules = modules;
     Ok(o)
+}
+
+/// True when a figure other than the main one is not zero (MQTT seen over TLS only, encrypted
+/// SMB sessions without any file...): the first one found ends the search.
+fn seen_besides_main(conn: &Connection, spec: &Spec, w: Window) -> Result<bool> {
+    for (_, sql) in spec.metrics.iter().skip(1) {
+        if count(conn, sql, w)? > 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Reads one protocol section (empty when its analyzer did not run on the session).
@@ -578,6 +756,56 @@ mod tests {
             assert!(data.metrics.iter().all(|m| m.value == 0));
             let ranged = Window::new(netsift_store::TimeRange::new(0, 10));
             read(session.conn(), spec, ranged).unwrap();
+        }
+    }
+
+    /// The TLS sessions of MQTT and IBM MQ are read through their partial index (the condition is
+    /// the index's own), over the whole session and under a range.
+    #[test]
+    fn tls_sessions_of_brokers_use_their_partial_index() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let session =
+            netsift_store::Session::open(tmp.path().join("s"), netsift_store::OpenMode::ReadWrite)
+                .unwrap();
+        let conn = session.conn();
+        let queries = [
+            (MetricKey::MqttTlsSessions, "tls_sessions_mqtt"),
+            (MetricKey::IbmMqTlsSessions, "tls_sessions_ibm_mq"),
+        ];
+        for (key, index) in queries {
+            let sql = SPECS
+                .iter()
+                .flat_map(|s| s.metrics.iter())
+                .find(|(k, _)| *k == key)
+                .map(|(_, sql)| *sql)
+                .unwrap();
+            let lists = SPECS
+                .iter()
+                .flat_map(|s| s.lists.iter())
+                .filter(|(k, _)| *k == ListKey::MqttTlsBrokers && key == MetricKey::MqttTlsSessions)
+                .map(|(_, sql)| *sql);
+            for sql in std::iter::once(sql).chain(lists) {
+                for w in [
+                    Window::new(None),
+                    Window::new(netsift_store::TimeRange::new(0, 10)),
+                ] {
+                    let text = super::super::sql_for(sql, w);
+                    let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {text}")).unwrap();
+                    let n = stmt.parameter_count();
+                    let plan: Vec<String> = stmt
+                        .query_map(
+                            rusqlite::params_from_iter(std::iter::repeat_n(1_i64, n)),
+                            |r| r.get::<_, String>(3),
+                        )
+                        .unwrap()
+                        .map(|r| r.unwrap())
+                        .collect();
+                    assert!(
+                        plan.iter().any(|p| p.contains(index)),
+                        "{key:?} {w:?}: {plan:?}"
+                    );
+                }
+            }
         }
     }
 }

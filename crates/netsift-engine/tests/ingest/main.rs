@@ -7,6 +7,7 @@
 
 // REGISTRATION POINT: one line per protocol module, sorted.
 mod arp;
+mod detection;
 mod ibm_mq;
 mod mqtt;
 mod mqtt_sn;

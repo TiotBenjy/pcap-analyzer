@@ -174,6 +174,9 @@ pub struct TlsSessionItem {
     pub leaf_subject_cn: Option<String>,
     /// `expired`, `not_yet_valid`, `self_signed`, `weak_key` (at the time of the session).
     pub cert_issues: Vec<String>,
+    /// Text protocol upgraded to TLS on this connection before the handshake (`smtp`, `imap`,
+    /// `pop3`, `ftp`), `null` for a connection that started with TLS.
+    pub starttls: Option<String>,
 }
 
 /// A code point with its registry name.
@@ -323,6 +326,7 @@ fn session_item(s: TlsSessionEntry) -> TlsSessionItem {
         leaf_sha256: s.leaf_sha256,
         leaf_subject_cn: s.leaf_subject_cn,
         cert_issues: issue_names(s.cert_issues),
+        starttls: s.starttls,
     }
 }
 

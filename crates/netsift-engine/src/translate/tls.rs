@@ -100,6 +100,7 @@ pub(super) fn session_row(s: TlsSession) -> TlsSessionRow {
         server_port: s.server.port,
         sni: s.sni().map(str::to_owned),
         mq_channel: s.mq_channel(),
+        starttls: s.starttls.map(|p| p.as_str().to_owned()),
         offered_version: s.offered_version(),
         version: s.version(),
         cipher_suite: s.server_hello.as_ref().map(|sh| sh.cipher_suite),

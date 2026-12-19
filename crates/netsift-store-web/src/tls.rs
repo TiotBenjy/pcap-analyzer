@@ -166,6 +166,9 @@ pub struct TlsSessionRow {
     /// IBM MQ channel announced by the server name (`<mapped name>.chl.mq.ibm.com`), computed by
     /// the analyzer (`tls_sessions.mq_channel`, migration `1901_ibm_mq_tls.sql`).
     pub mq_channel: Option<String>,
+    /// Text protocol upgraded to TLS before the handshake (`ftp`, `imap`, `pop3`, `smtp`),
+    /// `tls_sessions.starttls` (migration `3100_starttls.sql`).
+    pub starttls: Option<String>,
     pub offered_version: Option<u16>,
     pub version: Option<u16>,
     pub cipher_suite: Option<u16>,
@@ -243,9 +246,9 @@ impl TlsSessionRow {
                  sni, offered_version, version, cipher_suite, cipher_name, cipher_weak, \
                  alpn_offered, alpn, ja3, ja3_hash, ja4, compression, resumed, outcome, \
                  alert_level, alert_desc, alert_from, cert_status, cert_count, leaf_sha256, \
-                 cert_issues, mq_channel) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, \
-                 ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, \
-                 ?28) \
+                 cert_issues, mq_channel, starttls) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, \
+                 ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, \
+                 ?26, ?27, ?28, ?29) \
                  ON CONFLICT (id) DO NOTHING",
             )?
             .execute(params![
@@ -278,6 +281,7 @@ impl TlsSessionRow {
                 leaf,
                 self.cert_issues,
                 self.mq_channel,
+                self.starttls,
             ])?;
         if inserted == 0 {
             return Ok(()); // replayed session: everything below is already there
@@ -458,13 +462,15 @@ pub struct TlsSessionEntry {
     pub leaf_sha256: Option<String>,
     pub leaf_subject_cn: Option<String>,
     pub cert_issues: u32,
+    /// Text protocol upgraded to TLS before the handshake (`smtp`...).
+    pub starttls: Option<String>,
 }
 
 const SESSION_COLUMNS: &str = "s.id, s.ts, s.client_ip, s.client_port, s.server_ip, \
     s.server_port, s.sni, s.offered_version, s.version, s.cipher_suite, s.cipher_name, \
     s.cipher_weak, s.alpn_offered, s.alpn, s.ja3, s.ja3_hash, s.ja4, s.compression, s.resumed, \
     s.outcome, s.alert_level, s.alert_desc, s.alert_from, s.cert_status, s.cert_count, \
-    s.leaf_sha256, c.subject_cn, s.cert_issues";
+    s.leaf_sha256, c.subject_cn, s.cert_issues, s.starttls";
 
 const SESSION_FROM: &str =
     "tls_sessions AS s LEFT JOIN tls_certificates AS c ON c.sha256 = s.leaf_sha256";
@@ -506,6 +512,7 @@ impl TlsSessionEntry {
             leaf_sha256: r.get(25)?,
             leaf_subject_cn: r.get(26)?,
             cert_issues: r.get(27)?,
+            starttls: r.get(28)?,
         })
     }
 }

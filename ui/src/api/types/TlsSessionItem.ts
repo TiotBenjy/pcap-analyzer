@@ -28,4 +28,9 @@ cert_status: string, cert_count: number, leaf_sha256: string | null, leaf_subjec
 /**
  * `expired`, `not_yet_valid`, `self_signed`, `weak_key` (at the time of the session).
  */
-cert_issues: Array<string>, };
+cert_issues: Array<string>, 
+/**
+ * Text protocol upgraded to TLS on this connection before the handshake (`smtp`, `imap`,
+ * `pop3`, `ftp`), `null` for a connection that started with TLS.
+ */
+starttls: string | null, };

@@ -38,7 +38,7 @@ pub mod registry;
 
 pub use netsift_analyze_core::{
     Analyzer, AnalyzerId, AppProto, BlobRef, Credential, RecordSink, SecretState, analyzer,
-    classify, credential, geo, lift, services,
+    classify, credential, detect, geo, lift, services,
 };
 pub use netsift_dissect as dissect;
 pub use netsift_flow as flow;

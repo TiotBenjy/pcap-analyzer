@@ -102,6 +102,7 @@ export const tlsEn = {
       time: 'Time',
       client: 'Client',
       server: 'Server',
+      starttls: 'Upgraded from',
       sni: 'Server name (SNI)',
       offered: 'Highest version offered',
       version: 'Negotiated version',
@@ -144,6 +145,12 @@ export const tlsEn = {
     outcome: {
       complete: 'Complete',
       partial: 'Partial',
+    },
+    starttls: {
+      ftp: 'FTP (AUTH TLS)',
+      imap: 'IMAP (STARTTLS)',
+      pop3: 'POP3 (STLS)',
+      smtp: 'SMTP (STARTTLS)',
     },
     yes: 'Yes',
     no: 'No',
@@ -296,6 +303,7 @@ export const tlsFr: Widen<typeof tlsEn> = {
       time: 'Heure',
       client: 'Client',
       server: 'Serveur',
+      starttls: 'Passage en TLS depuis',
       sni: 'Nom de serveur (SNI)',
       offered: 'Version la plus haute proposée',
       version: 'Version négociée',
@@ -338,6 +346,12 @@ export const tlsFr: Widen<typeof tlsEn> = {
     outcome: {
       complete: 'Complète',
       partial: 'Partielle',
+    },
+    starttls: {
+      ftp: 'FTP (AUTH TLS)',
+      imap: 'IMAP (STARTTLS)',
+      pop3: 'POP3 (STLS)',
+      smtp: 'SMTP (STARTTLS)',
     },
     yes: 'Oui',
     no: 'Non',

@@ -548,3 +548,83 @@ fn looks_like_tls_prefixes() {
     assert!(!looks_like_tls(&[23, 3, 3], 1));
     assert!(!looks_like_tls(&[], 1));
 }
+
+#[test]
+fn starttls_handshakes_are_analyzed_and_marked() {
+    use netsift_fixtures::detection::{self, TextProto};
+    let (ws, server) = (hosts::workstation(), hosts::web_server());
+    let mut sc = Scenario::new();
+    for proto in TextProto::ALL {
+        let hs = TlsHandshake {
+            complete: true,
+            ..TlsHandshake::new(&format!("{}.example.test", proto.label()))
+        };
+        // On the well-known port, and on a port that identifies nothing.
+        detection::starttls(&mut sc, (ws, server, proto.port()), proto, &hs);
+        detection::starttls(&mut sc, (ws, server, proto.port() + 10_000), proto, &hs);
+    }
+    let (sessions, out) = analyze(sc.packets());
+    let got: Vec<(u16, Option<&str>, Option<&str>, Outcome, CertStatus)> = sessions
+        .iter()
+        .map(|s| {
+            (
+                s.server.port,
+                s.starttls.map(AppProto::as_str),
+                s.sni(),
+                s.outcome,
+                s.cert_status,
+            )
+        })
+        .collect();
+    let mut expected = Vec::new();
+    for proto in TextProto::ALL {
+        for port in [proto.port(), proto.port() + 10_000] {
+            expected.push((
+                port,
+                Some(proto.label()),
+                Some(format!("{}.example.test", proto.label())),
+                Outcome::Complete,
+                CertStatus::Present,
+            ));
+        }
+    }
+    let expected: Vec<_> = expected
+        .iter()
+        .map(|(p, l, sni, o, c)| (*p, *l, sni.as_deref(), *o, *c))
+        .collect();
+    assert_eq!(got, expected);
+    // One certificate per name, stored once.
+    assert_eq!(out.blobs.len(), TextProto::ALL.len());
+    // The session starts with the ClientHello, after the clear-text exchange.
+    let first = sc.packets().iter().map(|p| p.ts_ns).min().unwrap();
+    assert!(sessions.iter().all(|s| s.ts_ns > first));
+}
+
+#[test]
+fn text_protocols_without_upgrade_and_look_alikes_have_no_session() {
+    use netsift_fixtures::credentials as fx;
+    let (ws, server) = (hosts::workstation(), hosts::web_server());
+    let mut sc = Scenario::new();
+    fx::smtp_auth(&mut sc, ws, server, fx::SaslMech::Plain, "u", "p", true);
+    fx::pop3_login_on(&mut sc, (ws, server, 1110), "u", "p");
+    netsift_fixtures::detection::look_alikes(&mut sc, ws, server);
+    // A refused STARTTLS followed by bytes that look like TLS is not an upgrade.
+    let mut s = sc.tcp_open(ws, server, &TcpOptions::new(25));
+    s.server_send(b"220 mx ESMTP\r\n");
+    s.client_send(b"STARTTLS\r\n");
+    s.server_send(b"454 4.7.0 TLS not available\r\n");
+    s.client_send(&wire::client_hello_record(&wire::ClientHello {
+        version: 0x0303,
+        random: [7; 32],
+        session_id: Vec::new(),
+        cipher_suites: vec![0xc02b],
+        sni: Some("mx.example.test".to_owned()),
+        alpn: Vec::new(),
+        supported_versions: Vec::new(),
+        key_share_groups: Vec::new(),
+        grease: None,
+    }));
+    s.close();
+    let (sessions, _) = analyze(sc.packets());
+    assert_eq!(sessions.len(), 0, "{sessions:?}");
+}

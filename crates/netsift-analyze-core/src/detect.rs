@@ -345,6 +345,11 @@ impl SniffTable {
         }
     }
 
+    /// True while the sniffer of a flow waits for more bytes.
+    pub fn is_pending(&self, id: FlowId) -> bool {
+        matches!(self.flows.get(&id), Some(Entry::Pending(_)))
+    }
+
     /// Forgets a flow (at its end).
     pub fn remove(&mut self, id: FlowId) {
         if let Some(Entry::Pending(_)) = self.flows.remove(&id) {

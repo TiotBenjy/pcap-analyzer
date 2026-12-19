@@ -11,16 +11,22 @@
 //!   a unicast destination and neither endpoint being the frame's own BSSID (addr3), by pair.
 //!
 //! Every decision is local to one frame, so the result is purely additive: it depends neither on
-//! the number of flow shards nor on the chunk boundaries (802.11 management frames all reach
-//! shard 0 anyway, having no IP layer). The maps are bounded per shard and flushed when one is
-//! full, when packet time advances by `flush_interval_ns`, and at the end; the store adds the
-//! deltas up (saturating counters, `first_ts` = min, `last_ts` = max, SSID / channel / encryption
-//! = the strongest value), so flush moments do not change the result.
+//! the number of flow shards nor on the chunk boundaries. Frames without an IP layer (management,
+//! control, non-IP data) all reach shard 0, but a data frame that carries IP (LLC/SNAP) goes to
+//! the shard of its IP pair, so the deltas of one row may come from several shards. The maps are
+//! bounded per shard and flushed when one is full, when packet time advances by
+//! `flush_interval_ns`, and at the end; the store adds the deltas up (saturating counters,
+//! `first_ts` = min, `last_ts` = max, SSID / channel / encryption = the largest value), so flush
+//! moments and shard counts do not change the result.
+//!
+//! Corrupted frames are skipped whole: a frame whose radiotap header flags a bad FCS, or whose
+//! radiotap / 802.11 header does not decode, adds nothing (its addresses and body cannot be
+//! trusted, and the store keeps the largest SSID and channel, so one bad frame would stick).
 
 use std::collections::HashMap;
 
 use netsift_dissect::mgmt::{self, Encryption};
-use netsift_dissect::{Decoded, MacAddr, WifiFrameType};
+use netsift_dissect::{Decoded, Layer, MacAddr, WifiFrameType};
 use netsift_flow::PacketCtx;
 
 use crate::analyzer::{Analyzer, AnalyzerId, RecordSink};
@@ -196,7 +202,7 @@ impl WifiAnalyzer {
         ap.first_ts = ap.first_ts.min(ts);
         ap.last_ts = ap.last_ts.max(ts);
         if let Some(ssid) = &body.ssid
-            && !ssid.is_empty()
+            && !is_hidden(ssid)
         {
             ap.ssid = Some(ssid.clone());
         }
@@ -302,6 +308,25 @@ fn is_group(mac: MacAddr) -> bool {
     mac == MacAddr::BROADCAST || mac.is_multicast()
 }
 
+/// Whether the 802.11 header of `pkt` can be trusted: no bad FCS flagged by radiotap and no
+/// decoding error in the radiotap or 802.11 header (a truncated header still fills some addresses
+/// and leaves the whole frame as the payload). Errors in the layers above (LLC, IP...) do not
+/// matter here.
+fn trusted(pkt: &Decoded<'_>) -> bool {
+    if pkt.link.radiotap.is_some_and(|r| r.bad_fcs) {
+        return false;
+    }
+    !pkt
+        .error
+        .is_some_and(|e| matches!(e.layer, Layer::Radiotap | Layer::Ieee80211))
+}
+
+/// A hidden network: an SSID element that is empty or only NUL bytes (some access points hide
+/// their name by blanking it rather than leaving it out).
+fn is_hidden(ssid: &[u8]) -> bool {
+    ssid.iter().all(|b| *b == 0)
+}
+
 impl Analyzer<LocalRecord> for WifiAnalyzer {
     fn id(&self) -> AnalyzerId {
         Self::ID
@@ -316,6 +341,9 @@ impl Analyzer<LocalRecord> for WifiAnalyzer {
         let Some(w) = pkt.link.wifi else {
             return;
         };
+        if !trusted(pkt) {
+            return;
+        }
         let ts = ctx.ts_ns;
         let since = *self.since.get_or_insert(ts);
         if self.full() || ts.saturating_sub(since) >= self.flush_interval_ns {
@@ -332,9 +360,11 @@ impl Analyzer<LocalRecord> for WifiAnalyzer {
                     }
                 }
                 SUBTYPE_PROBE_REQUEST => {
-                    if let Some(station) = w.addr2 {
-                        let body = mgmt::parse(SUBTYPE_PROBE_REQUEST, pkt.payload);
-                        self.probe_request(station.0, body.ssid.unwrap_or_default(), ts);
+                    // No SSID element, or a malformed one: not a wildcard probe, no row.
+                    if let Some(station) = w.addr2
+                        && let Some(ssid) = mgmt::parse(SUBTYPE_PROBE_REQUEST, pkt.payload).ssid
+                    {
+                        self.probe_request(station.0, ssid, ts);
                     }
                 }
                 // Association requests (subtype 0) and the other subtypes: no inventory row.

@@ -174,12 +174,76 @@ fn hostile_management_bodies_do_not_panic() {
     let mut lying = wifi::probe_request(macs::STA_PHONE, b"abc");
     lying[25] = 200;
     sc.push_link(wifi::LINKTYPE_IEEE802_11, lying);
+    // A probe request without any SSID element.
+    let bare = wifi::probe_request(macs::STA_TABLET, b"");
+    sc.push_link(wifi::LINKTYPE_IEEE802_11, bare.get(..24).unwrap().to_vec());
     let mut analyzer = WifiAnalyzer::new(&crate::LocalConfig::default());
     let merged = merge(&run(&mut analyzer, sc.packets()));
-    // Frames cut inside the body still name their access point (header complete).
-    assert!(merged.aps.contains_key(&macs::AP_INTEL));
-    // The lying element is ignored: the probe is counted with no SSID (wildcard).
-    assert_eq!(merged.probes[&(macs::STA_PHONE, Vec::new())].count, 1);
+    // Frames cut inside the body still name their access point (header complete), but only those:
+    // a body cut before the SSID element names no network.
+    let intel = &merged.aps[&macs::AP_INTEL];
+    let header_complete = beacon.len() - 24;
+    assert_eq!(intel.beacons, header_complete as u64);
+    // A missing or lying SSID element is not a wildcard probe: no probe row at all.
+    assert!(merged.probes.is_empty(), "{:?}", merged.probes.keys());
+}
+
+/// A frame cut inside its 802.11 header (22 or 23 bytes: the three addresses are there, the
+/// sequence control is not) or flagged with a bad FCS by radiotap produces no row at all: its
+/// bytes would otherwise be read as a body (phantom SSID and channel) that the store keeps.
+#[test]
+fn corrupted_frames_produce_no_row() {
+    let mut sc = Scenario::new();
+    let beacon = wifi::beacon(macs::AP_INTEL, b"HomeNet", 6, Security::Wpa2);
+    for len in [22, 23] {
+        sc.push_link(
+            wifi::LINKTYPE_IEEE802_11,
+            beacon.get(..len).unwrap().to_vec(),
+        );
+    }
+    let mut bad_fcs = wifi::radiotap(&beacon, wifi::channel_mhz(6));
+    bad_fcs[8] = 0x40; // radiotap Flags: bad FCS
+    sc.push_link(wifi::LINKTYPE_IEEE802_11_RADIOTAP, bad_fcs);
+    // A bad FCS on a client frame too (broadcast and client link inventories).
+    let mut bad_data = wifi::radiotap(
+        &wifi::data_frame(macs::STA_PHONE, macs::STA_LAPTOP, macs::IBSS),
+        wifi::channel_mhz(6),
+    );
+    bad_data[8] = 0x40;
+    sc.push_link(wifi::LINKTYPE_IEEE802_11_RADIOTAP, bad_data);
+    let mut analyzer = WifiAnalyzer::new(&crate::LocalConfig::default());
+    let records = run(&mut analyzer, sc.packets());
+    assert!(records.is_empty(), "{records:?}");
+}
+
+#[test]
+fn nul_filled_ssid_is_hidden() {
+    let mut sc = Scenario::new();
+    sc.push_link(
+        wifi::LINKTYPE_IEEE802_11,
+        wifi::beacon(macs::AP_HIDDEN, &[0; 9], 44, Security::Wpa2),
+    );
+    let mut analyzer = WifiAnalyzer::new(&crate::LocalConfig::default());
+    let merged = merge(&run(&mut analyzer, sc.packets()));
+    let ap = &merged.aps[&macs::AP_HIDDEN];
+    assert_eq!(ap.ssid, None);
+    assert_eq!(ap.channel, Some(44));
+}
+
+/// Data frames that carry IP (LLC/SNAP) are inventoried like the others: client links and
+/// broadcast senders.
+#[test]
+fn ip_data_frames_are_inventoried() {
+    let mut sc = Scenario::new();
+    let added = wifi::wifi_ip_data_on(&mut sc, WifiLink::Plain);
+    let mut analyzer = WifiAnalyzer::new(&crate::LocalConfig::default());
+    let merged = merge(&run(&mut analyzer, sc.packets()));
+    assert_eq!(
+        merged.links[&(macs::STA_LAPTOP, macs::STA_PHONE)].frames,
+        added.unicast
+    );
+    assert_eq!(merged.broadcast[&macs::STA_TABLET].frames, added.broadcast);
+    assert!(merged.aps.is_empty() && merged.probes.is_empty());
 }
 
 #[test]

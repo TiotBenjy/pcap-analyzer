@@ -75,6 +75,7 @@ pub mod spread;
 pub mod ssdp;
 pub mod telnet;
 pub mod time;
+pub mod wifi;
 pub mod writer;
 
 pub use packet::{Host, LINKTYPE_ETHERNET, LINKTYPE_RAW, Packet};

@@ -666,7 +666,7 @@ de sa taille. Ordre : P6.5 et P6.6b en parallèle, puis P6.6a, puis P6.7.
       construites à la première requête Network sous plage (environ 2,4 s) et index des conversations à la demande
       (P5.2b, 2026-11-22) ; serveur à 200 000 transactions HTTP au-delà de 300 ms dans la fiche hôte (P5.12,
       2026-12-06).
-- [ ] **P6.7** `perf/incremental-append` — Un ajout de chunks (ADR-040) ne rejoue plus toutes les étapes de fin
+- [~] **P6.7** `perf/incremental-append` — Un ajout de chunks (ADR-040) ne rejoue plus toutes les étapes de fin
       d'import sur toute la session : étapes incrémentales quand c'est possible, budget des objets qui ne repart plus
       de zéro ; équivalence « A puis B » / « A+B » conservée table par table. Après P6.5, P6.6a et P6.6b. Aussi : très courte
       fenêtre entre le dernier contrôle du drapeau `import.append_running` dans `upgrade` et le lancement des étapes ;
@@ -686,9 +686,14 @@ de sa taille. Ordre : P6.5 et P6.6b en parallèle, puis P6.6a, puis P6.7.
       Fusionnée le 2026-12-19 (ADR-053, migration 2800). Suivis : `signals_total` approximatif quand le filtre de
       catégorie écarte des lignes au-delà des 200 lues ; mesurer l'auto-jointure des réponses DHCP sur une famine DHCP
       (millions d'OFFER, `./x.sh bench`) ; au-delà de 100 signalements, une paire concurrente non listée compte deux fois.
-- [~] **P6.10** `feat/watch-rotation` — Surveillance de dossier (ADR-041) : noms réutilisés (`tcpdump -C -W`),
+- [x] **P6.10** `feat/watch-rotation` — Surveillance de dossier (ADR-041) : noms réutilisés (`tcpdump -C -W`),
       compression après rotation, action « Terminer la surveillance » qui ajoute les derniers chunks fermés.
-- [ ] **P6.11** `feat/protocol-detection` — Détection hors port connu de FTP et SIP (heuristique stricte, comme MQTT) ;
+      Fusionnée le 2026-12-19 (ADR-054, trois tours de revue sur la protection du fichier en cours d'écriture). Suivis :
+      conseil `tcpdump -U` dans l'aide de l'assistant (cas résiduel : surveillance démarrée quand le plus petit nom existe
+      déjà et ne grossit pas) ; fichier copié daté dans le futur et nommé après la capture (`z-old.pcap`) ; fausses
+      anomalies `MissingSequence` d'un `-G` sans séparateur (`cap%M`, vu comme `-C`, cosmétique) ; import simple (sans
+      surveillance) d'un dossier en anneau qui a déjà rebouclé, ordonné par numéro.
+- [~] **P6.11** `feat/protocol-detection` — Détection hors port connu de FTP et SIP (heuristique stricte, comme MQTT) ;
       STARTTLS (SMTP, IMAP, POP3, FTP) vu comme passage en TLS dans la session et l'onglet TLS. Aussi : les émetteurs
       d'identifiants (FTP, POP3, IMAP, SMTP, LDAP, SNMP) ne reconnaissent leur protocole que par port connu (P3.7,
       2026-11-14).

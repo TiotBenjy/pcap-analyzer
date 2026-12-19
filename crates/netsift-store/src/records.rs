@@ -95,6 +95,9 @@ store_records! {
     Telnet(Box<crate::telnet::TelnetRow>),
     /// One TLS session with its hellos and certificates (`tls_*` tables).
     Tls(Box<crate::tls::TlsSessionRow>),
+    /// Additive upsert of a Wi-Fi access point, probe request, broadcast sender or client link
+    /// (`wifi_*`, see [`crate::wifi`]).
+    Wifi(Box<crate::wifi::WifiRow>),
 }
 
 impl StoreRecord {

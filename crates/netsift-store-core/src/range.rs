@@ -296,6 +296,14 @@ pub enum ModuleRows {
     /// Telnet sessions (folded: overlap).
     Telnet,
     TlsSessions,
+    /// Wi-Fi access points (folded: overlap).
+    WifiAccessPoints,
+    /// Wi-Fi broadcast senders (folded: overlap), counted with the Wi-Fi view.
+    WifiBroadcast,
+    /// Wi-Fi client links (folded: overlap), counted with the Wi-Fi view.
+    WifiClientLinks,
+    /// Wi-Fi probe requests (folded: overlap), counted with the Wi-Fi view.
+    WifiProbeRequests,
 }
 
 impl ModuleRows {
@@ -362,6 +370,18 @@ impl ModuleRows {
                 "SELECT count(*) FROM telnet_sessions WHERE first_ts < ?2 AND last_ts >= ?1"
             }
             Self::TlsSessions => "SELECT count(*) FROM tls_sessions WHERE ts >= ?1 AND ts < ?2",
+            Self::WifiAccessPoints => {
+                "SELECT count(*) FROM wifi_access_points WHERE first_ts < ?2 AND last_ts >= ?1"
+            }
+            Self::WifiBroadcast => {
+                "SELECT count(*) FROM wifi_broadcast WHERE first_ts < ?2 AND last_ts >= ?1"
+            }
+            Self::WifiClientLinks => {
+                "SELECT count(*) FROM wifi_client_links WHERE first_ts < ?2 AND last_ts >= ?1"
+            }
+            Self::WifiProbeRequests => {
+                "SELECT count(*) FROM wifi_probe_requests WHERE first_ts < ?2 AND last_ts >= ?1"
+            }
         }
     }
 

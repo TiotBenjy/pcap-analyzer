@@ -8,6 +8,7 @@ pub mod host_local;
 pub mod ssdp;
 #[cfg(test)]
 mod testutil;
+pub mod wifi;
 
 // The modules of the core, under the paths the modules of this crate use.
 #[cfg(test)]

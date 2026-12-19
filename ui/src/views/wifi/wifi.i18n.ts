@@ -40,8 +40,6 @@ export const wifiEn = {
     noMatch: 'No access point matches the filters',
     truncated: 'First {{count}} access points shown',
     noSsid: 'Hidden (no SSID)',
-    channel: 'Channel {{channel}}',
-    channelUnknown: 'Unknown channel',
     beaconsHint: '{{beacons}} beacons, {{responses}} probe responses',
     col: {
       bssid: 'BSSID',
@@ -106,7 +104,7 @@ export const wifiFr: typeof wifiEn = {
   empty: 'Aucun trafic de gestion 802.11',
   tabs: {
     label: 'Sous-onglet',
-    accessPoints: 'Points d'accès',
+    accessPoints: "Points d'accès",
     broadcast: 'Diffusion',
     clientLinks: 'Client à client',
     probeRequests: 'Requêtes de sonde',
@@ -127,15 +125,13 @@ export const wifiFr: typeof wifiEn = {
     wpa3: 'WPA3',
   },
   accessPoints: {
-    title: 'Points d'accès',
-    label: 'Points d'accès',
+    title: "Points d'accès",
+    label: "Points d'accès",
     search: 'Rechercher BSSID, SSID, constructeur',
-    empty: 'Aucun point d'accès annoncé',
-    noMatch: 'Aucun point d'accès ne correspond aux filtres',
-    truncated: '{{count}} premiers points d'accès affichés',
+    empty: "Aucun point d'accès annoncé",
+    noMatch: "Aucun point d'accès ne correspond aux filtres",
+    truncated: "{{count}} premiers points d'accès affichés",
     noSsid: 'Masqué (sans SSID)',
-    channel: 'Canal {{channel}}',
-    channelUnknown: 'Canal inconnu',
     beaconsHint: '{{beacons}} beacons, {{responses}} réponses de sonde',
     col: {
       bssid: 'BSSID',
@@ -202,7 +198,7 @@ export const texts = defineTexts(
   },
   {
     nav: 'Wi-Fi',
-    module: 'Points d'accès, diffusion et requêtes de sonde IEEE 802.11',
+    module: "Points d'accès, diffusion et requêtes de sonde IEEE 802.11",
     view: wifiFr,
   },
 );

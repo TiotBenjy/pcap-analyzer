@@ -8,7 +8,6 @@ import * as wifiApi from '../../api/wifi';
 import { renderApp, setViewportWide } from '../../test/renderApp';
 import { page, session } from '../../test/sessionFixtures';
 import { setupUser } from '../../test/user';
-import { safeSsid } from './format';
 
 vi.mock('../../api/sessions');
 vi.mock('../../api/wifi', async (importOriginal) => {
@@ -136,9 +135,12 @@ describe('Wi-Fi view', () => {
   });
 });
 
-describe('Wi-Fi helpers', () => {
-  it('neutralizes bidi and invisible characters in an SSID', () => {
-    expect(safeSsid('a‮b​c')).toBe('a�b�c');
-    expect(safeSsid('Corp-Secure')).toBe('Corp-Secure');
+describe('Wi-Fi SSIDs', () => {
+  it('marks bidi and invisible characters of an SSID instead of applying them', async () => {
+    vi.mocked(wifiApi.listWifiAccessPoints).mockResolvedValue(page([ap({ ssid: 'Free\u202eWifi\u200b' })]));
+    renderApp(`/sessions/${ID}/wifi`);
+    const table = await screen.findByRole('table', { name: 'Access points' });
+    const ssid = await within(table).findByTitle('Free[U+202E]Wifi[U+200B]');
+    expect(within(ssid).getByRole('img', { name: 'Bidirectional control character U+202E' })).toBeInTheDocument();
   });
 });

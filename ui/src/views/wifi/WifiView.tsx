@@ -19,6 +19,7 @@ import {
 import { WIFI_ENCRYPTIONS, type WifiSort } from '../../api/wifi';
 import { useViewRange } from '../../app/timeRange';
 import { Badge, type BadgeTone } from '../../components/Badge';
+import { CaptureText } from '../../components/CaptureText';
 import { Card } from '../../components/Card';
 import { DataTable } from '../../components/DataTable';
 import { EmptyState } from '../../components/EmptyState';
@@ -31,9 +32,9 @@ import { Skeleton } from '../../components/Skeleton';
 import { Timestamp } from '../../components/Timestamp';
 import { wholeSessionHeader } from '../../components/wholeSessionHeader';
 import { formatCount } from '../../lib/format';
+import { visibleText } from '../../lib/visibleText';
 import { SessionGate } from '../connections/SessionGate';
 import { useViewableSession } from '../http/state';
-import { safeSsid } from './format';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -206,8 +207,8 @@ function AccessPointsCard({ sessionId, enabled, oneDay, ranged }: TabProps) {
           row.original.ssid === null || row.original.ssid === '' ? (
             <span className="text-faint">{t('views.wifi.accessPoints.noSsid')}</span>
           ) : (
-            <span className="block truncate" title={safeSsid(row.original.ssid)}>
-              {safeSsid(row.original.ssid)}
+            <span data-testid="truncatable" className="block min-w-0 truncate" title={visibleText(row.original.ssid)}>
+              <CaptureText value={row.original.ssid} />
             </span>
           ),
       },
@@ -426,8 +427,8 @@ function ProbeRequestsCard({ sessionId, enabled, oneDay, ranged }: TabProps) {
           row.original.wildcard ? (
             <Badge>{t('views.wifi.probeRequests.wildcard')}</Badge>
           ) : (
-            <span className="block truncate" title={safeSsid(row.original.ssid)}>
-              {safeSsid(row.original.ssid)}
+            <span data-testid="truncatable" className="block min-w-0 truncate" title={visibleText(row.original.ssid)}>
+              <CaptureText value={row.original.ssid} />
             </span>
           ),
       },

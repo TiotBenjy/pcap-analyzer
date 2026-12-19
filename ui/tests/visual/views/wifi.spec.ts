@@ -22,6 +22,13 @@ defineShots({
       await expect(table(ctx, ctx.D.views.wifi.broadcast.label)).toBeVisible();
     },
   },
+  'wifi-client-links': {
+    path: sessionView('wifi', 'tab=client-links'),
+    check: async (ctx) => {
+      await expect(ctx.page.getByTestId('wifi-tabs')).toBeVisible();
+      await expect(table(ctx, ctx.D.views.wifi.clientLinks.label)).toBeVisible();
+    },
+  },
   'wifi-probe-requests': {
     path: sessionView('wifi', 'tab=probe-requests'),
     check: async (ctx) => {

@@ -3,7 +3,7 @@ import { mockImportProgress } from '../support/anomalyMocks';
 import { APPEND_SESSION, mockAppend } from '../support/appendMocks';
 import { expectGeoipNotice, mockGeoipNotice } from '../support/geoip';
 import { defineShots, demoSessionId, filled, NO_SESSION } from '../support/shots';
-import { mockWatches } from '../support/watchMocks';
+import { mockWatches, WATCHED_SESSION } from '../support/watchMocks';
 
 defineShots({
   captures: {
@@ -45,7 +45,7 @@ defineShots({
       await expect(panel.getByTestId('watch-row')).toHaveCount(3);
       await expect(panel.getByText(D.views.captures.watch.state.active, { exact: true })).toBeVisible();
       await expect(panel.getByText(D.views.captures.watch.state.finished, { exact: true })).toBeVisible();
-      await expect(panel.getByRole('button', { name: D.views.captures.watch.finishLabel, exact: true })).toBeVisible();
+      await expect(panel.getByRole('button', { name: filled(D.views.captures.watch.finish, { name: WATCHED_SESSION }) })).toBeVisible();
       await expect(panel.getByRole('status')).toBeVisible();
     },
   },

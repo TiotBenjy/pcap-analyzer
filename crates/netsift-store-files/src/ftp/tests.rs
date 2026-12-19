@@ -368,6 +368,79 @@ fn stored_files_become_objects() {
     );
 }
 
+/// P6.6a: the session figures of the statistics, in both forms, answer as the former statement (one
+/// pass with three `count(DISTINCT ...)`), under every range.
+#[test]
+fn session_figures_answer_like_the_former_statement() {
+    let conn = db();
+    let mut seed = 0x0123_4567_89ab_cdef_u64;
+    let mut next = move |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    for flow_id in 0..800_i64 {
+        let first = i64::try_from(next(10_000)).unwrap();
+        let user = format!("user{}", next(40));
+        let login = [Some("accepted"), Some("rejected"), None][usize::try_from(next(3)).unwrap()];
+        let mut row = session_row(
+            flow_id,
+            first,
+            first + i64::try_from(next(500)).unwrap(),
+            &user,
+            login,
+        );
+        row.client_ip = v4(u8::try_from(next(60)).unwrap());
+        row.server_ip = v4(200 + u8::try_from(next(20)).unwrap());
+        row.tls = next(5) == 0;
+        if next(6) == 0 {
+            row.username = None;
+        }
+        FtpRow::Session(row).insert(&conn).unwrap();
+    }
+    for range in [
+        None,
+        TimeRange::new(0, 20_000),
+        TimeRange::new(4_000, 4_050),
+        TimeRange::new(2_000, 7_000),
+        TimeRange::new(30_000, 40_000),
+    ] {
+        let o = where_overlap(range, "first_ts", "last_ts");
+        let former: [i64; 7] = query_row_ranged(
+            &conn,
+            &format!(
+                "SELECT count(*), count(DISTINCT server_ip), count(DISTINCT client_ip), \
+                 count(DISTINCT username), coalesce(sum(login = 'accepted'), 0), \
+                 coalesce(sum(login = 'rejected'), 0), coalesce(sum(tls), 0) FROM ftp_sessions{o}"
+            ),
+            &[],
+            range,
+            |r| {
+                Ok([
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ])
+            },
+        )
+        .unwrap();
+        let got = session_figures(&conn, range, false).unwrap();
+        assert_eq!(
+            session_figures(&conn, range, true).unwrap(),
+            former,
+            "{range:?}"
+        );
+        let st = stats(&conn, range).unwrap();
+        assert_eq!(st.users, u64::try_from(former[3]).unwrap(), "{range:?}");
+        assert_eq!(got, former, "{range:?}");
+    }
+}
+
 #[test]
 fn stats_read_a_covering_index() {
     let conn = db();
@@ -514,6 +587,7 @@ fn objects_timings() {
     }
     crate::objects::finalize(&conn).unwrap();
     conn.execute_batch("COMMIT; ANALYZE").unwrap();
+    crate::testutil::keep(&conn, "pictures");
     let total = 200_000 * S;
     for (name, range) in [
         ("whole", None),
@@ -594,6 +668,22 @@ fn session_timings() {
         let time = |label: &str, f: &dyn Fn()| crate::testutil::time(name, label, f);
         time("stats", &|| {
             stats(&conn, range).unwrap();
+        });
+        time("former session statement of the stats", &|| {
+            let o = where_overlap(range, "first_ts", "last_ts");
+            query_row_ranged(
+                &conn,
+                &format!(
+                    "SELECT count(*), count(DISTINCT server_ip), count(DISTINCT client_ip), \
+                     count(DISTINCT username), coalesce(sum(login = 'accepted'), 0), \
+                     coalesce(sum(login = 'rejected'), 0), coalesce(sum(tls), 0) \
+                     FROM ftp_sessions{o}"
+                ),
+                &[],
+                range,
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap();
         });
         time("sessions page + count", &|| {
             let f = FtpSessionFilter {

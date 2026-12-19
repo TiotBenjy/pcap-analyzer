@@ -19,7 +19,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::error::Result;
 use crate::query::EndpointInfo;
 use crate::query::{Conditions, Keyset, Page, PageRequest, keyset_page};
-use crate::range::{PointSql, TimeRange, query_row_ranged, where_overlap};
+use crate::range::{PointSql, TimeRange, and_overlap, query_row_ranged, where_overlap};
 use crate::records::conversion;
 
 fn ip(raw: &str, col: usize) -> rusqlite::Result<IpAddr> {
@@ -642,28 +642,40 @@ pub struct FtpStatsRows {
 }
 
 /// Aggregates for the view: sessions by overlap, transfers by point (ADR-030).
-pub fn stats(conn: &Connection, range: Option<TimeRange>) -> Result<FtpStatsRows> {
+/// Sessions, servers, clients, user names, accepted and rejected logins, TLS sessions of `range`.
+///
+/// Whole or over a wide range, every figure from an index alone (migration 2700): the counters
+/// from the span index, each distinct count from the index of its column, grouped in its order.
+/// One statement with three `count(DISTINCT ...)` read every session and sorted it three times
+/// (P6.6a, about 1 s for 1 M sessions). It stays the form of a `narrow` range: its few sessions are
+/// found by the span index.
+fn session_figures(conn: &Connection, range: Option<TimeRange>, narrow: bool) -> Result<[i64; 7]> {
     let o = where_overlap(range, "first_ts", "last_ts");
-    let mut out = FtpStatsRows::default();
-    let (sessions, servers, clients, users, accepted, rejected, tls): (
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-    ) = query_row_ranged(
+    // Kept out of the index choice: each distinct count walks the index of its column.
+    let a = and_overlap(range, "+first_ts", "+last_ts");
+    let distinct = |col: &str| {
+        if narrow {
+            format!("count(DISTINCT {col})")
+        } else {
+            format!(
+                "(SELECT count(*) FROM (SELECT {col} FROM ftp_sessions WHERE {col} IS NOT NULL{a} \
+                 GROUP BY {col}))"
+            )
+        }
+    };
+    query_row_ranged(
         conn,
         &format!(
-            "SELECT count(*), count(DISTINCT server_ip), count(DISTINCT client_ip), \
-             count(DISTINCT username), coalesce(sum(login = 'accepted'), 0), \
-             coalesce(sum(login = 'rejected'), 0), coalesce(sum(tls), 0) FROM ftp_sessions{o}"
+            "SELECT count(*), {}, {}, {}, coalesce(sum(login = 'accepted'), 0), \
+             coalesce(sum(login = 'rejected'), 0), coalesce(sum(tls), 0) FROM ftp_sessions{o}",
+            distinct("server_ip"),
+            distinct("client_ip"),
+            distinct("username"),
         ),
         &[],
         range,
         |r| {
-            Ok((
+            Ok([
                 r.get(0)?,
                 r.get(1)?,
                 r.get(2)?,
@@ -671,9 +683,37 @@ pub fn stats(conn: &Connection, range: Option<TimeRange>) -> Result<FtpStatsRows
                 r.get(4)?,
                 r.get(5)?,
                 r.get(6)?,
-            ))
+            ])
         },
-    )?;
+    )
+}
+
+/// Sessions starting within a range beyond which it is wide for [`stats`].
+const NARROW_SESSIONS: i64 = 20_000;
+
+/// True when fewer than [`NARROW_SESSIONS`] sessions start within `range` (a count bounded by it,
+/// on the span index).
+fn narrow_sessions(conn: &Connection, range: TimeRange) -> Result<bool> {
+    let n: i64 = conn
+        .prepare_cached(
+            "SELECT count(*) FROM (SELECT 1 FROM ftp_sessions \
+             WHERE first_ts >= ?1 AND first_ts < ?2 LIMIT ?3)",
+        )?
+        .query_row(
+            rusqlite::params![range.from_ns(), range.to_ns(), NARROW_SESSIONS],
+            |r| r.get(0),
+        )?;
+    Ok(n < NARROW_SESSIONS)
+}
+
+pub fn stats(conn: &Connection, range: Option<TimeRange>) -> Result<FtpStatsRows> {
+    let mut out = FtpStatsRows::default();
+    let narrow = match range {
+        Some(r) => narrow_sessions(conn, r)?,
+        None => false,
+    };
+    let [sessions, servers, clients, users, accepted, rejected, tls] =
+        session_figures(conn, range, narrow)?;
     out.sessions = unsigned(sessions);
     out.servers = unsigned(servers);
     out.clients = unsigned(clients);

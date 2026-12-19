@@ -558,7 +558,7 @@ Ordre des blocs (une colonne sous 768 px) :
   1883 n'est pas reconnue.
 - Un jeton passé en nom d'utilisateur sans mot de passe (pratique de certaines plateformes IoT) est
   affiché comme un nom d'utilisateur (non masqué), faute de pouvoir le distinguer d'un nom.
-- Les brokers ne sont pas ajoutés comme rôle dans l'onglet Servers ni dans Open Ports (suivi possible).
+- Les brokers sont un rôle de l'onglet Servers et un service détecté (`mqtt`) d'Open Ports depuis P6.9 (ADR-053).
 - Les compteurs d'une connexion sous plage sont ceux de la connexion entière (pas de répartition
   temporelle stockée), comme les autres éléments repliés.
 - Le signalement « refus répétés » se juge sur la session entière (5 refus d'une paire dans la session),

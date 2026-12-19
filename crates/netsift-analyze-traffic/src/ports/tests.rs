@@ -329,3 +329,48 @@ fn the_strongest_evidence_wins_whatever_the_order() {
     assert!(PortEvidence::SynAck.rank() > PortEvidence::UdpReply.rank());
     assert!(PortEvidence::UdpReply.rank() > PortEvidence::ServerData.rank());
 }
+
+#[test]
+fn brokers_and_queue_managers_are_detected_by_content() {
+    use netsift_fixtures::ibm_mq::{self as mq, mq_hosts};
+    use netsift_fixtures::mqtt::{self, mqtt_hosts};
+    let mut sc = Scenario::new();
+    // A broker on a port without IANA name (11883), a queue manager on 1414 and on 1415.
+    mqtt::gateway_session(&mut sc, mqtt_hosts::gateway(), mqtt_hosts::broker());
+    mq::app_session(&mut sc, mq_hosts::app(), mq_hosts::qm1(), mq::PORT, "pw");
+    mq::app_session(
+        &mut sc,
+        mq_hosts::app(),
+        mq_hosts::qm2(),
+        mq::CUSTOM_PORT,
+        "pw",
+    );
+    // A CONNACK-like answer to a client that did not send a CONNECT is not MQTT.
+    let mut other = sc.tcp_open(hosts::workstation(), target(), &TcpOptions::new(7000));
+    other.client_send(b"hello\r\n");
+    other.server_send(&[0x20, 0x02, 0x00, 0x00]);
+    other.close();
+    let ports = ports_of(&sc.into_packets(), &TrafficConfig::default());
+    insta::assert_snapshot!(render(&ports));
+    let detected = |port: u16| {
+        ports
+            .iter()
+            .find(|p| p.port == port)
+            .and_then(|p| p.detected)
+    };
+    assert_eq!(detected(mqtt::CUSTOM_PORT), Some("mqtt"));
+    assert_eq!(detected(mq::PORT), Some("ibm-mq"));
+    assert_eq!(detected(mq::CUSTOM_PORT), Some("ibm-mq"));
+    assert_eq!(detected(7000), None);
+}
+
+#[test]
+fn connack_headers() {
+    assert!(is_connack(&[0x20, 0x02, 0x00, 0x00]));
+    assert!(is_connack(&[0x20, 0x03, 0x00, 0x00, 0x00]));
+    assert!(!is_connack(&[0x20]));
+    assert!(!is_connack(&[0x21, 0x02, 0x00, 0x00]));
+    assert!(!is_connack(&[0x30, 0x02, 0x00, 0x00]));
+    assert!(!is_connack(&[0x20, 0x00]));
+    assert!(!is_connack(b""));
+}

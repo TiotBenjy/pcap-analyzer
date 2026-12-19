@@ -491,10 +491,11 @@ fn stored_ranks_read_the_same_evidence_as_ranking_at_read_time() {
     }
     // `evidence` reads the stored ranks once the step is recorded.
     conn.execute(
-        "INSERT INTO meta (key, value) VALUES ('finalizers', 'servers:3')",
-        [],
+        "INSERT INTO meta (key, value) VALUES ('finalizers', ?1)",
+        [FINALIZER.marker()],
     )
     .unwrap();
+    assert!(FINALIZER.done(&conn).unwrap());
     let q = EvidenceQuery {
         role: None,
         categories: None,
@@ -544,4 +545,185 @@ fn the_ranked_query_reads_ranks_and_evidence_by_key() {
         );
         assert!(!p.contains("SCAN") && !p.contains("TEMP B-TREE"), "{p}");
     }
+}
+
+/// MQTT connections (one seen from the client side only, as in a one-sided capture that started
+/// after the handshake: no packet of the server, so neither an MQTT packet nor a SYN-ACK, and no
+/// `open_ports` row for 192.168.1.52), IBM MQ connections (one without answer of the queue manager)
+/// and their well-known ports seen open.
+const BROKERS: &str = "
+    INSERT INTO mqtt_connections (flow_id, first_ts, last_ts, client_ip, client_port, server_ip,
+        server_port, transport, packets_s2c, broker_software, end_kind) VALUES
+        (10, 100, 200, '192.168.1.60', 40000, '192.168.1.50', 1883, 'tcp', 4, NULL, 'close'),
+        (11, 300, 400, '192.168.1.61', 40001, '192.168.1.50', 1883, 'tcp', 6,
+         'mosquitto version 2.0.18', 'close'),
+        (12, 500, 600, '192.168.1.62', 40002, '192.168.1.51', 8080, 'ws', 2, NULL, 'close'),
+        (13, 700, 800, '192.168.1.62', 40003, '192.168.1.52', 1883, 'tcp', 0, NULL, 'capture');
+    INSERT INTO mq_connections (flow_id, first_ts, last_ts, client_ip, client_port, server_ip,
+        server_port, kind, detected_by, qmgr_requested, qmgr, gets, end_kind) VALUES
+        (20, 100, 900, '192.168.1.70', 41000, '192.168.1.45', 1414, 'client', 'port', 'QM1',
+         'QM1', 1, 'disc'),
+        (21, 950, 990, '192.168.1.71', 41001, '192.168.1.45', 1414, 'client', 'port', NULL,
+         'QM1', 0, 'disc'),
+        (22, 100, 200, '192.168.1.72', 41002, '192.168.1.46', 1415, 'unknown', 'initial-data',
+         'QM2', NULL, 0, 'reset');
+    INSERT INTO open_ports (ip, transport, port, evidence, first_ts, last_ts) VALUES
+        ('192.168.1.50', 6, 1883, 'syn_ack', 100, 400),
+        ('192.168.1.53', 6, 8883, 'syn_ack', 100, 400),
+        ('192.168.1.45', 6, 1414, 'syn_ack', 100, 990),
+        ('192.168.1.54', 17, 1883, 'udp_reply', 100, 400);
+";
+
+#[test]
+fn brokers_and_queue_managers_are_servers() {
+    let conn = db();
+    conn.execute_batch(BROKERS).unwrap();
+    let mqtt = all(&conn, Some("mqtt"));
+    insta::assert_snapshot!(render(&mqtt));
+    let ibm_mq = all(&conn, Some("ibm_mq"));
+    insta::assert_snapshot!(render(&ibm_mq));
+    // The broker never seen answering and the UDP port are not brokers; the queue manager that
+    // never answered is not one either.
+    let ips = |entries: &[EvidenceEntry]| {
+        let mut v: Vec<String> = entries.iter().map(|e| e.ip.to_string()).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    };
+    assert_eq!(ips(&mqtt), ["192.168.1.50", "192.168.1.51", "192.168.1.53"]);
+    assert_eq!(ips(&ibm_mq), ["192.168.1.45"]);
+    let software = mqtt
+        .iter()
+        .find(|e| e.kind == "mqtt_connection" && e.ip.to_string() == "192.168.1.50")
+        .unwrap();
+    assert_eq!(
+        (
+            software.count,
+            software.clients,
+            software.example.as_deref()
+        ),
+        (2, Some(2), Some("mosquitto version 2.0.18"))
+    );
+    let ws = mqtt
+        .iter()
+        .find(|e| e.ip.to_string() == "192.168.1.51")
+        .unwrap();
+    assert_eq!(ws.example.as_deref(), Some("8080/ws"));
+    let qm = ibm_mq.iter().find(|e| e.kind == "mq_connection").unwrap();
+    assert_eq!(
+        (qm.count, qm.clients, qm.example.as_deref()),
+        (2, Some(2), Some("QM1"))
+    );
+    assert_eq!(
+        rows(
+            &conn,
+            "SELECT role || ' ' || ip FROM server_roles ORDER BY 1"
+        ),
+        rows(
+            &conn,
+            "SELECT DISTINCT role || ' ' || ip FROM server_evidence ORDER BY 1"
+        )
+    );
+}
+
+/// DHCP replies of a rogue server: an OFFER for the transaction 7 also answered by the router,
+/// and an ACK carrying the router identifier; a relayed reply (relay leg sent from giaddr, server
+/// leg captured too) raises nothing.
+fn rogue_rows() -> Vec<ServerRow> {
+    let router = v4(192, 168, 1, 1);
+    let rogue = v4(192, 168, 1, 66);
+    let reply = |ts, kind: &str, src, xid, server_id, mac: u8| {
+        let mut d = dhcp(ts, 2, kind, src, xid);
+        d.server_id = Some(server_id);
+        d.client_mac = Some([2, 0, 0, 0, 0, mac]);
+        ServerRow::Dhcp(Box::new(d))
+    };
+    let mut relay_leg = dhcp(90, 2, "offer", v4(10, 9, 9, 9), 9);
+    relay_leg.server_id = Some(router);
+    relay_leg.giaddr = Some(v4(10, 9, 9, 9));
+    relay_leg.client_mac = Some([2, 0, 0, 0, 0, 0x40]);
+    vec![
+        reply(20, "offer", router, 7, router, 0x30),
+        reply(25, "offer", rogue, 7, rogue, 0x30),
+        reply(40, "ack", router, 7, router, 0x30),
+        reply(60, "ack", rogue, 8, router, 0x31),
+        reply(70, "nak", rogue, 10, router, 0x33),
+        reply(85, "offer", router, 9, router, 0x40),
+        ServerRow::Dhcp(Box::new(relay_leg)),
+    ]
+}
+
+fn render_signals(s: &Signals) -> String {
+    let mut out = format!("total={}\n", s.total);
+    for e in &s.entries {
+        writeln!(
+            out,
+            "{} {} {} count={} {}..{} other={:?}",
+            e.role,
+            e.ip,
+            e.kind,
+            e.count,
+            e.first_ts,
+            e.last_ts,
+            e.other.as_ref().map(|(ip, _)| ip.to_string()),
+        )
+        .unwrap();
+    }
+    out
+}
+
+#[test]
+fn rogue_dhcp_servers_are_signaled() {
+    let conn = db();
+    insert(&conn, &rogue_rows());
+    conn.execute_batch(
+        "INSERT INTO hosts (ip, names, first_ts, last_ts, category) VALUES
+             ('192.168.1.66', '[\"rogue.lan\"]', 0, 100, 'private');",
+    )
+    .unwrap();
+    // Read from the source view before the step, from the table after: the same rows.
+    let before = signals(&conn, None, None, 50).unwrap();
+    materialize_roles(&conn).unwrap();
+    conn.execute(
+        "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+        [crate::finalize::MARKER_KEY, &FINALIZER.marker()],
+    )
+    .unwrap();
+    assert_eq!(signal_relation(&conn).unwrap(), "server_signals");
+    let after = signals(&conn, None, None, 50).unwrap();
+    assert_eq!(before, after);
+    insta::assert_snapshot!(render_signals(&after));
+    let mismatch = after
+        .entries
+        .iter()
+        .find(|e| e.kind == "dhcp_id_mismatch")
+        .unwrap();
+    assert_eq!(mismatch.ip.to_string(), "192.168.1.1");
+    let (other, host) = mismatch.other.as_ref().unwrap();
+    assert_eq!(other.to_string(), "192.168.1.66");
+    assert_eq!(host.names, ["rogue.lan"]);
+    // Filters: role, category (a server absent from hosts passes), limit.
+    assert_eq!(signals(&conn, Some("mqtt"), None, 50).unwrap().total, 0);
+    let private = signals(&conn, Some("dhcp"), Some(&["public".to_owned()]), 50).unwrap();
+    assert!(
+        private
+            .entries
+            .iter()
+            .all(|e| e.ip.to_string() == "192.168.1.1")
+    );
+    let one = signals(&conn, None, None, 1).unwrap();
+    assert_eq!((one.entries.len(), one.total), (1, after.total));
+}
+
+#[test]
+fn roles_of_analyzers_added_after_the_import_are_not_analyzed() {
+    let conn = db();
+    assert_eq!(unanalyzed_roles(&conn).unwrap(), Vec::<&str>::new());
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, 'mq_connections,mqtt_connections,mqtt_packets')",
+        [crate::session::TABLES_ADDED_AFTER_IMPORT],
+    )
+    .unwrap();
+    assert_eq!(unanalyzed_roles(&conn).unwrap(), ["mqtt", "ibm_mq"]);
+    assert!(analyzed(&conn).unwrap());
 }

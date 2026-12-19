@@ -1,0 +1,8 @@
+---
+source: crates/netsift-store-traffic/src/servers/tests.rs
+expression: render(&mqtt)
+---
+mqtt 192.168.1.50 mqtt_connection count=2 clients=Some(2) 100..400 example=Some("mosquitto version 2.0.18") names=[]
+mqtt 192.168.1.50 open_port count=0 clients=Some(0) 100..400 example=Some("1883/tcp") names=[]
+mqtt 192.168.1.51 mqtt_connection count=1 clients=Some(1) 500..600 example=Some("8080/ws") names=[]
+mqtt 192.168.1.53 open_port count=0 clients=Some(0) 100..400 example=Some("8883/tcp") names=[]

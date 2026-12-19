@@ -487,7 +487,7 @@ ou « SNI absent », version TLS, JA4 (tronqué, copie), certificat (CN, badges)
 - Détection hors 1414 seulement par une donnée initiale en premier ; une connexion prise en cours hors
   1414 n'est pas reconnue.
 - Plateforme déduite, version annoncée : indices déclaratifs.
-- Les gestionnaires ne sont pas ajoutés comme rôle dans Servers ni dans Open Ports (suivi possible).
+- Les gestionnaires sont un rôle de Servers et un service détecté (`ibm-mq`) d'Open Ports depuis P6.9 (ADR-053).
 
 ## Critères d'acceptation (phase 2)
 

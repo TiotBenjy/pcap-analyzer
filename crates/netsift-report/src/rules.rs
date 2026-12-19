@@ -485,7 +485,9 @@ const STANDARD_PORTS: &str = "(detected = 'tls' \
      OR (detected = 'smb' AND port IN (139, 445)) \
      OR (detected = 'http' AND port IN (80, 81, 591, 631, 2375, 3000, 3128, 5000, 5601, 5985, 8000, \
                                         8001, 8008, 8080, 8081, 8083, 8088, 8180, 8888, 9000, 9001, 9090, 9200)) \
-     OR (detected = 'rtsp' AND port IN (554, 8554)))";
+     OR (detected = 'rtsp' AND port IN (554, 8554)) \
+     OR (detected = 'mqtt' AND port = 1883) \
+     OR (detected = 'ibm-mq' AND port = 1414))";
 
 /// A service recognized by its content on a port that is not its standard one.
 fn unusual_port(conn: &Connection, w: Window) -> Result<(u64, Vec<Evidence>)> {

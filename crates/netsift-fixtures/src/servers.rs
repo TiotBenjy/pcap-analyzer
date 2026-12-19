@@ -1,5 +1,6 @@
 //! Infrastructure exchanges for the Servers view: DHCP (DISCOVER, OFFER, REQUEST, ACK), NTP,
-//! Kerberos over UDP and TCP, DNS SRV lookups of a domain controller and an LDAP connection.
+//! Kerberos over UDP and TCP, DNS SRV lookups of a domain controller and an LDAP connection, and
+//! a rogue DHCP server next to the legitimate one.
 
 use std::net::Ipv4Addr;
 
@@ -9,6 +10,11 @@ use crate::proto::dns::{DnsAnswer, DnsData, DnsType};
 use crate::proto::{kerberos, ntp};
 use crate::scenario::{DnsExchange, Scenario, TcpOptions};
 use crate::scenarios::hosts;
+
+/// Transaction of the lease answered by both servers in [`rogue_dhcp`].
+pub const ROGUE_SHARED_XID: u32 = 0x5eed_0001;
+/// Transaction of the ACK sent by the rogue server with the router identifier in [`rogue_dhcp`].
+pub const ROGUE_SPOOFED_XID: u32 = 0x5eed_0002;
 
 /// Hosts of the infrastructure exchanges (documentation ranges only).
 pub mod servers_hosts {
@@ -26,6 +32,16 @@ pub mod servers_hosts {
 
     /// MAC address of the laptop that obtains a lease in [`super::servers_showcase`].
     pub const LAPTOP_MAC: [u8; 6] = [0x02, 0x00, 0x5e, 0x10, 0x00, 0x30];
+
+    /// Rogue DHCP server of [`super::rogue_dhcp`], 192.168.1.66.
+    pub fn rogue_dhcp() -> Host {
+        Host::v4([0x02, 0x00, 0x5e, 0x10, 0x00, 0x66], [192, 168, 1, 66])
+    }
+
+    /// MAC address of the phone leased by the router in [`super::rogue_dhcp`].
+    pub const PHONE_MAC: [u8; 6] = [0x02, 0x00, 0x5e, 0x10, 0x00, 0x31];
+    /// MAC address of the client acknowledged by the rogue server in [`super::rogue_dhcp`].
+    pub const PRINTER_MAC: [u8; 6] = [0x02, 0x00, 0x5e, 0x10, 0x00, 0x32];
 }
 
 /// Kerberos realm of the showcase.
@@ -201,4 +217,58 @@ pub fn servers_showcase(sc: &mut Scenario) {
     sc.ldap_connection(laptop, dc);
     sc.kerberos_as_udp(laptop, dc, REALM, "jdoe");
     sc.kerberos_tgs_tcp(laptop, dc, REALM, "jdoe");
+}
+
+/// A rogue DHCP server ([`servers_hosts::rogue_dhcp`]) next to the router (192.168.1.1): the
+/// router leases 192.168.1.31 to a phone and the rogue server answers the same DISCOVER with its
+/// own OFFER (two servers answer one transaction), then acknowledges another client with the
+/// server identifier (option 54) of the router (identifier and sender differ). Its replies
+/// announce itself as gateway and DNS server.
+pub fn rogue_dhcp(sc: &mut Scenario) {
+    use servers_hosts::{PHONE_MAC, PRINTER_MAC, rogue_dhcp};
+    let router = hosts::router();
+    let rogue = rogue_dhcp();
+    let rogue_ip = rogue.ipv4().expect("IPv4 rogue server");
+    let router_ip = router.ipv4().expect("IPv4 router");
+    let everyone = Host::broadcast_v4([255, 255, 255, 255]);
+    let lease = DhcpLease {
+        xid: ROGUE_SHARED_XID,
+        client_mac: PHONE_MAC,
+        address: Ipv4Addr::new(192, 168, 1, 31),
+        hostname: Some("phone-31".to_owned()),
+        lease_time: 86_400,
+        router: router_ip,
+        dns: vec![router_ip],
+    };
+    sc.dhcp_dora(router, &lease);
+    let rogue_reply = |kind, xid, mac, address, server_id| {
+        let mut m = DhcpMessage::new(kind, xid, mac);
+        m.yiaddr = address;
+        m.server_id = Some(server_id);
+        m.subnet_mask = Some(Ipv4Addr::new(255, 255, 255, 0));
+        m.routers = vec![rogue_ip];
+        m.dns_servers = vec![rogue_ip];
+        m.lease_time = Some(600);
+        m.encode()
+    };
+    let offer = rogue_reply(
+        DhcpType::Offer,
+        ROGUE_SHARED_XID,
+        PHONE_MAC,
+        Ipv4Addr::new(192, 168, 1, 231),
+        rogue_ip,
+    );
+    sc.udp(rogue, everyone, 67, 68, &offer);
+    let client = Host::v4(PRINTER_MAC, [0, 0, 0, 0]);
+    let mut discover = DhcpMessage::new(DhcpType::Discover, ROGUE_SPOOFED_XID, PRINTER_MAC);
+    discover.hostname = Some("printer-32".to_owned());
+    sc.udp(client, everyone, 68, 67, &discover.encode());
+    let ack = rogue_reply(
+        DhcpType::Ack,
+        ROGUE_SPOOFED_XID,
+        PRINTER_MAC,
+        Ipv4Addr::new(192, 168, 1, 232),
+        router_ip,
+    );
+    sc.udp(rogue, everyone, 67, 68, &ack);
 }

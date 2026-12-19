@@ -38,6 +38,7 @@ pub(super) const COPIED: &[&str] = &[
     "server_evidence",
     "server_roles",
     "server_ranks",
+    "server_signals",
     "network_hosts",
     "network_ends",
     "network_edges",
@@ -97,6 +98,7 @@ fn overlap_copy(table: &str, wide: bool) -> String {
 /// covering imported sessions, every table equals that of the session.
 fn server_evidence_sql() -> String {
     let s = ATTACHED;
+    let brokers = broker_evidence_sql();
     format!(
         "INSERT INTO main.server_evidence (role, ip, kind, count, clients, first_ts, last_ts, example)
 WITH srv AS (
@@ -122,13 +124,16 @@ WHERE proto = 'dns' AND has_response = 1 AND +ts >= ?98 AND +ts < ?99
 GROUP BY coalesce(responder_ip, server_ip)
 UNION ALL
 SELECT CASE o.port WHEN 53 THEN 'dns' WHEN 67 THEN 'dhcp' WHEN 88 THEN 'kerberos'
-                   WHEN 123 THEN 'ntp' WHEN 139 THEN 'smb' WHEN 445 THEN 'smb' ELSE 'ldap' END,
+                   WHEN 123 THEN 'ntp' WHEN 139 THEN 'smb' WHEN 445 THEN 'smb'
+                   WHEN 1414 THEN 'ibm_mq' WHEN 1883 THEN 'mqtt' WHEN 8883 THEN 'mqtt'
+                   ELSE 'ldap' END,
        o.ip, 'open_port', coalesce(c.flows, 0), coalesce(c.clients, 0), o.first_ts, o.last_ts,
        o.port || '/' || CASE o.transport WHEN 6 THEN 'tcp' WHEN 17 THEN 'udp'
                                          ELSE o.transport END
 FROM main.open_ports o
 LEFT JOIN main.open_port_clients c ON c.ip = o.ip AND c.transport = o.transport AND c.port = o.port
 WHERE o.port IN (53, 67, 88, 123, 139, 389, 445, 636, 3268, 3269)
+   OR (o.port IN (1414, 1883, 8883) AND o.transport = 6)
 UNION ALL
 SELECT 'dhcp', d.server_ip, 'dhcp_' || d.msg_type, count(*), count(DISTINCT d.client_mac),
        min(d.ts), max(d.ts),
@@ -186,7 +191,71 @@ SELECT 'http', server_ip, 'http_response', count(*), count(DISTINCT client_ip), 
        max(resp_ts), NULL
 FROM {s}.http_transactions
 WHERE resp_ts IS NOT NULL AND +resp_ts >= ?98 AND +resp_ts < ?99
-GROUP BY server_ip"
+GROUP BY server_ip
+UNION ALL
+{brokers}"
+    )
+}
+
+/// Branches of the MQTT brokers and IBM MQ queue managers (migration 2800) of
+/// [`server_evidence_sql`]: connections overlapping the range.
+fn broker_evidence_sql() -> String {
+    let s = ATTACHED;
+    format!(
+        "SELECT 'mqtt', m.server_ip, 'mqtt_connection', count(*), count(DISTINCT m.client_ip),
+       min(m.first_ts), max(m.last_ts),
+       (SELECT coalesce(x.broker_software, x.server_port || '/' || x.transport)
+        FROM {s}.mqtt_connections x
+        WHERE x.server_ip = m.server_ip AND x.packets_s2c > 0
+          AND x.first_ts < ?99 AND x.last_ts >= ?98
+        ORDER BY x.broker_software IS NULL, x.last_ts DESC, 1 DESC LIMIT 1)
+FROM {s}.mqtt_connections m
+WHERE m.packets_s2c > 0 AND m.first_ts < ?99 AND m.last_ts >= ?98
+GROUP BY m.server_ip
+UNION ALL
+SELECT 'ibm_mq', q.server_ip, 'mq_connection', count(*), count(DISTINCT q.client_ip),
+       min(q.first_ts), max(q.last_ts),
+       (SELECT coalesce(x.qmgr, x.qmgr_requested) FROM {s}.mq_connections x
+        WHERE x.server_ip = q.server_ip AND coalesce(x.qmgr, x.qmgr_requested) IS NOT NULL
+          AND (x.qmgr IS NOT NULL OR x.server_product IS NOT NULL OR x.conn_rc IS NOT NULL
+               OR x.gets > 0)
+          AND x.first_ts < ?99 AND x.last_ts >= ?98
+        ORDER BY x.last_ts DESC, 1 DESC LIMIT 1)
+FROM {s}.mq_connections q
+WHERE (q.qmgr IS NOT NULL OR q.server_product IS NOT NULL OR q.conn_rc IS NOT NULL OR q.gets > 0)
+  AND q.first_ts < ?99 AND q.last_ts >= ?98
+GROUP BY q.server_ip"
+    )
+}
+
+/// `server_signals_source` (migration 2800) over the DHCP messages of the range. Kept in step with
+/// the view like [`server_evidence_sql`].
+fn server_signals_sql() -> String {
+    let s = ATTACHED;
+    format!(
+        "INSERT INTO main.server_signals (role, ip, kind, count, first_ts, last_ts, other)
+WITH replies AS (
+    SELECT d.xid, d.client_mac, d.server_ip, d.ts
+    FROM {s}.dhcp_messages d
+    WHERE d.op = 2 AND d.msg_type IN ('offer', 'ack') AND d.ts >= ?98 AND d.ts < ?99
+      AND NOT (d.src_ip IS d.giaddr AND EXISTS (
+          SELECT 1 FROM {s}.dhcp_messages x
+          WHERE x.xid = d.xid AND x.client_mac IS d.client_mac AND x.op = 2
+            AND x.msg_type = d.msg_type AND x.src_ip IS NOT d.giaddr
+            AND x.ts >= ?98 AND x.ts < ?99))
+)
+SELECT 'dhcp', server_id, 'dhcp_id_mismatch', count(*), min(ts), max(ts), src_ip
+FROM {s}.dhcp_messages
+WHERE op = 2 AND msg_type IN ('offer', 'ack', 'nak') AND server_id IS NOT NULL
+  AND src_ip <> server_id AND src_ip IS NOT giaddr AND ts >= ?98 AND ts < ?99
+GROUP BY server_id, src_ip
+UNION ALL
+SELECT 'dhcp', a.server_ip, 'dhcp_competing',
+       count(DISTINCT a.xid || ' ' || coalesce(a.client_mac, '')), min(a.ts), max(a.ts),
+       b.server_ip
+FROM replies a JOIN replies b
+     ON b.xid = a.xid AND b.client_mac IS a.client_mac AND b.server_ip <> a.server_ip
+GROUP BY a.server_ip, b.server_ip"
     )
 }
 
@@ -341,6 +410,7 @@ fn steps(conn: &Connection, range: TimeRange, abandoned: &dyn Fn() -> bool) -> R
 
     exec(conn, &server_evidence_sql(), range)?;
     exec(conn, &server_roles_sql(), range)?;
+    exec(conn, &server_signals_sql(), range)?;
     crate::servers::rank_servers(conn)?;
     check("servers")?;
 

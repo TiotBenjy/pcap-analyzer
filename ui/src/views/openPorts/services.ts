@@ -9,7 +9,8 @@ import type { PortCount } from '../../api/types/PortCount';
  */
 const COMPATIBLE: Readonly<Record<string, (iana: string) => boolean>> = {
   http: (n) => n.startsWith('http') || n === 'www' || n === 'www-http' || n === 'webcache',
-  tls: (n) => n === 'https' || n === 'ssl' || (n.length > 3 && n.endsWith('s')) || n.startsWith('https'),
+  tls: (n) =>
+    n === 'https' || n === 'ssl' || (n.length > 3 && n.endsWith('s')) || n.startsWith('https') || n.startsWith('secure-'),
   smb: (n) => n === 'microsoft-ds' || n === 'netbios-ssn' || n === 'cifs',
   smtp: (n) => n === 'smtp' || n === 'submission' || n === 'submissions' || n === 'urd',
   ftp: (n) => n === 'ftp' || n === 'ftps',
@@ -18,6 +19,8 @@ const COMPATIBLE: Readonly<Record<string, (iana: string) => boolean>> = {
   vnc: (n) => n === 'rfb' || n.startsWith('vnc'),
   ssh: (n) => n === 'ssh',
   rtsp: (n) => n === 'rtsp',
+  mqtt: (n) => n === 'mqtt',
+  'ibm-mq': (n) => n.startsWith('ibm-mqseries'),
 };
 
 /** True when both names are known and do not describe the same service. */

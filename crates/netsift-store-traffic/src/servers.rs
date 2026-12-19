@@ -25,10 +25,21 @@ pub const EVIDENCE_VIEW: &str = "server_evidence";
 /// (since version 2), or their source views while it has not run (a session served read-only
 /// before its steps, a failed step): slower, never empty by mistake (ADR-023).
 pub fn role_relations(conn: &Connection) -> Result<(&'static str, &'static str)> {
-    Ok(if crate::finalize::step_done_since(conn, "servers", 2)? {
+    // Version 4 added the MQTT and IBM MQ roles (2800): an older copy would miss them.
+    Ok(if crate::finalize::step_done_since(conn, "servers", 4)? {
         ("server_evidence", "server_roles")
     } else {
         ("server_evidence_source", "server_roles_source")
+    })
+}
+
+/// Relation to read the signals from: the table filled by the step `servers` (since version 4),
+/// or its source view while it has not run (ADR-023).
+pub fn signal_relation(conn: &Connection) -> Result<&'static str> {
+    Ok(if crate::finalize::step_done_since(conn, "servers", 4)? {
+        "server_signals"
+    } else {
+        "server_signals_source"
     })
 }
 
@@ -230,11 +241,17 @@ impl KerberosRow {
 /// `netsift_store::finalize::SESSION_FINALIZERS` (ADR-014, ADR-036).
 pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
     id: "servers",
-    // 2: materializes the roles (0801). 3: ranks the servers of each role (0802).
-    version: 3,
+    // 2: materializes the roles (0801). 3: ranks the servers of each role (0802). 4: MQTT and
+    // IBM MQ roles, DHCP signals (2800).
+    version: 4,
     // After `dns`: when a host reaches MAX_HOST_NAMES, DNS names are kept first, always.
     after: &["indexes", "dns"],
-    fills: &["server_evidence", "server_roles", "server_ranks"],
+    fills: &[
+        "server_evidence",
+        "server_roles",
+        "server_ranks",
+        "server_signals",
+    ],
     reads: &["dhcp_messages"],
     run: finalize,
 };
@@ -285,8 +302,8 @@ pub fn finalize(conn: &Connection) -> Result<()> {
     materialize_roles(conn)
 }
 
-/// Replaces the content of `server_evidence` and `server_roles` with their source views (P4.2):
-/// one evaluation per import instead of one per read.
+/// Replaces the content of `server_evidence`, `server_roles` and `server_signals` with their
+/// source views (P4.2): one evaluation per import instead of one per read.
 fn materialize_roles(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "DELETE FROM server_evidence;
@@ -295,6 +312,9 @@ fn materialize_roles(conn: &Connection) -> Result<()> {
              FROM server_evidence_source;
          DELETE FROM server_roles;
          INSERT INTO server_roles (role, ip) SELECT role, ip FROM server_roles_source;
+         DELETE FROM server_signals;
+         INSERT INTO server_signals (role, ip, kind, count, first_ts, last_ts, other)
+             SELECT role, ip, kind, count, first_ts, last_ts, other FROM server_signals_source;
 ",
     )?;
     rank_servers(conn)
@@ -329,6 +349,17 @@ pub fn analyzed(conn: &Connection) -> Result<bool> {
         .optional()?
         .is_some();
     Ok(exists && !tables_added_after_import(conn)?.contains(EVIDENCE_VIEW))
+}
+
+/// Roles whose analyzer did not run in this session: its table was added by an upgrade after the
+/// import (ADR-013). The other roles are analyzed when [`analyzed`] is true.
+pub fn unanalyzed_roles(conn: &Connection) -> Result<Vec<&'static str>> {
+    let added = tables_added_after_import(conn)?;
+    Ok([("mqtt", "mqtt_connections"), ("ibm_mq", "mq_connections")]
+        .into_iter()
+        .filter(|(_, table)| added.contains(*table))
+        .map(|(role, _)| role)
+        .collect())
 }
 
 /// One piece of evidence of a role, with what `hosts` knows about the server.
@@ -519,6 +550,99 @@ fn ranking_evidence(conn: &Connection, q: &EvidenceQuery<'_>, limit: u32) -> Res
         .query_map(params![q.role, categories, limit], evidence_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(collect_evidence(rows.into_iter()))
+}
+
+/// A signal of a server (`server_signals`, ADR-053): what deserves a check, apart from the
+/// evidence of its role.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignalEntry {
+    pub role: String,
+    pub ip: IpAddr,
+    /// `dhcp_id_mismatch` or `dhcp_competing` (see `2800_servers_brokers.sql`).
+    pub kind: String,
+    pub count: u64,
+    pub first_ts: i64,
+    pub last_ts: i64,
+    /// The other address of the signal (sender of the replies, competing server), with what
+    /// `hosts` knows about it.
+    pub other: Option<(IpAddr, EndpointInfo)>,
+    pub host: EndpointInfo,
+}
+
+/// Signals read by [`signals`], and how many match the filters.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Signals {
+    /// By decreasing count, then role, address, kind and other address.
+    pub entries: Vec<SignalEntry>,
+    pub total: u64,
+}
+
+/// Largest number of signals read.
+pub const MAX_SIGNALS: u32 = 200;
+
+/// Signals of the servers of `role` (all roles when `None`) whose stored category is one of
+/// `categories` (a server absent from `hosts` always passes, as in [`evidence`]), at most `limit`
+/// (clamped to `1..=MAX_SIGNALS`). Rows whose address does not parse are skipped.
+pub fn signals(
+    conn: &Connection,
+    role: Option<&str>,
+    categories: Option<&[String]>,
+    limit: u32,
+) -> Result<Signals> {
+    let limit = limit.clamp(1, MAX_SIGNALS);
+    let categories = categories.map(serde_json::to_string).transpose()?;
+    let relation = signal_relation(conn)?;
+    let mut stmt = conn.prepare(&format!(
+        "SELECT s.role, s.ip, s.kind, s.count, s.first_ts, s.last_ts, s.other,
+                h.names, h.category, h.country, o.names, o.category, o.country,
+                count(*) OVER () AS total
+         FROM {relation} s
+         LEFT JOIN hosts h ON h.ip = s.ip
+         LEFT JOIN hosts o ON o.ip = s.other
+         WHERE s.ip IS NOT NULL AND (?1 IS NULL OR s.role = ?1)
+           AND (?2 IS NULL OR h.category IS NULL
+                OR h.category IN (SELECT value FROM json_each(?2)))
+         ORDER BY s.count DESC, s.role, s.ip, s.kind, s.other
+         LIMIT ?3"
+    ))?;
+    let mut rows = stmt.query(params![role, categories, limit])?;
+    let mut out = Signals::default();
+    while let Some(r) = rows.next()? {
+        out.total = unsigned(r.get(13)?).unwrap_or(0);
+        let ip: String = r.get(1)?;
+        let Ok(ip) = ip.parse::<IpAddr>() else {
+            continue;
+        };
+        let other = r
+            .get::<_, Option<String>>(6)?
+            .and_then(|o| o.parse::<IpAddr>().ok())
+            .map(|o| -> rusqlite::Result<_> {
+                Ok((
+                    o,
+                    EndpointInfo {
+                        names: json_strings(r.get(10)?, 10)?,
+                        category: r.get(11)?,
+                        country: r.get(12)?,
+                    },
+                ))
+            })
+            .transpose()?;
+        out.entries.push(SignalEntry {
+            role: r.get(0)?,
+            ip,
+            kind: r.get(2)?,
+            count: unsigned(r.get(3)?).unwrap_or(0),
+            first_ts: r.get::<_, Option<i64>>(4)?.unwrap_or(0),
+            last_ts: r.get::<_, Option<i64>>(5)?.unwrap_or(0),
+            other,
+            host: EndpointInfo {
+                names: json_strings(r.get(7)?, 7)?,
+                category: r.get(8)?,
+                country: r.get(9)?,
+            },
+        });
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

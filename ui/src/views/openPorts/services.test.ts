@@ -15,6 +15,12 @@ describe('open port services', () => {
     expect(serviceMismatch('ssh', 'https')).toBe(true);
     expect(serviceMismatch('tls', 'http')).toBe(true);
     expect(serviceMismatch('http', 'msnp')).toBe(true);
+    // Brokers and queue managers: same service as their IANA names, MQTT over TLS on 8883.
+    expect(serviceMismatch('mqtt', 'mqtt')).toBe(false);
+    expect(serviceMismatch('tls', 'secure-mqtt')).toBe(false);
+    expect(serviceMismatch('ibm-mq', 'ibm-mqseries')).toBe(false);
+    expect(serviceMismatch('ibm-mq', 'dbstar')).toBe(true);
+    expect(serviceMismatch('mqtt', 'http')).toBe(true);
     // Unknown on either side: nothing to compare.
     expect(serviceMismatch(null, 'https')).toBe(false);
     expect(serviceMismatch('ssh', null)).toBe(false);

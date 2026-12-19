@@ -252,7 +252,9 @@ fn unusual_ports() {
              ('10.0.0.2', 6, 4444, 'server_data', 'http', 5, 6), \
              ('10.0.0.2', 6, 8443, 'syn_ack', 'tls', 5, 6), \
              ('10.0.0.2', 6, 3000, 'syn_ack', 'http', 5, 6), \
-             ('10.0.0.3', 6, 9999, 'syn_ack', NULL, 5, 6); \
+             ('10.0.0.3', 6, 9999, 'syn_ack', NULL, 5, 6), \
+             ('10.0.0.4', 6, 1883, 'syn_ack', 'mqtt', 5, 6), \
+             ('10.0.0.4', 6, 1414, 'syn_ack', 'ibm-mq', 5, 6); \
              INSERT INTO flows (id, transport, src_ip, src_port, dst_ip, dst_port, first_ts, last_ts) VALUES \
              (42, 6, '10.0.0.9', 40000, '10.0.0.1', 2222, 3, 4);",
         )

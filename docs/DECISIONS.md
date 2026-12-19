@@ -2404,3 +2404,41 @@ acceptée : la remplacer par une nouvelle qui la référence.
   ADR-013), quelques secondes par million de lignes d'après les mesures. Le nombre d'émetteurs SIP reste un `count(DISTINCT)` linéaire sous plage. Le même
   schéma vaut pour les autres groupes : seaux pour des enregistrements ponctuels comptés, table étroite par
   intersection pour des lignes repliées, tables de session entière pour des listes groupées.
+
+## ADR-053 — Servers : brokers MQTT, gestionnaires IBM MQ et signalements DHCP lus en SQL depuis les tables de messagerie
+
+- Contexte : P6.9. L'onglet Servers (groupe `traffic`, ADR-017) doit lister les brokers MQTT et les gestionnaires
+  IBM MQ, dont les preuves sont dans les tables du groupe `messaging` (`mqtt_connections`, `mq_connections`).
+  ADR-033, ADR-034 et ADR-036 interdisent toute dépendance entre groupes (analyseurs, store, API). Il faut aussi
+  signaler un serveur DHCP pirate (P3.8).
+- Décision :
+  - **rôles `mqtt` et `ibm_mq`** : nouvelles branches des vues sources `server_evidence_source` et
+    `server_roles_source`, recréées par la migration `2800_servers_brokers.sql` (socle du store, où vivent toutes
+    les migrations) et dans la construction des plages (`ranges/build.rs`). Le couplage reste au niveau du
+    schéma SQL d'un seul fichier de session, comme les branches DNS, SMB et HTTP d'ADR-017 : aucune crate du
+    groupe `traffic` ne dépend d'une crate `messaging`. Preuves : `mqtt_connection` (le broker a émis au moins un
+    paquet MQTT), `mq_connection` (le gestionnaire a répondu : données initiales, réponse à MQCONN ou message
+    rendu), et ports TCP 1883, 8883 et 1414 ouverts. Seule la preuve `mqtt_connection` exige un paquet MQTT du
+    broker : un SYN-ACK depuis 1883, 8883 ou 1414 suffit à la preuve `open_port` (et donc au rôle), même si la
+    connexion est ensuite fermée sans échange ;
+  - **rôle non analysé** : une session importée avant l'analyseur MQTT ou IBM MQ (table dans
+    `tables_added_after_import`, ADR-013) a `analyzed: false` sur ce seul rôle ; le reste de la vue est servi ;
+  - **signalements** : vue `server_signals_source` matérialisée dans `server_signals` par l'étape `servers`
+    (version 4, rejouée à l'ouverture des sessions existantes, ADR-014) et reconstruite sous plage (version 2 de
+    la construction). Deux types, définis dans `docs/specs/servers.md` : `dhcp_id_mismatch` (option 54 différente
+    de l'adresse source, hors étape relais émise depuis `giaddr`) et `dhcp_competing` (deux serveurs répondent à
+    une même transaction xid et MAC). Les signalements ne comptent pas dans le rang des serveurs : c'est une
+    table à part, pas une preuve de `server_evidence` ;
+  - **Open Ports** : l'analyseur `ports` reconnaît `ibm-mq` (données initiales strictes du gestionnaire) et `mqtt`
+    (CONNACK répondant à un CONNECT complet du client) avec les fonctions de détection de `netsift-dissect`, que
+    tous les groupes peuvent utiliser.
+- Alternatives écartées : une étape de fin d'import du groupe `messaging` qui écrirait des preuves dans une table
+  du socle (deux écrivains pour un même rôle, ordre des étapes entre groupes à tenir) ; un rôle émis par
+  l'analyseur MQTT (dépendance `traffic` -> `messaging` à la lecture, ou enregistrement d'un groupe dans l'enum
+  d'un autre) ; un « segment » défini par le sous-réseau des adresses offertes (calcul d'adresses en SQL, faux
+  positifs sur un trunk) au lieu de la transaction commune.
+- Conséquences : une migration qui renomme ou recrée `mqtt_connections` ou `mq_connections` doit recréer les vues
+  de 2800 (SQLite réécrit les vues lors d'un `ALTER TABLE ... RENAME`). Un serveur `--read-only` qui sert une
+  session dont l'étape `servers` est antérieure à la version 4 lit les vues sources (plus lent, jamais faux,
+  ADR-023). Deux serveurs de segments différents qui ne répondent jamais à une même transaction ne sont pas
+  signalés.

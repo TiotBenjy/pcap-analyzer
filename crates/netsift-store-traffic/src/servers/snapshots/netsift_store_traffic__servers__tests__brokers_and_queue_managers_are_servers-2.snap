@@ -1,0 +1,6 @@
+---
+source: crates/netsift-store-traffic/src/servers/tests.rs
+expression: render(&ibm_mq)
+---
+ibm_mq 192.168.1.45 mq_connection count=2 clients=Some(2) 100..990 example=Some("QM1") names=[]
+ibm_mq 192.168.1.45 open_port count=0 clients=Some(0) 100..990 example=Some("1414/tcp") names=[]

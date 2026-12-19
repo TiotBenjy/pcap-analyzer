@@ -4,8 +4,9 @@ Référence : `docs/reference/private/servers.png`.
 
 ## But
 
-Identifier les hôtes jouant un rôle d'infrastructure (DNS, DHCP, LDAP, et par extension NTP, Kerberos, SMB),
-avec la preuve observée.
+Identifier les hôtes jouant un rôle d'infrastructure (DNS, DHCP, LDAP, et par extension NTP, Kerberos, SMB,
+HTTP, brokers MQTT et gestionnaires de files IBM MQ), avec la preuve observée, et signaler ce qui mérite une
+vérification (serveur DHCP pirate).
 
 ## Données
 
@@ -16,17 +17,59 @@ Déduit des analyseurs et des flux, à la lecture (vue SQL `server_evidence`, AD
 - NTP : réponses mode 4 (strate, référence) ; Kerberos : réponses KDC (AS-REP, TGS-REP, KRB-ERROR,
   royaume), port 88 ouvert, SRV `_kerberos` ; SMB : sessions (`smb_sessions`) et annonces du service
   serveur ou de contrôleur de domaine (`smb_announces`) ; HTTP : réponses émises.
+- MQTT (P6.9, ADR-053) : connexions où le broker a émis au moins un paquet MQTT (`mqtt_connections`,
+  WebSocket compris ; exemple : logiciel annoncé sur `$SYS/broker/version`, sinon port et transport de la
+  dernière connexion, `8080/ws`), port TCP 1883 ou 8883 ouvert.
+- IBM MQ (P6.9, ADR-053) : connexions auxquelles le gestionnaire a répondu (données initiales, réponse à
+  MQCONN ou messages rendus, `mq_connections` ; exemple : nom du gestionnaire), port TCP 1414 ouvert.
 Preuve : type, nombre d'occurrences, clients distincts, premier/dernier ts, exemple.
 API : `GET /sessions/{id}/servers?role=&category=&limit=` groupé par rôle (tous les rôles, top `limit`
-par rôle et total), `analyzed: false` pour une session importée avant la vue.
+par rôle et total), `analyzed: false` pour une session importée avant la vue ; `analyzed: false` sur un seul
+rôle quand son analyseur est arrivé après l'import (MQTT, IBM MQ).
+
+### Signalements (P6.9, ADR-053)
+
+Table `server_signals` (étape `servers`, version 4 ; rejouée sous plage), une ligne par serveur, type et autre
+adresse, sans effet sur le rang des serveurs :
+
+| Type | Définition | Pourquoi |
+|---|---|---|
+| `dhcp_id_mismatch` | Réponses DHCP (OFFER, ACK, NAK) portant l'identifiant (option 54) du serveur mais émises depuis une autre adresse, hors étape relais (émise depuis `giaddr`) | Un serveur pirate peut reprendre l'identifiant du serveur légitime ; un relais qui n'émet pas depuis `giaddr` ou un serveur à plusieurs adresses fait de même |
+| `dhcp_competing` | Transactions (xid, MAC client) auxquelles ce serveur et un autre ont répondu (OFFER ou ACK) | Deux serveurs DHCP répondent aux mêmes clients sur le segment : serveur pirate, ou paire redondante (étendue partagée, basculement) |
+
+Un même segment est approché par la transaction : deux serveurs qui répondent au même DISCOVER diffusé sont
+joignables par le même client. Deux serveurs de segments différents (trunk, relais) ne sont pas signalés.
+API : `signals` (au plus 100, par nombre décroissant) et `signals_total` dans la réponse de `/servers`, avec
+les filtres de rôle et de catégorie (catégorie du serveur).
 
 ## Mise en page
 
-Grille de cartes, une par rôle (DNS, DHCP, LDAP, NTP, Kerberos, SMB, HTTP) : titre avec icône lucide,
-liste des IP (`Endpoint`, nom résolu, nb de preuves). Rôle sans donnée -> `EmptyState` « Aucun serveur <rôle> détecté »
-(pas de carte « No Data » vide et muette comme la référence). Clic sur une IP -> future fiche hôte (copie d'ici là).
+Grille de cartes, une par rôle (DNS, DHCP, LDAP, NTP, Kerberos, SMB, HTTP, MQTT, IBM MQ) : titre avec icône
+lucide, liste des IP (`Endpoint`, nom résolu, nb de preuves). Rôle sans donnée -> `EmptyState` « Aucun serveur
+<rôle> détecté » (pas de carte « No Data » vide et muette comme la référence) ; rôle non analysé -> « Non analysé
+dans cette session ». Clic sur une IP -> fiche hôte.
+
+Carte « Signalements » sous la carte des rôles, seulement s'il y en a : par signalement, type (ton
+d'avertissement), rôle, nombre, dernière occurrence, serveur et autre adresse (`Endpoint`), explication courte.
+`dhcp_competing` est stocké une fois par serveur de la paire (A avec B, B avec A) : la carte n'affiche qu'une
+ligne par paire (« Serveurs : A et B ») et son compteur compte des incidents, pas des lignes (au-delà de 100
+signalements, une paire dont aucune des deux lignes n'est listée compte encore deux fois).
+Un serveur signalé porte un badge « À vérifier » dans la carte de son rôle (les deux serveurs d'une paire).
+
+## Limites
+
+- Un serveur DHCP pirate qui reprend l'identifiant (option 54) du serveur légitime est rangé sous ce dernier :
+  le serveur d'une réponse est `coalesce(server_id, src_ip)`. Ses réponses comptent dans la preuve DHCP du
+  serveur légitime ; son adresse n'apparaît que dans « Envoyé par » du signalement `dhcp_id_mismatch` (et comme
+  serveur DHCP s'il émet aussi des réponses sous son propre identifiant).
+- Deux serveurs DHCP de segments différents (trunk, relais) qui ne répondent jamais à une même transaction ne
+  sont pas signalés.
 
 ## Critères d'acceptation
 
 - Fixture : un répondeur DNS, un serveur DHCP (OFFER/ACK) -> cartes DNS et DHCP peuplées, LDAP en état vide.
+- Fixture `servers::rogue_dhcp` : le routeur et un serveur pirate répondent au même DISCOVER, le pirate acquitte
+  un autre client avec l'identifiant du routeur -> trois signalements (P6.9).
+- Fixture : broker MQTT (logiciel annoncé), broker sur port non standard, gestionnaire IBM MQ -> cartes MQTT et
+  IBM MQ peuplées (P6.9).
 - `./x.sh shots servers` vert.

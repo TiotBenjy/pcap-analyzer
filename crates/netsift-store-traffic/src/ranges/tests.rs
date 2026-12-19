@@ -180,6 +180,7 @@ fn a_range_covering_the_session_rebuilds_the_session_tables() {
         ("server_evidence", "*"),
         ("server_roles", "*"),
         ("server_ranks", "*"),
+        ("server_signals", "*"),
         ("network_hosts", "*"),
         ("network_edges", "*"),
         ("network_protocols", "*"),

@@ -78,3 +78,45 @@ rendu 11 à 13 ms), rapport technique en 20 pages en anglais (99 Kio) et 23 en f
   `subsetter`, `kurbo`, notre mise en page). Le binaire desktop gagne autant (même crate).
 - Écarts entre la démonstration et le banc : la démonstration a plus de constats et d'identifiants (preuves et
   tableaux plus longs), d'où plus de pages.
+
+## Couverture des rapports (P6.8, 2026-12-19, `feat/report-coverage`)
+
+Coût de collecte ajouté par les fichiers SMB, MQTT sur WebSocket et TLS, MQTT-SN, IBM MQ, l'origine des documents
+et les règles `mqtt-sn-public`, `smb-executable-write` et `cleartext-remote-access` étendue à IBM MQ. Jeu dédié
+écrit en SQL (`timings` de `netsift-report`, ignoré, mode release : `./x.sh test --cargo-profile release -p
+netsift-report --run-ignored only --no-capture timings`) : 100 000 lignes dans chacune des tables `smb_files`,
+`mqtt_connections`, `mqttsn_sessions`, `mqttsn_topic_sessions`, `mq_connections`, 200 000 dans `mq_objects`,
+10 000 sessions SMB, 1 000 000 de sessions TLS dont 10 000 sur 8883, 10 000 avec ALPN `mqtt` et 20 000 IBM MQ
+(port 1414 ou canal par SNI), une ligne toutes les 10 s (11,6 jours). Médiane de 5 appels après un premier ;
+machine de `docs/PERFORMANCE.md` partagée avec d'autres agents (charge 21 à 30 pendant la mesure : les durées varient
+du simple au double d'un passage à l'autre). Durées en ms, session entière, une heure, moitié de la session :
+
+| Ajout | Session | 1 h | Moitié |
+|---|---|---|---|
+| section « Fichiers SMB » (6 chiffres, sessions chiffrées, partages, fichiers) | 190 à 415 | 1 à 4 | 114 à 178 |
+| MQTT : WebSocket, sessions TLS (index partiel), brokers joints en TLS | 70 | 3 | 47 |
+| MQTT-SN : clients, messages, refus, sans connexion, topics | 156 | 21 | 128 |
+| IBM MQ : refus, messages, sessions TLS (index partiel), files | 135 | 61 | 103 |
+| documents par origine | < 1 | < 1 | < 1 |
+| règle `smb-executable-write` | 67 | 1 | 37 |
+| règle `mqtt-sn-public` | 37 | 28 | 47 |
+| règle `cleartext-remote-access` (partie IBM MQ) | 3 | 12 | 11 |
+
+- **Ordre de grandeur** : moins d'une seconde ajoutée sur la session entière pour des volumes très supérieurs à
+  ceux d'une capture réelle de ces protocoles, moins de 100 ms sur une heure ; sur le banc `mix-5G`, qui n'a ni
+  SMB2 de fichiers, ni MQTT, MQTT-SN ou IBM MQ, les tables sont vides et seules les deux lectures de sessions TLS
+  par index partiel restent (moins de 2 ms sur 1 M de sessions TLS). La mémoire ne change pas (listes bornées
+  au top 10, 10 preuves par règle).
+- **Ce qui a été corrigé pendant la mesure** : `smb-executable-write` testait d'abord un `LIKE` par extension
+  (18 par ligne, 381 ms sur la session) ; l'extension est désormais extraite une fois (`rtrim` sur les autres
+  caractères du chemin) et comparée à la liste (67 ms). Le nombre de connexions IBM MQ refusées passait sous plage
+  par l'index `mq_connections_login` (82 ms sur une heure) ; `+login` le laisse sur l'index d'étendue (8 ms).
+- **Chiffres de la synthèse** (`observed`) : un module dont le chiffre principal est nul est lu jusqu'au premier
+  chiffre non nul (MQTT vu seulement en TLS, sessions SMB chiffrées sans fichier) ; quand le chiffre principal est
+  non nul, rien de plus n'est lu. Sur ce jeu, `observed` reste dominé par les noms de serveurs TLS (1 M de
+  sessions, coût antérieur à P6.8).
+- Reste lent, antérieur à P6.8 : la liste des gestionnaires IBM MQ du rapport (346 à 700 ms sur la session entière
+  de ce jeu), même regroupement que celui que la vue a remplacé en P6.5 par une table de fin d'import ; suivi
+  possible : lire `mq_queue_managers` (étape `ibm_mq`) sans plage.
+- La synthèse de la démonstration tient toujours en deux pages (vérifié par le test de la CLI) : IBM MQ en clair est
+  un cas de `cleartext-remote-access` plutôt qu'une règle de plus.

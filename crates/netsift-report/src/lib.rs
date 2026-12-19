@@ -207,3 +207,6 @@ pub fn remove_orphan_parts(dir: &Path) -> usize {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod timings;

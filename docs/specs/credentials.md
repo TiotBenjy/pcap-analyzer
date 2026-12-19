@@ -26,6 +26,10 @@ Chaque protocole concerné émet un `Credential` (variante `Credential` de l'enu
 | MQTT (CONNECT) | `mqtt` | nom d'utilisateur et mot de passe en clair (`plaintext`), nom seul ou méthode d'authentification 5.0 en `metadata-only` ; résultat du CONNACK (`docs/specs/mqtt.md`) |
 | NTLM (depuis SMB/HTTP) | `ntlm` | métadonnées (domaine, compte, station) et matériel de défi/réponse |
 
+FTP, SMTP, POP3, IMAP et LDAP sont lus sur leurs ports connus et, sur une connexion TCP dont aucun port n'est
+connu, après reconnaissance stricte de leur contenu ; SNMP sur un datagramme strict (message complet, PDU
+connue, community imprimable) hors 161/162 (ADR-056). Une connexion passée en TLS (STARTTLS) n'est plus lue.
+
 Champs communs : protocole, flux, source, destination, horodatage, identifiant (si présent),
 état du secret (`plaintext` / `recoverable` / `metadata-only`), et, le cas échéant, un identifiant de mode
 de récupération hors ligne (numéro de mode hashcat) pour les types qui le permettent — information d'inventaire,

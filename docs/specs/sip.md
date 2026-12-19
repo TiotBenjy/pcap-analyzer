@@ -65,7 +65,11 @@ ports des flux RTP de la voix, sans qu'il soit besoin de lire l'audio.
 
 - UDP : tout datagramme dont le port source **ou** destination est 5060 et qui est un message SIP
   (un datagramme = un message, section 18.1.1 ; le corps est coupé à `Content-Length`). Un datagramme
-  qui n'est pas du SIP n'est pas enregistré (balayage de port brut : vue Connexions).
+  qui n'est pas du SIP n'est pas enregistré (balayage de port brut : vue Connexions). Hors 5060, sur un flux
+  dont aucun port n'est connu, un datagramme est retenu s'il est un message SIP complet et strict
+  (`sip::parse_strict` : méthode connue, Via `SIP/2.0/`, CSeq cohérent, Call-ID, From, To ; ADR-056).
+- TCP hors 5060 : connexion dont aucun port n'est connu, reconnue sur un premier message SIP complet et
+  strict, puis traitée comme sur 5060 (segments lus avant la décision rejoués).
 - TCP 5060 (l'un ou l'autre côté) : flux réassemblé découpé par `message_len`, tampon borné à 128 Kio
   par sens (un message de 64 Kio au plus et la suite) ; une livraison plus grande est lue par morceaux,
   les messages complets étant découpés après chaque morceau. Un sens est abandonné après un trou
@@ -215,7 +219,7 @@ aucune donnée SIP (« Aucun message SIP »), plage vide (« Rien dans la plage 
   ligne. À décider avec l'utilisateur dans une tâche à part (suivi).
 - Pas de graphe d'échanges (« ladder diagram ») : les étapes datées du dialogue en tiennent lieu.
 - SIP sur TLS (5061) et SIP sur WebSocket (RFC 7118) non analysés ; SIP sur un port autre que 5060
-  non reconnu.
+  reconnu seulement si aucun port du flux n'est connu (ADR-056).
 - Pas de lecture ni d'export audio du RTP (hors périmètre, ROADMAP).
 - Les flux RTP joints sont comptés en entier : un flux UDP qui porte plusieurs appels (même adresse et
   même port réutilisés en moins de 60 s, délai d'expiration des flux UDP) est rattaché à chacun avec

@@ -64,6 +64,8 @@ Un serveur signalé porte un badge « À vérifier » dans la carte de son rôle
   serveur DHCP s'il émet aussi des réponses sous son propre identifiant).
 - Deux serveurs DHCP de segments différents (trunk, relais) qui ne répondent jamais à une même transaction ne
   sont pas signalés.
+- Les protocoles reconnus par contenu hors de leurs ports (ADR-056) n'ajoutent pas de rôle : pas de rôle FTP, SIP
+  ou messagerie, et le rôle LDAP reste dérivé des ports connus (suivi).
 
 ## Critères d'acceptation
 

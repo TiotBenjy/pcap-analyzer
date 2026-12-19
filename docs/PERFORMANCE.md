@@ -471,6 +471,83 @@ plages du banc et sans plage, identiques avant et après (100 réponses).
   graphe et déclencherait la construction depuis l'Overview ; conflit avec P6.5. Détail dans
   `docs/perf/time-filter.md`.
 
+## P6.6a : vues fichiers et réseau local sous plage (2026-12-19, `perf/files-local`)
+
+Les vues ARP, Ethernet, SSDP, FTP, Pictures, Documents et la section « Fichiers » de la fiche d'un hôte, sous
+plage et sur des pires cas forgés (le banc ne contient ni ARP, ni inondation d'adresses, ni réflexion SSDP, ni
+grand nombre de sessions FTP ou d'objets : 1 012 adresses MAC, 5 596 sessions FTP, 24 objets). Détail par vue :
+`docs/perf/arp.md`, `ethernet.md`, `ftp.md`, `documents.md`, `ssdp.md`, `hosts.md`.
+
+**Bruit** : trois autres agents compilaient en parallèle (charge de 15 à 60 pendant toutes les mesures). Les
+chiffres des jeux forgés sont des médianes de 3 appels par passe, deux passes après ; les formes concurrentes
+d'une même requête ont été comparées en entrelacé (script Python sur des copies des bases, même moment). Les
+requêtes non modifiées varient d'un facteur 2 à 7 d'une passe à l'autre : seuls les écarts d'un ordre de
+grandeur sont significatifs.
+
+### Banc (session de 8,9 M paquets)
+
+`./x.sh bench queries` sur une copie de la session du banc (charge de 30 à 40) : aucune requête des vues de
+la tâche au-dessus de 300 ms. `/objects/stats?{r6d}` 28 ms (408 avant P6.6b, 9,2 après ; 3 ms en entrelacé,
+écart dû à la charge), `/objects?limit=50&{r6d}` 96 ms (247 avant P6.6b, 47 après), `/ethernet/pairs?{r6d}`
+172 ms (142 sur main au repos), `/ethernet/stats?{r6d}` 22 ms, `/smb/stats?{r6d}` 14 ms. Les trois requêtes
+« lentes » de la passe sont hors périmètre et dues à la charge : `/http/stats?{r6d}` 658 ms et
+`/http/headers/stats?{r6d}` 423 ms (286 et 166 au repos après P6.6b), `/open-ports/stats?category=public`
+308 ms (296).
+
+### Pires cas forgés, gains d'un ordre de grandeur
+
+| Requête | avant | après |
+|---|---|---|
+| ARP, liaisons en conflit à 1 h (page / total) | 23,3 s / 95,8 s | 0,27-0,65 s / 0,26-0,27 s |
+| ARP, page de liaisons + total à 1 h | 3,87 s | 0,18-0,31 s |
+| Ethernet, adresses d'un VLAN (session, 1 h) | 7,2 s, 20,7 s | moins de 1 ms |
+| Ethernet, adresses locales par dernière activité à 1 h | 15,9 s | 0,28 s |
+| Ethernet, unicast par octets à 6 jours | 5,2 s | 0,09-0,2 s |
+| Ethernet, paires d'un EtherType rare (session, 6 jours) | 18,4 s, 10,7 s | 0,2-0,4 s, 0,18-0,75 s |
+| Ethernet, paires par dernière activité + recherche (session) | 12,0 s | 0,22-0,45 s |
+| FTP, `/ftp/stats` (session, 6 jours) | 1,1-1,5 s, 1,0-1,8 s | 0,48-0,64 s, 0,55-0,57 s |
+| Fiche d'un hôte, section « Fichiers » (1 M de sessions FTP) | 151-364 ms | moins de 1,1 ms |
+| Pictures, page + total à 1 h (250 000 objets) | 126 ms | 24-28 ms |
+| Pictures, `/objects/stats` sans plage | 378-400 ms | 106-111 ms |
+
+### Ce qui a compté
+
+- **Migration 2700, index seulement** : index couvrants des tables `arp_bindings`, `eth_macs`, `eth_pairs`,
+  `ftp_sessions`, `smb_sessions`, `smb_announces` et `objects` (un index remplacé garde son nom, ADR-023).
+  `eth_macs` n'a pas de rowid : une requête qui lit une colonne absente de l'index qu'elle parcourt lit la
+  ligne de chaque entrée parcourue ; les pages d'adresses trouvent donc leurs clés dans un index couvrant, puis
+  lisent les lignes de la page par adresse.
+- **Ensembles calculés une fois au lieu de sous-requêtes corrélées** : adresses ARP en conflit de la plage,
+  adresses des fabricants recherchés dans les paires Ethernet, empreintes d'une plage étroite pour une page de
+  Pictures ou Documents.
+- **Forme choisie selon la plage, par un compte borné** (`LIMIT`) comme `PointSql` : compteurs FTP (moins de
+  20 000 sessions commencées : ancienne instruction), page d'objets (moins de 20 000 transferts : tri des objets
+  de la plage), compte et statistiques d'objets (au moins la moitié des objets : lecture des index couvrants),
+  filtre VLAN ou EtherType rare (moins d'un vingtième des trames : tri des lignes trouvées).
+- **`instr` sur le texte en minuscules** au lieu de `LIKE '%q%'` (même repli de casse ASCII) pour les recherches
+  ARP et Ethernet.
+
+Mêmes réponses : tests d'équivalence contre les anciennes requêtes (ARP, Ethernet, compteurs FTP, formes des
+objets sous plage, à plusieurs plages, filtres et tris, pages parcourues jusqu'au bout) et réponses JSON de 20
+routes et des fiches de 4 hôtes, sans plage et sous 3 plages, identiques entre une session importée par cette
+version et une session d'avant la migration 2700 ouverte par elle (`upgrade_tests`).
+
+**Coût de la migration** : négligeable sur le banc (tables concernées minuscules). Sur les pires cas forgés,
+exécution du fichier de migration par `sqlite3` : 9,5 s et +158 Mo pour 1,8 M d'adresses MAC (600 -> 758 Mo),
+2,7 s et +100 Mo pour 750 000 liaisons ARP ; même coût pour l'étape `indexes` d'un import de cette taille.
+Première ouverture de la copie du banc par la passe de requêtes : 10,0 s sous charge, migrations 2500 à 2700
+comprises (la copie datait de la migration 2400).
+
+### Non fait (limites documentées)
+
+Au-dessus de 300 ms sur les pires cas forgés, linéaires en lignes de la plage : `/ssdp/stats` sous réflexion
+(0,8 à 2,2 s pour 2,2 M messages), statistiques et recherche ARP sur 750 000 liaisons (environ 0,3 à 0,5 s au
+repos), émetteurs ARP d'une plage large (environ 1 s pour 500 000 messages), recherche d'un fabricant ou d'un
+préfixe et statistiques Ethernet sous plage sur 1,8 M d'adresses (0,3 à 1 s), `/ftp/stats` sur 1 M de sessions
+(environ 0,45 s au repos), statistiques Pictures d'une plage de 100 000 images (environ 0,5 s). Piste commune :
+compteurs par seau temporel en fin d'import (ADR-050), après mise en commun du découpage en seaux de SIP dans le
+socle du store.
+
 ## Mesures par vue ou fonction
 
 Les mesures propres à une vue, un protocole ou une fonction sont dans `docs/perf/<sujet>.md`, une page
@@ -478,16 +555,18 @@ par sujet (nom de la spec ou du protocole), écrite par la branche qui le mesure
 n'ajoute qu'une ligne ci-dessous, à sa place alphabétique. Une branche qui mesure à nouveau un sujet
 complète sa page.
 
+- [`arp.md`](perf/arp.md) : ARP, pire cas forgé et plage temporelle (P6.6a)
 - [`build.md`](perf/build.md) : temps de compilation, découpage des crates (P5.21, P5.23, P5.22)
-- [`documents.md`](perf/documents.md) : Documents (P5.11)
-- [`ftp.md`](perf/ftp.md) : FTP (P5.8)
-- [`hosts.md`](perf/hosts.md) : Hosts, liste et fiche par hôte (P5.12, P6.6b)
+- [`documents.md`](perf/documents.md) : Documents (P5.11), Pictures et Documents sous plage (P6.6a)
+- [`ethernet.md`](perf/ethernet.md) : Ethernet, pire cas forgé et plage temporelle (P6.6a)
+- [`ftp.md`](perf/ftp.md) : FTP (P5.8), pire cas forgé et plage temporelle (P6.6a)
+- [`hosts.md`](perf/hosts.md) : Hosts, liste et fiche par hôte (P5.12, P6.6b, P6.6a)
 - [`ibm-mq.md`](perf/ibm-mq.md) : IBM MQ (P5.17)
 - [`mqtt-sn.md`](perf/mqtt-sn.md) : MQTT-SN (P5.16)
 - [`mqtt.md`](perf/mqtt.md) : MQTT (P5.15a), WebSocket et TLS (P5.15b)
 - [`reports.md`](perf/reports.md) : rapports, synthèse et rapport technique (P5.18)
 - [`sip.md`](perf/sip.md) : SIP (P5.6)
-- [`ssdp.md`](perf/ssdp.md) : SSDP (P5.5)
+- [`ssdp.md`](perf/ssdp.md) : SSDP (P5.5), réflexion SSDP (P6.6a)
 - [`telnet.md`](perf/telnet.md) : Telnet (P5.9)
 - [`time-filter.md`](perf/time-filter.md) : filtre temporel global (P5.2a, P5.2b), vues web et trafic sous plage (P6.6b)
 
@@ -531,3 +610,9 @@ complète sa page.
    plus sur une session dix fois plus grosse. Une seconde ouverture concurrente attend le verrou au plus
    `UPGRADE_BUSY_TIMEOUT` (30 s) puis répond 503 (`SessionBusy`, à réessayer) : à mesurer sur une session de
    cette taille, avec une progression de la mise à niveau si l'attente se confirme.
+10. Vues fichiers et réseau local sur des pires cas forgés (P6.6a, voir « Non fait » de P6.6a) : `/ssdp/stats`
+    sous réflexion SSDP (0,8 à 2,2 s pour 2,2 M messages), statistiques, recherche et émetteurs ARP (0,3 à 1 s
+    pour 750 000 liaisons), recherche et statistiques Ethernet sous inondation d'adresses (0,3 à 1 s pour 1,8 M
+    d'adresses), `/ftp/stats` sur 1 M de sessions (environ 0,45 s), statistiques Pictures d'une plage de 100 000
+    images (environ 0,5 s). Piste : compteurs par seau temporel (ADR-050), découpage des plages en seaux de SIP
+    mis en commun dans `netsift-store-core`.

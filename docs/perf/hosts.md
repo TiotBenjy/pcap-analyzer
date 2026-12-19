@@ -118,3 +118,11 @@ compté (migration `2600_range_queries.sql`) :
 Contrepartie : sous plage, le côté serveur lit toutes les entrées de l'adresse dans l'index (plus de recherche
 par l'heure) ; pour le serveur de 200 000 transactions, environ 20 ms par requête, quelle que soit la plage.
 Coût des index : voir `docs/perf/time-filter.md` (P6.6b), mesuré avec les autres index de la migration.
+
+## Section « Fichiers » par adresse (P6.6a, 2026-12-19, `perf/files-local`)
+
+Les sessions FTP et SMB, les annonces SMB et les objets d'un hôte étaient lus par un parcours de leur table pour
+chaque fiche (P5.12 : « tables petites à côté des flux »). Sur le pire cas FTP forgé (1 M de sessions,
+`docs/perf/ftp.md`), la section coûtait 151 à 364 ms selon la plage ; les index couvrants par adresse de la
+migration 2700 (`(adresse, first_ts, last_ts, ...)`, objets par `MULTI-INDEX OR` sur le client et le serveur)
+la ramènent sous 1 ms, quelle que soit la plage.

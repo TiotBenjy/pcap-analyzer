@@ -16,6 +16,7 @@ mod smb;
 mod ssdp;
 mod support;
 mod telnet;
+mod wifi;
 
 use std::path::Path;
 use std::sync::Arc;

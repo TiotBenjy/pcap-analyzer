@@ -31,6 +31,7 @@ mod sip;
 mod ssdp;
 mod telnet;
 mod tls;
+mod wifi;
 
 /// Store row of an analyzer record, or `None` for records that are not persisted (yet).
 /// Registration point: each analyzer that adds a variant to its group's record enum adds
@@ -70,6 +71,7 @@ fn local_row(record: LocalRecord) -> StoreRecord {
         LocalRecord::Arp(m) => StoreRecord::Arp(Box::new(arp::arp_row(m))),
         LocalRecord::Ethernet(e) => StoreRecord::Ethernet(ethernet::ethernet_row(e)),
         LocalRecord::Ssdp(s) => StoreRecord::Ssdp(Box::new(ssdp::ssdp_row(*s))),
+        LocalRecord::Wifi(w) => StoreRecord::Wifi(Box::new(wifi::wifi_row(*w))),
     }
 }
 
@@ -257,6 +259,13 @@ pub fn approx_size(record: &StoreRecord) -> usize {
         StoreRecord::Server(s) => s.heap_size(),
         StoreRecord::Sip(s) => s.approx_size(),
         StoreRecord::Ssdp(s) => s.approx_size(),
+        StoreRecord::Wifi(w) => match w.as_ref() {
+            netsift_store::wifi::WifiRow::AccessPoint(a) => {
+                a.ssid.as_ref().map_or(0, Vec::len) + 64
+            }
+            netsift_store::wifi::WifiRow::ProbeRequest(p) => p.ssid.len() + 48,
+            _ => 48,
+        },
         StoreRecord::Telnet(t) => t.approx_size(),
         StoreRecord::Tls(t) => t.approx_size(),
         // Rows of analyzers: a conservative estimate until they provide their own.

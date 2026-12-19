@@ -2,7 +2,9 @@
 //! responses (access points with an SSID, a channel and an announced encryption), probe requests
 //! (clients searching for a network), broadcast frames and direct station-to-station data frames.
 //!
-//! Frames are plain 802.11 (`LINKTYPE_IEEE802_11`, no radiotap) built by hand. Addresses reuse
+//! Frames are built by hand, either plain 802.11 (`LINKTYPE_IEEE802_11`) or behind a radiotap
+//! pseudo-header as a monitor-mode capture writes them (`LINKTYPE_IEEE802_11_RADIOTAP`, with the
+//! Flags and Channel fields), see [`WifiLink`]. Addresses reuse
 //! real IEEE assignment prefixes (made-up device parts); SSIDs and devices are invented. No
 //! EAPOL, key material or handshake is produced: the view is an inventory only (`docs/specs/wifi.md`).
 
@@ -10,6 +12,56 @@ use crate::scenario::Scenario;
 
 /// `LINKTYPE_IEEE802_11` (IEEE 802.11 without a radiotap pseudo-header).
 pub const LINKTYPE_IEEE802_11: u32 = 105;
+/// `LINKTYPE_IEEE802_11_RADIOTAP` (radiotap pseudo-header, then the 802.11 frame).
+pub const LINKTYPE_IEEE802_11_RADIOTAP: u32 = 127;
+
+/// Link layer of the generated frames.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WifiLink {
+    /// Plain IEEE 802.11 frames ([`LINKTYPE_IEEE802_11`]).
+    #[default]
+    Plain,
+    /// Radiotap pseudo-header with the Flags and Channel fields ([`LINKTYPE_IEEE802_11_RADIOTAP`]).
+    Radiotap,
+}
+
+impl WifiLink {
+    /// Link type of the capture interface.
+    pub const fn linktype(self) -> u32 {
+        match self {
+            Self::Plain => LINKTYPE_IEEE802_11,
+            Self::Radiotap => LINKTYPE_IEEE802_11_RADIOTAP,
+        }
+    }
+}
+
+/// Centre frequency (MHz) of an IEEE 802.11 channel: 2.4 GHz band for 1..=14, 5 GHz above.
+pub const fn channel_mhz(channel: u8) -> u16 {
+    match channel {
+        14 => 2484,
+        1..=13 => 2407 + 5 * channel as u16,
+        _ => 5000 + 5 * channel as u16,
+    }
+}
+
+/// Radiotap header (version 0, Flags and Channel present, no FCS) in front of `frame`, as received
+/// on `freq_mhz`.
+pub fn radiotap(frame: &[u8], freq_mhz: u16) -> Vec<u8> {
+    // Present bitmap: Flags (bit 1) and Channel (bit 3).
+    const PRESENT: u32 = 0x0000_000a;
+    // Channel flags: 2 GHz or 5 GHz spectrum, OFDM.
+    let band: u16 = if freq_mhz < 3000 { 0x0080 } else { 0x0100 };
+    let mut v = Vec::with_capacity(14 + frame.len());
+    v.extend_from_slice(&[0x00, 0x00]); // version, pad
+    v.extend_from_slice(&14u16.to_le_bytes()); // header length
+    v.extend_from_slice(&PRESENT.to_le_bytes());
+    v.push(0x00); // Flags: no FCS
+    v.push(0x00); // padding: Channel is aligned on 2 bytes
+    v.extend_from_slice(&freq_mhz.to_le_bytes());
+    v.extend_from_slice(&(band | 0x0040).to_le_bytes());
+    v.extend_from_slice(frame);
+    v
+}
 
 /// Broadcast receiver address.
 const BROADCAST: [u8; 6] = [0xff; 6];
@@ -19,6 +71,8 @@ const BROADCAST: [u8; 6] = [0xff; 6];
 pub enum Security {
     Open,
     Wep,
+    /// WPA: vendor-specific element (OUI `00:50:F2`, type 1), TKIP.
+    Wpa,
     Wpa2,
     Wpa3,
 }
@@ -29,10 +83,14 @@ pub mod macs {
     pub const AP_CISCO: [u8; 6] = [0x00, 0x00, 0x0c, 0xa1, 0xb2, 0xc3];
     /// MA-L `b8:27:eb` (Raspberry Pi Foundation): a hotspot running on a Pi.
     pub const AP_RASPBERRY: [u8; 6] = [0xb8, 0x27, 0xeb, 0x44, 0x55, 0x66];
-    /// MA-L `1c:87:74` is MA-M territory; use `00:1b:21` (Intel) for an old home router.
+    /// MA-L `00:1b:21` (Intel): an old home router.
     pub const AP_INTEL: [u8; 6] = [0x00, 0x1b, 0x21, 0x10, 0x20, 0x30];
     /// MA-L `08:00:27` (PCS/VirtualBox): a guest access point.
     pub const AP_VBOX: [u8; 6] = [0x08, 0x00, 0x27, 0xaa, 0xbb, 0xcc];
+    /// MA-L `f0:9f:c2` (Ubiquiti): a legacy WPA access point.
+    pub const AP_UBIQUITI: [u8; 6] = [0xf0, 0x9f, 0xc2, 0x0d, 0x0e, 0x0f];
+    /// MA-L `00:1b:21` (Intel): an access point hiding its SSID in its beacons.
+    pub const AP_HIDDEN: [u8; 6] = [0x00, 0x1b, 0x21, 0x40, 0x50, 0x60];
     /// Intel laptop station.
     pub const STA_LAPTOP: [u8; 6] = [0x00, 0x1b, 0x21, 0x77, 0x88, 0x99];
     /// Locally administered (randomized) phone station.
@@ -66,6 +124,18 @@ fn rsn_ie(akm: u8) -> Vec<u8> {
     element(48, &body)
 }
 
+/// A WPA vendor-specific element (id 221, OUI `00:50:F2` type 1) with TKIP and PSK.
+fn wpa_ie() -> Vec<u8> {
+    let mut body = vec![0x00, 0x50, 0xf2, 0x01];
+    body.extend_from_slice(&1u16.to_le_bytes()); // version
+    body.extend_from_slice(&[0x00, 0x50, 0xf2, 0x02]); // group cipher TKIP
+    body.extend_from_slice(&1u16.to_le_bytes()); // pairwise count
+    body.extend_from_slice(&[0x00, 0x50, 0xf2, 0x02]); // pairwise TKIP
+    body.extend_from_slice(&1u16.to_le_bytes()); // AKM count
+    body.extend_from_slice(&[0x00, 0x50, 0xf2, 0x02]); // PSK
+    element(221, &body)
+}
+
 /// A `(id, len, data)` information element.
 fn element(id: u8, data: &[u8]) -> Vec<u8> {
     let mut v = Vec::with_capacity(2 + data.len());
@@ -80,6 +150,7 @@ fn security(sec: Security) -> (bool, Vec<u8>) {
     match sec {
         Security::Open => (false, Vec::new()),
         Security::Wep => (true, Vec::new()),
+        Security::Wpa => (true, wpa_ie()),
         Security::Wpa2 => (true, rsn_ie(2)),
         Security::Wpa3 => (true, rsn_ie(8)),
     }
@@ -163,34 +234,69 @@ pub struct WifiShowcaseCounts {
     pub client_links: u64,
 }
 
-impl Scenario {
-    fn wifi(&mut self, frame: Vec<u8>) {
-        self.push_link(LINKTYPE_IEEE802_11, frame);
+/// Appends 802.11 frames to a scenario on one link layer.
+struct Air<'a> {
+    sc: &'a mut Scenario,
+    link: WifiLink,
+}
+
+impl Air<'_> {
+    /// One frame received on `channel`.
+    fn frame(&mut self, channel: u8, frame: Vec<u8>) {
+        let data = match self.link {
+            WifiLink::Plain => frame,
+            WifiLink::Radiotap => radiotap(&frame, channel_mhz(channel)),
+        };
+        self.sc.push_link(self.link.linktype(), data);
+    }
+
+    fn advance(&mut self, ns: i64) {
+        self.sc.advance(ns);
     }
 }
 
-/// Appends a representative Wi-Fi inventory: four access points (open, WEP, WPA2, WPA3), probe
-/// responses, probe requests (named and wildcard), broadcast frames and direct station links.
-/// Returns the number of distinct rows of each sub-tab.
+/// [`wifi_showcase_on`] with plain 802.11 frames.
 pub fn wifi_showcase(sc: &mut Scenario) -> WifiShowcaseCounts {
-    use macs::*;
+    wifi_showcase_on(sc, WifiLink::Plain)
+}
 
-    // Four access points, each beaconing several times.
-    let aps: [([u8; 6], &[u8], u8, Security); 4] = [
+/// Appends a representative Wi-Fi inventory on `link`: four access points (open, WEP, WPA2,
+/// WPA3), probe responses, probe requests (named and wildcard), broadcast frames and direct
+/// station links. Returns the number of distinct rows of each sub-tab.
+pub fn wifi_showcase_on(sc: &mut Scenario, link: WifiLink) -> WifiShowcaseCounts {
+    use macs::{
+        AP_CISCO, AP_HIDDEN, AP_INTEL, AP_RASPBERRY, AP_UBIQUITI, AP_VBOX, IBSS, STA_LAPTOP,
+        STA_PHONE, STA_TABLET,
+    };
+
+    /// Channel the client frames are heard on.
+    const CLIENT_CHANNEL: u8 = 6;
+    let mut air = Air { sc, link };
+
+    // Six access points, each beaconing several times (one hides its SSID).
+    let aps: [([u8; 6], &[u8], u8, Security); 6] = [
         (AP_CISCO, b"Corp-Secure", 36, Security::Wpa3),
         (AP_INTEL, b"HomeNet", 6, Security::Wpa2),
         (AP_RASPBERRY, b"Cafe-Guest", 11, Security::Open),
         (AP_VBOX, b"OldRouter", 1, Security::Wep),
+        (AP_UBIQUITI, b"Warehouse-Legacy", 11, Security::Wpa),
+        (AP_HIDDEN, b"", 44, Security::Wpa2),
     ];
-    for round in 0..3 {
+    for _ in 0..3 {
         for (bssid, ssid, channel, sec) in aps {
-            sc.wifi(beacon(bssid, ssid, channel, sec));
-            sc.advance(102_400_000); // one beacon interval (~102.4 ms)
-            let _ = round;
+            air.frame(channel, beacon(bssid, ssid, channel, sec));
+            air.advance(17_066_666); // six beacons per interval (~102.4 ms)
         }
     }
-    // A probe response completing an active scan.
-    sc.wifi(probe_response(AP_CISCO, STA_LAPTOP, b"Corp-Secure", 36, Security::Wpa3));
+    // Probe responses completing active scans (the hidden network answers with its name).
+    air.frame(
+        36,
+        probe_response(AP_CISCO, STA_LAPTOP, b"Corp-Secure", 36, Security::Wpa3),
+    );
+    air.frame(
+        44,
+        probe_response(AP_HIDDEN, STA_LAPTOP, b"Lab-Hidden", 44, Security::Wpa2),
+    );
 
     // Probe requests: named searches and a wildcard scan.
     let probes: [([u8; 6], &[u8]); 4] = [
@@ -200,28 +306,28 @@ pub fn wifi_showcase(sc: &mut Scenario) -> WifiShowcaseCounts {
         (STA_TABLET, b"Cafe-Guest"),
     ];
     for (station, ssid) in probes {
-        sc.wifi(probe_request(station, ssid));
-        sc.advance(20_000_000);
+        air.frame(CLIENT_CHANNEL, probe_request(station, ssid));
+        air.advance(20_000_000);
     }
     // Repeat one probe to exercise the counter.
-    sc.wifi(probe_request(STA_PHONE, b"HomeNet"));
+    air.frame(CLIENT_CHANNEL, probe_request(STA_PHONE, b"HomeNet"));
 
     // A broadcast data frame from a station (beacons already count as broadcast senders).
-    sc.wifi(data_frame(BROADCAST, STA_TABLET, AP_INTEL));
+    air.frame(CLIENT_CHANNEL, data_frame(BROADCAST, STA_TABLET, AP_INTEL));
 
     // Direct station-to-station frames (IBSS), both directions.
     for _ in 0..2 {
-        sc.wifi(data_frame(STA_PHONE, STA_LAPTOP, IBSS));
-        sc.wifi(data_frame(STA_LAPTOP, STA_PHONE, IBSS));
+        air.frame(CLIENT_CHANNEL, data_frame(STA_PHONE, STA_LAPTOP, IBSS));
+        air.frame(CLIENT_CHANNEL, data_frame(STA_LAPTOP, STA_PHONE, IBSS));
     }
 
     WifiShowcaseCounts {
-        access_points: 4,
+        access_points: 6,
         // (laptop, Corp-Secure), (phone, HomeNet), (phone, ""), (tablet, Cafe-Guest).
         probe_requests: 4,
-        // Beacon senders (4 BSSIDs) and probe-request senders (3 stations); the tablet also sends
+        // Beacon senders (6 BSSIDs) and probe-request senders (3 stations); the tablet also sends
         // the broadcast data frame but is already counted.
-        broadcast: 7,
+        broadcast: 9,
         // (laptop -> phone) and (phone -> laptop).
         client_links: 2,
     }

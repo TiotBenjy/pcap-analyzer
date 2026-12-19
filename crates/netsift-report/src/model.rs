@@ -145,7 +145,7 @@ pub struct Observed {
     pub document_bytes: u64,
     pub credentials: u64,
     pub plaintext_credentials: u64,
-    /// Modules analyzed with at least one item in the period, and their main count.
+    /// Modules analyzed with at least one figure above zero in the period, and their main count.
     pub modules: Vec<(Module, u64)>,
 }
 
@@ -185,9 +185,11 @@ pub enum RuleId {
     SipScanner,
     UnusualPort,
     MqttNoAuth,
+    MqttSnPublic,
     IbmMqSystemChannel,
     MisleadingDocument,
     Smb1,
+    SmbExecutableWrite,
     ArpConflict,
 }
 
@@ -204,9 +206,11 @@ impl RuleId {
             Self::SipScanner => "sip-scanner",
             Self::UnusualPort => "unusual-port",
             Self::MqttNoAuth => "mqtt-no-auth",
+            Self::MqttSnPublic => "mqtt-sn-public",
             Self::IbmMqSystemChannel => "ibm-mq-system-channel",
             Self::MisleadingDocument => "misleading-document",
             Self::Smb1 => "smb1",
+            Self::SmbExecutableWrite => "smb-executable-write",
             Self::ArpConflict => "arp-conflict",
         }
     }
@@ -269,6 +273,7 @@ pub enum FactKey {
     Mac,
     Dialect,
     Login,
+    Share,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -397,6 +402,7 @@ pub enum Module {
     Http,
     Tls,
     Smb,
+    SmbFiles,
     Ftp,
     Documents,
     Mqtt,
@@ -414,7 +420,7 @@ impl Module {
     pub fn section(self) -> Section {
         match self {
             Self::Dns | Self::Http | Self::Tls => Section::Web,
-            Self::Smb | Self::Ftp | Self::Documents => Section::Files,
+            Self::Smb | Self::SmbFiles | Self::Ftp | Self::Documents => Section::Files,
             Self::Mqtt | Self::MqttSn | Self::IbmMq | Self::Sip | Self::Telnet => {
                 Section::Messaging
             }
@@ -437,6 +443,12 @@ impl ModuleData {
     /// The first metric, the count of the main item of the module (queries, transactions...).
     pub fn main_count(&self) -> u64 {
         self.metrics.first().map_or(0, |m| m.value)
+    }
+
+    /// True when at least one figure is not zero: a module can have seen something without its
+    /// main item (MQTT over TLS only, SMB host announcements without sessions...).
+    pub fn seen(&self) -> bool {
+        self.metrics.iter().any(|m| m.value > 0)
     }
 }
 
@@ -467,6 +479,13 @@ pub enum MetricKey {
     SmbAccounts,
     SmbUnsigned,
     SmbAnnouncements,
+    SmbFiles,
+    SmbFilesRead,
+    SmbFilesWritten,
+    SmbFilesStored,
+    SmbFilesIncomplete,
+    SmbFileBytes,
+    SmbEncryptedSessions,
     FtpSessions,
     FtpLogins,
     FtpDownloads,
@@ -478,11 +497,20 @@ pub enum MetricKey {
     MqttBrokers,
     MqttAnonymous,
     MqttTopics,
+    MqttWebSocket,
+    MqttTlsSessions,
     MqttSnSessions,
     MqttSnGateways,
+    MqttSnClients,
+    MqttSnPublished,
+    MqttSnRejected,
+    MqttSnConnectionless,
     IbmMqConnections,
     IbmMqQueueManagers,
     IbmMqSystemChannels,
+    IbmMqRejected,
+    IbmMqMessages,
+    IbmMqTlsSessions,
     SipMessages,
     SipDialogs,
     SipScannerMessages,
@@ -496,6 +524,13 @@ pub enum MetricKey {
     EthernetVlans,
     SsdpMessages,
     SsdpDevices,
+}
+
+impl MetricKey {
+    /// True for a size in bytes (formatted as such), false for a count.
+    pub fn is_bytes(self) -> bool {
+        matches!(self, Self::DocumentBytes | Self::SmbFileBytes)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -518,14 +553,20 @@ pub enum ListKey {
     TlsServerNames,
     SmbDialects,
     SmbServers,
+    SmbFileShares,
+    SmbFilePaths,
     FtpServers,
     FtpFiles,
     DocumentFormats,
+    DocumentSources,
     MqttBrokers,
     MqttTopics,
+    MqttTlsBrokers,
     MqttSnGateways,
+    MqttSnTopics,
     IbmMqChannels,
     IbmMqQueueManagers,
+    IbmMqQueues,
     SipUserAgents,
     SipMethods,
     TelnetServers,

@@ -429,9 +429,10 @@ fn list_value_column(key: ListKey, label: &str) -> Column {
         | ListKey::MqttSnGateways
         | ListKey::TelnetServers
         | ListKey::ArpSenders => Column::address(label),
-        ListKey::HttpUserAgents | ListKey::SipUserAgents | ListKey::SsdpServers => {
-            Column::text(label)
-        }
+        ListKey::HttpUserAgents
+        | ListKey::SipUserAgents
+        | ListKey::SsdpServers
+        | ListKey::DocumentSources => Column::text(label),
         _ => Column::mono(label),
     }
 }
@@ -442,6 +443,8 @@ fn list_label(lang: Lang, key: ListKey, value: &str) -> String {
         (ListKey::DnsCodes, "timeout") => {
             i18n::metric(lang, crate::model::MetricKey::DnsUnanswered).to_owned()
         }
+        // Protocol codes of the objects table (`http`, `ftp`, `smb`).
+        (ListKey::DocumentSources, v) => v.to_ascii_uppercase(),
         _ => value.to_owned(),
     }
 }
@@ -761,7 +764,7 @@ fn module(l: Lang, s: &Strings, m: &ModuleData, out: &mut Vec<Block>) {
         out.push(Block::Note(s.not_analyzed.to_owned()));
         return;
     }
-    if m.main_count() == 0 {
+    if !m.seen() {
         out.push(Block::Note(s.nothing_seen.to_owned()));
         return;
     }
@@ -769,7 +772,7 @@ fn module(l: Lang, s: &Strings, m: &ModuleData, out: &mut Vec<Block>) {
         m.metrics
             .iter()
             .map(|x| {
-                let value = if x.key == crate::model::MetricKey::DocumentBytes {
+                let value = if x.key.is_bytes() {
                     text::bytes(l, x.value)
                 } else {
                     text::count(l, x.value)

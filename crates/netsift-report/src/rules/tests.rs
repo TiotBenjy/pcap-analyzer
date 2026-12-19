@@ -310,6 +310,188 @@ fn ibm_mq_on_system_channels() {
 }
 
 #[test]
+fn ibm_mq_in_clear() {
+    let (_t, s) = session();
+    s.conn()
+        .execute_batch(
+            "INSERT INTO mq_connections (flow_id, first_ts, last_ts, client_ip, client_port, server_ip, \
+               server_port, kind, detected_by, channel, qmgr, qmgr_requested, long_user_id, user_id, login, end_kind) VALUES \
+             (4, 10, 20, '10.0.0.5', 50000, '10.0.0.9', 1414, 'client', 'port', 'APP.SVRCONN', NULL, 'QM1', 'CN=app', 'app', 'accepted', 'close'), \
+             (8, 30, 40, '10.0.0.6', 50001, '10.0.0.9', 1414, 'message', 'initial-data', 'TO.QM2', 'QM2', NULL, NULL, NULL, 'rejected', 'reset'); \
+             INSERT INTO tls_sessions (id, ts, client_ip, client_port, server_ip, server_port, outcome, cert_status) \
+               VALUES (50, 15, '10.0.0.7', 50002, '10.0.0.9', 1414, 'complete', 'none'); \
+             INSERT INTO telnet_sessions (flow_id, first_ts, last_ts, client_ip, client_port, server_ip, \
+               server_port, username, login) VALUES (2, 25, 26, '10.0.0.1', 5000, '10.0.0.2', 23, 'root', 'accepted');",
+        )
+        .unwrap();
+    let (n, ev) = run(&s, RuleId::CleartextRemoteAccess, ALL);
+    assert_eq!(
+        n, 3,
+        "every IBM MQ connection read in clear, whatever its outcome; TLS does not count"
+    );
+    let e = &ev[0];
+    assert_eq!(e.flow, Some(4));
+    assert_eq!(e.ts_ns, Some(10));
+    assert_eq!(e.source.as_deref(), Some("10.0.0.5:50000"));
+    assert_eq!(e.target.as_deref(), Some("10.0.0.9:1414"));
+    assert_eq!(fact_of(e, FactKey::Protocol), Some("ibm-mq"));
+    assert_eq!(fact_of(e, FactKey::Channel), Some("APP.SVRCONN"));
+    assert_eq!(
+        fact_of(e, FactKey::User),
+        Some("CN=app"),
+        "long user id first"
+    );
+    assert_eq!(fact_of(e, FactKey::Login), Some("accepted"));
+    assert_eq!(
+        fact_of(&ev[1], FactKey::Protocol),
+        Some("telnet"),
+        "in time order"
+    );
+    assert_eq!(fact_of(&ev[1], FactKey::Channel), None);
+    assert_eq!(fact_of(&ev[2], FactKey::User), None);
+    assert_eq!(fact_of(&ev[2], FactKey::Login), Some("rejected"));
+    // Folded: the connection counts when its span overlaps the period.
+    assert_eq!(
+        run(&s, RuleId::CleartextRemoteAccess, TimeRange::new(19, 25)).0,
+        1
+    );
+    assert_eq!(
+        run(&s, RuleId::CleartextRemoteAccess, TimeRange::new(27, 30)).0,
+        0
+    );
+}
+
+#[test]
+fn mqtt_sn_with_a_public_peer() {
+    let (_t, s) = session();
+    s.conn()
+        .execute_batch(
+            "INSERT INTO hosts (ip, category, first_ts, last_ts) VALUES \
+               ('10.0.0.5', 'private', 0, 100), ('203.0.113.9', 'public', 0, 100), \
+               ('198.51.100.4', 'public', 0, 100), ('10.0.0.9', 'private', 0, 100); \
+             INSERT INTO mqttsn_sessions (id, first_ts, last_ts, client_ip, client_port, gateway_ip, \
+               gateway_port, kind, client_id, last_state, expires_ts) VALUES \
+             (7, 10, 20, '10.0.0.5', 40000, '203.0.113.9', 1884, 'connected', 'probe-1', 'active', 30), \
+             (9, 30, 40, '198.51.100.4', 40001, '10.0.0.9', 1883, 'connectionless', NULL, 'active', 50), \
+             (11, 50, 60, '10.0.0.5', 40002, '10.0.0.9', 1883, 'connected', 'probe-2', 'active', 70);",
+        )
+        .unwrap();
+    let (n, ev) = run(&s, RuleId::MqttSnPublic, ALL);
+    assert_eq!(n, 2, "a session between private addresses does not count");
+    let e = &ev[0];
+    assert_eq!(e.frame, Some(7), "the frame that opened the session");
+    assert_eq!(e.flow, None);
+    assert_eq!(e.source.as_deref(), Some("10.0.0.5:40000"));
+    assert_eq!(e.target.as_deref(), Some("203.0.113.9:1884"));
+    assert_eq!(fact_of(e, FactKey::ClientId), Some("probe-1"));
+    assert_eq!(
+        ev[1].source.as_deref(),
+        Some("198.51.100.4:40001"),
+        "public client"
+    );
+    assert_eq!(run(&s, RuleId::MqttSnPublic, TimeRange::new(35, 100)).0, 1);
+    assert_eq!(run(&s, RuleId::MqttSnPublic, TimeRange::new(45, 100)).0, 0);
+}
+
+/// A file of `smb_files`: id (also seq and time / 10), share, path, direction, status, mime.
+type SmbFile<'a> = (i64, &'a str, &'a str, &'a str, &'a str, &'a str);
+
+fn smb_files_sql(files: &[SmbFile<'_>]) -> String {
+    let opt = |v: &str| {
+        if v.is_empty() {
+            "NULL".to_owned()
+        } else {
+            format!("'{v}'")
+        }
+    };
+    let mut sql = String::new();
+    for &(id, share, path, direction, status, mime) in files {
+        write!(
+            sql,
+            "INSERT INTO smb_files (id, flow_id, seq, ts, end_ts, client_ip, client_port, \
+               server_ip, server_port, share, path, direction, size, bytes, status, mime) VALUES \
+             ({id}, {}, {id}, {ts}, {ts}, '10.0.0.5', 50000, '10.0.0.9', 445, {}, '{path}', \
+              '{direction}', 10, 10, '{status}', {});",
+            100 + id,
+            opt(share),
+            opt(mime),
+            ts = id * 10,
+        )
+        .unwrap();
+    }
+    sql
+}
+
+#[test]
+fn programs_written_over_smb() {
+    const PE: &str = "application/vnd.microsoft.portable-executable";
+    let (_t, s) = session();
+    let rows = smb_files_sql(&[
+        // Program by its extension (any case), on an ordinary share.
+        (1, r"\\FS\tools", r"bin\Setup.EXE", "write", "complete", ""),
+        // Any file on an administrative share.
+        (2, r"\\10.0.0.9\ADMIN$", "notes.txt", "write", "partial", ""),
+        (
+            3,
+            r"\\FS\c$",
+            r"Windows\Temp\a.dat",
+            "write",
+            "complete",
+            "",
+        ),
+        // Program by its content, under an innocent name.
+        (4, r"\\FS\projects", "report.pdf", "write", "complete", PE),
+        // Not counted: a read, a refused write, a document, a hidden share, an extension in a
+        // folder name only, an unknown share.
+        (5, r"\\FS\tools", "tool.exe", "read", "complete", ""),
+        (6, r"\\FS\ADMIN$", "svc.exe", "write", "failed", ""),
+        (7, r"\\FS\projects", "plan.docx", "write", "complete", ""),
+        (8, r"\\FS\data$", "x.txt", "write", "complete", ""),
+        (
+            9,
+            r"\\FS\projects",
+            r"setup.exe\readme",
+            "write",
+            "complete",
+            "",
+        ),
+        (10, "", "exec.txt", "write", "complete", ""),
+    ]);
+    s.conn().execute_batch(&rows).unwrap();
+    let (n, ev) = run(&s, RuleId::SmbExecutableWrite, ALL);
+    assert_eq!(n, 4);
+    let files: Vec<_> = ev.iter().map(|e| fact_of(e, FactKey::File)).collect();
+    assert_eq!(
+        files,
+        [
+            Some(r"bin\Setup.EXE"),
+            Some("notes.txt"),
+            Some(r"Windows\Temp\a.dat"),
+            Some("report.pdf")
+        ]
+    );
+    let e = &ev[0];
+    assert_eq!(e.flow, Some(101));
+    assert_eq!(e.ts_ns, Some(10));
+    assert_eq!(e.source.as_deref(), Some("10.0.0.5:50000"));
+    assert_eq!(e.target.as_deref(), Some("10.0.0.9:445"));
+    assert_eq!(fact_of(e, FactKey::Share), Some(r"\\FS\tools"));
+    assert_eq!(
+        fact_of(&ev[3], FactKey::Format),
+        Some("application/vnd.microsoft.portable-executable")
+    );
+    // Point records: the time of the first data decides.
+    assert_eq!(
+        run(&s, RuleId::SmbExecutableWrite, TimeRange::new(15, 35)).0,
+        2
+    );
+    assert_eq!(
+        run(&s, RuleId::SmbExecutableWrite, TimeRange::new(41, 200)).0,
+        0
+    );
+}
+
+#[test]
 fn misleading_documents() {
     let (_t, s) = session();
     s.conn()

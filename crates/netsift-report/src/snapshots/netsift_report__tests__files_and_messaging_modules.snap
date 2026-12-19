@@ -1,0 +1,442 @@
+---
+source: crates/netsift-report/src/tests.rs
+expression: sections
+---
+[
+  {
+    "module": "smb_files",
+    "analyzed": true,
+    "metrics": [
+      {
+        "key": "smb_files",
+        "value": 7
+      },
+      {
+        "key": "smb_files_read",
+        "value": 4
+      },
+      {
+        "key": "smb_files_written",
+        "value": 3
+      },
+      {
+        "key": "smb_files_stored",
+        "value": 5
+      },
+      {
+        "key": "smb_files_incomplete",
+        "value": 2
+      },
+      {
+        "key": "smb_file_bytes",
+        "value": 1562006
+      },
+      {
+        "key": "smb_encrypted_sessions",
+        "value": 1
+      }
+    ],
+    "lists": [
+      {
+        "key": "smb_file_shares",
+        "rows": [
+          {
+            "label": "\\\\FILESRV02\\projects",
+            "value": 7
+          }
+        ]
+      },
+      {
+        "key": "smb_file_paths",
+        "rows": [
+          {
+            "label": "backups\\projects-2026-12.zip",
+            "value": 1
+          },
+          {
+            "label": "badges\\new-hire.jpg",
+            "value": 1
+          },
+          {
+            "label": "data\\readings-2026.zip",
+            "value": 1
+          },
+          {
+            "label": "plans\\site-plan.bmp",
+            "value": 1
+          },
+          {
+            "label": "reports\\q3-board.pdf",
+            "value": 1
+          },
+          {
+            "label": "templates\\offer-letter.docx",
+            "value": 1
+          },
+          {
+            "label": "uploads\\notes.txt",
+            "value": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "module": "documents",
+    "analyzed": true,
+    "metrics": [
+      {
+        "key": "document_objects",
+        "value": 3
+      },
+      {
+        "key": "document_bytes",
+        "value": 1301228
+      },
+      {
+        "key": "document_mismatches",
+        "value": 0
+      }
+    ],
+    "lists": [
+      {
+        "key": "document_formats",
+        "rows": [
+          {
+            "label": "docx",
+            "value": 1
+          },
+          {
+            "label": "pdf",
+            "value": 1
+          },
+          {
+            "label": "zip",
+            "value": 1
+          }
+        ]
+      },
+      {
+        "key": "document_sources",
+        "rows": [
+          {
+            "label": "smb",
+            "value": 3
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "module": "mqtt",
+    "analyzed": true,
+    "metrics": [
+      {
+        "key": "mqtt_connections",
+        "value": 3
+      },
+      {
+        "key": "mqtt_brokers",
+        "value": 1
+      },
+      {
+        "key": "mqtt_anonymous",
+        "value": 1
+      },
+      {
+        "key": "mqtt_topics",
+        "value": 6
+      },
+      {
+        "key": "mqtt_web_socket",
+        "value": 3
+      },
+      {
+        "key": "mqtt_tls_sessions",
+        "value": 3
+      }
+    ],
+    "lists": [
+      {
+        "key": "mqtt_brokers",
+        "rows": [
+          {
+            "label": "192.168.1.40:9001",
+            "value": 2
+          },
+          {
+            "label": "192.168.1.40:8080",
+            "value": 1
+          }
+        ]
+      },
+      {
+        "key": "mqtt_topics",
+        "rows": [
+          {
+            "label": "kiosk/3/status",
+            "value": 1
+          },
+          {
+            "label": "plant/line1/mode",
+            "value": 1
+          },
+          {
+            "label": "plant/line1/note",
+            "value": 1
+          },
+          {
+            "label": "plant/line1/setpoint",
+            "value": 1
+          },
+          {
+            "label": "plant/line1/temperature",
+            "value": 1
+          },
+          {
+            "label": "plant/line2/temperature",
+            "value": 1
+          }
+        ]
+      },
+      {
+        "key": "mqtt_tls_brokers",
+        "rows": [
+          {
+            "label": "192.168.1.40:8883 (broker.plant.example)",
+            "value": 1
+          },
+          {
+            "label": "52.214.80.17:443 (device-gw.iot.example)",
+            "value": 1
+          },
+          {
+            "label": "52.214.80.17:443 (mqtt.cloud.example)",
+            "value": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "module": "mqtt_sn",
+    "analyzed": true,
+    "metrics": [
+      {
+        "key": "mqtt_sn_sessions",
+        "value": 9
+      },
+      {
+        "key": "mqtt_sn_gateways",
+        "value": 3
+      },
+      {
+        "key": "mqtt_sn_clients",
+        "value": 8
+      },
+      {
+        "key": "mqtt_sn_published",
+        "value": 19
+      },
+      {
+        "key": "mqtt_sn_rejected",
+        "value": 1
+      },
+      {
+        "key": "mqtt_sn_connectionless",
+        "value": 1
+      }
+    ],
+    "lists": [
+      {
+        "key": "mqtt_sn_gateways",
+        "rows": [
+          {
+            "label": "192.168.1.50:1884",
+            "value": 7
+          },
+          {
+            "label": "192.168.1.51:10000",
+            "value": 1
+          },
+          {
+            "label": "82.165.30.13:1883",
+            "value": 1
+          }
+        ]
+      },
+      {
+        "key": "mqtt_sn_topics",
+        "rows": [
+          {
+            "label": "plant/line1/temperature",
+            "value": 4
+          },
+          {
+            "label": "id 1",
+            "value": 3
+          },
+          {
+            "label": "plant/cmd/17/setpoint",
+            "value": 2
+          },
+          {
+            "label": "bt",
+            "value": 1
+          },
+          {
+            "label": "energy/meter/12/kwh",
+            "value": 1
+          },
+          {
+            "label": "field/soil/moisture",
+            "value": 1
+          },
+          {
+            "label": "id 20",
+            "value": 1
+          },
+          {
+            "label": "id 3",
+            "value": 1
+          },
+          {
+            "label": "id 42",
+            "value": 1
+          },
+          {
+            "label": "plant/cmd/17/interval",
+            "value": 1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "module": "ibm_mq",
+    "analyzed": true,
+    "metrics": [
+      {
+        "key": "ibm_mq_connections",
+        "value": 16
+      },
+      {
+        "key": "ibm_mq_queue_managers",
+        "value": 4
+      },
+      {
+        "key": "ibm_mq_system_channels",
+        "value": 8
+      },
+      {
+        "key": "ibm_mq_rejected",
+        "value": 6
+      },
+      {
+        "key": "ibm_mq_messages",
+        "value": 14
+      },
+      {
+        "key": "ibm_mq_tls_sessions",
+        "value": 2
+      }
+    ],
+    "lists": [
+      {
+        "key": "ibm_mq_channels",
+        "rows": [
+          {
+            "label": "SYSTEM.DEF.SVRCONN",
+            "value": 7
+          },
+          {
+            "label": "APP1.SVRCONN",
+            "value": 4
+          },
+          {
+            "label": "",
+            "value": 1
+          },
+          {
+            "label": "BATCH.SVRCONN",
+            "value": 1
+          },
+          {
+            "label": "CLOUD.SVRCONN",
+            "value": 1
+          },
+          {
+            "label": "QM1.TO.QM2",
+            "value": 1
+          },
+          {
+            "label": "SYSTEM.ADMIN.SVRCONN",
+            "value": 1
+          }
+        ]
+      },
+      {
+        "key": "ibm_mq_queue_managers",
+        "rows": [
+          {
+            "label": "QM1",
+            "value": 12
+          },
+          {
+            "label": "",
+            "value": 1
+          },
+          {
+            "label": "QM2",
+            "value": 1
+          },
+          {
+            "label": "QMCLOUD",
+            "value": 1
+          },
+          {
+            "label": "QMZ1",
+            "value": 1
+          }
+        ]
+      },
+      {
+        "key": "ibm_mq_queues",
+        "rows": [
+          {
+            "label": "ORDERS.IN",
+            "value": 4
+          },
+          {
+            "label": "INVOICES",
+            "value": 2
+          },
+          {
+            "label": "ORDERS.REPLY",
+            "value": 2
+          },
+          {
+            "label": "ORDERS.BULK",
+            "value": 1
+          },
+          {
+            "label": "PARTNER.ORDERS",
+            "value": 1
+          },
+          {
+            "label": "PAYROLL.REQUEST",
+            "value": 1
+          },
+          {
+            "label": "STOCK.EAST",
+            "value": 1
+          },
+          {
+            "label": "STOCK.WEST",
+            "value": 1
+          }
+        ]
+      }
+    ]
+  }
+]

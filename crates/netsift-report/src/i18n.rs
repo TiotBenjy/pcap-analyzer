@@ -500,6 +500,7 @@ pub fn module(lang: Lang, m: Module) -> &'static str {
         Module::Http => "HTTP",
         Module::Tls => "TLS",
         Module::Smb => "SMB",
+        Module::SmbFiles => tr(lang, "SMB files", "Fichiers SMB"),
         Module::Ftp => "FTP",
         Module::Documents => tr(lang, "Documents", "Documents"),
         Module::Mqtt => "MQTT",
@@ -561,18 +562,18 @@ pub fn rule(lang: Lang, id: RuleId) -> (&'static str, &'static str, &'static str
         RuleId::CleartextRemoteAccess => (
             tr(
                 lang,
-                "Remote access or file transfer without encryption",
-                "Accès distant ou transfert de fichiers sans chiffrement",
+                "Remote access, file transfer or messaging without encryption",
+                "Accès distant, transfert de fichiers ou messagerie sans chiffrement",
             ),
             tr(
                 lang,
-                "Telnet or FTP sessions were used: their commands, contents and files travel in clear.",
-                "Des sessions Telnet ou FTP ont été utilisées : leurs commandes, contenus et fichiers circulent en clair.",
+                "Telnet, FTP or IBM MQ sessions were used: their commands, contents, files and messages travel in clear.",
+                "Des sessions Telnet, FTP ou IBM MQ ont été utilisées : leurs commandes, contenus, fichiers et messages circulent en clair.",
             ),
             tr(
                 lang,
-                "Replace Telnet by SSH and FTP by SFTP or FTPS.",
-                "Remplacer Telnet par SSH et FTP par SFTP ou FTPS.",
+                "Replace Telnet by SSH and FTP by SFTP or FTPS; enable TLS on the IBM MQ channels.",
+                "Remplacer Telnet par SSH et FTP par SFTP ou FTPS ; activer TLS sur les canaux IBM MQ.",
             ),
         ),
         RuleId::ObsoleteTls => (
@@ -682,6 +683,23 @@ pub fn rule(lang: Lang, id: RuleId) -> (&'static str, &'static str, &'static str
                 "Exiger une authentification sur le broker et chiffrer les connexions (MQTT sur TLS).",
             ),
         ),
+        RuleId::MqttSnPublic => (
+            tr(
+                lang,
+                "MQTT-SN sensors reachable from the Internet",
+                "Capteurs MQTT-SN joignables depuis Internet",
+            ),
+            tr(
+                lang,
+                "Sensor messages (MQTT-SN) were exchanged with a public address. This protocol has no authentication and no encryption: anyone on the path can read the messages or send false ones.",
+                "Des messages de capteurs (MQTT-SN) ont été échangés avec une adresse publique. Ce protocole n'a ni authentification ni chiffrement : n'importe qui sur le chemin peut lire les messages ou en envoyer de faux.",
+            ),
+            tr(
+                lang,
+                "Keep the MQTT-SN gateways on a closed network (or behind a VPN) and filter their ports at the firewall.",
+                "Garder les passerelles MQTT-SN sur un réseau fermé (ou derrière un VPN) et filtrer leurs ports au pare-feu.",
+            ),
+        ),
         RuleId::IbmMqSystemChannel => (
             tr(
                 lang,
@@ -733,6 +751,23 @@ pub fn rule(lang: Lang, id: RuleId) -> (&'static str, &'static str, &'static str
                 "Désactiver SMB1 sur les clients et serveurs concernés.",
             ),
         ),
+        RuleId::SmbExecutableWrite => (
+            tr(
+                lang,
+                "Programs copied to other machines over SMB",
+                "Programmes copiés sur d'autres machines par SMB",
+            ),
+            tr(
+                lang,
+                "Programs or scripts were written to file shares, or files to administrative shares (ADMIN$, C$...): this is how remote administration tools work, and how attackers spread from one machine to the next.",
+                "Des programmes ou des scripts ont été écrits sur des partages de fichiers, ou des fichiers sur des partages d'administration (ADMIN$, C$…) : c'est ainsi que fonctionnent les outils d'administration à distance, et que les attaquants se propagent d'une machine à l'autre.",
+            ),
+            tr(
+                lang,
+                "Check that each copy matches a known administration task; otherwise analyze the files and examine the machines that received them.",
+                "Vérifier que chaque copie correspond à une tâche d'administration connue ; sinon analyser les fichiers et examiner les machines qui les ont reçus.",
+            ),
+        ),
         RuleId::ArpConflict => (
             tr(
                 lang,
@@ -770,8 +805,8 @@ pub fn rule_logic(lang: Lang, id: RuleId) -> String {
         .to_owned(),
         RuleId::CleartextRemoteAccess => tr(
             lang,
-            "Telnet session, or FTP session that never switched to TLS (AUTH TLS).",
-            "Session Telnet, ou session FTP jamais passée en TLS (AUTH TLS).",
+            "Telnet session, FTP session that never switched to TLS (AUTH TLS), or IBM MQ connection read in clear (not inside TLS), whatever its outcome.",
+            "Session Telnet, session FTP jamais passée en TLS (AUTH TLS), ou connexion IBM MQ lue en clair (hors TLS), quelle que soit son issue.",
         )
         .to_owned(),
         RuleId::ObsoleteTls => tr(
@@ -818,6 +853,12 @@ pub fn rule_logic(lang: Lang, id: RuleId) -> String {
             "Connexion MQTT acceptée par le broker sans nom d'utilisateur, mot de passe ni authentification étendue.",
         )
         .to_owned(),
+        RuleId::MqttSnPublic => tr(
+            lang,
+            "MQTT-SN session whose gateway or client has a public address.",
+            "Session MQTT-SN dont la passerelle ou le client a une adresse publique.",
+        )
+        .to_owned(),
         RuleId::IbmMqSystemChannel => tr(
             lang,
             "IBM MQ connection on a channel whose name starts with SYSTEM. that the queue manager did not reject.",
@@ -836,6 +877,16 @@ pub fn rule_logic(lang: Lang, id: RuleId) -> String {
             "Session SMB qui a négocié SMB1.",
         )
         .to_owned(),
+        RuleId::SmbExecutableWrite => match lang {
+            Lang::En => format!(
+                "File written over SMB2/3 (write not refused by the server) whose name ends with a program or script extension ({}), or whose content is a program (PE, ELF, Mach-O), or written to an administrative share (ADMIN$ or a drive letter followed by $).",
+                crate::rules::EXECUTABLE_EXTENSIONS.join(", ")
+            ),
+            Lang::Fr => format!(
+                "Fichier écrit en SMB2/3 (écriture non refusée par le serveur) dont le nom finit par une extension de programme ou de script ({}), ou dont le contenu est un programme (PE, ELF, Mach-O), ou écrit sur un partage d'administration (ADMIN$ ou une lettre de lecteur suivie de $).",
+                crate::rules::EXECUTABLE_EXTENSIONS.join(", ")
+            ),
+        },
         RuleId::ArpConflict => tr(
             lang,
             "IPv4 address bound to more than one MAC address by ARP over the period (a redundancy protocol such as VRRP can cause it legitimately).",
@@ -853,7 +904,7 @@ pub fn finding_total(lang: Lang, id: RuleId, n: u64) -> String {
             tr(lang, "credential", "identifiant"),
             tr(lang, "credentials", "identifiants"),
         ),
-        RuleId::CleartextRemoteAccess | RuleId::Smb1 => (
+        RuleId::CleartextRemoteAccess | RuleId::Smb1 | RuleId::MqttSnPublic => (
             tr(lang, "session", "session"),
             tr(lang, "sessions", "sessions"),
         ),
@@ -872,7 +923,9 @@ pub fn finding_total(lang: Lang, id: RuleId, n: u64) -> String {
             tr(lang, "connection", "connexion"),
             tr(lang, "connections", "connexions"),
         ),
-        RuleId::MisleadingDocument => (tr(lang, "file", "fichier"), tr(lang, "files", "fichiers")),
+        RuleId::MisleadingDocument | RuleId::SmbExecutableWrite => {
+            (tr(lang, "file", "fichier"), tr(lang, "files", "fichiers"))
+        }
         RuleId::ArpConflict => (
             tr(lang, "address", "adresse"),
             tr(lang, "addresses", "adresses"),
@@ -905,6 +958,7 @@ pub fn fact(lang: Lang, k: FactKey) -> &'static str {
         FactKey::Mac => tr(lang, "MAC addresses", "adresses MAC"),
         FactKey::Dialect => tr(lang, "dialect", "dialecte"),
         FactKey::Login => tr(lang, "login", "connexion"),
+        FactKey::Share => tr(lang, "share", "partage"),
     }
 }
 
@@ -931,6 +985,17 @@ pub fn metric(lang: Lang, k: MetricKey) -> &'static str {
         MetricKey::SmbAccounts => tr(lang, "Accounts", "Comptes"),
         MetricKey::SmbUnsigned => tr(lang, "Signing disabled", "Signature désactivée"),
         MetricKey::SmbAnnouncements => tr(lang, "Host announcements", "Annonces d'hôtes"),
+        MetricKey::SmbFiles => tr(lang, "Files read or written", "Fichiers lus ou écrits"),
+        MetricKey::SmbFilesRead => tr(lang, "Read", "Lus"),
+        MetricKey::SmbFilesWritten => tr(lang, "Written", "Écrits"),
+        MetricKey::SmbFilesStored => tr(lang, "Extracted", "Extraits"),
+        MetricKey::SmbFilesIncomplete => tr(lang, "Incomplete or refused", "Incomplets ou refusés"),
+        MetricKey::SmbFileBytes => tr(lang, "Data carried", "Données transférées"),
+        MetricKey::SmbEncryptedSessions => tr(
+            lang,
+            "Encrypted sessions (not read)",
+            "Sessions chiffrées (non lues)",
+        ),
         MetricKey::FtpSessions => tr(lang, "Sessions", "Sessions"),
         MetricKey::FtpLogins => tr(lang, "Accepted logins", "Connexions acceptées"),
         MetricKey::FtpDownloads => tr(lang, "Downloads", "Téléchargements"),
@@ -946,11 +1011,27 @@ pub fn metric(lang: Lang, k: MetricKey) -> &'static str {
             "Acceptées sans identifiant",
         ),
         MetricKey::MqttTopics => tr(lang, "Topics", "Sujets"),
+        MetricKey::MqttWebSocket => tr(lang, "Over WebSocket", "Sur WebSocket"),
+        MetricKey::MqttTlsSessions | MetricKey::IbmMqTlsSessions => tr(
+            lang,
+            "TLS sessions (not decrypted)",
+            "Sessions TLS (non déchiffrées)",
+        ),
         MetricKey::MqttSnSessions => tr(lang, "Sessions", "Sessions"),
         MetricKey::MqttSnGateways => tr(lang, "Gateways", "Passerelles"),
+        MetricKey::MqttSnClients => tr(lang, "Clients", "Clients"),
+        MetricKey::MqttSnPublished => tr(lang, "Messages published", "Messages publiés"),
+        MetricKey::MqttSnRejected => tr(lang, "Rejected sessions", "Sessions refusées"),
+        MetricKey::MqttSnConnectionless => tr(
+            lang,
+            "Without connection (QoS -1)",
+            "Sans connexion (QoS -1)",
+        ),
         MetricKey::IbmMqConnections => tr(lang, "Connections", "Connexions"),
         MetricKey::IbmMqQueueManagers => tr(lang, "Queue managers", "Gestionnaires de files"),
         MetricKey::IbmMqSystemChannels => tr(lang, "On SYSTEM channels", "Sur canaux SYSTEM"),
+        MetricKey::IbmMqRejected => tr(lang, "Rejected connections", "Connexions refusées"),
+        MetricKey::IbmMqMessages => tr(lang, "Messages put or got", "Messages déposés ou lus"),
         MetricKey::SipMessages => tr(lang, "Messages", "Messages"),
         MetricKey::SipDialogs => tr(lang, "Dialogs", "Dialogues"),
         MetricKey::SipScannerMessages => tr(lang, "From scanning tools", "D'outils de balayage"),
@@ -979,14 +1060,20 @@ pub fn list(lang: Lang, k: ListKey) -> &'static str {
         ListKey::TlsServerNames => tr(lang, "Server names", "Noms de serveurs"),
         ListKey::SmbDialects => tr(lang, "Dialects", "Dialectes"),
         ListKey::SmbServers => tr(lang, "Servers", "Serveurs"),
+        ListKey::SmbFileShares => tr(lang, "Shares", "Partages"),
+        ListKey::SmbFilePaths => tr(lang, "Files", "Fichiers"),
         ListKey::FtpServers => tr(lang, "Servers", "Serveurs"),
         ListKey::FtpFiles => tr(lang, "Files transferred", "Fichiers transférés"),
         ListKey::DocumentFormats => tr(lang, "Formats", "Formats"),
+        ListKey::DocumentSources => tr(lang, "Origins", "Origines"),
         ListKey::MqttBrokers => "Brokers",
         ListKey::MqttTopics => tr(lang, "Topics by messages", "Sujets par messages"),
+        ListKey::MqttTlsBrokers => tr(lang, "Brokers reached over TLS", "Brokers joints en TLS"),
         ListKey::MqttSnGateways => tr(lang, "Gateways", "Passerelles"),
+        ListKey::MqttSnTopics => tr(lang, "Topics by messages", "Sujets par messages"),
         ListKey::IbmMqChannels => tr(lang, "Channels", "Canaux"),
         ListKey::IbmMqQueueManagers => tr(lang, "Queue managers", "Gestionnaires de files"),
+        ListKey::IbmMqQueues => tr(lang, "Queues by messages", "Files par messages"),
         ListKey::SipUserAgents => tr(lang, "Software", "Logiciels"),
         ListKey::SipMethods => tr(lang, "Methods", "Méthodes"),
         ListKey::TelnetServers => tr(lang, "Servers", "Serveurs"),
@@ -1147,16 +1234,28 @@ pub fn list_columns(lang: Lang, k: ListKey) -> (&'static str, &'static str) {
         ListKey::SmbServers | ListKey::FtpServers | ListKey::TelnetServers => {
             (server, s.c_sessions)
         }
-        ListKey::FtpFiles => (s.c_file, tr(lang, "Transfers", "Transferts")),
+        ListKey::FtpFiles | ListKey::SmbFilePaths => {
+            (s.c_file, tr(lang, "Transfers", "Transferts"))
+        }
+        ListKey::SmbFileShares => (
+            tr(lang, "Share", "Partage"),
+            tr(lang, "Transfers", "Transferts"),
+        ),
         ListKey::DocumentFormats => (s.c_format, "Documents"),
+        ListKey::DocumentSources => (tr(lang, "Protocol", "Protocole"), "Documents"),
         ListKey::MqttBrokers => ("Broker", connections),
-        ListKey::MqttTopics => (tr(lang, "Topic", "Sujet"), messages),
+        ListKey::MqttTopics | ListKey::MqttSnTopics => (tr(lang, "Topic", "Sujet"), messages),
+        ListKey::MqttTlsBrokers => (
+            tr(lang, "Broker (server name)", "Broker (nom du serveur)"),
+            tr(lang, "TLS sessions", "Sessions TLS"),
+        ),
         ListKey::MqttSnGateways => (tr(lang, "Gateway", "Passerelle"), s.c_sessions),
         ListKey::IbmMqChannels => (tr(lang, "Channel", "Canal"), connections),
         ListKey::IbmMqQueueManagers => (
             tr(lang, "Queue manager", "Gestionnaire de files"),
             connections,
         ),
+        ListKey::IbmMqQueues => (tr(lang, "Queue", "File"), messages),
         ListKey::SipUserAgents | ListKey::SsdpServers => {
             (tr(lang, "Software", "Logiciel"), messages)
         }

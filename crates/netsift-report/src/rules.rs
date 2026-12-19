@@ -22,6 +22,13 @@ pub const SCAN_MAX_SENT: u64 = 3;
 /// Packets sent back by the target at most: none, one RST, or one SYN-ACK left unanswered.
 pub const SCAN_MAX_REPLIES: u64 = 1;
 
+/// Extensions of programs and scripts that rule `smb-executable-write` looks for (lower case,
+/// without the dot).
+pub const EXECUTABLE_EXTENSIONS: [&str; 18] = [
+    "bat", "cmd", "com", "cpl", "dll", "exe", "hta", "jar", "js", "lnk", "msi", "ps1", "psm1",
+    "scr", "sh", "sys", "vbe", "vbs",
+];
+
 type Eval = fn(&Connection, Window) -> Result<(u64, Vec<Evidence>)>;
 
 pub struct Rule {
@@ -31,6 +38,13 @@ pub struct Rule {
     /// created after the import is empty and counts nothing).
     pub tables: &'static [&'static str],
     eval: Eval,
+}
+
+impl Rule {
+    /// Count and evidence of the rule for the period.
+    pub fn run(&self, conn: &Connection, w: Window) -> Result<(u64, Vec<Evidence>)> {
+        (self.eval)(conn, w)
+    }
 }
 
 /// Every rule, in the order of the appendix.
@@ -50,7 +64,7 @@ pub static RULES: &[Rule] = &[
     Rule {
         id: RuleId::CleartextRemoteAccess,
         severity: Severity::Medium,
-        tables: &["telnet_sessions", "ftp_sessions"],
+        tables: &["telnet_sessions", "ftp_sessions", "mq_connections"],
         eval: cleartext_remote_access,
     },
     Rule {
@@ -96,6 +110,12 @@ pub static RULES: &[Rule] = &[
         eval: mqtt_no_auth,
     },
     Rule {
+        id: RuleId::MqttSnPublic,
+        severity: Severity::Medium,
+        tables: &["mqttsn_sessions"],
+        eval: mqtt_sn_public,
+    },
+    Rule {
         id: RuleId::IbmMqSystemChannel,
         severity: Severity::Medium,
         tables: &["mq_connections"],
@@ -112,6 +132,12 @@ pub static RULES: &[Rule] = &[
         severity: Severity::Medium,
         tables: &["smb_sessions"],
         eval: smb1,
+    },
+    Rule {
+        id: RuleId::SmbExecutableWrite,
+        severity: Severity::Medium,
+        tables: &["smb_files"],
+        eval: smb_executable_write,
     },
     Rule {
         id: RuleId::ArpConflict,
@@ -234,21 +260,28 @@ fn crackable_hashes(conn: &Connection, w: Window) -> Result<(u64, Vec<Evidence>)
     credential_rule(conn, w, "recoverable")
 }
 
-/// Telnet sessions and FTP sessions that never switched to TLS.
+/// Telnet sessions, FTP sessions that never switched to TLS, and IBM MQ connections read in clear
+/// (the analyzer only reads unencrypted connections: the TLS sessions of IBM MQ are in
+/// `tls_sessions`).
 fn cleartext_remote_access(conn: &Connection, w: Window) -> Result<(u64, Vec<Evidence>)> {
     let total = count(
         conn,
         "SELECT (SELECT count(*) FROM telnet_sessions WHERE first_ts < ?2 AND last_ts >= ?1) \
-              + (SELECT count(*) FROM ftp_sessions WHERE tls = 0 AND first_ts < ?2 AND last_ts >= ?1)",
+              + (SELECT count(*) FROM ftp_sessions WHERE tls = 0 AND first_ts < ?2 AND last_ts >= ?1) \
+              + (SELECT count(*) FROM mq_connections WHERE first_ts < ?2 AND last_ts >= ?1)",
         w,
     )?;
     let ev = evidence(
         conn,
         "SELECT flow_id, first_ts, client_ip, client_port, server_ip, server_port, 'telnet', \
-                username, login FROM telnet_sessions WHERE first_ts < ?2 AND last_ts >= ?1 \
+                username, login, NULL FROM telnet_sessions WHERE first_ts < ?2 AND last_ts >= ?1 \
          UNION ALL \
          SELECT flow_id, first_ts, client_ip, client_port, server_ip, server_port, 'ftp', \
-                username, login FROM ftp_sessions WHERE tls = 0 AND first_ts < ?2 AND last_ts >= ?1 \
+                username, login, NULL FROM ftp_sessions WHERE tls = 0 AND first_ts < ?2 AND last_ts >= ?1 \
+         UNION ALL \
+         SELECT flow_id, first_ts, client_ip, client_port, server_ip, server_port, 'ibm-mq', \
+                coalesce(long_user_id, user_id), login, channel FROM mq_connections \
+         WHERE first_ts < ?2 AND last_ts >= ?1 \
          ORDER BY 2, 1",
         w,
         |r| {
@@ -262,6 +295,7 @@ fn cleartext_remote_access(conn: &Connection, w: Window) -> Result<(u64, Vec<Evi
                     fact(FactKey::Protocol, text(r, 6)?),
                     fact(FactKey::User, text(r, 7)?),
                     fact(FactKey::Login, text(r, 8)?),
+                    fact(FactKey::Channel, text(r, 9)?),
                 ]),
             })
         },
@@ -518,6 +552,38 @@ fn mqtt_no_auth(conn: &Connection, w: Window) -> Result<(u64, Vec<Evidence>)> {
     Ok((total, ev))
 }
 
+/// MQTT-SN sessions whose gateway or client has a public address (`hosts.category`): the protocol
+/// has neither authentication nor encryption. The proof is the frame that opened the session.
+fn mqtt_sn_public(conn: &Connection, w: Window) -> Result<(u64, Vec<Evidence>)> {
+    let filter = "(gateway_ip IN (SELECT ip FROM hosts WHERE category = 'public') \
+                  OR client_ip IN (SELECT ip FROM hosts WHERE category = 'public')) \
+                  AND first_ts < ?2 AND last_ts >= ?1";
+    let total = count(
+        conn,
+        &format!("SELECT count(*) FROM mqttsn_sessions WHERE {filter}"),
+        w,
+    )?;
+    let ev = evidence(
+        conn,
+        &format!(
+            "SELECT id, first_ts, client_ip, client_port, gateway_ip, gateway_port, client_id, \
+                    node_id FROM mqttsn_sessions WHERE {filter} ORDER BY first_ts, id"
+        ),
+        w,
+        |r| {
+            Ok(Evidence {
+                frame: flow_of(r, 0)?,
+                flow: None,
+                ts_ns: r.get(1)?,
+                source: end(r, 2, 3)?,
+                target: end(r, 4, 5)?,
+                facts: facts([fact(FactKey::ClientId, text(r, 6)?)]),
+            })
+        },
+    )?;
+    Ok((total, ev))
+}
+
 /// IBM MQ connections on a predefined `SYSTEM.*` channel (default or administration channel) that
 /// the queue manager did not reject.
 fn ibm_mq_system_channel(conn: &Connection, w: Window) -> Result<(u64, Vec<Evidence>)> {
@@ -617,6 +683,62 @@ fn smb1(conn: &Connection, w: Window) -> Result<(u64, Vec<Evidence>)> {
                 source: end(r, 2, 3)?,
                 target: end(r, 4, 5)?,
                 facts: facts([fact(FactKey::Dialect, text(r, 6)?)]),
+            })
+        },
+    )?;
+    Ok((total, ev))
+}
+
+/// Condition of rule `smb-executable-write` on `smb_files`: a write the server did not refuse,
+/// of a program or script (by the extension of its name or by its content), or to an
+/// administrative share (`\\server\ADMIN$`, `\\server\C$`).
+fn smb_executable_filter() -> String {
+    let extensions = EXECUTABLE_EXTENSIONS
+        .iter()
+        .map(|e| format!("'{e}'"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    // The extension is what follows the last dot: `rtrim` with every other character of the path
+    // strips the name back to that dot (one pass per row instead of one `LIKE` per extension).
+    // GLOB: `\\` and `$` are literal, `[A-Za-z]` one drive letter.
+    format!(
+        "direction = 'write' AND status <> 'failed' \
+         AND ((instr(path, '.') > 0 \
+               AND lower(replace(path, rtrim(path, replace(path, '.', '')), '')) IN ({extensions})) \
+         OR mime IN ('application/vnd.microsoft.portable-executable', 'application/x-elf', \
+                     'application/x-mach-binary') \
+         OR upper(share) GLOB '*\\ADMIN$' OR share GLOB '*\\[A-Za-z]$') \
+         AND ts >= ?1 AND ts < ?2"
+    )
+}
+
+/// Programs and scripts written over SMB, and files written to administrative shares.
+fn smb_executable_write(conn: &Connection, w: Window) -> Result<(u64, Vec<Evidence>)> {
+    let filter = smb_executable_filter();
+    let total = count(
+        conn,
+        &format!("SELECT count(*) FROM smb_files WHERE {filter}"),
+        w,
+    )?;
+    let ev = evidence(
+        conn,
+        &format!(
+            "SELECT flow_id, ts, client_ip, client_port, server_ip, server_port, share, path, mime \
+             FROM smb_files WHERE {filter} ORDER BY ts, id"
+        ),
+        w,
+        |r| {
+            Ok(Evidence {
+                frame: None,
+                flow: flow_of(r, 0)?,
+                ts_ns: r.get(1)?,
+                source: end(r, 2, 3)?,
+                target: end(r, 4, 5)?,
+                facts: facts([
+                    fact(FactKey::Share, text(r, 6)?),
+                    fact(FactKey::File, text(r, 7)?),
+                    fact(FactKey::Format, text(r, 8)?),
+                ]),
             })
         },
     )?;

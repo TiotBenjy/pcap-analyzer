@@ -1,0 +1,41 @@
+---
+source: crates/netsift-report/src/tests.rs
+expression: findings
+---
+[
+  [
+    "cleartext-credentials",
+    11,
+    10
+  ],
+  [
+    "cleartext-remote-access",
+    16,
+    10
+  ],
+  [
+    "crackable-hashes",
+    2,
+    2
+  ],
+  [
+    "ibm-mq-system-channel",
+    2,
+    2
+  ],
+  [
+    "mqtt-no-auth",
+    1,
+    1
+  ],
+  [
+    "mqtt-sn-public",
+    1,
+    1
+  ],
+  [
+    "certificate-issues",
+    1,
+    1
+  ]
+]

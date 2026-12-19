@@ -371,6 +371,14 @@ mod tests {
             "demo_summary_fr_html",
             netsift_report::render_html(&summary)
         );
+        // The summary fits on two pages (docs/specs/reports.md), with every finding of the demo.
+        let pdf = netsift_report::render_pdf(&summary).unwrap();
+        let xmp = String::from_utf8_lossy(&pdf);
+        let pages = xmp
+            .split_once("<xmpTPg:NPages>")
+            .and_then(|(_, rest)| rest.split_once('<'))
+            .map(|(n, _)| n.to_owned());
+        assert_eq!(pages.as_deref(), Some("2"), "pages of the summary");
     }
 
     /// The same report in PDF, for both kinds.

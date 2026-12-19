@@ -54,7 +54,12 @@ fn imported(dir: &Path) -> (Catalog, netsift_store::SessionId) {
             ..FtpLogin::default()
         },
     );
-    let pcap = dir.join("hostile.pcap");
+    import_scenario(dir, sc)
+}
+
+/// Imports a scenario as one pcap file into a new catalog in `dir`.
+fn import_scenario(dir: &Path, sc: Scenario) -> (Catalog, netsift_store::SessionId) {
+    let pcap = dir.join("capture.pcap");
     std::fs::write(
         &pcap,
         encode(&sc.into_packets(), &Encoding::pcap()).unwrap(),
@@ -259,6 +264,196 @@ fn credentials_are_masked_unless_asked() {
     };
     let (_, html) = generate(session.conn(), &summary);
     assert!(!html.contains(PASSWORD));
+}
+
+/// SMB files, MQTT over WebSocket and TLS, MQTT-SN and IBM MQ (P6.8): their figures and lists, and
+/// the findings of their rules.
+fn messaging_and_files() -> Scenario {
+    let mut sc = Scenario::new();
+    netsift_fixtures::smb_files::smb_files_showcase(&mut sc);
+    netsift_fixtures::mqtt_ws::mqtt_ws_showcase(&mut sc);
+    netsift_fixtures::mqtt_sn::mqtt_sn_showcase(&mut sc);
+    netsift_fixtures::ibm_mq::ibm_mq_showcase(&mut sc);
+    sc
+}
+
+#[test]
+fn smb_files_and_messaging_sections() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (catalog, id) = import_scenario(tmp.path(), messaging_and_files());
+    let session = catalog.open_session(&id, OpenMode::ReadOnly).unwrap();
+    let options = ReportOptions::new(ReportKind::Technical, Lang::En).with_sections([
+        Section::Findings,
+        Section::Files,
+        Section::Messaging,
+    ]);
+    let (report, html) = generate(session.conn(), &options);
+    assert_safe(&html);
+    let sections: Vec<&model::ModuleData> = report
+        .modules
+        .iter()
+        .filter(|m| {
+            matches!(
+                m.module,
+                model::Module::SmbFiles
+                    | model::Module::Documents
+                    | model::Module::Mqtt
+                    | model::Module::MqttSn
+                    | model::Module::IbmMq
+            )
+        })
+        .collect();
+    insta::assert_json_snapshot!("files_and_messaging_modules", sections);
+    let findings: Vec<(&str, u64, usize)> = report
+        .findings
+        .iter()
+        .map(|f| (f.rule.as_str(), f.total, f.evidence.len()))
+        .collect();
+    insta::assert_json_snapshot!("files_and_messaging_findings", findings);
+
+    // Every new figure and list is translated, in both languages and formats.
+    for lang in [Lang::En, Lang::Fr] {
+        let options = ReportOptions::new(ReportKind::Technical, lang)
+            .with_sections([Section::Files, Section::Messaging]);
+        let (report, html) = generate(session.conn(), &options);
+        let (title, files) = match lang {
+            Lang::En => ("SMB files", "Files read or written"),
+            Lang::Fr => ("Fichiers SMB", "Fichiers lus ou écrits"),
+        };
+        assert!(html.contains(title) && html.contains(files), "{lang:?}");
+        let (_, text) = pdf_text(&report);
+        let sq = crate::pdf::tests::squeezed;
+        assert!(
+            text.contains(&sq(title)) && text.contains(&sq(files)),
+            "{lang:?}"
+        );
+    }
+
+    // The summary names the modules seen.
+    let (summary, _) = generate(
+        session.conn(),
+        &ReportOptions::new(ReportKind::Summary, Lang::En),
+    );
+    for m in [
+        model::Module::SmbFiles,
+        model::Module::Mqtt,
+        model::Module::MqttSn,
+        model::Module::IbmMq,
+    ] {
+        assert!(
+            summary.observed.modules.iter().any(|(x, _)| *x == m),
+            "{m:?}"
+        );
+    }
+}
+
+/// The new figures follow the period: point records by their time, sessions and connections when
+/// they overlap it.
+#[test]
+fn smb_files_and_messaging_follow_the_range() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let mut sc = Scenario::new();
+    netsift_fixtures::smb_files::smb_files_showcase(&mut sc);
+    let smb_end = sc.now();
+    sc.advance(3_600 * 1_000_000_000);
+    let late = sc.now();
+    netsift_fixtures::ibm_mq::ibm_mq_showcase(&mut sc);
+    netsift_fixtures::mqtt_ws::mqtt_ws_showcase(&mut sc);
+    let (catalog, id) = import_scenario(tmp.path(), sc);
+    let session = catalog.open_session(&id, OpenMode::ReadOnly).unwrap();
+    let metric = |r: &Report, m: model::Module, k: model::MetricKey| {
+        r.modules
+            .iter()
+            .find(|x| x.module == m)
+            .and_then(|x| x.metrics.iter().find(|y| y.key == k))
+            .map(|y| y.value)
+    };
+    let base = ReportOptions::new(ReportKind::Technical, Lang::En).with_sections([
+        Section::Findings,
+        Section::Files,
+        Section::Messaging,
+    ]);
+    let (all, _) = generate(session.conn(), &base);
+    let files = metric(&all, model::Module::SmbFiles, model::MetricKey::SmbFiles).unwrap();
+    assert!(files > 0);
+    let mq = metric(
+        &all,
+        model::Module::IbmMq,
+        model::MetricKey::IbmMqConnections,
+    )
+    .unwrap();
+    assert!(mq > 0);
+    let mq_tls = metric(
+        &all,
+        model::Module::IbmMq,
+        model::MetricKey::IbmMqTlsSessions,
+    )
+    .unwrap();
+    let mqtt_tls = metric(&all, model::Module::Mqtt, model::MetricKey::MqttTlsSessions).unwrap();
+    assert!(mq_tls > 0 && mqtt_tls > 0);
+
+    // The first part only: the SMB files, no message server.
+    let early = ReportOptions {
+        range: TimeRange::new(i64::MIN / 2, smb_end),
+        ..base.clone()
+    };
+    let (r, _) = generate(session.conn(), &early);
+    assert_eq!(
+        metric(&r, model::Module::SmbFiles, model::MetricKey::SmbFiles),
+        Some(files)
+    );
+    assert_eq!(
+        metric(&r, model::Module::IbmMq, model::MetricKey::IbmMqConnections),
+        Some(0)
+    );
+    assert_eq!(
+        metric(&r, model::Module::IbmMq, model::MetricKey::IbmMqTlsSessions),
+        Some(0)
+    );
+    assert_eq!(
+        metric(&r, model::Module::Mqtt, model::MetricKey::MqttTlsSessions),
+        Some(0)
+    );
+    assert!(
+        r.findings
+            .iter()
+            .all(|f| f.rule != model::RuleId::CleartextRemoteAccess)
+    );
+    let ibm_mq = r
+        .modules
+        .iter()
+        .find(|m| m.module == model::Module::IbmMq)
+        .unwrap();
+    assert!(!ibm_mq.seen());
+
+    // The second part only: no SMB file.
+    let second = ReportOptions {
+        range: TimeRange::new(late, i64::MAX / 2),
+        ..base
+    };
+    let (r, html) = generate(session.conn(), &second);
+    assert_eq!(
+        metric(&r, model::Module::SmbFiles, model::MetricKey::SmbFiles),
+        Some(0)
+    );
+    assert_eq!(
+        metric(&r, model::Module::IbmMq, model::MetricKey::IbmMqConnections),
+        Some(mq)
+    );
+    assert_eq!(
+        metric(&r, model::Module::IbmMq, model::MetricKey::IbmMqTlsSessions),
+        Some(mq_tls)
+    );
+    assert_eq!(
+        metric(&r, model::Module::Mqtt, model::MetricKey::MqttTlsSessions),
+        Some(mqtt_tls)
+    );
+    assert!(
+        r.findings
+            .iter()
+            .any(|f| f.rule == model::RuleId::CleartextRemoteAccess)
+    );
+    assert!(html.contains(strings_en().nothing_seen));
 }
 
 fn strings_en() -> &'static i18n::Strings {

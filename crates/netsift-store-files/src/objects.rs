@@ -395,7 +395,7 @@ fn range_digests(kind: ObjectKind, from: &str, to: &str, column: &str) -> String
     )
 }
 
-/// How the objects of a range are found (see [`range_form`]).
+/// How the objects of a range are found (picked in `objects_page`, `count_objects` and `stats`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RangeForm {
     /// Correlated look-ups per object, which stop with a page ([`RANGE_PAGE_FILTER`]).

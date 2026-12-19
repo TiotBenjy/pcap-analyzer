@@ -13,6 +13,8 @@ export const serversEn = {
   notRunTitle: 'Not analyzed in this session',
   notRunText: 'This session was imported by an earlier version. Import it again to detect its servers.',
   empty: 'No {{role}} server detected',
+  roleNotRun: 'Not analyzed in this session',
+  roleNotRunText: 'This session was imported before {{role}} was analyzed. Import it again to detect these servers.',
   serverCount_one: '{{count}} server',
   serverCount_other: '{{count}} servers',
   shown: '{{shown}} of {{total}} shown',
@@ -36,6 +38,8 @@ export const serversEn = {
     kerberos: 'Kerberos',
     smb: 'SMB',
     http: 'HTTP',
+    mqtt: 'MQTT',
+    ibm_mq: 'IBM MQ',
   },
   kinds: {
     dns_response: 'DNS responses',
@@ -52,6 +56,38 @@ export const serversEn = {
     browser_server: 'Server announcements',
     browser_dc: 'Domain controller announcements',
     http_response: 'HTTP responses',
+    mqtt_connection: 'MQTT connections',
+    mq_connection: 'IBM MQ connections',
+  },
+  signals: {
+    title: 'Signals',
+    label: 'Signals of the servers',
+    badge: 'To check',
+    shown: '{{shown}} of {{total}} shown',
+    kinds: {
+      dhcp_id_mismatch: 'Server identifier differs from the sender',
+      dhcp_competing: 'Several DHCP servers answer the same clients',
+    },
+    server: {
+      dhcp_id_mismatch: 'Identifier (option 54)',
+      dhcp_competing: 'Server',
+    },
+    other: {
+      dhcp_id_mismatch: 'Sent from',
+      dhcp_competing: 'Also answered by',
+    },
+    count: {
+      dhcp_id_mismatch_one: '{{count}} reply',
+      dhcp_id_mismatch_other: '{{count}} replies',
+      dhcp_competing_one: '{{count}} shared transaction',
+      dhcp_competing_other: '{{count}} shared transactions',
+    },
+    text: {
+      dhcp_id_mismatch:
+        'Replies carry the identifier of this server but come from another address. A rogue server can claim the identifier of the legitimate one; a relay agent or a server with several addresses does the same.',
+      dhcp_competing:
+        'Two servers answered the same request of a client. A rogue server on the segment does this; so does a redundant pair (split scope, failover).',
+    },
   },
 };
 
@@ -64,6 +100,8 @@ export const serversFr: typeof serversEn = {
   notRunTitle: 'Non analysé dans cette session',
   notRunText: 'Cette session a été importée par une version antérieure. Importez-la de nouveau pour détecter ses serveurs.',
   empty: 'Aucun serveur {{role}} détecté',
+  roleNotRun: 'Non analysé dans cette session',
+  roleNotRunText: "Cette session a été importée avant l'analyse de {{role}}. Importez-la de nouveau pour détecter ces serveurs.",
   serverCount_one: '{{count}} serveur',
   serverCount_other: '{{count}} serveurs',
   shown: '{{shown}} affichés sur {{total}}',
@@ -87,6 +125,8 @@ export const serversFr: typeof serversEn = {
     kerberos: 'Kerberos',
     smb: 'SMB',
     http: 'HTTP',
+    mqtt: 'MQTT',
+    ibm_mq: 'IBM MQ',
   },
   kinds: {
     dns_response: 'Réponses DNS',
@@ -103,18 +143,50 @@ export const serversFr: typeof serversEn = {
     browser_server: 'Annonces de serveur',
     browser_dc: 'Annonces de contrôleur de domaine',
     http_response: 'Réponses HTTP',
+    mqtt_connection: 'Connexions MQTT',
+    mq_connection: 'Connexions IBM MQ',
+  },
+  signals: {
+    title: 'Signalements',
+    label: 'Signalements des serveurs',
+    badge: 'À vérifier',
+    shown: '{{shown}} affichés sur {{total}}',
+    kinds: {
+      dhcp_id_mismatch: "Identifiant de serveur différent de l'émetteur",
+      dhcp_competing: 'Plusieurs serveurs DHCP répondent aux mêmes clients',
+    },
+    server: {
+      dhcp_id_mismatch: 'Identifiant (option 54)',
+      dhcp_competing: 'Serveur',
+    },
+    other: {
+      dhcp_id_mismatch: 'Envoyé par',
+      dhcp_competing: 'Aussi répondu par',
+    },
+    count: {
+      dhcp_id_mismatch_one: '{{count}} réponse',
+      dhcp_id_mismatch_other: '{{count}} réponses',
+      dhcp_competing_one: '{{count}} transaction commune',
+      dhcp_competing_other: '{{count}} transactions communes',
+    },
+    text: {
+      dhcp_id_mismatch:
+        "Des réponses portent l'identifiant de ce serveur mais viennent d'une autre adresse. Un serveur pirate peut reprendre l'identifiant du serveur légitime ; un agent relais ou un serveur à plusieurs adresses fait de même.",
+      dhcp_competing:
+        "Deux serveurs ont répondu à la même demande d'un client. Un serveur pirate sur le segment fait cela ; une paire redondante aussi (étendue partagée, basculement).",
+    },
   },
 };
 
 export const texts = defineTexts(
   {
     nav: 'Servers',
-    module: 'Hosts acting as DNS, DHCP, LDAP or other servers',
+    module: 'Hosts acting as DNS, DHCP, LDAP, MQTT or other servers',
     view: serversEn,
   },
   {
     nav: 'Serveurs',
-    module: "Hôtes jouant le rôle de serveur DNS, DHCP, LDAP ou autre",
+    module: "Hôtes jouant le rôle de serveur DNS, DHCP, LDAP, MQTT ou autre",
     view: serversFr,
   },
 );

@@ -1,6 +1,19 @@
 import { getRouteApi } from '@tanstack/react-router';
 import type { LucideIcon } from 'lucide-react';
-import { ArrowLeftRight, BookUser, ChevronRight, Clock, FolderTree, Globe, Router, Server, Ticket } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  BookUser,
+  ChevronRight,
+  Clock,
+  FolderTree,
+  Globe,
+  Inbox,
+  RadioTower,
+  Router,
+  Server,
+  Ticket,
+  TriangleAlert,
+} from 'lucide-react';
 import { Fragment, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useServers } from '../../api/serverQueries';
@@ -9,6 +22,7 @@ import type { AddressCategory } from '../../api/types/AddressCategory';
 import type { RoleServer } from '../../api/types/RoleServer';
 import type { RoleServers } from '../../api/types/RoleServers';
 import type { ServerEvidence } from '../../api/types/ServerEvidence';
+import type { ServerSignal } from '../../api/types/ServerSignal';
 import { useViewRange } from '../../app/timeRange';
 import type { ServerRole } from '../../api/types/ServerRole';
 import { ADDRESS_CATEGORY_ORDER } from '../../charts/palette';
@@ -40,7 +54,12 @@ const ROLE_ICONS: Record<ServerRole, LucideIcon> = {
   kerberos: Ticket,
   smb: FolderTree,
   http: ArrowLeftRight,
+  mqtt: RadioTower,
+  ibm_mq: Inbox,
 };
+
+/** Key of a server of a role, for the signaled servers. */
+const serverKey = (role: ServerRole, ip: string) => `${role} ${ip}`;
 
 /** DOM id of the card of a role (the role badges scroll to it). */
 const cardId = (role: ServerRole) => `servers-role-${role}`;
@@ -112,7 +131,10 @@ export default function ServersView() {
             <RoleBadges roles={data.roles} labels={roleLabels} />
           )}
         </Card>
-        {data?.analyzed === true && <RoleGrid roles={data.roles} labels={roleLabels} />}
+        {data?.analyzed === true && data.signals.length > 0 && (
+          <SignalsCard signals={data.signals} total={data.signals_total} labels={roleLabels} />
+        )}
+        {data?.analyzed === true && <RoleGrid roles={data.roles} labels={roleLabels} signals={data.signals} />}
       </SessionGate>
     </div>
   );
@@ -146,27 +168,28 @@ function RoleBadges({ roles, labels }: { roles: readonly RoleServers[]; labels: 
 }
 
 /** Roles with servers first (full width), then the empty ones in a grid of small cards. */
-function RoleGrid({ roles, labels }: { roles: readonly RoleServers[]; labels: Record<ServerRole, string> }) {
+function RoleGrid({
+  roles,
+  labels,
+  signals,
+}: {
+  roles: readonly RoleServers[];
+  labels: Record<ServerRole, string>;
+  signals: readonly ServerSignal[];
+}) {
   const byAddress = useMemo(() => rolesByAddress(roles), [roles]);
+  const signaled = useMemo(() => new Set(signals.map((s) => serverKey(s.role, s.endpoint.ip))), [signals]);
   const ordered = [...roles.filter((r) => r.total > 0), ...roles.filter((r) => r.total === 0)];
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
       {ordered.map((r) => (
-        <RoleCard key={r.role} role={r} labels={labels} byAddress={byAddress} />
+        <RoleCard key={r.role} role={r} labels={labels} byAddress={byAddress} signaled={signaled} />
       ))}
     </div>
   );
 }
 
-function RoleCard({
-  role,
-  labels,
-  byAddress,
-}: {
-  role: RoleServers;
-  labels: Record<ServerRole, string>;
-  byAddress: ReadonlyMap<string, ServerRole[]>;
-}) {
+function RoleCard({ role, labels, byAddress, signaled }: ServerListProps) {
   const { t } = useTranslation();
   const wide = useMediaQuery(MD_QUERY);
   const Icon = ROLE_ICONS[role.role];
@@ -189,12 +212,18 @@ function RoleCard({
   return (
     <div id={cardId(role.role)} className={cn('min-w-0 scroll-mt-4', !empty && 'col-span-full')}>
       <Card title={title} {...(counter === undefined ? {} : { actions: counter })} flush className="h-full">
-        {empty ? (
+        {empty && !role.analyzed ? (
+          <EmptyState
+            icon={Icon}
+            title={t('views.servers.roleNotRun')}
+            description={t('views.servers.roleNotRunText', { role: label })}
+          />
+        ) : empty ? (
           <EmptyState icon={Icon} title={t('views.servers.empty', { role: label })} />
         ) : wide ? (
-          <ServerTable role={role} labels={labels} byAddress={byAddress} />
+          <ServerTable role={role} labels={labels} byAddress={byAddress} signaled={signaled} />
         ) : (
-          <ServerCards role={role} labels={labels} byAddress={byAddress} />
+          <ServerCards role={role} labels={labels} byAddress={byAddress} signaled={signaled} />
         )}
       </Card>
     </div>
@@ -205,6 +234,21 @@ interface ServerListProps {
   role: RoleServers;
   labels: Record<ServerRole, string>;
   byAddress: ReadonlyMap<string, ServerRole[]>;
+  /** Servers with signals ([`serverKey`]). */
+  signaled: ReadonlySet<string>;
+}
+
+/** "To check" badge of a server that has signals (explained in the Signals card). */
+function SignalBadge({ role, server, signaled }: { role: ServerRole; server: RoleServer; signaled: ReadonlySet<string> }) {
+  const { t } = useTranslation();
+  if (!signaled.has(serverKey(role, server.endpoint.ip))) return null;
+  return (
+    <span className="flex">
+      <Badge tone="warning" title={t('views.servers.signals.title')}>
+        {t('views.servers.signals.badge')}
+      </Badge>
+    </span>
+  );
 }
 
 function useExpanded() {
@@ -250,7 +294,7 @@ function OtherRoles({
   labels,
   byAddress,
   hideEmpty = false,
-}: { server: RoleServer; hideEmpty?: boolean } & ServerListProps) {
+}: { server: RoleServer; hideEmpty?: boolean } & Omit<ServerListProps, 'signaled'>) {
   const { t } = useTranslation();
   const others = (byAddress.get(server.endpoint.ip) ?? []).filter((r) => r !== role.role);
   if (others.length === 0) return hideEmpty ? null : <span className="text-faint">-</span>;
@@ -304,7 +348,7 @@ function EvidenceKinds({ server }: { server: RoleServer }) {
   );
 }
 
-function ServerTable({ role, labels, byAddress }: ServerListProps) {
+function ServerTable({ role, labels, byAddress, signaled }: ServerListProps) {
   const { t } = useTranslation();
   const [open, toggle] = useExpanded();
   const baseId = useId();
@@ -336,6 +380,7 @@ function ServerTable({ role, labels, byAddress }: ServerListProps) {
                   <td className="px-3 py-2">
                     <span className="flex min-w-0 flex-col gap-1">
                       <ServerCell server={s} />
+                      <SignalBadge role={role.role} server={s} signaled={signaled} />
                       <OtherRoles server={s} role={role} labels={labels} byAddress={byAddress} hideEmpty />
                     </span>
                   </td>
@@ -410,7 +455,7 @@ function EvidenceTable({ server }: { server: RoleServer }) {
   );
 }
 
-function ServerCards({ role, labels, byAddress }: ServerListProps) {
+function ServerCards({ role, labels, byAddress, signaled }: ServerListProps) {
   const { t } = useTranslation();
   const [open, toggle] = useExpanded();
   const baseId = useId();
@@ -431,6 +476,7 @@ function ServerCards({ role, labels, byAddress }: ServerListProps) {
                 <WholeSessionNote kinds={kindsOf(s)} />
               </span>
             </div>
+            <SignalBadge role={role.role} server={s} signaled={signaled} />
             <EvidenceKinds server={s} />
             <OtherRoles server={s} role={role} labels={labels} byAddress={byAddress} hideEmpty />
             {expanded && (
@@ -466,5 +512,68 @@ function ServerCards({ role, labels, byAddress }: ServerListProps) {
         );
       })}
     </ul>
+  );
+}
+
+/** Signals of the servers (rogue DHCP servers), each explained, strongest first. */
+function SignalsCard({
+  signals,
+  total,
+  labels,
+}: {
+  signals: readonly ServerSignal[];
+  total: number;
+  labels: Record<ServerRole, string>;
+}) {
+  const { t } = useTranslation();
+  const counter = (
+    <span className="flex flex-wrap items-center gap-2 text-meta text-muted">
+      {signals.length < total && (
+        <span>{t('views.servers.signals.shown', { shown: formatCount(signals.length), total: formatCount(total) })}</span>
+      )}
+      <Badge tone="warning">{formatCount(total)}</Badge>
+    </span>
+  );
+  return (
+    <Card title={t('views.servers.signals.title')} actions={counter}>
+      <ul aria-label={t('views.servers.signals.label')} className="flex min-w-0 flex-col divide-y divide-line">
+        {signals.map((s) => (
+          <li
+            key={`${s.role}-${s.kind}-${s.endpoint.ip}-${s.other?.ip ?? ''}`}
+            data-testid="server-signal"
+            className="flex min-w-0 flex-col gap-1.5 py-3 first:pt-0 last:pb-0"
+          >
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="flex min-w-0 items-start gap-2">
+                <TriangleAlert aria-hidden size={16} strokeWidth={1.75} className="mt-0.5 shrink-0 text-warning" />
+                <span className="min-w-0 font-medium text-warning">{t(`views.servers.signals.kinds.${s.kind}`)}</span>
+              </span>
+              <Badge>{labels[s.role]}</Badge>
+              <span className="num text-meta text-muted">{t(`views.servers.signals.count.${s.kind}`, { count: s.count })}</span>
+              <span className="text-meta text-muted">
+                <Timestamp us={s.last_ts_us} />
+              </span>
+            </div>
+            <dl className="flex min-w-0 flex-wrap gap-x-6 gap-y-1 text-meta">
+              <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                <dt className="text-muted">{t(`views.servers.signals.server.${s.kind}`)}</dt>
+                <dd className="min-w-0">
+                  <Endpoint endpoint={s.endpoint} show="both" copy />
+                </dd>
+              </div>
+              {s.other !== null && (
+                <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                  <dt className="text-muted">{t(`views.servers.signals.other.${s.kind}`)}</dt>
+                  <dd className="min-w-0">
+                    <Endpoint endpoint={s.other} show="both" copy />
+                  </dd>
+                </div>
+              )}
+            </dl>
+            <p className="text-meta text-muted">{t(`views.servers.signals.text.${s.kind}`)}</p>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }

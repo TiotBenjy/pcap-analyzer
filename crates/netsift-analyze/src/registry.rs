@@ -9,6 +9,7 @@ use netsift_analyze_core::geo::GeoDb;
 use netsift_analyze_files::{FilesConfig, ftp::FtpAnalyzer, smb::SmbAnalyzer};
 use netsift_analyze_local::{
     LocalConfig, arp::ArpAnalyzer, ethernet::EthernetAnalyzer, ssdp::SsdpAnalyzer,
+    wifi::WifiAnalyzer,
 };
 use netsift_analyze_messaging::{
     MessagingConfig, ibm_mq::IbmMqAnalyzer, mqtt::MqttAnalyzer, mqtt_sn::MqttSnAnalyzer,
@@ -136,6 +137,10 @@ fn builtin() -> Vec<(AnalyzerId, Factory)> {
             factory(|c| lift(TelnetAnalyzer::new(&c.messaging))),
         ),
         (TlsAnalyzer::ID, factory(|c| lift(TlsAnalyzer::new(&c.web)))),
+        (
+            WifiAnalyzer::ID,
+            factory(|c| lift(WifiAnalyzer::new(&c.local))),
+        ),
     ]
 }
 

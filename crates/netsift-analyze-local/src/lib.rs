@@ -3,7 +3,8 @@
 //! - [`arp`]: ARP messages (requests, replies, gratuitous ARP, probes, unsolicited replies);
 //! - [`ethernet`]: MAC addresses, pairs, EtherTypes and VLANs of the link layer;
 //! - [`oui`]: MAC address vendors (embedded IEEE listings) and address classes;
-//! - [`ssdp`]: SSDP announcements, searches and answers (`UPnP` devices).
+//! - [`ssdp`]: SSDP announcements, searches and answers (`UPnP` devices);
+//! - [`wifi`]: IEEE 802.11 inventory (access points, probe requests, broadcast, client links).
 //!
 //! Every analyzer emits [`LocalRecord`]s and is built from [`LocalConfig`]; the registry
 //! (`netsift-analyze`) lifts them into the application-wide record type.
@@ -21,6 +22,7 @@ pub mod ethernet;
 pub mod oui;
 pub mod record;
 pub mod ssdp;
+pub mod wifi;
 
 use netsift_analyze_core::analyzer;
 #[cfg(test)]
@@ -33,6 +35,7 @@ pub use record::LocalRecord;
 #[non_exhaustive]
 pub struct LocalConfig {
     pub ethernet: ethernet::EthernetConfig,
+    pub wifi: wifi::WifiConfig,
 }
 
 impl LocalConfig {

@@ -10,4 +10,6 @@ pub enum LocalRecord {
     Ethernet(crate::ethernet::EthernetRecord),
     /// One SSDP datagram on UDP 1900 (`ssdp` analyzer).
     Ssdp(Box<crate::ssdp::SsdpRecord>),
+    /// `wifi`: 802.11 inventory (access points, probe requests, broadcast, client links).
+    Wifi(Box<crate::wifi::WifiRecord>),
 }

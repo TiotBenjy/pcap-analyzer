@@ -2418,7 +2418,9 @@ acceptée : la remplacer par une nouvelle qui la référence.
     schéma SQL d'un seul fichier de session, comme les branches DNS, SMB et HTTP d'ADR-017 : aucune crate du
     groupe `traffic` ne dépend d'une crate `messaging`. Preuves : `mqtt_connection` (le broker a émis au moins un
     paquet MQTT), `mq_connection` (le gestionnaire a répondu : données initiales, réponse à MQCONN ou message
-    rendu), et ports TCP 1883, 8883 et 1414 ouverts. Un SYN-ACK suivi d'un RST ne fait pas un broker ;
+    rendu), et ports TCP 1883, 8883 et 1414 ouverts. Seule la preuve `mqtt_connection` exige un paquet MQTT du
+    broker : un SYN-ACK depuis 1883, 8883 ou 1414 suffit à la preuve `open_port` (et donc au rôle), même si la
+    connexion est ensuite fermée sans échange ;
   - **rôle non analysé** : une session importée avant l'analyseur MQTT ou IBM MQ (table dans
     `tables_added_after_import`, ADR-013) a `analyzed: false` sur ce seul rôle ; le reste de la vue est servi ;
   - **signalements** : vue `server_signals_source` matérialisée dans `server_signals` par l'étape `servers`

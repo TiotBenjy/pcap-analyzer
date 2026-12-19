@@ -547,8 +547,10 @@ fn the_ranked_query_reads_ranks_and_evidence_by_key() {
     }
 }
 
-/// MQTT connections (one refused by a RST: no MQTT packet from the server), IBM MQ connections
-/// (one without answer of the queue manager) and their well-known ports seen open.
+/// MQTT connections (one seen from the client side only, as in a one-sided capture that started
+/// after the handshake: no packet of the server, so neither an MQTT packet nor a SYN-ACK, and no
+/// `open_ports` row for 192.168.1.52), IBM MQ connections (one without answer of the queue manager)
+/// and their well-known ports seen open.
 const BROKERS: &str = "
     INSERT INTO mqtt_connections (flow_id, first_ts, last_ts, client_ip, client_port, server_ip,
         server_port, transport, packets_s2c, broker_software, end_kind) VALUES
@@ -556,7 +558,7 @@ const BROKERS: &str = "
         (11, 300, 400, '192.168.1.61', 40001, '192.168.1.50', 1883, 'tcp', 6,
          'mosquitto version 2.0.18', 'close'),
         (12, 500, 600, '192.168.1.62', 40002, '192.168.1.51', 8080, 'ws', 2, NULL, 'close'),
-        (13, 700, 800, '192.168.1.62', 40003, '192.168.1.52', 1883, 'tcp', 0, NULL, 'reset');
+        (13, 700, 800, '192.168.1.62', 40003, '192.168.1.52', 1883, 'tcp', 0, NULL, 'capture');
     INSERT INTO mq_connections (flow_id, first_ts, last_ts, client_ip, client_port, server_ip,
         server_port, kind, detected_by, qmgr_requested, qmgr, gets, end_kind) VALUES
         (20, 100, 900, '192.168.1.70', 41000, '192.168.1.45', 1414, 'client', 'port', 'QM1',
@@ -580,8 +582,8 @@ fn brokers_and_queue_managers_are_servers() {
     insta::assert_snapshot!(render(&mqtt));
     let ibm_mq = all(&conn, Some("ibm_mq"));
     insta::assert_snapshot!(render(&ibm_mq));
-    // The broker that never answered (RST) and the UDP port are not brokers; the queue manager
-    // that never answered is not one either.
+    // The broker never seen answering and the UDP port are not brokers; the queue manager that
+    // never answered is not one either.
     let ips = |entries: &[EvidenceEntry]| {
         let mut v: Vec<String> = entries.iter().map(|e| e.ip.to_string()).collect();
         v.sort_unstable();

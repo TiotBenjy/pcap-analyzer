@@ -606,11 +606,13 @@ fn append_with(
     let indexes_deferred = defers_indexes(before.source_bytes, group.total_bytes());
     let extension = Extension {
         defer_indexes: indexes_deferred,
-        // Recorded since P6.7; before, the stored objects (TLS certificates too: a few kilobytes
-        // each, never charged) bound what was charged.
-        blob_bytes: tail.blob_bytes.unwrap_or_else(|| {
-            crate::ingest::dir_size(&dir.join(netsift_store::session::BLOBS_DIR))
-        }),
+        // Recorded since P6.7; before, or when an interrupted run stored objects it did not
+        // count, the stored objects (TLS certificates too: a few kilobytes each, never charged)
+        // bound what was charged.
+        blob_bytes: match tail.blob_bytes {
+            Some(n) if !recovered => n,
+            _ => crate::ingest::dir_size(&dir.join(netsift_store::session::BLOBS_DIR)),
+        },
         static_findings: static_findings(&tail, &group, base.chunk),
         tail,
         previous: before.state,

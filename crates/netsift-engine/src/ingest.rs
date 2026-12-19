@@ -484,12 +484,7 @@ impl RunCtx<'_> {
         if self.append.is_some() {
             // Before the writer drops the indexes: steps to replay, next frame unknown (ADR-040).
             let readable = self.group.active().next().is_some();
-            netsift_store::append::begin(
-                session.conn(),
-                readable,
-                self.base.frame,
-                self.base.chunk,
-            )?;
+            netsift_store::append::begin(session.conn(), readable, self.base.chunk)?;
         }
         self.begun.set(true);
         let mut config = self.options.writer;

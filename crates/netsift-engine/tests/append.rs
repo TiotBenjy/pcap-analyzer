@@ -707,7 +707,7 @@ fn an_append_stopped_by_a_crash_is_recovered_from_the_rows() {
     // A crash right after an append started and wrote a flow, before its last rows.
     {
         let session = catalog.open_session(id, OpenMode::Append).unwrap();
-        netsift_store::append::begin(session.conn(), true, a.len() as u64, 1).unwrap();
+        netsift_store::append::begin(session.conn(), true, 1).unwrap();
         session
             .conn()
             .execute(
@@ -1148,4 +1148,109 @@ fn an_append_that_fails_before_its_first_write_gives_the_entry_back() {
     let added = add(&catalog, id, &b_file, 2);
     assert_eq!(added.report.state, SessionState::Ready);
     assert_eq!(added.report.packets, b.len() as u64);
+}
+
+/// HTTP responses carrying `images`, one per request, on one keep-alive connection from `start`.
+fn image_responses(start: i64, seed: u64, images: &[&[u8]]) -> Vec<Packet> {
+    let browser = netsift_fixtures::Host::v4([2, 0, 0, 0, 0, 0x51], [192, 168, 1, 51]);
+    let server = netsift_fixtures::Host::v4([2, 0, 0, 0, 0, 1], [198, 51, 100, 80]);
+    let mut sc = Scenario::starting_at(start).with_seed(seed);
+    let mut s = sc.tcp_open(
+        browser,
+        server,
+        &netsift_fixtures::scenario::TcpOptions::new(80),
+    );
+    for (i, body) in images.iter().enumerate() {
+        let req = format!("GET /img/{seed}-{i}.png HTTP/1.1\r\nHost: img.example.test\r\n\r\n");
+        s.client_send(req.as_bytes());
+        let mut resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        resp.extend_from_slice(body);
+        s.server_send(&resp);
+    }
+    s.close();
+    sc.into_packets()
+}
+
+/// Names of the stored objects (SHA-256) of a session.
+fn blob_digests(catalog: &Catalog, id: &SessionId) -> Vec<String> {
+    let session = catalog.open_session(id, OpenMode::ReadOnly).unwrap();
+    let mut stmt = session
+        .conn()
+        .prepare("SELECT sha256 FROM objects ORDER BY sha256")
+        .unwrap();
+    stmt.query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+#[test]
+fn the_blob_budget_is_shared_by_the_import_and_its_appends() {
+    use netsift_fixtures::images::png;
+    let a1 = png(96, 64, 0);
+    let a2 = png(80, 72, 1);
+    let b1 = png(72, 56, 2);
+    let b2 = png(64, 64, 3);
+    let size = |b: &[u8]| b.len() as u64;
+    let digest = |b: &[u8]| {
+        use sha2::Digest;
+        use std::fmt::Write;
+        sha2::Sha256::digest(b)
+            .iter()
+            .fold(String::new(), |mut out, x| {
+                let _ = write!(out, "{x:02x}");
+                out
+            })
+    };
+    // A stores a1 and a2; B sees a1 again (already stored: free), then b1 (fits), then b2 (the
+    // budget is spent). Without the shared budget, B could store b2; if a1 cost again, not b1.
+    let spare = size(&a1).min(size(&b2)) - 1;
+    let max = size(&a1) + size(&a2) + size(&b1) + spare;
+    let a = image_responses(SEC * 1_700_000_000, 1, &[&a1, &a2]);
+    let b = image_responses(a.last().unwrap().ts_ns + GAP, 2, &[&a1, &b1, &b2]);
+    let opts = IngestOptions {
+        max_blob_bytes: max,
+        ..options(1)
+    };
+    for case in ["recorded", "forgotten", "interrupted"] {
+        let tmp = TempDir::new().unwrap();
+        let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+        let first = import_with(&catalog, &file(tmp.path(), "a.pcapng", &a), &opts);
+        let id = &first.session;
+        let stored = (size(&a1) + size(&a2)).to_string();
+        assert_eq!(
+            meta(&catalog, id, "import.blob_bytes").as_deref(),
+            Some(stored.as_str())
+        );
+        let session = catalog.open_session(id, OpenMode::ReadWrite).unwrap();
+        let sql = match case {
+            // A session imported before the key existed: the size of `blobs/` stands for it.
+            "forgotten" => "DELETE FROM meta WHERE key = 'import.blob_bytes'",
+            // An interrupted run (next frame index unknown) stored objects it did not count:
+            // the size of `blobs/` again.
+            "interrupted" => {
+                "UPDATE meta SET value = '0' WHERE key = 'import.blob_bytes'; \
+                 DELETE FROM meta WHERE key = 'import.next_frame'; \
+                 INSERT OR REPLACE INTO meta (key, value) VALUES ('import.appends', '1');"
+            }
+            _ => "",
+        };
+        session.conn().execute_batch(sql).unwrap();
+        drop(session);
+        let added = add_with(&catalog, id, &file(tmp.path(), "b.pcapng", &b), &opts);
+        assert_eq!(added.recovered, case == "interrupted");
+        let mut expected = vec![digest(&a1), digest(&a2), digest(&b1)];
+        expected.sort();
+        assert_eq!(blob_digests(&catalog, id), expected, "{case}");
+        let total = (size(&a1) + size(&a2) + size(&b1)).to_string();
+        assert_eq!(
+            meta(&catalog, id, "import.blob_bytes").as_deref(),
+            Some(total.as_str()),
+            "{case}"
+        );
+    }
 }

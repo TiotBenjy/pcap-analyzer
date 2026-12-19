@@ -141,7 +141,11 @@ async fn probe_requests_include_a_wildcard() {
     let env = Env::new();
     let probes = env.all("/wifi/probe-requests").await;
     assert_eq!(probes.len() as u64, env.counts.probe_requests);
-    assert!(probes.iter().any(|p| p["wildcard"] == true && p["ssid"] == ""));
+    assert!(
+        probes
+            .iter()
+            .any(|p| p["wildcard"] == true && p["ssid"] == "")
+    );
     let home = probes
         .iter()
         .find(|p| p["ssid"] == "HomeNet")
@@ -165,4 +169,71 @@ async fn encryption_filter_narrows_access_points() {
     let open = env.all("/wifi/access-points?encryption=0").await;
     assert!(open.iter().all(|a| a["encryption"] == "open"));
     assert_eq!(open.len(), 1);
+}
+
+#[tokio::test]
+async fn time_range_keeps_the_rows_that_overlap_it() {
+    let env = Env::new();
+    // The direct station links are the last frames of the showcase.
+    let links = env.all("/wifi/client-links").await;
+    let from = links
+        .iter()
+        .map(|l| l["first_ts_us"].as_i64().unwrap())
+        .min()
+        .unwrap();
+    let range = format!("from_us={from}&to_us={}", from + 10_000_000);
+
+    let counts = env.ok(&format!("/wifi/counts?{range}")).await;
+    assert_eq!(counts["access_points"], 0);
+    assert_eq!(counts["probe_requests"], 0);
+    assert_eq!(counts["client_links"], env.counts.client_links);
+    // The laptop and the phone also probed earlier: only their links overlap the range.
+    assert_eq!(counts["broadcast"], 0);
+
+    let aps = env.all(&format!("/wifi/access-points?{range}")).await;
+    assert_eq!(aps.len(), 0, "{aps:?}");
+    let ranged = env.all(&format!("/wifi/client-links?{range}")).await;
+    assert_eq!(ranged.len() as u64, env.counts.client_links);
+    // Folded rows keep the counters of the whole session.
+    assert!(ranged.iter().all(|l| l["frames"] == 2));
+}
+
+#[tokio::test]
+async fn search_matches_ssid_vendor_and_address() {
+    let env = Env::new();
+    let by_ssid = env.all("/wifi/access-points?q=homenet").await;
+    assert_eq!(by_ssid.len(), 1);
+    assert_eq!(by_ssid[0]["ssid"], "HomeNet");
+    let by_vendor = env.all("/wifi/access-points?q=cisco").await;
+    assert_eq!(by_vendor.len(), 1);
+    let probes = env.all("/wifi/probe-requests?q=cafe").await;
+    assert_eq!(probes.len(), 1);
+    let links = env.all("/wifi/client-links?mac=00:1B:21:77:88:99").await;
+    assert_eq!(links.len() as u64, env.counts.client_links);
+    let hidden = env.all("/wifi/access-points?q=lab-hidden").await;
+    assert_eq!(
+        hidden.len(),
+        1,
+        "the probe response names the hidden network"
+    );
+}
+
+#[tokio::test]
+async fn invalid_parameters_are_rejected() {
+    let env = Env::new();
+    let long = "x".repeat(600);
+    for rel in [
+        format!("/wifi/access-points?q={long}"),
+        "/wifi/access-points?sort=nope".to_owned(),
+        "/wifi/broadcast?cursor=zz".to_owned(),
+        "/wifi/counts?from_us=10&to_us=1".to_owned(),
+    ] {
+        let uri = format!("/api/v1/sessions/{}{rel}", env.id);
+        let req = Request::get(&uri)
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .body(Body::empty())
+            .unwrap();
+        let res = env.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{rel}");
+    }
 }

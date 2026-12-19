@@ -284,7 +284,11 @@ fn ap_conditions(f: &ApFilter) -> Conditions {
         c.push(
             "bssid LIKE ? ESCAPE '\\' OR vendor LIKE ? ESCAPE '\\' \
              OR CAST(ssid AS TEXT) LIKE ? ESCAPE '\\'",
-            [Value::Text(p.clone()), Value::Text(p.clone()), Value::Text(p)],
+            [
+                Value::Text(p.clone()),
+                Value::Text(p.clone()),
+                Value::Text(p),
+            ],
         );
     }
     if let Some(e) = f.encryption {
@@ -382,7 +386,11 @@ fn probe_conditions(f: &ProbeFilter) -> Conditions {
         c.push(
             "station LIKE ? ESCAPE '\\' OR vendor LIKE ? ESCAPE '\\' \
              OR CAST(ssid AS TEXT) LIKE ? ESCAPE '\\'",
-            [Value::Text(p.clone()), Value::Text(p.clone()), Value::Text(p)],
+            [
+                Value::Text(p.clone()),
+                Value::Text(p.clone()),
+                Value::Text(p),
+            ],
         );
     }
     if let Some(r) = f.range {

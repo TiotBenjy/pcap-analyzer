@@ -28,7 +28,6 @@ use crate::oui;
 use crate::record::LocalRecord;
 
 /// Management subtypes whose body this analyzer reads.
-const SUBTYPE_ASSOC_REQUEST: u8 = 0;
 const SUBTYPE_PROBE_REQUEST: u8 = 4;
 const SUBTYPE_PROBE_RESPONSE: u8 = 5;
 const SUBTYPE_BEACON: u8 = 8;
@@ -338,7 +337,7 @@ impl Analyzer<LocalRecord> for WifiAnalyzer {
                         self.probe_request(station.0, body.ssid.unwrap_or_default(), ts);
                     }
                 }
-                SUBTYPE_ASSOC_REQUEST => {} // header only: no inventory row of its own
+                // Association requests (subtype 0) and the other subtypes: no inventory row.
                 _ => {}
             }
         }

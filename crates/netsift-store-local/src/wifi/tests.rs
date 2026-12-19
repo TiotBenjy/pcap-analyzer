@@ -26,7 +26,9 @@ fn ap(bssid: u8, ssid: Option<&[u8]>, channel: Option<u8>, enc: u8, beacons: u64
 fn access_point_deltas_merge_strongest_values() {
     let conn = db();
     // First seen WPA2 on channel 6 with a named SSID.
-    ap(1, Some(b"HomeNet"), Some(6), 3, 2).insert(&conn).unwrap();
+    ap(1, Some(b"HomeNet"), Some(6), 3, 2)
+        .insert(&conn)
+        .unwrap();
     // Later deltas: a wildcard (NULL ssid), a higher channel and a stronger encryption.
     ap(1, None, Some(36), 4, 3).insert(&conn).unwrap();
 
@@ -81,12 +83,24 @@ fn encryption_filter_and_counts() {
     .insert(&conn)
     .unwrap();
 
-    let open = count_access_points(&conn, &ApFilter { encryption: Some(0), ..Default::default() }).unwrap();
+    let open = count_access_points(
+        &conn,
+        &ApFilter {
+            encryption: Some(0),
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!(open, 1);
 
     let c = counts(&conn, None).unwrap();
     assert_eq!(
-        (c.access_points, c.probe_requests, c.broadcast, c.client_links),
+        (
+            c.access_points,
+            c.probe_requests,
+            c.broadcast,
+            c.client_links
+        ),
         (2, 1, 1, 1)
     );
     assert_eq!(c.total(), 5);

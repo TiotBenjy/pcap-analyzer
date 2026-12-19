@@ -154,8 +154,8 @@ fn mac_address(mac: String, vendor: Option<String>) -> MacAddress {
     }
 }
 
-fn lossy(ssid: Vec<u8>) -> String {
-    String::from_utf8_lossy(&ssid).into_owned()
+fn lossy(ssid: &[u8]) -> String {
+    String::from_utf8_lossy(ssid).into_owned()
 }
 
 /// Sort order from the `sort` query parameter.
@@ -261,7 +261,7 @@ async fn access_points(
 fn access_point(e: WifiApEntry) -> WifiAccessPoint {
     WifiAccessPoint {
         bssid: mac_address(e.bssid, e.vendor),
-        ssid: e.ssid.map(lossy),
+        ssid: e.ssid.as_deref().map(lossy),
         channel: e.channel,
         encryption: WifiEncryption::from_rank(e.encryption),
         beacons: e.beacons,
@@ -303,7 +303,7 @@ fn probe_request(e: WifiProbeEntry) -> WifiProbeRequest {
     WifiProbeRequest {
         station: mac_address(e.station, e.vendor),
         wildcard: e.ssid.is_empty(),
-        ssid: lossy(e.ssid),
+        ssid: lossy(&e.ssid),
         count: e.count,
         first_ts_us: convert::us(e.first_ts),
         last_ts_us: convert::us(e.last_ts),
@@ -368,11 +368,7 @@ async fn client_links(
         let conn = session.conn();
         let page = wifi::client_links_page(conn, &filter, sort, &request)?;
         Ok(Page {
-            items: page
-                .items
-                .into_iter()
-                .map(link)
-                .collect(),
+            items: page.items.into_iter().map(link).collect(),
             next_cursor: page.next_cursor,
             total_estimate: Some(wifi::count_client_links(conn, &filter)?),
         })

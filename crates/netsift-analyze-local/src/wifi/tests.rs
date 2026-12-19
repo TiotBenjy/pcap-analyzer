@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use netsift_dissect::mgmt::Encryption;
 use netsift_fixtures::Scenario;
-use netsift_fixtures::wifi::{self, Security, macs, wifi_showcase};
+use netsift_fixtures::wifi::{self, Security, WifiLink, macs, wifi_showcase};
 
 use super::*;
 use crate::testutil::run;
@@ -48,25 +49,28 @@ fn merge(records: &[LocalRecord]) -> Merged {
                 let e = m
                     .probes
                     .entry((d.station, d.ssid.clone()))
-                    .or_insert_with(|| ProbeDelta { count: 0, ..d.clone() });
+                    .or_insert_with(|| ProbeDelta {
+                        count: 0,
+                        ..d.clone()
+                    });
                 e.count += d.count;
                 e.first_ts = e.first_ts.min(d.first_ts);
                 e.last_ts = e.last_ts.max(d.last_ts);
             }
             WifiRecord::Broadcast(d) => {
-                let e = m
-                    .broadcast
-                    .entry(d.mac)
-                    .or_insert_with(|| BroadcastDelta { frames: 0, ..d.clone() });
+                let e = m.broadcast.entry(d.mac).or_insert_with(|| BroadcastDelta {
+                    frames: 0,
+                    ..d.clone()
+                });
                 e.frames += d.frames;
                 e.first_ts = e.first_ts.min(d.first_ts);
                 e.last_ts = e.last_ts.max(d.last_ts);
             }
             WifiRecord::ClientLink(d) => {
-                let e = m
-                    .links
-                    .entry((d.src, d.dst))
-                    .or_insert_with(|| LinkDelta { frames: 0, ..d.clone() });
+                let e = m.links.entry((d.src, d.dst)).or_insert_with(|| LinkDelta {
+                    frames: 0,
+                    ..d.clone()
+                });
                 e.frames += d.frames;
                 e.first_ts = e.first_ts.min(d.first_ts);
                 e.last_ts = e.last_ts.max(d.last_ts);
@@ -103,7 +107,11 @@ fn access_point_keeps_ssid_channel_and_encryption() {
     // Three beacons and one probe response.
     assert_eq!(cisco.beacons, 3);
     assert_eq!(cisco.probe_responses, 1);
-    assert!(cisco.vendor.is_some_and(|v| v.contains("Cisco")), "vendor was {:?}", cisco.vendor);
+    assert!(
+        cisco.vendor.is_some_and(|v| v.contains("Cisco")),
+        "vendor was {:?}",
+        cisco.vendor
+    );
 
     let vbox = &m.aps[&macs::AP_VBOX];
     assert_eq!(Encryption::from_rank(vbox.encryption), Encryption::Wep);
@@ -155,8 +163,91 @@ fn flushing_does_not_change_the_result() {
 #[test]
 fn hostile_management_bodies_do_not_panic() {
     let mut sc = Scenario::new();
-    // Beacon truncated to its header, probe request with a lying SSID length.
-    sc.push_link(wifi::LINKTYPE_IEEE802_11, wifi::beacon(macs::AP_INTEL, b"x", 6, Security::Wpa2));
+    let beacon = wifi::beacon(macs::AP_INTEL, b"HomeNet", 6, Security::Wpa2);
+    // Every truncation of a beacon, then a probe request whose SSID length lies.
+    for len in 0..beacon.len() {
+        sc.push_link(
+            wifi::LINKTYPE_IEEE802_11,
+            beacon.get(..len).unwrap().to_vec(),
+        );
+    }
+    let mut lying = wifi::probe_request(macs::STA_PHONE, b"abc");
+    lying[25] = 200;
+    sc.push_link(wifi::LINKTYPE_IEEE802_11, lying);
     let mut analyzer = WifiAnalyzer::new(&crate::LocalConfig::default());
-    let _ = run(&mut analyzer, sc.packets());
+    let merged = merge(&run(&mut analyzer, sc.packets()));
+    // Frames cut inside the body still name their access point (header complete).
+    assert!(merged.aps.contains_key(&macs::AP_INTEL));
+    // The lying element is ignored: the probe is counted with no SSID (wildcard).
+    assert_eq!(merged.probes[&(macs::STA_PHONE, Vec::new())].count, 1);
+}
+
+#[test]
+fn radiotap_frames_give_the_same_inventory() {
+    let records = |link| {
+        let mut sc = Scenario::new();
+        wifi::wifi_showcase_on(&mut sc, link);
+        let mut analyzer = WifiAnalyzer::new(&crate::LocalConfig::default());
+        render(&merge(&run(&mut analyzer, sc.packets())))
+    };
+    assert_eq!(records(WifiLink::Radiotap), records(WifiLink::Plain));
+}
+
+/// One line per merged row, in key order.
+fn render(m: &Merged) -> String {
+    let mac = |m: [u8; 6]| {
+        m.iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<Vec<_>>()
+            .join(":")
+    };
+    let text = |s: &[u8]| String::from_utf8_lossy(s).into_owned();
+    let mut out = String::new();
+    for a in m.aps.values() {
+        writeln!(
+            out,
+            "ap {} ssid={:?} ch={:?} enc={} beacons={} responses={} vendor={:?} {}..{}",
+            mac(a.bssid),
+            a.ssid.as_deref().map(text),
+            a.channel,
+            Encryption::from_rank(a.encryption).as_str(),
+            a.beacons,
+            a.probe_responses,
+            a.vendor,
+            a.first_ts,
+            a.last_ts
+        )
+        .unwrap();
+    }
+    for p in m.probes.values() {
+        writeln!(
+            out,
+            "probe {} ssid={:?} n={} vendor={:?}",
+            mac(p.station),
+            text(&p.ssid),
+            p.count,
+            p.vendor
+        )
+        .unwrap();
+    }
+    for b in m.broadcast.values() {
+        writeln!(
+            out,
+            "broadcast {} n={} vendor={:?}",
+            mac(b.mac),
+            b.frames,
+            b.vendor
+        )
+        .unwrap();
+    }
+    for l in m.links.values() {
+        writeln!(out, "link {} -> {} n={}", mac(l.src), mac(l.dst), l.frames).unwrap();
+    }
+    out
+}
+
+#[test]
+fn showcase_snapshot() {
+    let (m, _) = run_showcase();
+    insta::assert_snapshot!("wifi_showcase", render(&m));
 }

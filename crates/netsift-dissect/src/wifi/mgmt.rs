@@ -212,7 +212,7 @@ mod tests {
 
     /// Builds an information element `(id, data)`.
     fn ie(id: u8, data: &[u8]) -> Vec<u8> {
-        let mut v = vec![id, data.len() as u8];
+        let mut v = vec![id, u8::try_from(data.len()).unwrap()];
         v.extend_from_slice(data);
         v
     }
@@ -256,7 +256,10 @@ mod tests {
 
     #[test]
     fn rsn_element_is_wpa2_and_sae_is_wpa3() {
-        let wpa2 = beacon(CAP_PRIVACY, &[ie(IE_SSID, b"s"), ie(IE_RSN, &rsn(2))].concat());
+        let wpa2 = beacon(
+            CAP_PRIVACY,
+            &[ie(IE_SSID, b"s"), ie(IE_RSN, &rsn(2))].concat(),
+        );
         assert_eq!(parse(8, &wpa2).encryption, Encryption::Wpa2);
         let wpa3 = beacon(
             CAP_PRIVACY,
@@ -269,7 +272,10 @@ mod tests {
     fn wpa_vendor_element() {
         let mut vendor = vec![0x00, 0x50, 0xf2, 0x01, 0x01, 0x00];
         vendor.extend_from_slice(&[0x00, 0x50, 0xf2, 0x02]);
-        let body = beacon(CAP_PRIVACY, &[ie(IE_SSID, b"s"), ie(IE_VENDOR, &vendor)].concat());
+        let body = beacon(
+            CAP_PRIVACY,
+            &[ie(IE_SSID, b"s"), ie(IE_VENDOR, &vendor)].concat(),
+        );
         assert_eq!(parse(8, &body).encryption, Encryption::Wpa);
     }
 
@@ -312,6 +318,9 @@ mod tests {
 
     #[test]
     fn unparsed_subtype_is_empty() {
-        assert_eq!(parse(11, &beacon(CAP_PRIVACY, &ie(IE_SSID, b"x"))), MgmtBody::default());
+        assert_eq!(
+            parse(11, &beacon(CAP_PRIVACY, &ie(IE_SSID, b"x"))),
+            MgmtBody::default()
+        );
     }
 }

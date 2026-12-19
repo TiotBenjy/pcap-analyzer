@@ -4,6 +4,7 @@
 use std::fmt::Write as _;
 
 use netsift_engine::IngestReport;
+use netsift_fixtures::wifi::WifiLink;
 use netsift_fixtures::{
     Encoding, Naming, Scenario, SplitBy, SplitOptions, split_to_dir, write_file,
 };
@@ -52,12 +53,13 @@ fn wifi_tables(catalog: &Catalog, report: &IngestReport) -> String {
     s
 }
 
-#[test]
-fn wifi_inventory_is_the_same_on_any_shard_count() {
+/// Imports the showcase on `link` as one file, then as chunks on 1, 4 and 7 shards; returns the
+/// tables of the single file after checking that the other imports give the same.
+fn import_everywhere(link: WifiLink) -> String {
     let tmp = TempDir::new().unwrap();
     let catalog = Catalog::open(tmp.path().join("data")).unwrap();
     let mut sc = Scenario::new();
-    netsift_fixtures::wifi::wifi_showcase(&mut sc);
+    netsift_fixtures::wifi::wifi_showcase_on(&mut sc, link);
     let packets = sc.into_packets();
 
     let file = tmp.path().join("wifi.pcap");
@@ -67,16 +69,23 @@ fn wifi_inventory_is_the_same_on_any_shard_count() {
     let dir = tmp.path().join("chunks");
     let opts = SplitOptions::new(SplitBy::Packets(3), Naming::Dumpcap);
     split_to_dir(&dir, &packets, &opts).unwrap();
-    let one = run(&catalog, &dir, &options(1));
-    let four = run(&catalog, &dir, &options(4));
-    let seven = run(&catalog, &dir, &options(7));
-
     let reference = wifi_tables(&catalog, &single);
-    assert!(reference.contains("ap "), "{reference}");
+    for shards in [1, 4, 7] {
+        let chunked = run(&catalog, &dir, &options(shards));
+        assert_eq!(
+            wifi_tables(&catalog, &chunked),
+            reference,
+            "{link:?}, {shards} shards"
+        );
+    }
+    reference
+}
+
+#[test]
+fn wifi_inventory_is_the_same_on_any_shard_count() {
+    let reference = import_everywhere(WifiLink::Radiotap);
     assert!(reference.contains("enc=4"), "{reference}"); // the WPA3 access point
-    assert!(reference.contains("probe "), "{reference}");
-    assert!(reference.contains("link "), "{reference}");
-    assert_eq!(wifi_tables(&catalog, &one), reference);
-    assert_eq!(wifi_tables(&catalog, &four), reference);
-    assert_eq!(wifi_tables(&catalog, &seven), reference);
+    insta::assert_snapshot!("wifi_tables", reference);
+    // Plain 802.11 frames (no radiotap) give the same inventory.
+    assert_eq!(import_everywhere(WifiLink::Plain), reference);
 }

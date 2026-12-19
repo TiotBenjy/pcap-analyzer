@@ -27,10 +27,13 @@ suivre l'import et vérifier la continuité des chunks.
   `modified`, `earlier`, `overlap`, `linktype`. Pendant l'ajout, la session est `importing`.
 - `POST /api/v1/sessions/{id}/watch { path, interval_s?, settle_s? }` -> `WatchInfo` (202) : surveille un
   dossier pour une session `ready` ou `incomplete` et y ajoute ses nouveaux chunks fermés (ADR-041) ;
-  `DELETE /api/v1/sessions/{id}/watch` (204) l'arrête après l'ajout en cours. `POST /api/v1/sessions/import`
+  `DELETE /api/v1/sessions/{id}/watch` (204) l'arrête après l'ajout en cours ;
+  `POST /api/v1/sessions/{id}/watch/finish` (202, `WatchInfo`, 409 sans surveillance active) la termine : ajoute
+  ses derniers fichiers, y compris celui que l'outil écrivait une fois inchangé depuis 10 s, puis l'arrête
+  (ADR-055). `POST /api/v1/sessions/import`
   accepte `watch { interval_s?, settle_s? }` : il n'importe que les chunks fermés du dossier puis démarre la
   surveillance. L'état est dans `SessionSummary.watch` (`active`, dernier passage, ajouts, chunks ajoutés,
-  fichiers en attente, fichier en cours d'écriture, erreur `{ code, file }`) ; les ajouts publient leur
+  fichiers en attente, fichier en cours d'écriture, `finishing`, erreur `{ code, file }`) ; les ajouts publient leur
   progression sur le flux SSE de la session. Refusé par un serveur `--read-only`.
 - `DELETE /api/v1/sessions/{id}` (supprime la base et les blobs, jamais les captures sources ; arrête la
   surveillance de la session).
@@ -64,9 +67,10 @@ suivre l'import et vérifier la continuité des chunks.
      après la fin de la session, flux en cours à la jonction scindés en deux flux) ; un refus est expliqué dans
      l'étape 2 (« <fichier> commence avant la fin de la session. ») ; l'étape 3 est la progression de l'import.
 4. Carte « Surveillance de dossiers », au-dessus du tableau, s'il y a une surveillance : une ligne par
-   session surveillée (nom, badge « Surveillance active », « Ajout en cours », « Arrêtée sur une erreur »,
-   dossier, erreur, dernier passage, chunks ajoutés, fichiers en attente, fichier en cours d'écriture),
-   bouton « Arrêter » (ou « Effacer » une fois arrêtée). Une icône discrète précède le nom de la session
+   session surveillée (nom, badge « Surveillance active », « Ajout en cours », « Fin en cours », « Terminée »,
+   « Arrêtée sur une erreur », dossier, erreur, dernier passage, chunks ajoutés, fichiers en attente, fichier en
+   cours d'écriture, fichiers laissés de côté par la fin), boutons « Terminer » (ajoute les derniers chunks puis
+   arrête, ADR-055) et « Arrêter » (ou « Effacer » une fois arrêtée ou terminée). Une icône discrète précède le nom de la session
    surveillée dans le tableau et les cartes. La liste est rafraîchie toutes les 3 s tant qu'une surveillance
    est active.
 5. Détail de session (onglet « Sources » accessible depuis l'Overview) : frise de couverture des chunks
@@ -86,3 +90,6 @@ Responsive : sous 768 px, le tableau des sessions passe en cartes ; la frise res
 - Surveiller un dossier qui grandit donne la session de l'import unique (ADR-041, une fois le dernier chunk
   ajouté) ; le fichier en cours d'écriture n'est jamais lu ; les fichiers arrivés pendant un ajout sont
   ajoutés ensemble ; un dossier disparu ou un chunk refusé arrête la surveillance avec l'erreur visible.
+- Un anneau qui réutilise ses noms (tcpdump `-C -W`, `-G` dont le motif se répète) et une compression après
+  rotation donnent chaque chunk une fois ; « Terminer » ajoute le dernier chunk sans attendre l'intervalle
+  (ADR-055).

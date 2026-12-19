@@ -1901,13 +1901,15 @@ acceptée : la remplacer par une nouvelle qui la référence.
     nom de la session surveillée ; liste rafraîchie toutes les 3 s tant qu'une surveillance est active.
 - Conséquences :
   - le dernier chunk d'une capture terminée reste le dernier par nom et n'est jamais lu par la surveillance :
-    une fois la capture arrêtée, l'utilisateur l'ajoute par « Ajouter des chunks » (ADR-040) ; de même, un
+    une fois la capture arrêtée, l'utilisateur l'ajoute par « Ajouter des chunks » (ADR-040) ou « Terminer »
+    (ADR-055) ; de même, un
     fichier daté dans le futur ou un chunk fermé plus récent que le suivant (recul d'horloge) attend qu'un
     fichier plus récent apparaisse ;
   - l'étape 2 de l'assistant inventorie le dossier (`/sessions/import/scan`), donc lit l'en-tête et le premier
     paquet du fichier en cours d'écriture, sans rien enregistrer : seul l'import puis la surveillance
     n'y touchent pas ;
-  - un anneau qui réutilise ses noms (tcpdump `-C` avec `-W`) réécrit des chunks déjà lus : refus `modified` ;
+  - un anneau qui réutilise ses noms (tcpdump `-C` avec `-W`) réécrit des chunks déjà lus : refus `modified`
+    (pris en charge depuis ADR-055) ;
     l'anneau de dumpcap (`-b files:N`) supprime les anciens fichiers et en crée de nouveaux, il est pris en
     charge (les chunks supprimés restent dans la session, mais Save PCAP ne peut plus les relire) ;
   - chaque ajout coûte au moins la phase `finalizing` de toute la session (suivi de P5.13) : l'intervalle le
@@ -2442,3 +2444,67 @@ acceptée : la remplacer par une nouvelle qui la référence.
   session dont l'étape `servers` est antérieure à la version 4 lit les vues sources (plus lent, jamais faux,
   ADR-023). Deux serveurs de segments différents qui ne répondent jamais à une même transaction ne sont pas
   signalés.
+
+## ADR-055 — Surveillance d'un dossier : noms réutilisés, compression après rotation, fin de la surveillance
+
+- Contexte : P6.10. La surveillance (ADR-041) refusait (`modified`) un anneau qui réutilise ses noms (tcpdump
+  `-C N -W M`, qui réécrit `file0` à `file(M-1)` ; tcpdump `-G` dont le motif `strftime` se répète, comme
+  `cap-%M.pcap`), tenait toujours pour ouvert le dernier fichier par nom (dans un anneau, il est fermé dès le
+  premier retour au premier nom), et ne savait reconnaître une copie compressée après rotation que par son nom,
+  ce qui perd en silence le contenu d'un nom réutilisé puis compressé avant d'être lu. Enfin, le dernier chunk
+  d'une capture terminée devait être ajouté à la main.
+- Décision :
+  - **nouveau contenu sous un nom déjà lu** (`netsift_engine::append`, donc aussi l'ajout manuel) : un fichier
+    au chemin d'un chunk lu et qui a changé est un **nouveau chunk** si son premier paquet est postérieur au
+    dernier paquet de la dernière ligne `chunks` de ce chemin (sans paquet : s'il est plus petit, un en-tête
+    seul). Un chunk qui a grandi ou a été modifié garde son premier paquet : il reste refusé (`modified`). Le
+    critère est le contenu, pas la taille, la date ni l'empreinte des 64 premiers Kio, qui changent dans les
+    deux cas. Un chemin a donc plusieurs lignes `chunks` au fil des tours ; la plus récente sert de référence.
+    Un fichier réécrit qui contient un chunk déjà lu (copie, copie compressée) reste ignoré ;
+  - **ordre d'un anneau** : quand des nouveaux chunks numérotés repartent en arrière (numéro inférieur à celui
+    du dernier chunk de la session, ou numéros dans un autre ordre que les premiers paquets), ils sont ordonnés
+    par premier paquet et enregistrés sans numéro de séquence : pas de « numéro manquant » ni de « numéro
+    réutilisé » au passage du dernier nom au premier, identifiants de chunks dans l'ordre de la capture. Le
+    contrôle de numérotation à la jonction ne regarde que le numéro du dernier chunk de la session ;
+  - **fichier en cours d'écriture** : si la capture non compressée la plus récente porte un nom déjà lu et qui a
+    changé depuis, l'outil est revenu à ce nom : c'est lui qu'il écrit, et le dernier par nom est fermé. Sinon
+    la règle d'ADR-041 reste (le plus récent et le dernier par nom). Un fichier lu puis modifié à la main
+    pendant la capture passerait pour ce retour : le dernier par nom, encore écrit, pourrait alors être lu s'il
+    n'a pas changé entre deux passages, puis refusé (`modified`) quand il grandit ;
+  - **compression après rotation** (tcpdump `-z`, `gzip`, `zstd` d'un chunk fermé) : un fichier compressé
+    (`.gz`, `.zst`, `.lz4`) n'est **jamais lu tant que son original non compressé est listé** (le compresseur
+    l'écrit peut-être ; l'original, complet, est lu). Une fois l'original supprimé, il n'est pas proposé s'il a
+    la date de modification du chunk lu sous ce nom (`gzip` et `zstd` la conservent), sans être ouvert ; avec
+    une autre date, il est proposé à l'ajout, qui l'ignore si son premier paquet est celui du chunk lu (copie,
+    `nothing-new` sans erreur ni délai d'intervalle) et le lit sinon (nom réutilisé puis compressé avant
+    lecture, ou original jamais lu) ;
+  - **terminer la surveillance** : `POST /sessions/{id}/watch/finish` (202 avec l'état, 409 sans surveillance
+    active ; `netsift_engine::watch::Watch::finish`), action « Terminer » de la carte de surveillance, distincte
+    d'« Arrêter » (`DELETE`, qui arrête sans rien ajouter). Les nouveaux fichiers, **y compris ceux que l'outil
+    peut écrire**, sont ajoutés en un dernier ajout, sans attendre l'intervalle, une fois inchangés (taille et
+    date) depuis `finish_settle` (10 s, au moins le délai de stabilité de la surveillance), mesurés par
+    l'horloge injectée de la surveillance et non par la date des fichiers (un partage réseau peut avoir une
+    autre horloge). Si un fichier change encore après `finish_wait` (60 s : la capture tourne toujours), les
+    fichiers stables sont ajoutés et lui est laissé de côté (compté dans `pending`). Puis la surveillance se
+    termine sans erreur et garde son état (`WatchInfo.finishing`, `active` faux) jusqu'à « Effacer ». « Arrêter »
+    reste possible pendant la fin ; une erreur de l'ajout final s'affiche comme toute erreur.
+- Conséquences :
+  - rien ne lit un fichier en cours d'écriture : un fichier n'est lu qu'inchangé entre deux listings (et, en fin
+    de surveillance, pendant `finish_settle`) ; « Terminer » suppose que la capture est arrêtée : un outil qui
+    n'écrit plus depuis 10 s mais n'a pas fermé son fichier le verra lu tel quel, et un ajout manuel ultérieur
+    du même fichier grandi serait refusé (`modified`) ;
+  - un tcpdump `-G` dont le motif se répète et dont le premier tour **passe à un nom plus petit sans en
+    réutiliser** (surveillance commencée à `cap-30`, puis `cap-00`) garde le dernier nom (`cap-59`) pour ouvert
+    jusqu'à ce que l'outil réécrive un nom déjà lu, ou jusqu'à « Terminer » : sans contenu, ce cas ne se
+    distingue pas d'un recul d'horloge ;
+  - Save PCAP ne peut plus relire un tour réécrit (comme les fichiers supprimés par l'anneau de dumpcap,
+    ADR-041) : un export qui le touche échoue (`source changed`), un export des tours encore sur disque passe ;
+  - l'import d'un dossier d'anneau qui a déjà bouclé (sans surveillance) ordonne toujours ses chunks par numéro (le lecteur
+    suit les horodatages, mais des numéros manquants sont signalés à tort) : hors périmètre ;
+  - tests : `netsift-engine/tests/watch.rs` (anneau tcpdump `-W 3` sur deux tours et motif `-G` `cap-%M` qui se
+    répète, comparés table par table à l'import unique ; chunk réécrit sans paquet postérieur refusé ; fichier
+    en cours de compression jamais lu, copie à la même date ignorée, chunk compressé avant lecture lu une fois ;
+    copie compressée à une autre date comparée par contenu ; « Terminer » qui ajoute le dernier chunk sans
+    attendre l'intervalle, qui laisse un fichier qui change encore, qui finit sans rien de nouveau), tests
+    unitaires (fichiers ouverts d'un anneau, compression, noms réutilisés), fixtures `Naming::TcpdumpRing` et
+    `Naming::TcpdumpG`, test de l'API (`finishing_a_watch_appends_the_last_chunk`) et de la vue Captures.

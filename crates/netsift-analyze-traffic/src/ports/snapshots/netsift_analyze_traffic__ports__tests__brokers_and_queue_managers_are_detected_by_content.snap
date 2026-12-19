@@ -1,0 +1,8 @@
+---
+source: crates/netsift-analyze-traffic/src/ports/tests.rs
+expression: render(&ports)
+---
+192.168.1.40 tcp/11883 iana=- evidence=syn_ack detected=mqtt banner="" 1700000000000500000..1700000000002500000
+192.168.1.45 tcp/1414 iana=ibm-mqseries evidence=syn_ack detected=ibm-mq banner="" 1700000000398500000..1700000000400500000
+192.168.1.46 tcp/1415 iana=dbstar evidence=syn_ack detected=ibm-mq banner="" 1700000000754500000..1700000000756500000
+192.168.1.50 tcp/7000 iana=afs3-fileserver evidence=syn_ack detected=- banner="" 1700000001110500000..1700000001112500000

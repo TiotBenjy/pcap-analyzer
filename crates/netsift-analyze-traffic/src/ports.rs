@@ -13,7 +13,8 @@
 //!   otherwise be taken for a listening service. Such a flow records nothing.
 //!
 //! The first server data of a TCP connection identifies its service by content
-//! ([`detect_service`]: http, tls, ssh, smb...). Greeting protocols (FTP, SMTP, POP3, IMAP,
+//! ([`detect_service`]: http, tls, ssh, smb, IBM MQ initial data, an MQTT CONNACK after a CONNECT
+//! of the client...). Greeting protocols (FTP, SMTP, POP3, IMAP,
 //! VNC) are only recognized, and their first line kept as a banner (at most [`MAX_BANNER`]
 //! bytes), when the server speaks first: `+OK` after a client command is Redis, not POP3.
 //!
@@ -147,6 +148,8 @@ struct TcpTrack {
     syn_ack: bool,
     /// The client sent data before the first server data (the server did not speak first).
     client_spoke: bool,
+    /// The first client data is a complete MQTT CONNECT (strict detection of the `mqtt` analyzer).
+    mqtt_connect: bool,
     /// The first server data was inspected (or the server side cannot be told).
     inspected: bool,
 }
@@ -239,6 +242,7 @@ impl PortsAnalyzer {
                     midstream: !syn,
                     syn_ack,
                     client_spoke: false,
+                    mqtt_connect: false,
                     inspected: false,
                 },
             );
@@ -301,6 +305,10 @@ pub fn detect_service(data: &[u8], port: u16, server_first: bool) -> Option<&'st
     {
         return Some("tls");
     }
+    // IBM MQ initial data (`TSH ` / `TSHM` header, strict: the rule of the `ibm_mq` analyzer).
+    if netsift_dissect::ibm_mq::starts_initial_data(data) == netsift_dissect::ibm_mq::Detect::Yes {
+        return Some("ibm-mq");
+    }
     // NetBIOS session message carrying SMB1 (0xff), SMB2/3 (0xfe) or an encrypted SMB3 (0xfd).
     if let Some(&[0, _, _, _, marker, b'S', b'M', b'B']) = data.get(..8)
         && matches!(marker, 0xfd..=0xff)
@@ -337,6 +345,16 @@ pub fn detect_service(data: &[u8], port: u16, server_first: bool) -> Option<&'st
         };
     }
     None
+}
+
+/// True when `data` starts with the fixed header of an MQTT CONNACK (type 2, no flags, remaining
+/// length of 2 to 4 096 bytes): the answer of a broker to the CONNECT its client sent first.
+pub fn is_connack(data: &[u8]) -> bool {
+    use netsift_dissect::mqtt::{HeaderStatus, PacketType, fixed_header};
+    matches!(
+        fixed_header(data),
+        HeaderStatus::Valid(h) if h.ptype == PacketType::Connack && (2..=4096).contains(&h.remaining)
+    )
 }
 
 /// Bytes of the first line (without CR / LF), at most [`MAX_BANNER`] bytes.
@@ -450,6 +468,9 @@ impl Analyzer<TrafficRecord> for PortsAnalyzer {
             Direction::ToServer => server == ctx.key.client,
         };
         if !from_server {
+            if !track.client_spoke && ctx.gap_before == 0 {
+                track.mqtt_connect = netsift_dissect::mqtt::starts_connect(data) == Some(true);
+            }
             track.client_spoke = true;
             return;
         }
@@ -460,6 +481,7 @@ impl Analyzer<TrafficRecord> for PortsAnalyzer {
         }
         let detected = if ctx.gap_before == 0 {
             detect_service(data, server.port, server_first)
+                .or_else(|| (track.mqtt_connect && is_connack(data)).then_some("mqtt"))
         } else {
             None
         };

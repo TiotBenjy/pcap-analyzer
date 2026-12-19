@@ -24,7 +24,8 @@
 //!   last by name is closed. Until then, the closed files newer than the last by name wait for
 //!   it (it would precede them), so that no chunk starts before the end of the session; they are
 //!   read together, ordered by first packet. Captures dated like the newest (coarse timestamps)
-//!   are open too;
+//!   are open too, and so is always the newest uncompressed capture (a compressor may be writing
+//!   the newest file and the last by name);
 //! - **compression after the rotation**: a compressed file (`.gz`, `.zst`, `.lz4`) is never read
 //!   while its uncompressed original is listed (the compressor may be writing it), nor when it is
 //!   a copy of a chunk read (same name without the suffix, same modification time, as `gzip` and
@@ -439,8 +440,8 @@ struct Seen {
 }
 
 /// The files the capture tool may be writing, among those named like captures: the newest by
-/// modification time (all those dated like it: coarse timestamps) and the last in natural name
-/// order. Ties on the time go to a name `reused` by a ring, then to the last name.
+/// modification time (all those dated like it: coarse timestamps), the newest uncompressed one
+/// and the last in natural name order. Ties on the time go to a name `reused` by a ring, then to the last name.
 ///
 /// - **ring**: when the newest uncompressed capture is a name `reused` by a ring (read before,
 ///   changed since), the tool went back to its first name: that file is the one it writes, and
@@ -486,9 +487,14 @@ fn open_files(
     let (writing, held) = match (ring, newest_plain, last) {
         (Some(ring), _, _) => (Some(ring), None),
         (None, Some((n, _)), _) if moved_on => (Some(n), None),
-        (None, newest_plain, Some((l, _))) => {
+        (None, newest_plain, Some((l, last))) => {
             let held = newest_plain.is_some_and(|(n, _)| n != l);
-            (Some(l), held.then_some(l))
+            // A compressor writes the last by name: the tool writes the newest uncompressed file.
+            let writing = match newest_plain {
+                Some((n, _)) if strip_compression(&last.name).is_some() => n,
+                _ => l,
+            };
+            (Some(writing), held.then_some(l))
         }
         (None, _, None) => (None, None),
     };
@@ -505,7 +511,15 @@ fn open_files(
         .into_iter()
         .filter(move |(_, first)| latest.is_none() || *first == latest)
         .map(|(i, _)| i);
-    let mut indices: Vec<usize> = newest.into_iter().chain(writing).chain(tied).collect();
+    // The newest uncompressed capture is always open: a compressor never writes one, so it is
+    // the tool's file whenever the newest or the last by name is a compressed file being written.
+    let mut indices: Vec<usize> = newest
+        .into_iter()
+        .chain(newest_plain.map(|(i, _)| i))
+        .chain(writing)
+        .chain(held)
+        .chain(tied)
+        .collect();
     indices.sort_unstable();
     indices.dedup();
     OpenFiles {

@@ -1741,3 +1741,109 @@ fn a_tcpdump_ring_compressed_after_each_rotation_gives_every_chunk() {
     let actual = content(&catalog, &session);
     assert!(actual == expected, "{}", diff(&expected, &actual));
 }
+
+/// Replaces chunk `i` of `n` by its gzip copy dated `at_ms` (the date of the original).
+fn gzip_chunk(n: &Named, i: usize, at_ms: u64) {
+    let gz = netsift_fixtures::writer::gzip(&n.chunks[i].1).unwrap();
+    put(&n.dir.join(format!("{}.gz", n.name(i))), &gz, at_ms);
+    std::fs::remove_file(n.path(i)).unwrap();
+}
+
+#[test]
+fn a_ring_compressed_in_the_second_of_its_rotation_never_reads_the_open_file() {
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+    let (packets, starts) = traffic(6);
+    let expected = content(&catalog, &reference(&catalog, &tmp, &packets, &starts));
+    // tcpdump -C -W 3 -z gzip on a file system dated to the second: the tool closes a file and
+    // opens the next one in the same second, gzip replaces the closed one 2 s later with its
+    // date. ring.pcapng2.gz is then the newest and the last by name; ring.pcapng0, rewritten, is
+    // the one written.
+    let opts = SplitOptions::new(
+        SplitBy::At(starts.into_iter().skip(1).collect()),
+        Naming::TcpdumpRing { files: 3 },
+    )
+    .with_prefix("ring");
+    let named = Named::new(&tmp, netsift_fixtures::split(&packets, &opts));
+    named.close(0, 0);
+    named.open(1, 1);
+    gzip_chunk(&named, 0, 0);
+    let clock = FakeClock::default();
+    let last = named.chunks.len() - 1;
+    for i in 1..last {
+        let at = 10 + 80 * (i as u64 - 1);
+        let n = named.clone();
+        clock.at(at, move || {
+            n.close(i, at * 1000);
+            n.open(i + 1, at * 1000);
+        });
+        let n = named.clone();
+        clock.at(at + 2, move || gzip_chunk(&n, i, at * 1000));
+    }
+    let end = 10 + 80 * (last as u64 - 1);
+    let n = named.clone();
+    clock.at(end, move || n.close(last, end * 1000));
+    let session = import_closed_dir(&catalog, &named.dir);
+
+    let (outcome, _) = watch_and_finish(&catalog, &session, &named.dir, &clock, end + 10);
+    assert_eq!(outcome.error, None);
+    assert_eq!(outcome.status.pending, 0);
+    let actual = content(&catalog, &session);
+    assert!(actual == expected, "{}", diff(&expected, &actual));
+}
+
+#[test]
+fn a_slow_compression_of_the_last_name_never_reads_the_open_file() {
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+    // tcpdump -G 600 -z gzip -w cap-%M.pcapng from minute 30: cap-30, cap-40, cap-50, cap-00.
+    let (packets, starts) = timed_traffic(4, 30, 600);
+    let expected = content(&catalog, &reference(&catalog, &tmp, &packets, &starts));
+    let opts = SplitOptions::new(
+        SplitBy::At(starts.into_iter().skip(1).collect()),
+        Naming::TcpdumpG("cap-%M.pcapng"),
+    );
+    let named = Named::new(&tmp, netsift_fixtures::split(&packets, &opts));
+    named.close(0, 0);
+    gzip_chunk(&named, 0, 0);
+    named.open(1, 1);
+    let clock = FakeClock::default();
+    let last = named.chunks.len() - 1;
+    for i in 1..last {
+        let at = 10 + 80 * (i as u64 - 1);
+        let n = named.clone();
+        clock.at(at, move || {
+            n.close(i, at * 1000);
+            n.open(i + 1, at * 1000 + 1);
+        });
+        // gzip takes more than a listing: its file, dated now, is the newest and (cap-50) the
+        // last by name while the tool writes the next file, which does not grow meanwhile.
+        let n = named.clone();
+        clock.at(at + 3, move || {
+            let gz = netsift_fixtures::writer::gzip(&n.chunks[i].1).unwrap();
+            put(
+                &n.dir.join(format!("{}.gz", n.name(i))),
+                &gz[..gz.len() / 2],
+                (at + 3) * 1000,
+            );
+        });
+        let n = named.clone();
+        clock.at(at + 8, move || gzip_chunk(&n, i, at * 1000));
+    }
+    let end = 10 + 80 * (last as u64 - 1);
+    let n = named.clone();
+    clock.at(end, move || n.close(last, end * 1000));
+    let session = import_closed_dir(&catalog, &named.dir);
+
+    let (outcome, recorder) = watch_and_finish(&catalog, &session, &named.dir, &clock, end + 10);
+    assert_eq!(outcome.error, None);
+    // While cap-50.pcapng.gz is written, the tool's file is shown as the one written.
+    assert!(recorder.statuses.iter().all(|s| {
+        s.open_file
+            .as_deref()
+            .is_none_or(|f| f.ends_with(".pcapng"))
+    }));
+    assert_eq!(outcome.status.pending, 0);
+    let actual = content(&catalog, &session);
+    assert!(actual == expected, "{}", diff(&expected, &actual));
+}

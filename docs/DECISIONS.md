@@ -2488,6 +2488,11 @@ acceptée : la remplacer par une nouvelle qui la référence.
     sa fin (`overlap`). Le lot attendu est ajouté d'un coup, ordonné par premier paquet, quand le dernier par
     nom est libéré, quand l'anneau est détecté ou à « Terminer ». La même règle vaut pour l'import qui démarre
     une surveillance (`folder_files`, deux listings) ;
+  - **compresseur** : la capture **non compressée la plus récente est toujours ouverte**, en plus de la plus
+    récente et du dernier par nom : un compresseur n'écrit jamais de fichier non compressé, et son `.gz` en
+    cours d'écriture (daté du moment) ou daté comme l'original dans la seconde de la rotation peut être à la
+    fois le plus récent et le dernier par nom (`ring.pcapng2.gz` pendant que l'anneau réécrit `ring.pcapng0`,
+    `cap-59.pcap.gz` pendant que `-G` écrit `cap-00`). L'état affiche alors ce fichier comme celui en cours ;
   - **horodatage grossier** : les captures datées comme la plus récente sont ouvertes aussi (`cap-59` fermé et
     `cap-00` créé dans la même seconde), sauf celles apparues avant une autre de ces captures (`cap.pcap9`
     fermé quand `cap.pcap10` apparaît dans la même seconde) ;
@@ -2521,6 +2526,11 @@ acceptée : la remplacer par une nouvelle qui la référence.
     nom reste retenu, rien n'est ajouté, jusqu'au fichier suivant (une période `-G` plus tard, s'il arrive un
     paquet) ou « Terminer » ; si le fichier suivant créé par l'outil est ce nom retenu lui-même, son premier
     contenu est perdu. `tcpdump -U` (écriture à chaque paquet) l'évite ;
+  - erreurs d'utilisation hors ADR-041 (un seul outil par dossier) : une copie à la main qui suit le motif des
+    noms (`cp cap-31.pcap cap-07.pcap` pendant que `cap-45` est écrit sans grossir) passe pour la rotation et
+    libère aussitôt le dernier par nom ; deux tcpdump dans le même dossier dont les motifs ne diffèrent que par
+    des chiffres (`eth0-%M`, `eth1-%M`) ont le même motif : la rotation de l'un libère le fichier en cours de
+    l'autre ;
   - un fichier copié daté dans le futur et nommé après la capture (`z-old.pcap`) est à la fois le plus récent
     et le dernier par nom : le fichier que l'outil écrit n'est alors ni l'un ni l'autre et peut être lu s'il ne
     change pas entre deux listings (comme avant, ADR-041 : un seul outil par dossier) ;
@@ -2535,7 +2545,8 @@ acceptée : la remplacer par une nouvelle qui la référence.
     motifs `-G` `cap-%M` qui se répètent, dont des premiers tours qui commencent en milieu de cycle — blocs de
     20 min depuis la minute 45 ou 59, avec et sans écriture visible entre deux listings, de 10 min de la
     minute 40 à 10, surveillance démarrée pendant l'écriture du premier fichier —, comparés table par table à
-    l'import unique ; fichiers fermés qui attendent le dernier nom retenu, à l'import (`folder_files`, avec
+    l'import unique ; anneau compressé dans la seconde de sa rotation et compression lente du dernier nom qui ne
+    font jamais lire le fichier en cours ; fichiers fermés qui attendent le dernier nom retenu, à l'import (`folder_files`, avec
     libération pendant la pause) et jusqu'à « Terminer » ; copie en cours qui ne libère pas le chunk ouvert ;
     rotation dans la même seconde ; chunk réécrit sans paquet postérieur refusé ; fichier en cours de compression jamais lu,
     copie à la même date ignorée, chunk compressé avant lecture lu une fois ; copie compressée à une autre date

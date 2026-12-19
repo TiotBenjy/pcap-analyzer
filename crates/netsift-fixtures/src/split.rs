@@ -4,6 +4,7 @@
 //! the chunk (the real tools use the local wall clock at file creation).
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -357,17 +358,23 @@ fn strftime(pattern: &str, ts_ns: i64) -> String {
             out.push(c);
             continue;
         }
-        match chars.next() {
-            Some('Y') => out.push_str(&format!("{:04}", t.year)),
-            Some('m') => out.push_str(&format!("{:02}", t.month)),
-            Some('d') => out.push_str(&format!("{:02}", t.day)),
-            Some('H') => out.push_str(&format!("{:02}", t.hour)),
-            Some('M') => out.push_str(&format!("{:02}", t.minute)),
-            Some('S') => out.push_str(&format!("{:02}", t.second)),
-            Some('%') => out.push('%'),
+        let field = match chars.next() {
+            Some('Y') => Some((t.year, 4)),
+            Some('m') => Some((i64::from(t.month), 2)),
+            Some('d') => Some((i64::from(t.day), 2)),
+            Some('H') => Some((i64::from(t.hour), 2)),
+            Some('M') => Some((i64::from(t.minute), 2)),
+            Some('S') => Some((i64::from(t.second), 2)),
+            Some('%') | None => None,
             Some(other) => {
                 out.push('%');
                 out.push(other);
+                continue;
+            }
+        };
+        match field {
+            Some((value, width)) => {
+                let _ = write!(out, "{value:0width$}");
             }
             None => out.push('%'),
         }

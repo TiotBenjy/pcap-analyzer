@@ -452,3 +452,82 @@ async fn brokers_queue_managers_and_rogue_dhcp_servers() {
     let (_, json) = env.get(&format!("{base}?role=dhcp&category=private")).await;
     assert_eq!(json["signals_total"], 3);
 }
+
+/// `(first_ts_us, last_ts_us)` of the `kind` evidence of the server `ip` of `role`.
+fn period(json: &Value, role_name: &str, ip: &str, kind: &str) -> (i64, i64) {
+    let server = role(json, role_name)["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["endpoint"]["ip"] == ip)
+        .unwrap_or_else(|| panic!("{ip} missing in {json}"));
+    let e = evidence(server, kind);
+    (
+        e["first_ts_us"].as_i64().unwrap(),
+        e["last_ts_us"].as_i64().unwrap(),
+    )
+}
+
+/// Under a partial range: an MQTT or IBM MQ connection overlapping the range makes a broker, and
+/// only the DHCP replies of the range raise signals.
+#[tokio::test]
+async fn brokers_and_signals_follow_a_partial_range() {
+    let env = Env::new();
+    let id = env.import(&brokers_and_rogue_dhcp());
+    let base = format!("/api/v1/sessions/{id}/servers");
+    let (_, whole) = env.get(&base).await;
+    let signal_period = |kind: &str, ip: &str| {
+        let s = whole["signals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["kind"] == kind && s["endpoint"]["ip"] == ip)
+            .unwrap_or_else(|| panic!("{kind} {ip} missing in {whole}"));
+        (
+            s["first_ts_us"].as_i64().unwrap(),
+            s["last_ts_us"].as_i64().unwrap(),
+        )
+    };
+    let (mqtt_first, mqtt_last) = period(&whole, "mqtt", "192.168.1.40", "mqtt_connection");
+    let (mq_first, mq_last) = period(&whole, "ibm_mq", "192.168.1.45", "mq_connection");
+    let (_, rogue_offer) = signal_period("dhcp_competing", "192.168.1.66");
+    let (mismatch, _) = signal_period("dhcp_id_mismatch", "192.168.1.1");
+    // The fixture order: rogue DHCP, then the MQTT connection, then the IBM MQ one.
+    assert!(rogue_offer < mismatch && mismatch < mqtt_first, "{whole}");
+    assert!(mqtt_first < mqtt_last && mqtt_last < mq_first && mq_first < mq_last);
+
+    // Inside the MQTT connection, after its start: the broker is still one, nothing else.
+    let mid = mqtt_first + (mqtt_last - mqtt_first) / 2;
+    let (status, json) = env
+        .get(&format!("{base}?from_us={mid}&to_us={}", mid + 1))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(role(&json, "mqtt")["total"], 1, "{json}");
+    assert_eq!(
+        evidence(&role(&json, "mqtt")["servers"][0], "mqtt_connection")["count"],
+        1
+    );
+    assert_eq!(role(&json, "ibm_mq")["total"], 0, "{json}");
+    assert_eq!(json["signals_total"], 0, "{json}");
+
+    // Inside the IBM MQ connection.
+    let mid = mq_first + (mq_last - mq_first) / 2;
+    let (_, json) = env
+        .get(&format!("{base}?from_us={mid}&to_us={}", mid + 1))
+        .await;
+    assert_eq!(role(&json, "ibm_mq")["total"], 1, "{json}");
+    assert_eq!(
+        evidence(&role(&json, "ibm_mq")["servers"][0], "mq_connection")["example"],
+        "QM1"
+    );
+    assert_eq!(role(&json, "mqtt")["total"], 0, "{json}");
+
+    // From the spoofed ACK on: the rogue OFFER is out of the range, so the competing pair is too;
+    // the identifier mismatch remains.
+    let (_, json) = env
+        .get(&format!("{base}?from_us={mismatch}&to_us={}", mqtt_first - 1))
+        .await;
+    assert_eq!(json["signals_total"], 1, "{json}");
+    assert_eq!(json["signals"][0]["kind"], "dhcp_id_mismatch", "{json}");
+    assert_eq!(role(&json, "mqtt")["total"], 0, "{json}");
+}

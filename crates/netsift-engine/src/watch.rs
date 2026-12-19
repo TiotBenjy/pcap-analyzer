@@ -16,7 +16,14 @@
 //! - **reused names**: a ring (tcpdump `-C -W`, tcpdump `-G` with a name pattern that repeats)
 //!   rewrites files already read. When the newest capture is such a file, it is the one being
 //!   written and the last by name is closed; the rewritten files are new chunks once closed
-//!   ([`crate::append`] tells new content from a modification by its first packet);
+//!   ([`crate::append`] tells new content from a modification by its first packet). Ties on the
+//!   modification time (coarse timestamps) go to such a file;
+//! - **smaller names**: the first lap of a tcpdump `-G` pattern can go back to a smaller name
+//!   never read (`cap-59` then `cap-00`). Once the newest capture is seen growing after the last
+//!   change of the last by name, the tool writes it and the last by name is closed. Until then,
+//!   the closed files newer than the last by name wait for it (it would precede them), so that
+//!   no chunk starts before the end of the session; they are read together, ordered by first
+//!   packet;
 //! - **compression after the rotation**: a compressed file (`.gz`, `.zst`, `.lz4`) is never read
 //!   while its uncompressed original is listed (the compressor may be writing it), nor when it is
 //!   a copy of a chunk read (same name without the suffix, same modification time, as `gzip` and
@@ -296,8 +303,9 @@ impl FolderFiles {
 }
 
 /// Lists `folder` twice, `pause` apart, and splits its files into the open ones (see the
-/// module) and the closed ones that did not change between the two listings. Only file metadata
-/// is read. Used before an import that starts a watch.
+/// module) and the closed ones that did not change between the two listings, without those that
+/// wait for a file held open for its name ([`OpenFiles::held`]). Only file metadata is read.
+/// Used before an import that starts a watch.
 pub fn folder_files(
     folder: &Path,
     max_files: usize,
@@ -306,13 +314,21 @@ pub fn folder_files(
     let first = list_folder(folder, max_files)?;
     std::thread::sleep(pause);
     let mut files = list_folder(folder, max_files)?;
-    let open_at = open_files(&files, &|_| false).indices;
+    let seen = |f: &ListedFile| {
+        let before = first.iter().find(|p| p.path == f.path);
+        Some(Seen {
+            first: if before.is_some() { 1 } else { 2 },
+            changed: if before == Some(f) { 1 } else { 2 },
+        })
+    };
+    let open_at = open_files(&files, &|_| false, &seen);
     let mut open = Vec::new();
     let mut closed = Vec::new();
+    let waits: Vec<bool> = files.iter().map(|f| open_at.waits(&files, f)).collect();
     for (i, f) in files.drain(..).enumerate() {
-        if open_at.contains(&i) {
+        if open_at.indices.contains(&i) {
             open.push(f);
-        } else if first.contains(&f) {
+        } else if first.contains(&f) && !waits.get(i).copied().unwrap_or(true) {
             closed.push(f);
         }
     }
@@ -398,13 +414,48 @@ struct OpenFiles {
     indices: Vec<usize>,
     /// The one it writes in the usual case.
     writing: Option<usize>,
+    /// The last capture by name, held open for its name only (it is not the newest uncompressed
+    /// capture): if it turns out closed, it precedes the files closed after it, which wait for it
+    /// (a session never takes a chunk that starts before its end).
+    held: Option<usize>,
+}
+
+impl OpenFiles {
+    /// True when `f`, a closed file, must wait for the file held open for its name: it changed
+    /// after it, so it may follow it in the capture.
+    fn waits(&self, files: &[ListedFile], f: &ListedFile) -> bool {
+        self.held
+            .and_then(|i| files.get(i))
+            .is_some_and(|held| f.mtime_ns > held.mtime_ns)
+    }
+}
+
+/// Listings in which a file was first seen and last changed (see [`Memory::seen`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Seen {
+    first: u64,
+    changed: u64,
 }
 
 /// The files the capture tool may be writing, among those named like captures: the newest by
-/// modification time (ties broken by name) and the last in natural name order. When the newest
-/// uncompressed capture is a name `reused` by a ring (read before, changed since), the tool went
-/// back to its first name: that file is the one it writes, and the last by name is closed.
-fn open_files(files: &[ListedFile], reused: &dyn Fn(&ListedFile) -> bool) -> OpenFiles {
+/// modification time and the last in natural name order. Ties on the time (coarse timestamps)
+/// go to a name `reused` by a ring, then to the last name.
+///
+/// - **ring**: when the newest uncompressed capture is a name `reused` by a ring (read before,
+///   changed since), the tool went back to its first name: that file is the one it writes, and
+///   the last by name is closed;
+/// - **moved on**: when the newest uncompressed capture was seen growing (it changed after it
+///   first appeared) in a listing after the last change of the last by name, the tool writes it
+///   and the last by name is closed (first lap of a tcpdump `-G` pattern that goes back to a
+///   smaller name, `cap-59` then `cap-00`). A file copied with a date in the future, or the
+///   previous chunk after a clock step, does not grow: the last by name stays open;
+/// - otherwise the last by name stays open, held for its name when it is not the newest
+///   ([`OpenFiles::held`]).
+fn open_files(
+    files: &[ListedFile],
+    reused: &dyn Fn(&ListedFile) -> bool,
+    seen: &dyn Fn(&ListedFile) -> Option<Seen>,
+) -> OpenFiles {
     let captures = || {
         files
             .iter()
@@ -414,24 +465,45 @@ fn open_files(files: &[ListedFile], reused: &dyn Fn(&ListedFile) -> bool) -> Ope
     let by_name = |a: &ListedFile, b: &ListedFile| {
         natural_cmp(&a.name, &b.name).then_with(|| a.path.cmp(&b.path))
     };
-    let by_time =
-        |a: &ListedFile, b: &ListedFile| a.mtime_ns.cmp(&b.mtime_ns).then_with(|| by_name(a, b));
+    let by_time = |a: &ListedFile, b: &ListedFile| {
+        a.mtime_ns
+            .cmp(&b.mtime_ns)
+            .then_with(|| reused(a).cmp(&reused(b)))
+            .then_with(|| by_name(a, b))
+    };
     let newest = captures()
         .max_by(|(_, a), (_, b)| by_time(a, b))
         .map(|(i, _)| i);
-    let ring = captures()
+    let newest_plain = captures()
         .filter(|(_, f)| strip_compression(&f.name).is_none())
-        .max_by(|(_, a), (_, b)| by_time(a, b))
-        .filter(|(_, f)| reused(f))
-        .map(|(i, _)| i);
-    let writing = ring.or_else(|| {
-        captures()
-            .max_by(|(_, a), (_, b)| by_name(a, b))
-            .map(|(i, _)| i)
-    });
+        .max_by(|(_, a), (_, b)| by_time(a, b));
+    let last = captures().max_by(|(_, a), (_, b)| by_name(a, b));
+    let ring = newest_plain.filter(|(_, f)| reused(f)).map(|(i, _)| i);
+    let moved_on = match (newest_plain, last) {
+        (Some((n, newest)), Some((l, last))) if n != l => match (seen(newest), seen(last)) {
+            (Some(newest), Some(last)) => {
+                newest.changed > newest.first && newest.changed > last.changed
+            }
+            _ => false,
+        },
+        _ => false,
+    };
+    let (writing, held) = match (ring, newest_plain, last) {
+        (Some(ring), _, _) => (Some(ring), None),
+        (None, Some((n, _)), _) if moved_on => (Some(n), None),
+        (None, newest_plain, Some((l, _))) => {
+            let held = newest_plain.is_some_and(|(n, _)| n != l);
+            (Some(l), held.then_some(l))
+        }
+        (None, _, None) => (None, None),
+    };
     let mut indices: Vec<usize> = newest.into_iter().chain(writing).collect();
     indices.dedup();
-    OpenFiles { indices, writing }
+    OpenFiles {
+        indices,
+        writing,
+        held,
+    }
 }
 
 /// Natural order of file names: digit runs compare as numbers (`cap.pcap9` < `cap.pcap10`), the
@@ -557,9 +629,9 @@ struct Memory {
     /// Files already given to an append that took nothing from them (copies of chunks of the
     /// session, files that are not captures), or read by an append.
     handled: HashSet<(PathBuf, u64, Option<i64>)>,
-    /// Size and modification time of each listed file, and since when (clock, pass) they are the
-    /// same.
-    seen: HashMap<PathBuf, (FileKey, Duration, u64)>,
+    /// Size and modification time of each listed file, since when (clock, pass) they are the
+    /// same, and the pass that first listed it.
+    seen: HashMap<PathBuf, (FileKey, Duration, u64, u64)>,
     /// End of the last append (clock of the watch).
     last_append_end: Option<Duration>,
     /// When the watch was asked to finish (clock of the watch).
@@ -596,6 +668,17 @@ impl Memory {
         !self.in_session(f) && !self.handled.contains(&f.key()) && !self.compressed_copy(f)
     }
 
+    /// The new files among `files` (part of the listing `all`), without the compressed files whose
+    /// original is listed.
+    fn candidates<'f>(&self, all: &[ListedFile], files: &[&'f ListedFile]) -> Vec<&'f ListedFile> {
+        let listed: HashSet<&Path> = all.iter().map(|f| f.path.as_path()).collect();
+        files
+            .iter()
+            .copied()
+            .filter(|f| self.is_new(f) && !compressing(f, &listed))
+            .collect()
+    }
+
     /// Records the listing; forgets the files that disappeared.
     fn observe(&mut self, files: &[ListedFile], now: Duration, pass: u64) {
         let present: HashSet<&Path> = files.iter().map(|f| f.path.as_path()).collect();
@@ -605,13 +688,21 @@ impl Memory {
         for f in files {
             let key = (f.size, f.mtime_ns);
             match self.seen.get_mut(&f.path) {
-                Some((k, _, _)) if *k == key => {}
-                Some(entry) => *entry = (key, now, pass),
+                Some((k, _, _, _)) if *k == key => {}
+                Some((k, since, since_pass, _)) => (*k, *since, *since_pass) = (key, now, pass),
                 None => {
-                    self.seen.insert(f.path.clone(), (key, now, pass));
+                    self.seen.insert(f.path.clone(), (key, now, pass, pass));
                 }
             }
         }
+    }
+
+    /// Listings in which `f` was first seen and last changed.
+    fn seen(&self, f: &ListedFile) -> Option<Seen> {
+        self.seen.get(&f.path).map(|(_, _, changed, first)| Seen {
+            first: *first,
+            changed: *changed,
+        })
     }
 
     /// True when the file has the same size and modification time as at a previous listing
@@ -619,7 +710,7 @@ impl Memory {
     fn settled(&self, f: &ListedFile, now: Duration, pass: u64, settle: Duration) -> bool {
         self.seen
             .get(&f.path)
-            .is_some_and(|(_, since, since_pass)| {
+            .is_some_and(|(_, since, since_pass, _)| {
                 *since_pass < pass && now.saturating_sub(*since) >= settle
             })
     }
@@ -736,7 +827,7 @@ impl Watch<'_> {
         let all = list_folder(folder, self.settings.max_files)?;
         let now = self.clock.now();
         memory.observe(&all, now, listing);
-        let open = open_files(&all, &|f| memory.reused(f));
+        let open = open_files(&all, &|f| memory.reused(f), &|f| memory.seen(f));
         status.open_file = open
             .writing
             .and_then(|i| all.get(i))
@@ -749,12 +840,7 @@ impl Watch<'_> {
             .filter(|(i, _)| finishing.is_some() || !open.indices.contains(i))
             .map(|(_, f)| f)
             .collect();
-        let listed: HashSet<&Path> = all.iter().map(|f| f.path.as_path()).collect();
-        let candidates: Vec<&ListedFile> = files
-            .iter()
-            .copied()
-            .filter(|f| memory.is_new(f) && !compressing(f, &listed))
-            .collect();
+        let candidates = memory.candidates(&all, &files);
         status.passes = status.passes.saturating_add(1);
         status.last_pass_ns = Some(self.clock.utc_ns());
         status.pending = candidates.len();
@@ -762,10 +848,13 @@ impl Watch<'_> {
             Some(_) => self.settings.settle.max(self.settings.finish_settle),
             None => self.settings.settle,
         };
+        // Files closed after the one held open for its name wait for it, except when finishing
+        // (read together, ordered by first packet).
         let new: Vec<&ListedFile> = candidates
             .iter()
             .copied()
             .filter(|f| memory.settled(f, now, listing, settle))
+            .filter(|f| finishing.is_some() || !open.waits(&all, f))
             .collect();
         if let Some(since) = finishing {
             // Files still changing: waited for, up to `finish_wait`.
@@ -813,11 +902,15 @@ impl Watch<'_> {
             Settled::NothingNew => memory.last_append_end = previous_end,
             Settled::Retry => return Ok(Pass::Continue),
         }
-        Ok(if finishing.is_some() {
-            Pass::Finished
-        } else {
-            Pass::Continue
-        })
+        if finishing.is_none() {
+            return Ok(Pass::Continue);
+        }
+        // The last append: what is left counts the files that arrived meanwhile.
+        if let Ok(all) = list_folder(folder, self.settings.max_files) {
+            let files: Vec<&ListedFile> = all.iter().collect();
+            status.pending = memory.candidates(&all, &files).len();
+        }
+        Ok(Pass::Finished)
     }
 
     /// Appends `input`, with the last chunk of the session still in the folder (`anchor`) when
@@ -961,7 +1054,7 @@ mod tests {
     }
 
     fn open_indices(files: &[ListedFile]) -> Vec<usize> {
-        open_files(files, &|_| false).indices
+        open_files(files, &|_| false, &|_| None).indices
     }
 
     #[test]
@@ -1003,11 +1096,11 @@ mod tests {
             file("ring.pcap2", Some(7)),
         ];
         let reused = |f: &ListedFile| f.name == "ring.pcap0";
-        let open = open_files(&files, &reused);
+        let open = open_files(&files, &reused, &|_| None);
         assert_eq!(open.indices, [0]);
         assert_eq!(open.writing, Some(0));
         // Without a name read before, the last by name stays open (clock step).
-        let open = open_files(&files, &|_| false);
+        let open = open_files(&files, &|_| false, &|_| None);
         assert_eq!(open.indices, [0, 2]);
         assert_eq!(open.writing, Some(2));
         // A compressed file being written is the newest: still open, and the ring is seen on
@@ -1017,9 +1110,77 @@ mod tests {
             file("ring.pcap1.gz", Some(10)),
             file("ring.pcap2", Some(7)),
         ];
-        let open = open_files(&files, &reused);
+        let open = open_files(&files, &reused, &|_| None);
         assert_eq!(open.indices, [1, 0]);
         assert_eq!(open.writing, Some(0));
+    }
+
+    #[test]
+    fn a_reused_name_wins_a_tie_on_the_time() {
+        // Coarse timestamps: ring.pcap0 rewritten in the second ring.pcap2 was last written.
+        let files = [
+            file("ring.pcap0", Some(7)),
+            file("ring.pcap1", Some(5)),
+            file("ring.pcap2", Some(7)),
+        ];
+        let reused = |f: &ListedFile| f.name == "ring.pcap0";
+        let open = open_files(&files, &reused, &|_| None);
+        assert_eq!(open.indices, [0]);
+        assert_eq!(open.writing, Some(0));
+        // A name never read: the last name wins the tie.
+        assert_eq!(open_indices(&files), [2]);
+    }
+
+    #[test]
+    fn the_last_name_is_closed_once_the_newest_file_grows_after_it() {
+        // tcpdump -G 60 -w cap-%M.pcap started at 10:30: cap-00 follows cap-59.
+        let files = [
+            file("cap-00.pcap", Some(9)),
+            file("cap-58.pcap", Some(7)),
+            file("cap-59.pcap", Some(8)),
+        ];
+        let seen = |first: u64, changed: u64| Some(Seen { first, changed });
+        // cap-00 just created: cap-59 is held for its name, the files closed after it wait.
+        let created = |f: &ListedFile| match f.name.as_str() {
+            "cap-00.pcap" => seen(4, 4),
+            "cap-59.pcap" => seen(2, 3),
+            _ => seen(1, 2),
+        };
+        let open = open_files(&files, &|_| false, &created);
+        assert_eq!(open.indices, [0, 2]);
+        assert_eq!(open.writing, Some(2));
+        assert_eq!(open.held, Some(2));
+        assert!(open.waits(&files, &file("cap-01.pcap", Some(10))));
+        assert!(!open.waits(&files, &file("cap-57.pcap", Some(6))));
+        // cap-00 grew after cap-59 last changed: the tool writes it, cap-59 is closed.
+        let grown = |f: &ListedFile| match f.name.as_str() {
+            "cap-00.pcap" => seen(4, 5),
+            "cap-59.pcap" => seen(2, 3),
+            _ => seen(1, 2),
+        };
+        let open = open_files(&files, &|_| false, &grown);
+        assert_eq!(open.indices, [0]);
+        assert_eq!(open.writing, Some(0));
+        assert_eq!(open.held, None);
+        assert!(!open.waits(&files, &file("cap-01.pcap", Some(10))));
+        // A clock step: the previous chunk (newest by date) does not change after the last one.
+        let step = |f: &ListedFile| match f.name.as_str() {
+            "cap-00.pcap" => seen(1, 3),
+            "cap-59.pcap" => seen(3, 3),
+            _ => seen(1, 2),
+        };
+        let open = open_files(&files, &|_| false, &step);
+        assert_eq!(open.writing, Some(2));
+        // A file copied with a date in the future does not grow.
+        let copied = |f: &ListedFile| match f.name.as_str() {
+            "cap-00.pcap" => seen(5, 5),
+            _ => seen(1, 2),
+        };
+        let open = open_files(&files, &|_| false, &copied);
+        assert_eq!(open.writing, Some(2));
+        // The newest is the last name: nothing held.
+        let open = open_files(&files[1..], &|_| false, &|_| None);
+        assert_eq!(open.held, None);
     }
 
     #[test]

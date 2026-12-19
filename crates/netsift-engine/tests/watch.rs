@@ -908,6 +908,12 @@ impl Named {
         self.open(i + 1, at_s * 1000 + 1);
     }
 
+    /// The tool writes more of chunk `i` (three quarters of it).
+    fn grow(&self, i: usize, at_ms: u64) {
+        let bytes = &self.chunks[i].1;
+        put(&self.path(i), &bytes[..=bytes.len() * 3 / 4], at_ms);
+    }
+
     fn clone(&self) -> Self {
         Self {
             dir: self.dir.clone(),
@@ -1030,25 +1036,32 @@ fn a_tcpdump_ring_that_reuses_its_names_gives_every_chunk() {
     assert!(actual == expected, "{}", diff(&expected, &actual));
 }
 
-/// `blocks` rounds of demo traffic starting 20 minutes apart, the first at minute 5 of an hour:
-/// a tcpdump `-G 1200 -w cap-%M.pcapng` capture names them `cap-05`, `cap-25`, `cap-45`, then
-/// again `cap-05`...
-fn twenty_minute_traffic(blocks: usize) -> (Vec<Packet>, Vec<usize>) {
+/// `blocks` rounds of demo traffic starting `period` seconds apart, the first at minute `minute`
+/// of an hour, and the index of the first packet of each block: a tcpdump
+/// `-G 1200 -w cap-%M.pcapng` capture of 20-minute blocks from minute 5 names them `cap-05`,
+/// `cap-25`, `cap-45`, then again `cap-05`...
+fn timed_traffic(blocks: usize, minute: i64, period: i64) -> (Vec<Packet>, Vec<usize>) {
     let mut sc = Scenario::new().with_seed(13);
     let hour = 3600 * SEC;
-    let first = (sc.now().div_euclid(hour) + 1) * hour + 300 * SEC;
-    for i in 0..blocks {
-        let target = first + i64::try_from(i).unwrap() * 1200 * SEC;
+    let first = (sc.now().div_euclid(hour) + 1) * hour + minute * 60 * SEC;
+    let targets: Vec<i64> = (0..blocks)
+        .map(|i| first + i64::try_from(i).unwrap() * period * SEC)
+        .collect();
+    for target in &targets {
         sc.advance(target - sc.now());
         Kind::Demo.append_to(&mut sc);
     }
     let mut packets = sc.into_packets();
     packets.sort_by_key(|p| p.ts_ns);
-    let mut starts = vec![0];
-    starts.extend(
-        (1..packets.len()).filter(|&i| packets[i].ts_ns - packets[i - 1].ts_ns > 300 * SEC),
-    );
-    assert_eq!(starts.len(), blocks);
+    let starts: Vec<usize> = targets
+        .iter()
+        .map(|t| packets.iter().position(|p| p.ts_ns >= *t).unwrap())
+        .collect();
+    // Each block ends before the next one starts.
+    assert_eq!(starts[0], 0);
+    for w in starts.windows(2) {
+        assert!(w[0] < w[1]);
+    }
     (packets, starts)
 }
 
@@ -1056,7 +1069,7 @@ fn twenty_minute_traffic(blocks: usize) -> (Vec<Packet>, Vec<usize>) {
 fn a_tcpdump_g_pattern_that_repeats_its_names_gives_every_chunk() {
     let tmp = TempDir::new().unwrap();
     let catalog = Catalog::open(tmp.path().join("data")).unwrap();
-    let (packets, starts) = twenty_minute_traffic(5);
+    let (packets, starts) = timed_traffic(5, 5, 1200);
     let expected = content(&catalog, &reference(&catalog, &tmp, &packets, &starts));
     let opts = SplitOptions::new(
         SplitBy::At(starts.into_iter().skip(1).collect()),
@@ -1084,6 +1097,135 @@ fn a_tcpdump_g_pattern_that_repeats_its_names_gives_every_chunk() {
     assert_eq!(chunk_names(&catalog, &session), names);
     let actual = content(&catalog, &session);
     assert!(actual == expected, "{}", diff(&expected, &actual));
+}
+
+/// A tcpdump `-G` capture of `blocks` rounds of traffic `period` seconds apart from minute
+/// `minute`, named by `pattern`. The session holds the first block, imported from another folder;
+/// the watch starts while the tool writes the first file of the folder (the second block). The
+/// tool opens a file at each rotation (every 80 s), writes more of it 20 s later when `grows`,
+/// and closes the last one; the watch finishes 10 s later. Returns the names of the files of the
+/// folder, in capture order.
+fn watch_g_capture(
+    blocks: usize,
+    minute: i64,
+    period: i64,
+    pattern: &'static str,
+    grows: bool,
+) -> (Vec<String>, WatchOutcome, Recorder) {
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+    let (packets, starts) = timed_traffic(blocks, minute, period);
+    let expected = content(&catalog, &reference(&catalog, &tmp, &packets, &starts));
+    let first = tmp.path().join("first");
+    split_to_dir(
+        &first,
+        &packets[..starts[1]],
+        &SplitOptions::new(SplitBy::At(Vec::new()), Naming::Dumpcap),
+    )
+    .unwrap();
+    let session = ingest(
+        &catalog,
+        &first,
+        &options(),
+        &CancelToken::new(),
+        &mut |_| {},
+    )
+    .unwrap()
+    .session;
+    let rest: Vec<usize> = starts[2..].iter().map(|s| s - starts[1]).collect();
+    let opts = SplitOptions::new(SplitBy::At(rest), Naming::TcpdumpG(pattern));
+    let named = Named::new(&tmp, netsift_fixtures::split(&packets[starts[1]..], &opts));
+    let names: Vec<String> = (0..blocks - 1).map(|i| named.name(i)).collect();
+
+    let clock = FakeClock::default();
+    named.open(0, 0);
+    let last = names.len() - 1;
+    for i in 0..last {
+        let at = 10 + 80 * i as u64;
+        let n = named.clone();
+        clock.at(at, move || n.rotate(i, at));
+        if grows {
+            let n = named.clone();
+            clock.at(at + 20, move || n.grow(i + 1, (at + 20) * 1000));
+        }
+    }
+    let end = 10 + 80 * last as u64;
+    let n = named.clone();
+    clock.at(end, move || n.close(last, end * 1000));
+    let (outcome, recorder) = watch_and_finish(&catalog, &session, &named.dir, &clock, end + 10);
+    assert_eq!(outcome.error, None);
+    assert_eq!(outcome.status.pending, 0);
+    let mut session_names = vec![
+        std::fs::read_dir(&first)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .into_owned(),
+    ];
+    session_names.extend(names.iter().cloned());
+    assert_eq!(chunk_names(&catalog, &session), session_names);
+    assert_eq!(state(&catalog, &session), SessionState::Ready);
+    let actual = content(&catalog, &session);
+    assert!(actual == expected, "{}", diff(&expected, &actual));
+    (names, outcome, recorder)
+}
+
+#[test]
+fn a_tcpdump_g_pattern_whose_first_lap_goes_back_to_a_smaller_name_gives_every_chunk() {
+    // tcpdump -G 1200 -w cap-%M.pcapng from minute 45: cap-05 follows cap-45, which is
+    // rewritten an hour later.
+    let (names, _, recorder) = watch_g_capture(6, 25, 1200, "cap-%M.pcapng", true);
+    assert_eq!(
+        names,
+        [
+            "cap-45.pcapng",
+            "cap-05.pcapng",
+            "cap-25.pcapng",
+            "cap-45.pcapng",
+            "cap-05.pcapng"
+        ]
+    );
+    // cap-45 is read once cap-05 grows, each file once closed, the last one by the finish.
+    assert_eq!(recorder.appends, [Some(1); 5]);
+    // While cap-05 is written, cap-45 is no longer held for its name.
+    assert!(recorder.statuses.iter().any(|s| s.appends == 1
+        && !s.appending
+        && s.open_file.as_deref() == Some("cap-05.pcapng")));
+}
+
+#[test]
+fn a_tcpdump_g_minute_pattern_that_wraps_around_the_hour_gives_every_chunk() {
+    // tcpdump -G 600 -w cap-%M.pcapng from minute 40: cap-40, cap-50, cap-00, cap-10 (blocks
+    // farther apart than the flow timeouts, so that the appends match the single import).
+    let (names, _, recorder) = watch_g_capture(5, 30, 600, "cap-%M.pcapng", true);
+    assert_eq!(
+        names,
+        [
+            "cap-40.pcapng",
+            "cap-50.pcapng",
+            "cap-00.pcapng",
+            "cap-10.pcapng"
+        ]
+    );
+    assert_eq!(recorder.appends, [Some(1); 4]);
+}
+
+#[test]
+fn files_closed_after_a_name_held_open_wait_for_it() {
+    // The tool never writes between two listings: cap-50 stays held for its name, and cap-00,
+    // closed after it, waits for it. Both are read together, in capture order, once the tool
+    // writes cap-10 again (when it closes it); cap-10 by the finish.
+    let (_, _, recorder) = watch_g_capture(5, 30, 600, "cap-%M.pcapng", false);
+    assert_eq!(recorder.appends, [Some(1), Some(2), Some(1)]);
+    assert!(
+        recorder
+            .statuses
+            .iter()
+            .any(|s| s.pending == 1 && s.open_file.as_deref() == Some("cap-50.pcapng"))
+    );
 }
 
 #[test]
@@ -1266,4 +1408,196 @@ fn finish_with_nothing_new_ends_at_once() {
     assert_eq!(recorder.appends, Vec::<Option<usize>>::new());
     // The pass before the finish, and the one that ends it.
     assert_eq!(outcome.status.passes, 2);
+}
+
+/// Runs a watch of `dir` with the given tokens until it ends on its own.
+fn watch_with(
+    catalog: &Catalog,
+    session: &SessionId,
+    dir: &Path,
+    clock: &FakeClock,
+    stop: &CancelToken,
+    finish: &CancelToken,
+    recorder: &mut Recorder,
+) -> WatchOutcome {
+    let options = options();
+    Watch {
+        catalog,
+        session,
+        folder: dir,
+        options: &options,
+        settings: settings(),
+        clock,
+        stop,
+        cancel: &CancelToken::new(),
+        finish,
+    }
+    .run(recorder)
+}
+
+#[test]
+fn finish_asked_during_an_append_appends_the_last_files_after_it() {
+    let tmp = TempDir::new().unwrap();
+    let (catalog, live, session) = started(&tmp, 3);
+    let clock = FakeClock::default();
+    let l = clone(&live);
+    clock.at(10, move || l.rotate(1, 10));
+    // While chunk 1 is appended, the capture stops (chunk 2 complete) and the user finishes.
+    let finish = CancelToken::new();
+    let mut recorder = Recorder::default();
+    let (f, l) = (finish.clone(), clone(&live));
+    recorder.on_progress.push(Box::new(move || {
+        l.close(2, 12_000);
+        f.cancel();
+    }));
+    let stop = CancelToken::new();
+    let s = stop.clone();
+    clock.at(900, move || s.cancel());
+    let outcome = watch_with(
+        &catalog,
+        &session,
+        &live.dir,
+        &clock,
+        &stop,
+        &finish,
+        &mut recorder,
+    );
+    assert!(!stop.is_cancelled(), "the watch did not finish");
+    assert_eq!(outcome.error, None);
+    assert!(outcome.status.finishing);
+    assert_eq!(recorder.appends, [Some(1), Some(1)]);
+    assert_eq!(outcome.status.pending, 0);
+    assert_eq!(
+        chunk_names(&catalog, &session),
+        [live.name(0), live.name(1), live.name(2)]
+    );
+    assert_eq!(state(&catalog, &session), SessionState::Ready);
+}
+
+#[test]
+fn stop_during_a_finish_ends_the_watch_without_appending() {
+    let tmp = TempDir::new().unwrap();
+    let (catalog, live, session) = started(&tmp, 3);
+    let clock = FakeClock::default();
+    // The capture goes on: chunk 1 changes every 5 s, so the finish waits for it.
+    for at in (2..200).step_by(5) {
+        let l = clone(&live);
+        clock.at(at, move || l.open(1, at * 1000));
+    }
+    let finish = CancelToken::new();
+    let f = finish.clone();
+    clock.at(10, move || f.cancel());
+    let stop = CancelToken::new();
+    let s = stop.clone();
+    clock.at(30, move || s.cancel());
+    let mut recorder = Recorder::default();
+    let outcome = watch_with(
+        &catalog,
+        &session,
+        &live.dir,
+        &clock,
+        &stop,
+        &finish,
+        &mut recorder,
+    );
+    assert_eq!(outcome.error, None);
+    assert!(outcome.status.finishing);
+    assert_eq!(recorder.appends, Vec::<Option<usize>>::new());
+    // Ended at the stop, before `finish_wait` (60 s) was over.
+    assert!(outcome.status.passes <= 7, "{}", outcome.status.passes);
+    assert_eq!(chunk_names(&catalog, &session), [live.name(0)]);
+}
+
+#[test]
+fn files_that_arrive_during_the_last_append_are_left_pending() {
+    let tmp = TempDir::new().unwrap();
+    let (catalog, live, session) = started(&tmp, 4);
+    let clock = FakeClock::default();
+    let l = clone(&live);
+    clock.at(5, move || l.close(1, 5_000));
+    let finish = CancelToken::new();
+    let f = finish.clone();
+    clock.at(10, move || f.cancel());
+    // The tool starts chunk 2 while the last append runs (the capture was not stopped).
+    let mut recorder = Recorder::default();
+    let l = clone(&live);
+    recorder
+        .on_progress
+        .push(Box::new(move || l.close(2, 30_000)));
+    let stop = CancelToken::new();
+    let s = stop.clone();
+    clock.at(900, move || s.cancel());
+    let outcome = watch_with(
+        &catalog,
+        &session,
+        &live.dir,
+        &clock,
+        &stop,
+        &finish,
+        &mut recorder,
+    );
+    assert_eq!(outcome.error, None);
+    assert_eq!(recorder.appends, [Some(1)]);
+    assert_eq!(outcome.status.pending, 1);
+}
+
+#[test]
+fn a_tcpdump_ring_compressed_after_each_rotation_gives_every_chunk() {
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+    let (packets, starts) = traffic(6);
+    let expected = content(&catalog, &reference(&catalog, &tmp, &packets, &starts));
+    // tcpdump -C -W 3 -z gzip: each closed file is replaced by its .gz (date kept), next to the
+    // name the ring rewrites; the .gz of the previous lap is replaced in turn.
+    let opts = SplitOptions::new(
+        SplitBy::At(starts.into_iter().skip(1).collect()),
+        Naming::TcpdumpRing { files: 3 },
+    )
+    .with_prefix("ring");
+    let named = Named::new(&tmp, netsift_fixtures::split(&packets, &opts));
+    let gzip = |n: &Named, i: usize, at_ms: u64| {
+        let gz = netsift_fixtures::writer::gzip(&n.chunks[i].1).unwrap();
+        put(&n.dir.join(format!("{}.gz", n.name(i))), &gz, at_ms);
+        std::fs::remove_file(n.path(i)).unwrap();
+    };
+    named.rotate(0, 0);
+    gzip(&named, 0, 0);
+    let clock = FakeClock::default();
+    let n = named.clone();
+    clock.at(5, move || n.grow(1, 5_000));
+    let last = named.chunks.len() - 1;
+    for i in 1..last {
+        let at = 10 + 80 * (i as u64 - 1);
+        let n = named.clone();
+        clock.at(at, move || {
+            n.rotate(i, at);
+            gzip(&n, i, at * 1000);
+        });
+        let n = named.clone();
+        clock.at(at + 20, move || n.grow(i + 1, (at + 20) * 1000));
+    }
+    let end = 10 + 80 * (last as u64 - 1);
+    let n = named.clone();
+    clock.at(end, move || {
+        n.close(last, end * 1000);
+        gzip(&n, last, end * 1000);
+    });
+    let session = import_closed_dir(&catalog, &named.dir);
+    assert_eq!(
+        chunk_names(&catalog, &session),
+        [format!("{}.gz", named.name(0))]
+    );
+
+    let (outcome, recorder) = watch_and_finish(&catalog, &session, &named.dir, &clock, end + 10);
+    assert_eq!(outcome.error, None);
+    assert_eq!(recorder.appends, [Some(1); 5]);
+    assert_eq!(outcome.status.pending, 0);
+    assert_eq!(
+        chunk_names(&catalog, &session),
+        (0..6)
+            .map(|i| format!("{}.gz", named.name(i)))
+            .collect::<Vec<_>>()
+    );
+    let actual = content(&catalog, &session);
+    assert!(actual == expected, "{}", diff(&expected, &actual));
 }

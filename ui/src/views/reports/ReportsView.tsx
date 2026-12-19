@@ -169,9 +169,9 @@ function ReportForm({ sessionId, range, firstUs, lastUs }: ReportFormProps) {
   const startError = start.error;
   const tooMany = startError instanceof ApiError && startError.kind === TOO_MANY_REPORTS;
 
-  const periodText = rangeChosen
-    ? t('views.reports.form.rangeValue', { period: formatPeriod(range.fromUs, range.toUs), zone: timeZoneLabel() })
-    : t('views.reports.form.sessionValue', { period: formatPeriod(firstUs, lastUs), zone: timeZoneLabel() });
+  // The scope control already names the choice: the hint only gives the period it covers.
+  const span = rangeChosen ? formatPeriod(range.fromUs, range.toUs) : formatPeriod(firstUs, lastUs);
+  const periodText = span === '' ? undefined : t('views.reports.form.periodValue', { period: span, zone: timeZoneLabel() });
 
   return (
     <Card title={t('views.reports.form.title')}>
@@ -324,7 +324,7 @@ function lowerFirst(message: string): string {
 }
 
 /** A labelled row of the form: label above under 640 px, at the left from 640 px; hint below. */
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+function Field({ label, hint, children }: { label: string; hint?: string | undefined; children: ReactNode }) {
   return (
     <div className="grid min-w-0 grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-[7rem_minmax(0,1fr)] sm:items-center">
       <span aria-hidden className="text-muted">

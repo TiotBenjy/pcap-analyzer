@@ -225,6 +225,69 @@ pub fn data_frame(dst: [u8; 6], src: [u8; 6], bssid: [u8; 6]) -> Vec<u8> {
     v
 }
 
+/// An unprotected data frame (subtype 0, `to_ds = from_ds = 0`) from `src` to `dst` with `bssid`,
+/// carrying the IP packet `ip` behind an LLC/SNAP header (Ethertype `0x0800` or `0x86dd`): the
+/// decoder reaches the IP layer, so the frame goes to the flow shard of its IP pair.
+pub fn ip_data_frame(dst: [u8; 6], src: [u8; 6], bssid: [u8; 6], ip: &[u8]) -> Vec<u8> {
+    let ethertype: [u8; 2] = match ip.first().map(|b| b >> 4) {
+        Some(6) => [0x86, 0xdd],
+        _ => [0x08, 0x00],
+    };
+    let mut v = vec![0x02 << 2, 0x00]; // frame control: data, no To/From DS, not protected
+    v.extend_from_slice(&[0x00, 0x00]); // duration
+    v.extend_from_slice(&dst); // addr1 = DA
+    v.extend_from_slice(&src); // addr2 = SA
+    v.extend_from_slice(&bssid); // addr3 = BSSID
+    v.extend_from_slice(&[0x00, 0x00]); // sequence control
+    v.extend_from_slice(&[0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00]); // LLC/SNAP, OUI 00:00:00
+    v.extend_from_slice(&ethertype);
+    v.extend_from_slice(ip);
+    v
+}
+
+/// Frames added by [`wifi_ip_data_on`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WifiIpData {
+    /// Unicast frames from [`macs::STA_LAPTOP`] to [`macs::STA_PHONE`].
+    pub unicast: u64,
+    /// Broadcast frames from [`macs::STA_TABLET`].
+    pub broadcast: u64,
+}
+
+/// Appends unprotected IPv4 data frames between stations (IBSS, LLC/SNAP): UDP datagrams from the
+/// laptop to the phone and UDP broadcasts from the tablet, each on a different IP pair so that
+/// they spread over the flow shards. They add to rows of the showcase (the laptop to phone link,
+/// the tablet broadcast sender) without creating new ones. Kept out of [`wifi_showcase_on`] so the
+/// demo carries no IP traffic on its 802.11 interface.
+pub fn wifi_ip_data_on(sc: &mut Scenario, link: WifiLink) -> WifiIpData {
+    use crate::Host;
+    use crate::craft::udp_frame;
+    use macs::{IBSS, STA_LAPTOP, STA_PHONE, STA_TABLET};
+
+    /// Ethernet header length of the frames built by [`udp_frame`] (no VLAN).
+    const ETHERNET_HEADER: usize = 14;
+    const FRAMES: u8 = 8;
+    let mut air = Air { sc, link };
+    let ip = |frame: Vec<u8>| frame.get(ETHERNET_HEADER..).unwrap_or_default().to_vec();
+    for i in 0..FRAMES {
+        let laptop = Host::v4(STA_LAPTOP, [10, 0, 0, 10 + i]);
+        let phone = Host::v4(STA_PHONE, [10, 0, 0, 100 + i]);
+        let packet = ip(udp_frame(&laptop, &phone, 40_000 + u16::from(i), 9, b"wifi"));
+        air.frame(6, ip_data_frame(STA_PHONE, STA_LAPTOP, IBSS, &packet));
+        air.advance(1_000_000);
+
+        let tablet = Host::v4(STA_TABLET, [10, 0, 1, 20 + i]);
+        let all = Host::broadcast_v4([10, 0, 1, 255]);
+        let packet = ip(udp_frame(&tablet, &all, 41_000 + u16::from(i), 9, b"wifi"));
+        air.frame(6, ip_data_frame(BROADCAST, STA_TABLET, IBSS, &packet));
+        air.advance(1_000_000);
+    }
+    WifiIpData {
+        unicast: u64::from(FRAMES),
+        broadcast: u64::from(FRAMES),
+    }
+}
+
 /// Counts of the rows the showcase produces, by sub-tab.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WifiShowcaseCounts {

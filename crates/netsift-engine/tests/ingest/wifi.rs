@@ -1,5 +1,6 @@
 //! Wi-Fi: the four 802.11 inventory aggregates fold the same way on any shard count and whether
-//! the capture is one file or several chunks.
+//! the capture is one file or several chunks. Management frames reach shard 0, data frames that
+//! carry IP reach the shard of their IP pair: one row gets deltas from several shards.
 
 use std::fmt::Write as _;
 
@@ -60,6 +61,8 @@ fn import_everywhere(link: WifiLink) -> String {
     let catalog = Catalog::open(tmp.path().join("data")).unwrap();
     let mut sc = Scenario::new();
     netsift_fixtures::wifi::wifi_showcase_on(&mut sc, link);
+    // IP data frames: spread over the flow shards by IP pair, folded into the same rows.
+    netsift_fixtures::wifi::wifi_ip_data_on(&mut sc, link);
     let packets = sc.into_packets();
 
     let file = tmp.path().join("wifi.pcap");

@@ -507,7 +507,7 @@ async fn stats(
         let range = range.resolve(&session)?;
         let conn = session.conn();
         let c = ethernet::counts(conn, range)?;
-        let vendors: Vec<VendorSlice> = ethernet::vendor_counts(conn, VENDOR_TOP, range)?
+        let vendors: Vec<VendorSlice> = ethernet::vendor_counts_with(conn, VENDOR_TOP, range, &c)?
             .into_iter()
             .map(vendor_slice)
             .collect();

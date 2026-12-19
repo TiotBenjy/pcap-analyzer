@@ -894,11 +894,9 @@ fn smb_files_become_objects_with_their_unc_path() {
     assert_eq!(st.sources, vec![("smb".to_owned(), 1)]);
 }
 
-/// P6.6a: under a range, every form of the objects (digests of the range gathered once, objects
-/// read whole) answers as the former correlated look-ups, for every kind, sort and filter.
-#[test]
-fn range_forms_answer_like_the_correlated_look_ups() {
-    let (_dir, s) = session();
+/// 1 200 HTTP transactions and 150 FTP transfers of 350 random digests over 100 000 ns, the type
+/// sniffed by a transaction sometimes not the type of its object.
+fn fill_random_objects(s: &Session) {
     let conn = s.conn();
     let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
     let mut next = move |n: u64| {
@@ -939,7 +937,7 @@ fn range_forms_answer_like_the_correlated_look_ups() {
     for i in 0..150_u64 {
         let d = 200 + next(100);
         ftp_doc(
-            &s,
+            s,
             10_000 + i64::try_from(i).unwrap(),
             i64::try_from(next(100_000)).unwrap(),
             &format!("f{d}"),
@@ -949,6 +947,15 @@ fn range_forms_answer_like_the_correlated_look_ups() {
         );
     }
     finalize(conn).unwrap();
+}
+
+/// P6.6a: under a range, every form of the objects (digests of the range gathered once, objects
+/// read whole) answers as the former correlated look-ups, for every kind, sort and filter.
+#[test]
+fn range_forms_answer_like_the_correlated_look_ups() {
+    let (_dir, s) = session();
+    let conn = s.conn();
+    fill_random_objects(&s);
 
     // The former page filter, and the objects of the former queries in the order of a page.
     let former = |filter: &ObjectFilter, sort: ObjectSort, descending: bool| -> Vec<i64> {

@@ -1748,7 +1748,8 @@ acceptée : la remplacer par une nouvelle qui la référence.
     `import.next_frame`, et compte l'ajout (`import.appends`). Le writer diffère alors les index secondaires
     comme un import (en gardant les définitions encore en attente d'une passe précédente) ; les étapes
     rejouent tout après le dernier enregistrement (idempotentes et indépendantes de l'ordre d'arrivée des
-    lignes, ADR-014, elles dérivent leurs tables de l'ensemble de la session). Les statistiques `stats.*` sont cumulées ; les options de l'import
+    lignes, ADR-014, elles dérivent leurs tables de l'ensemble de la session). Depuis P6.7 (ADR-055), un petit
+    ajout garde les index, et les étapes qui ont une forme incrémentale ne traitent que les nouvelles lignes. Les statistiques `stats.*` sont cumulées ; les options de l'import
     (`import.source`, `import.group`...) restent celles du premier import ; le catalogue ajoute la source à
     ses chemins et la taille des nouveaux chunks à `source_bytes` ; les tables créées après l'import
     (ADR-013) restent « non analysées » ;
@@ -1770,9 +1771,10 @@ acceptée : la remplacer par une nouvelle qui la référence.
 - Conséquences :
   - pendant l'ajout, la session est `importing` : ses vues répondent 409 comme pendant un import, et un
     second ajout ou une suppression sont refusés ;
-  - les étapes de fin d'import et les index secondaires repassent sur toute la session : un ajout coûte au
+  - les étapes de fin d'import et les index secondaires repassaient sur toute la session : un ajout coûtait au
     moins le temps de la phase `finalizing` de l'import complet (environ 44 s sur le banc de 5 Go,
-    ADR-023), même pour un petit chunk. P5.14 devra regrouper les nouveaux fichiers ;
+    ADR-023), même pour un petit chunk. Réduit par ADR-055 (étapes incrémentales, index gardés par un petit
+    ajout) ;
   - les options sont celles de l'ajout (analyseurs, bornes, base GeoIP du moment) et non celles du premier
     import, qui restent seules dans `meta` (`import.analyzers`, `import.shards`...). La fenêtre d'appariement
     DNS lue par l'étape `dns` reste celle du premier import. Les hôtes déjà vus gardent leur pays (upsert
@@ -1781,8 +1783,8 @@ acceptée : la remplacer par une nouvelle qui la référence.
     `servers` (noms DHCP) et `dns` de la première passe ont ajouté leurs noms avant ceux des
     enregistrements de la seconde, alors qu'un import unique ajoute d'abord tous les noms DNS et NBNS des
     enregistrements, puis ceux des étapes. Sous le plafond, l'ensemble trié est le même ;
-  - les bornes partagées d'un import (budget des objets extraits, ADR-016) repartent à zéro à chaque ajout :
-    une session étendue peut stocker plus d'objets qu'un import unique ; les anomalies de groupe
+  - les bornes partagées d'un import repartent à zéro à chaque ajout, sauf le budget des objets extraits
+    (ADR-016), commun à la session depuis ADR-055 (`import.blob_bytes`) ; les anomalies de groupe
     (`out_of_order`, `merge_fanout_limit`, `limit_reached`) ont une ligne par passe ;
   - un chunk en cours d'écriture déjà lu (statut `truncated`) qui grandit ensuite est refusé (`modified`) :
     P5.14 ne devra lire un fichier qu'une fois fermé par l'outil de capture ;
@@ -2556,3 +2558,59 @@ acceptée : la remplacer par une nouvelle qui la référence.
     anneau, égalité de dates, nom plus petit, motif de noms, compression, noms réutilisés, retour des numéros d'un même jeu),
     fixtures `Naming::TcpdumpRing` et `Naming::TcpdumpG`, test de l'API
     (`finishing_a_watch_appends_the_last_chunk`) et de la vue Captures.
+
+## ADR-055 — Étapes de fin d'import incrémentales après un ajout de chunks
+
+- Contexte : P6.7. Un ajout (ADR-040), donc chaque passage d'une surveillance de dossier (ADR-041, ADR-054),
+  rejouait toutes les étapes de fin d'import sur toute la session et différait ses index secondaires comme un
+  import : 109 s pour ajouter 27,5 Mo à la session du banc de 5 Go, dont 50 s d'index et 37 s de DNS, quelle
+  que soit la taille de l'ajout. Le budget des objets extraits repartait aussi de zéro à chaque ajout.
+- Décision :
+  - **base de l'ajout** : `append::begin` note, dans la transaction qui commence l'ajout, ce que la session
+    contient (`AppendBase` : première trame et premier chunk de l'ajout, plus grand `rowid` de chaque table à
+    `rowid`) pour chaque étape faite à ce moment (`meta` `import.append_bases` : bases et marqueur `id:version`
+    de chaque étape). Une ligne n'est qu'ajoutée pendant un ajout (les upserts gardent le `rowid` de la ligne
+    qu'ils mettent à jour) : tout ce qui dépasse la base vient de l'ajout ;
+  - **forme incrémentale** facultative d'une étape (`Finalizer::incremental`) : avec la base, elle ne dérive
+    que ce que les nouvelles lignes changent et laisse les tables que laisserait `run` sur toute la session.
+    `run_steps` l'appelle quand l'étape a une base, sinon `run` ; l'entrée de l'étape (toutes versions) quitte
+    `import.append_bases` dans la transaction de l'étape. Une étape qui n'était pas faite au début de l'ajout
+    (échouée, nouvelle version) n'a pas de base de cet ajout : elle garde celle d'un ajout antérieur qu'elle doit
+    encore (plus ancienne, elle borne toutes les lignes ajoutées depuis), sinon tourne en entier. Après un run
+    interrompu (`import.next_frame` absent au début de l'ajout suivant), les entrées dues sont oubliées : ses
+    lignes de chunks n'ont pas leurs statistiques ;
+  - étapes **incrémentales** : `timeseries` (heures à partir du premier paquet des nouveaux chunks, totaux
+    sommés sur la table des heures ; en entier si `import.next_frame` manque), `dns` (seules les requêtes de
+    groupe de l'ajout sont en attente ; paires des nouveaux messages créées après le plus grand id ou recomptées
+    sur tous leurs messages par `dns_messages_pair_ts` ; nouvelles lignes dans `dns_fts`, et une réponse
+    antérieure prise par une nouvelle requête en sort avec sa paire recomptée ; noms donnés par les réponses
+    des nouveaux messages à tous les hôtes, et par toutes les réponses aux hôtes ajoutés, candidates trouvées
+    par `dns_fts`), `http` (index de recherche : seules les nouvelles lignes, les tables n'étant qu'ajoutées).
+    Les autres restent **globales** (tableau et coûts dans `docs/PERFORMANCE.md`) : leurs tables classent ou
+    agrègent toute la session (rôles et rangs des serveurs, graphe borné, comptes par catégorie, arbre des
+    topics, dialogues SIP) et coûtent environ 5 s ensemble sur le banc ;
+  - **index secondaires** : un ajout ne les diffère que s'il pèse au moins le quart des fichiers déjà lus
+    (`DEFER_INDEXES_RATIO`, `WriterConfig::defer_indexes`) ; plus petit, le writer les entretient ligne à ligne,
+    en proportion des nouvelles lignes (sur le banc, 530 Mo ajoutés à 5,3 Go : 57 s en les gardant, 100 s en
+    les différant). `AppendReport::indexes_deferred` le rapporte. Une définition notée par
+    une passe antérieure reste recréée par l'étape `indexes`, mais celle d'un index qui existe au moment de
+    différer remplace la définition notée (une migration a pu le recréer après un arrêt d'un ancien build) ;
+  - **ouverture pendant un ajout** : `upgrade` exécute les étapes par `run_steps_unless_appending` ; chaque
+    étape prend le verrou d'écriture d'emblée (`BEGIN IMMEDIATE`) et relit dans sa transaction
+    `import.append_running` et les marqueurs. `append::begin` prenant le même verrou, un ajout qui commence
+    après ce contrôle attend la fin de l'étape, et l'ouverture s'arrête avant la suivante (`stopped`, sans délai
+    de nouvel essai) : plus aucune fenêtre entre le contrôle et les étapes ;
+  - **budget des objets** : `meta` `import.blob_bytes` cumule les octets d'objets imputés au budget par l'import
+    et les ajouts ; un ajout part de `max_blob_bytes` moins ce cumul (pour une session antérieure, la taille de
+    `blobs/`, certificats compris).
+- Conséquences :
+  - même contenu, table par table, qu'un import unique (ADR-040) et qu'un rejeu complet des étapes sur la
+    session étendue (tests `netsift-engine/tests/append.rs` : ajouts successifs, ajout vide, flux et
+    réponse DNS à la jonction, petit ajout sans index différés qui nomme un hôte d'après une réponse antérieure,
+    index de recherche vérifiés contre leur table par `integrity-check`), à trois écarts près : les ids des
+    paires DNS créées par un ajout suivent les existants au lieu de leur rang parmi toutes les paires (ordre
+    des ex aequo des listes triées par nombre de messages) ; `hosts.names` au plafond de 64 noms (déjà noté par
+    ADR-040) ; les index FTS5 ont d'autres segments (mêmes résultats) ;
+  - ajout de 27,5 Mo à la session du banc : 108,9 s avant, 8,6 s après ; 531 Mo : 57,4 s (détail et
+    tableau des étapes dans `docs/PERFORMANCE.md`, section P6.7) ;
+  - une nouvelle étape choisit d'avoir une forme incrémentale ; sans elle, elle reste juste (rejouée en entier).

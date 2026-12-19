@@ -225,7 +225,8 @@ jusqu'à un réimport (ADR-013).
   (top N + « autres », séries rééchantillonnées ≤ 2 000 points).
 - Import : `POST /sessions/import { path }` -> id ; progression via SSE `GET /sessions/{id}/events`.
   Ajout de chunks à une session prête ou incomplète : `POST /sessions/{id}/append { path }`, même flux
-  (index de trame et chunks qui reprennent où la session s'arrêtait, étapes de fin d'import rejouées, ADR-040).
+  (index de trame et chunks qui reprennent où la session s'arrêtait, étapes de fin d'import rejouées, ADR-040 ;
+  celles qui le peuvent ne traitent que les lignes de l'ajout, et un petit ajout garde les index, ADR-055).
   Surveillance d'un dossier en cours d'écriture : `POST /sessions/{id}/watch { path, interval_s? }` /
   `DELETE`, ou `watch` dans la requête d'import, et `POST /sessions/{id}/watch/finish` pour ajouter les derniers
   chunks puis arrêter (ADR-054) ; un thread par surveillance liste le dossier toutes les 5 s

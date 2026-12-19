@@ -11,6 +11,8 @@ Mesures des tâches P4.2 (`perf/large-sessions`) puis P4.8 (`perf/followups`, se
 ./x.sh bench gen|ingest|queries
 BENCH_SIZE=300M ./x.sh bench  # jeu réduit pour itérer vite (un seul jeu gardé à la fois)
 BENCH_ONLY=dns ./x.sh bench queries   # une vue (nom de vue ou fragment de chemin)
+./x.sh bench append           # ajout d'un petit chunk postérieur à une copie de la session du banc
+BENCH_APPEND_SIZE=500M ./x.sh bench append
 ```
 
 - **Jeu de données** : `netsift-fixtures big --size 5G --chunk 500M --hours 168`
@@ -38,9 +40,14 @@ BENCH_ONLY=dns ./x.sh bench queries   # une vue (nom de vue ou fragment de chemi
   1 s après l'ouverture et clic immédiat). Depuis P4.8, « dessiné » attend un tracé de série (chemin SVG
   de plus de 2 000 caractères) : avant, cinq chemins quelconques suffisaient, et un graphique vide
   (axes seuls) comptait comme dessiné.
+- **Ajout** : `netsift bench append` ajoute à une copie de la session importée sur 4 cœurs
+  (`.artifacts/bench/data-append`, supprimée à la fin) un jeu postérieur du même réseau (`netsift-fixtures big
+  --hours 1 --start-hours 169 --prefix later`, `BENCH_APPEND_SIZE`, 20 Mo par défaut), sur 4 cœurs ; la mise à
+  niveau préalable de la session (migrations, étapes manquantes) n'est pas comptée. Il donne la durée de
+  l'ajout, la lecture, la fin d'ajout, si les index ont été différés et chaque étape (incrémentale ou non).
 - **Plans** : `netsift bench sql --data-dir <dir> "<SQL>"...` donne la médiane et l'`EXPLAIN QUERY PLAN`
   d'instructions sur une session (lecture seule, `--pragma` pour essayer un réglage).
-- Rapports : `.artifacts/bench/ingest-4cpu.md`, `ingest-all.md`, `queries.md`, `ui-overview.md`.
+- Rapports : `.artifacts/bench/ingest-4cpu.md`, `ingest-all.md`, `queries.md`, `ui-overview.md`, `append.md`.
 
 ## Machine
 
@@ -548,6 +555,45 @@ préfixe et statistiques Ethernet sous plage sur 1,8 M d'adresses (0,3 à 1 s), 
 compteurs par seau temporel en fin d'import (ADR-050), après mise en commun du découpage en seaux de SIP dans le
 socle du store.
 
+## P6.7 : ajout de chunks incrémental (2026-12-19, `perf/incremental-append`)
+
+Ajout à la session du banc (8,9 M paquets, 5,3 Go de fichiers, 848 000 flux) d'un jeu postérieur d'une heure,
+`./x.sh bench append`, 4 cœurs et 2 shards. Machine chargée par un autre agent pendant toutes les mesures
+(charge 30 à 40) : les écarts de quelques secondes ne sont pas significatifs (un second passage du même ajout de
+20 Mo a donné 23,7 s, dont 10,9 s pour `network`).
+
+| Ajout | Index | Durée | Lecture | Fin d'ajout | Étapes |
+|---|---|---|---|---|---|
+| 27,5 Mo, 44 436 paquets, main (`1bc6238`) | différés | 108,9 s | 1,5 s | 107,4 s | 106,3 s |
+| 27,5 Mo, après | gardés | **8,6 s** | 0,1 s | 8,5 s | 5,6 s |
+| 531 Mo, 864 624 paquets, après | gardés | **57,4 s** | 28,8 s | 28,6 s | 16,5 s |
+| 531 Mo, après, seuil forcé pour différer | différés | 100,5 s | 3,3 s | 97,3 s | 93,1 s |
+
+Le dernier passage fixe le seuil (`DEFER_INDEXES_RATIO` = 4, ADR-055) : entretenir les index coûte environ 33 s
+pour 531 Mo (25 s de plus à l'écriture, 8 s au dernier point de contrôle), proportionnels à l'ajout ; les
+reconstruire coûte 57 s, plus des étapes plus lentes ensuite, proportionnels à la session. Les deux se
+rejoignent vers le quart de la session.
+
+Étapes de fin d'import après un ajout (secondes : main avec 27,5 Mo ; après avec 27,5 Mo et 531 Mo) :
+
+| Étape | Forme après un ajout | Main | 27,5 Mo | 531 Mo | Pourquoi |
+|---|---|---|---|---|---|
+| `indexes` | rien quand le writer a gardé les index (ajout de moins du quart de la session), sinon reconstruction | 50,37 | 0,00 | 0,01 | un index se reconstruit en entier (un tri par index) |
+| `timeseries` | incrémentale : heures à partir du premier paquet des nouveaux chunks | 1,01 | 0,00 | 0,02 | les secondes antérieures ne changent pas |
+| `dns` | incrémentale : requêtes de groupe de l'ajout, paires créées ou recomptées, nouvelles lignes de `dns_fts`, noms des réponses ajoutées et des hôtes ajoutés | 36,89 | 0,43 | 3,60 | une réponse antérieure peut être prise par une nouvelle requête : elle sort de `dns_fts` et sa paire est recomptée |
+| `http` | incrémentale : nouvelles lignes des deux index de recherche | 12,45 | 0,05 | 2,31 | tables seulement ajoutées |
+| `servers` | globale | 1,36 | 1,02 | 2,40 | rôles et rangs des serveurs relatifs à toute la session |
+| `network` | globale | 2,84 | 3,00 | 5,79 | graphe borné aux nœuds les plus actifs de toute la session |
+| `connections` | globale | 0,68 | 0,67 | 1,54 | comptes par paire de catégories, une conversation existante peut changer |
+| `ports` | globale | 0,28 | 0,27 | 0,53 | nombre de ports ouverts et catégorie par hôte, des upserts |
+| `objects` | globale | 0,41 | 0,11 | 0,29 | une ligne par corps stocké, peu de lignes |
+| `sip`, `mqtt`, `mqttsn`, `ibm_mq` | globales | 0,00 | 0,00 | 0,00 | dialogues, arbre des topics, fin des sessions selon la fin de la capture : à traiter si une capture de messagerie les rend coûteuses |
+
+Le reste de la fin d'ajout (2,9 s à 27,5 Mo) : statistiques des chunks, point de contrôle du WAL, catalogue.
+
+Ce qui reste proportionnel à la session : les étapes globales (environ 5 s ici) et, pour un ajout de plus du
+quart de la session, la reconstruction des index.
+
 ## Mesures par vue ou fonction
 
 Les mesures propres à une vue, un protocole ou une fonction sont dans `docs/perf/<sujet>.md`, une page
@@ -572,7 +618,8 @@ complète sa page.
 
 ## Suivis restants (chiffres de la dernière mesure)
 
-1. **Fin d'import : 49,2 s** (44,5 s en P4.8), publiée mais pas réduite : index secondaires 22,3 s (environ
+1. **Fin d'import : 49,2 s** (44,5 s en P4.8), publiée mais pas réduite pour un import (un petit ajout n'en
+   paie plus qu'environ 5 s depuis P6.7) : index secondaires 22,3 s (environ
    90 index, un tri chacun), DNS 12,1 s (appariement des requêtes de groupe, `dns_pairs`, reconstruction
    trigram, noms d'hôtes ; à découper avec un chronométrage par sous-étape), FTS HTTP 7,7 s (1,3 M en-têtes),
    réseau 2,7 s. Pistes : supprimer les index qu'aucune requête n'utilise, construire les index d'une table en

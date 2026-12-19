@@ -564,34 +564,29 @@ fn starttls_handshakes_are_analyzed_and_marked() {
         detection::starttls(&mut sc, (ws, server, proto.port() + 10_000), proto, &hs);
     }
     let (sessions, out) = analyze(sc.packets());
-    let got: Vec<(u16, Option<&str>, Option<&str>, Outcome, CertStatus)> = sessions
+    // Server port, upgraded protocol, SNI, outcome and certificates of each session.
+    let got: Vec<String> = sessions
         .iter()
         .map(|s| {
-            (
+            format!(
+                "{} {:?} {:?} {:?} {:?}",
                 s.server.port,
                 s.starttls.map(AppProto::as_str),
                 s.sni(),
                 s.outcome,
-                s.cert_status,
+                s.cert_status
             )
         })
         .collect();
     let mut expected = Vec::new();
     for proto in TextProto::ALL {
         for port in [proto.port(), proto.port() + 10_000] {
-            expected.push((
-                port,
-                Some(proto.label()),
-                Some(format!("{}.example.test", proto.label())),
-                Outcome::Complete,
-                CertStatus::Present,
+            let label = proto.label();
+            expected.push(format!(
+                "{port} Some({label:?}) Some(\"{label}.example.test\") Complete Present"
             ));
         }
     }
-    let expected: Vec<_> = expected
-        .iter()
-        .map(|(p, l, sni, o, c)| (*p, *l, sni.as_deref(), *o, *c))
-        .collect();
     assert_eq!(got, expected);
     // One certificate per name, stored once.
     assert_eq!(out.blobs.len(), TextProto::ALL.len());

@@ -194,8 +194,6 @@ struct Tracked {
     decoded: usize,
     /// Text protocol upgraded to TLS before this handshake.
     starttls: Option<AppProto>,
-    /// Handshake data was received (`ts_ns` is the time of the first of it).
-    started: bool,
 }
 
 #[derive(Debug)]
@@ -204,6 +202,8 @@ enum FlowState {
     Ignored,
     /// A text protocol followed in clear until its upgrade to TLS.
     Clear(Box<Starttls>),
+    /// Upgraded to TLS: the handshake starts with the next data (and its time).
+    Upgraded(AppProto),
     Tracked(Box<Tracked>),
     /// Session emitted: the rest of the flow is ignored.
     Done,
@@ -304,7 +304,6 @@ impl TlsAnalyzer {
             server_app: false,
             decoded: 0,
             starttls,
-            started: false,
         }))
     }
 
@@ -328,9 +327,11 @@ impl TlsAnalyzer {
             }
             Step::Tls(rest) => {
                 self.clear = self.clear.saturating_sub(1);
-                let state = self.track(ctx, Some(proto));
-                self.flows.insert(ctx.id, state);
-                if !rest.is_empty() {
+                if rest.is_empty() {
+                    self.flows.insert(ctx.id, FlowState::Upgraded(proto));
+                } else {
+                    let state = self.track(ctx, Some(proto));
+                    self.flows.insert(ctx.id, state);
                     let mut handshake = *ctx;
                     handshake.gap_before = 0;
                     self.handshake(&handshake, dir, rest, out);
@@ -536,11 +537,6 @@ impl TlsAnalyzer {
         let Some(FlowState::Tracked(t)) = flows.get_mut(&ctx.id) else {
             return;
         };
-        if !t.started {
-            // After an upgrade the handshake starts with the next data, not with the reply.
-            t.started = true;
-            t.ts_ns = ctx.ts_ns;
-        }
         let from_server = dir == Direction::ToClient;
         let mut events = Vec::new();
         {
@@ -628,6 +624,11 @@ impl Analyzer<WebRecord> for TlsAnalyzer {
         }
         match self.flows.get(&ctx.id) {
             Some(FlowState::Clear(_)) => self.clear_data(ctx, dir, data, out),
+            Some(&FlowState::Upgraded(proto)) => {
+                let state = self.track(ctx, Some(proto));
+                self.flows.insert(ctx.id, state);
+                self.handshake(ctx, dir, data, out);
+            }
             Some(FlowState::Tracked(_)) => self.handshake(ctx, dir, data, out),
             _ => {}
         }

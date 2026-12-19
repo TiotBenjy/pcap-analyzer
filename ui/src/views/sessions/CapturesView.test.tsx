@@ -129,7 +129,7 @@ describe('Captures view', () => {
     const [active, finishing, finished] = within(panel).getAllByTestId('watch-row') as [HTMLElement, HTMLElement, HTMLElement];
     // Finishing: the last chunks are added, it can still be stopped, not finished twice.
     expect(within(finishing).getByText('Finishing')).toBeInTheDocument();
-    expect(within(finishing).getByText('Adding the last chunks once they stop changing (1 min at most).')).toBeInTheDocument();
+    expect(within(finishing).getByText('Adding the last chunks once they stop changing, waiting at most 1 min for files that still change.')).toBeInTheDocument();
     expect(within(finishing).queryByRole('button', { name: /^Finish the watch/ })).not.toBeInTheDocument();
     expect(within(finishing).getByRole('button', { name: 'Stop watching the folder of dmz-tap' })).toBeEnabled();
     // Finished: what was left out, and dismissed like a stopped watch.

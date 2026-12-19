@@ -40,11 +40,13 @@ defineShots({
     path: '/captures',
     mock: mockWatches,
     check: async ({ page, D }) => {
-      // Folder watches: one active, one stopped on a refused chunk, one finished.
+      // Folder watches: active, finishing, stopped on a refused chunk, finished, stopped.
       const panel = page.getByRole('list', { name: D.views.captures.watch.title });
-      await expect(panel.getByTestId('watch-row')).toHaveCount(3);
-      await expect(panel.getByText(D.views.captures.watch.state.active, { exact: true })).toBeVisible();
-      await expect(panel.getByText(D.views.captures.watch.state.finished, { exact: true })).toBeVisible();
+      await expect(panel.getByTestId('watch-row')).toHaveCount(5);
+      for (const state of ['active', 'finishing', 'finished', 'stopped'] as const) {
+        await expect(panel.getByText(D.views.captures.watch.state[state], { exact: true })).toBeVisible();
+      }
+      await expect(panel.getByText(D.views.captures.watch.finishingNote, { exact: true })).toBeVisible();
       await expect(panel.getByRole('button', { name: filled(D.views.captures.watch.finish, { name: WATCHED_SESSION }) })).toBeVisible();
       await expect(panel.getByRole('status')).toBeVisible();
     },

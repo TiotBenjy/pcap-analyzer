@@ -1,4 +1,4 @@
-import { Eye, TriangleAlert } from 'lucide-react';
+import { CircleCheck, Eye, Square, TriangleAlert, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useFinishWatch, useStopWatch } from '../../api/sessionQueries';
 import type { SessionSummary } from '../../api/types/SessionSummary';
@@ -157,6 +157,7 @@ function WatchRow({ session, watch, readOnly }: { session: SessionSummary; watch
               finish.mutate(session.id);
             }}
           >
+            <CircleCheck aria-hidden size={16} strokeWidth={1.75} />
             {t('views.captures.watch.finishLabel')}
           </Button>
         )}
@@ -168,6 +169,11 @@ function WatchRow({ session, watch, readOnly }: { session: SessionSummary; watch
             stop.mutate(session.id);
           }}
         >
+          {watch.active ? (
+            <Square aria-hidden size={14} strokeWidth={1.75} />
+          ) : (
+            <X aria-hidden size={16} strokeWidth={1.75} />
+          )}
           {watch.active ? t('views.captures.watch.stopLabel') : t('views.captures.watch.dismissLabel')}
         </Button>
       </div>

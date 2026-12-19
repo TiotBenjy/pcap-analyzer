@@ -645,13 +645,16 @@ de sa taille. Ordre : P6.5 et P6.6b en parallèle, puis P6.6a, puis P6.7.
       racine de l'arbre des topics (environ 640 ms) par la base des plages (P5.2b) ; passerelles MQTT-SN (206-396 ms) ;
       gestionnaires (260-480 ms) et files (410 ms) d'IBM MQ ; `/sip/stats` linéaire (agrégats précalculés).
       Hors banc : remesurer avec la méthode des pages `docs/perf/{mqtt,mqtt-sn,ibm-mq,sip}.md` et les compléter.
-- [~] **P6.6a** `perf/files-local` — Groupes `files` et `local` : `/objects/stats` à 6 jours (408 ms) et `/objects`
+- [x] **P6.6a** `perf/files-local` — Groupes `files` et `local` : `/objects/stats` à 6 jours (408 ms) et `/objects`
       (246 ms, trié par `o.id` sous plage alors que `first_ts` est celui de la plage, P5.2a, 2026-11-22) ; statistiques
       de Documents sous large plage ; index par adresse sur `objects` pour la fiche hôte (P5.12, 2026-12-06) ;
       statistiques des sessions FTP ; SSDP (`/ssdp/devices` en N+1, `/stats` sous réflexion) ; inondation de MAC
       aléatoires dans Ethernet (`count(DISTINCT)`, `q LIKE` ; le banc mixte est sous 150 ms, le pire cas forgé n'est
       pas mesuré, P5.4, 2026-11-22) ; ARP jamais mesuré sur le banc, `top_senders` environ 500 ms dans le pire cas
       forgé (P5.3, 2026-11-22).
+      Fusionnée le 2026-12-19 (migration 2700, aucune requête visée au-delà de 300 ms sur le banc). Suivis : préfiltre
+      `instr` des ensembles JSON d'Ethernet qui suppose un encodage identique serde_json / `json_group_array` (à commenter
+      ou à tester avec une valeur à point) ; cas `total == 0` de `rare_filter` (plan seulement).
 - [x] **P6.6b** `perf/web-traffic-ranges` — Groupes `web` et `traffic` sous plage : `/dns/servers` à 6 jours
       (1 325 ms, 166 ms à 24 h) ; `/summary` à 6 jours (651 ms, 200 ms à 24 h) ; `/http/stats` (286 ms à 6 jours),
       `/tls/stats`, `/dns/stats` et `/dns/pairs` (264 à 276 ms à 6 jours), `/tls/certificates` (218 ms à 24 h) ;
@@ -663,14 +666,22 @@ de sa taille. Ordre : P6.5 et P6.6b en parallèle, puis P6.6a, puis P6.7.
       d'import sur toute la session : étapes incrémentales quand c'est possible, budget des objets qui ne repart plus
       de zéro ; équivalence « A puis B » / « A+B » conservée table par table. Après P6.5, P6.6a et P6.6b. Aussi : très courte
       fenêtre entre le dernier contrôle du drapeau `import.append_running` dans `upgrade` et le lancement des étapes ;
-      pas de test moteur d'un échec avant la première écriture (P5.13, 2026-12-06).
+      pas de test moteur d'un échec avant la première écriture (P5.13, 2026-12-06). Aussi : `defer`
+      (`netsift-store-core/src/deferred.rs`) garde la définition déjà notée pour un nom d'index ; une session interrompue
+      par un ancien build avant son étape `indexes` puis complétée par un ajout recréerait l'ancienne définition (revue
+      P6.6a, 2026-12-19, performance seulement).
 
 ### Vague 6.C — Compléments fonctionnels (parallèle, après 6.A)
 
-- [~] **P6.8** `feat/report-coverage` — Rapports (ADR-045, ADR-046) : fichiers SMB (P5.25), MQTT chiffré (P5.15b),
+- [x] **P6.8** `feat/report-coverage` — Rapports (ADR-045, ADR-046) : fichiers SMB (P5.25), MQTT chiffré (P5.15b),
       MQTT-SN et IBM MQ, avec règles de risque testées si besoin ; aide de l'étendue qui répète « Toute la session ».
-- [~] **P6.9** `feat/servers-brokers` — Brokers MQTT et gestionnaires IBM MQ dans Servers (rôle et preuves, ADR-017) et
+      Fusionnée le 2026-12-19. Limite notée dans la spec : extension lue dans les 16 derniers caractères du chemin,
+      flux alternatifs `a.exe:flux` non vus.
+- [x] **P6.9** `feat/servers-brokers` — Brokers MQTT et gestionnaires IBM MQ dans Servers (rôle et preuves, ADR-017) et
       Open Ports ; serveur DHCP pirate signalé (incohérence option 54 / adresse source, P3.8).
+      Fusionnée le 2026-12-19 (ADR-053, migration 2800). Suivis : `signals_total` approximatif quand le filtre de
+      catégorie écarte des lignes au-delà des 200 lues ; mesurer l'auto-jointure des réponses DHCP sur une famine DHCP
+      (millions d'OFFER, `./x.sh bench`) ; au-delà de 100 signalements, une paire concurrente non listée compte deux fois.
 - [~] **P6.10** `feat/watch-rotation` — Surveillance de dossier (ADR-041) : noms réutilisés (`tcpdump -C -W`),
       compression après rotation, action « Terminer la surveillance » qui ajoute les derniers chunks fermés.
 - [ ] **P6.11** `feat/protocol-detection` — Détection hors port connu de FTP et SIP (heuristique stricte, comme MQTT) ;
@@ -702,7 +713,10 @@ de sa taille. Ordre : P6.5 et P6.6b en parallèle, puis P6.6a, puis P6.7.
       dans TLS à 1280 px. Aussi : badge « Auto-signé » coupé à 1280 px (P4.4, 2026-11-15) ; colonne Source de
       Credentials très large à 1920 px (P3.7, 2026-11-14) ; badges de méthode SIP en couleur d'accent (P5.6,
       2026-11-23) ; « Session entière » sur deux lignes dans le détail SMB de Servers à 1280 px (P5.20, 2026-11-23) et
-      rognée d'un caractère dans les colonnes Paires d'Ethernet à 768 px (P5.4, 2026-11-22).
+      rognée d'un caractère dans les colonnes Paires d'Ethernet à 768 px (P5.4, 2026-11-22). Revues du 2026-12-19 :
+      colonne « Last seen » de Servers hors de la plage (P6.9) ; entrée active de la barre latérale non défilée en vue
+      pour les vues du bas de la liste ; « Administrées localement » au pluriel sous une seule MAC
+      (`ui/src/i18n/macAddress.ts`, `ethernet.i18n.ts`) ; lignes avec badge « Local » plus hautes d'environ 4 px (P5.10).
 
 ### Non planifié (reliquat du tri P6.0)
 

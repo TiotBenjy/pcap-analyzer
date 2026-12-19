@@ -13,10 +13,22 @@
 //!   place. Any other file is read only once its size and modification time are the same as at
 //!   the previous listing, and, with [`WatchSettings::settle`], for that long (folders filled by a
 //!   copy or sync tool);
+//! - **reused names**: a ring (tcpdump `-C -W`, tcpdump `-G` with a name pattern that repeats)
+//!   rewrites files already read. When the newest capture is such a file, it is the one being
+//!   written and the last by name is closed; the rewritten files are new chunks once closed
+//!   ([`crate::append`] tells new content from a modification by its first packet);
+//! - **compression after the rotation**: a compressed file (`.gz`, `.zst`, `.lz4`) is never read
+//!   while its uncompressed original is listed (the compressor may be writing it), nor when it is
+//!   a copy of a chunk read (same name without the suffix, same modification time, as `gzip` and
+//!   `zstd` keep it); otherwise the append compares its first packet with the chunks read;
 //! - **grouping**: a pass appends every new closed file at once, and never less than
 //!   [`WatchSettings::interval`] after the end of the previous append, because each append runs
 //!   the end-of-import steps again over the whole session (ADR-040). Files that arrive during an
 //!   append are thus read together by the next one;
+//! - **finish** ([`Watch::finish`]): the files still new are appended once unchanged for
+//!   [`WatchSettings::finish_settle`], the files the capture tool may be writing included, without
+//!   waiting for the interval; files that keep changing for [`WatchSettings::finish_wait`] are
+//!   left out. Then the watch ends;
 //! - **errors**: a folder that cannot be listed, a refused chunk ([`AppendRefusal`]), a failed
 //!   append (disk full...) end the watch with a [`WatchError`]; the session keeps what was
 //!   appended (an append that fails leaves it `incomplete`, ADR-040).
@@ -33,7 +45,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use netsift_capture::chunkset::DEFAULT_MAX_FILES;
 use netsift_store::finalize::SESSION_FINALIZERS;
 use netsift_store::query::chunks_page;
-use netsift_store::{Catalog, PageRequest, Session, SessionId, SessionState, StoreError, Upgrade};
+use netsift_store::{
+    Catalog, ChunkStatus, PageRequest, Session, SessionId, SessionState, StoreError, Upgrade,
+};
 
 use crate::append::{AppendRefusal, AppendReport, append_files};
 use crate::error::EngineError;
@@ -48,6 +62,10 @@ pub const MAX_INTERVAL: Duration = Duration::from_hours(24);
 pub const DEFAULT_POLL: Duration = Duration::from_secs(5);
 /// Upper bound accepted by the API and the CLI for [`WatchSettings::settle`].
 pub const MAX_SETTLE: Duration = Duration::from_hours(1);
+/// Default of [`WatchSettings::finish_settle`].
+pub const FINISH_SETTLE: Duration = Duration::from_secs(10);
+/// Default of [`WatchSettings::finish_wait`].
+pub const FINISH_WAIT: Duration = Duration::from_mins(1);
 
 /// Longest wait of [`SystemClock::sleep`] between two checks of its wake condition.
 const SLEEP_SLICE: Duration = Duration::from_millis(100);
@@ -73,6 +91,12 @@ pub struct WatchSettings {
     pub settle: Duration,
     /// Files listed at most; past it the watch ends ([`WatchError::TooManyFiles`]).
     pub max_files: usize,
+    /// When finishing: time a file, the one the capture tool wrote last included, must keep the
+    /// same size and modification time before it is read (at least `settle`).
+    pub finish_settle: Duration,
+    /// When finishing: longest wait for the files that keep changing (a capture still running);
+    /// past it they are left out.
+    pub finish_wait: Duration,
 }
 
 impl Default for WatchSettings {
@@ -82,6 +106,8 @@ impl Default for WatchSettings {
             poll: DEFAULT_POLL,
             settle: Duration::ZERO,
             max_files: DEFAULT_MAX_FILES,
+            finish_settle: FINISH_SETTLE,
+            finish_wait: FINISH_WAIT,
         }
     }
 }
@@ -204,10 +230,13 @@ pub struct WatchStatus {
     /// New files of the folder not appended yet (the open file excluded): closed files waiting
     /// for the next append, or files not settled yet.
     pub pending: usize,
-    /// Name of the newest file, not read while the capture tool may be writing it.
+    /// Name of the file the capture tool is writing, not read while it may be (when finishing,
+    /// read once unchanged).
     pub open_file: Option<String>,
     /// An append is running.
     pub appending: bool,
+    /// The watch was asked to finish ([`Watch::finish`]): it appends the last files, then ends.
+    pub finishing: bool,
 }
 
 /// End of a watch: what it did, and the error that ended it (`None`: stopped by the caller).
@@ -277,7 +306,7 @@ pub fn folder_files(
     let first = list_folder(folder, max_files)?;
     std::thread::sleep(pause);
     let mut files = list_folder(folder, max_files)?;
-    let open_at = open_indices(&files);
+    let open_at = open_files(&files, &|_| false).indices;
     let mut open = Vec::new();
     let mut closed = Vec::new();
     for (i, f) in files.drain(..).enumerate() {
@@ -342,7 +371,7 @@ pub fn list_folder(folder: &Path, max_files: usize) -> Result<Vec<ListedFile>, W
 }
 
 /// Name without its compression suffix, when it has one.
-fn strip_compression(name: &str) -> Option<&str> {
+pub(crate) fn strip_compression(name: &str) -> Option<&str> {
     COMPRESSION_SUFFIXES.iter().find_map(|suffix| {
         let cut = name.len().checked_sub(suffix.len())?;
         let (stem, tail) = (name.get(..cut)?, name.get(cut..)?);
@@ -363,9 +392,19 @@ pub fn capture_name(name: &str) -> bool {
     base.is_empty() || CAPTURE_EXTENSIONS.contains(&base)
 }
 
-/// Indexes of the files the capture tool may be writing, among those named like captures: the
-/// newest by modification time (ties broken by name) and the last in natural name order.
-fn open_indices(files: &[ListedFile]) -> Vec<usize> {
+/// Files the capture tool may be writing, by index in a listing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct OpenFiles {
+    indices: Vec<usize>,
+    /// The one it writes in the usual case.
+    writing: Option<usize>,
+}
+
+/// The files the capture tool may be writing, among those named like captures: the newest by
+/// modification time (ties broken by name) and the last in natural name order. When the newest
+/// uncompressed capture is a name `reused` by a ring (read before, changed since), the tool went
+/// back to its first name: that file is the one it writes, and the last by name is closed.
+fn open_files(files: &[ListedFile], reused: &dyn Fn(&ListedFile) -> bool) -> OpenFiles {
     let captures = || {
         files
             .iter()
@@ -375,15 +414,24 @@ fn open_indices(files: &[ListedFile]) -> Vec<usize> {
     let by_name = |a: &ListedFile, b: &ListedFile| {
         natural_cmp(&a.name, &b.name).then_with(|| a.path.cmp(&b.path))
     };
+    let by_time =
+        |a: &ListedFile, b: &ListedFile| a.mtime_ns.cmp(&b.mtime_ns).then_with(|| by_name(a, b));
     let newest = captures()
-        .max_by(|(_, a), (_, b)| a.mtime_ns.cmp(&b.mtime_ns).then_with(|| by_name(a, b)))
+        .max_by(|(_, a), (_, b)| by_time(a, b))
         .map(|(i, _)| i);
-    let last = captures()
-        .max_by(|(_, a), (_, b)| by_name(a, b))
+    let ring = captures()
+        .filter(|(_, f)| strip_compression(&f.name).is_none())
+        .max_by(|(_, a), (_, b)| by_time(a, b))
+        .filter(|(_, f)| reused(f))
         .map(|(i, _)| i);
-    let mut out: Vec<usize> = newest.into_iter().chain(last).collect();
-    out.dedup();
-    out
+    let writing = ring.or_else(|| {
+        captures()
+            .max_by(|(_, a), (_, b)| by_name(a, b))
+            .map(|(i, _)| i)
+    });
+    let mut indices: Vec<usize> = newest.into_iter().chain(writing).collect();
+    indices.dedup();
+    OpenFiles { indices, writing }
 }
 
 /// Natural order of file names: digit runs compare as numbers (`cap.pcap9` < `cap.pcap10`), the
@@ -430,14 +478,31 @@ fn trim_zeros(s: &[u8]) -> &[u8] {
     s.get(n..).unwrap_or_default()
 }
 
-/// Size and modification time of a file recorded by the session.
+/// Size and modification time of a file.
 type FileKey = (u64, Option<i64>);
 
-/// Files of the session (chunk rows) by path.
+/// A file of the session: its latest chunk row (a name reused by a ring has several).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Known {
+    size: u64,
+    mtime_ns: Option<i64>,
+    /// The chunk was read (not a duplicate nor unreadable).
+    read: bool,
+}
+
+impl Known {
+    /// True when `f` is the file as the session recorded it.
+    fn matches(&self, f: &ListedFile) -> bool {
+        self.size == f.size
+            && (self.mtime_ns.is_none() || f.mtime_ns.is_none() || self.mtime_ns == f.mtime_ns)
+    }
+}
+
+/// Files of the session (latest chunk row of each path) by path.
 fn session_files(
     catalog: &Catalog,
     session: &SessionId,
-) -> Result<HashMap<String, FileKey>, WatchError> {
+) -> Result<HashMap<String, Known>, WatchError> {
     let gone = |e: StoreError| match e {
         StoreError::SessionNotFound(_) | StoreError::SessionFilesMissing { .. } => {
             WatchError::SessionGone
@@ -465,8 +530,17 @@ fn session_files(
             },
         )
         .map_err(gone)?;
+        // Pages follow the chunk ids: the latest row of a path wins.
         for row in page.items {
-            out.insert(row.path, (row.file_size, row.mtime_ns));
+            let read = matches!(row.status, ChunkStatus::Ok | ChunkStatus::Truncated);
+            out.insert(
+                row.path,
+                Known {
+                    size: row.file_size,
+                    mtime_ns: row.mtime_ns,
+                    read,
+                },
+            );
         }
         match page.next_cursor {
             Some(next) => cursor = Some(next),
@@ -479,7 +553,7 @@ fn session_files(
 #[derive(Default)]
 struct Memory {
     /// Files of the session by path.
-    known: HashMap<String, FileKey>,
+    known: HashMap<String, Known>,
     /// Files already given to an append that took nothing from them (copies of chunks of the
     /// session, files that are not captures), or read by an append.
     handled: HashSet<(PathBuf, u64, Option<i64>)>,
@@ -488,24 +562,33 @@ struct Memory {
     seen: HashMap<PathBuf, (FileKey, Duration, u64)>,
     /// End of the last append (clock of the watch).
     last_append_end: Option<Duration>,
+    /// When the watch was asked to finish (clock of the watch).
+    finishing_since: Option<Duration>,
 }
 
 impl Memory {
-    /// True when the session holds this file as it is now.
-    fn in_session(&self, f: &ListedFile) -> bool {
-        self.known
-            .get(f.path.to_string_lossy().as_ref())
-            .is_some_and(|&(size, mtime)| {
-                size == f.size && (mtime.is_none() || f.mtime_ns.is_none() || mtime == f.mtime_ns)
-            })
+    fn known(&self, path: &Path) -> Option<&Known> {
+        self.known.get(path.to_string_lossy().as_ref())
     }
 
-    /// True for a compressed copy of a chunk of the session (tcpdump `-z`, `gzip` after the
-    /// rotation): same folder, same name without the compression suffix.
+    /// True when the session holds this file as it is now.
+    fn in_session(&self, f: &ListedFile) -> bool {
+        self.known(&f.path).is_some_and(|k| k.matches(f))
+    }
+
+    /// True when the session read a chunk under this name and the file changed since: a ring
+    /// reuses its names (or the chunk was modified, which the append refuses).
+    fn reused(&self, f: &ListedFile) -> bool {
+        self.known(&f.path).is_some_and(|k| k.read && !k.matches(f))
+    }
+
+    /// True for a compressed copy of a chunk read (tcpdump `-z`, `gzip` after the rotation): same
+    /// folder, same name without the compression suffix, same modification time (`gzip` and
+    /// `zstd` keep that of the original). With another time, the append compares the content.
     fn compressed_copy(&self, f: &ListedFile) -> bool {
         strip_compression(&f.name).is_some_and(|stem| {
-            self.known
-                .contains_key(f.path.with_file_name(stem).to_string_lossy().as_ref())
+            self.known(&f.path.with_file_name(stem))
+                .is_some_and(|k| k.read && k.mtime_ns.is_some() && k.mtime_ns == f.mtime_ns)
         })
     }
 
@@ -542,6 +625,22 @@ impl Memory {
     }
 }
 
+/// A compressed file whose uncompressed original is listed: the compressor may be writing it,
+/// and the original is the cheaper copy to read.
+fn compressing(f: &ListedFile, listed: &HashSet<&Path>) -> bool {
+    strip_compression(&f.name)
+        .is_some_and(|stem| listed.contains(f.path.with_file_name(stem).as_path()))
+}
+
+/// What a pass leaves to the loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    /// Go on watching.
+    Continue,
+    /// The watch finished ([`Watch::finish`]): end it.
+    Finished,
+}
+
 /// A watch of `folder` for `session`.
 pub struct Watch<'a> {
     pub catalog: &'a Catalog,
@@ -557,10 +656,14 @@ pub struct Watch<'a> {
     /// Cancels the append that runs (the session keeps what it read, `incomplete`) and ends the
     /// watch, with [`WatchError::Cancelled`] unless `stop` is set too.
     pub cancel: &'a CancelToken,
+    /// Finishes the watch: the new files, the ones the capture tool may be writing included, are
+    /// appended once unchanged for [`WatchSettings::finish_settle`] (files that keep changing for
+    /// [`WatchSettings::finish_wait`] are left out), then the watch ends without error.
+    pub finish: &'a CancelToken,
 }
 
 impl Watch<'_> {
-    /// Watches until `stop` or `cancel`, or until an error.
+    /// Watches until `stop`, `cancel` or the end of a `finish`, or until an error.
     pub fn run(&self, observer: &mut dyn WatchObserver) -> WatchOutcome {
         let mut status = WatchStatus::default();
         let error = self.watch(&mut status, observer).err();
@@ -590,9 +693,17 @@ impl Watch<'_> {
             if self.cancel.is_cancelled() {
                 return Err(WatchError::Cancelled);
             }
+            if self.finish.is_cancelled() && memory.finishing_since.is_none() {
+                memory.finishing_since = Some(self.clock.now());
+                status.finishing = true;
+            }
             listing = listing.saturating_add(1);
             match self.pass(&folder, listing, &mut memory, status, observer) {
-                Ok(()) => failures = 0,
+                Ok(Pass::Continue) => failures = 0,
+                Ok(Pass::Finished) => {
+                    observer.status(status);
+                    return Ok(());
+                }
                 // A network share briefly unreachable: tried again at the next pass.
                 Err(WatchError::FolderUnavailable { reason })
                     if failures.saturating_add(1) < MAX_LISTING_FAILURES =>
@@ -603,9 +714,14 @@ impl Watch<'_> {
                 Err(e) => return Err(e),
             }
             observer.status(status);
-            let (stop, cancel) = (self.stop, self.cancel);
-            self.clock
-                .sleep(poll, &|| stop.is_cancelled() || cancel.is_cancelled());
+            let (stop, cancel, finish) = (self.stop, self.cancel, self.finish);
+            // A finish asked meanwhile starts at once; once started, it follows the polls.
+            let finishing = memory.finishing_since.is_some();
+            self.clock.sleep(poll, &|| {
+                stop.is_cancelled()
+                    || cancel.is_cancelled()
+                    || (!finishing && finish.is_cancelled())
+            });
         }
     }
 
@@ -616,44 +732,64 @@ impl Watch<'_> {
         memory: &mut Memory,
         status: &mut WatchStatus,
         observer: &mut dyn WatchObserver,
-    ) -> Result<(), WatchError> {
+    ) -> Result<Pass, WatchError> {
         let all = list_folder(folder, self.settings.max_files)?;
         let now = self.clock.now();
         memory.observe(&all, now, listing);
-        let open_at = open_indices(&all);
-        // The last capture by name: the file being written in the usual case.
-        status.open_file = open_at
-            .iter()
-            .filter_map(|&i| all.get(i))
-            .max_by(|a, b| natural_cmp(&a.name, &b.name))
+        let open = open_files(&all, &|f| memory.reused(f));
+        status.open_file = open
+            .writing
+            .and_then(|i| all.get(i))
             .map(|f| f.name.clone());
+        let finishing = memory.finishing_since;
+        // When finishing, the files the capture tool may be writing are read too, once unchanged.
         let files: Vec<&ListedFile> = all
             .iter()
             .enumerate()
-            .filter(|(i, _)| !open_at.contains(i))
+            .filter(|(i, _)| finishing.is_some() || !open.indices.contains(i))
             .map(|(_, f)| f)
+            .collect();
+        let listed: HashSet<&Path> = all.iter().map(|f| f.path.as_path()).collect();
+        let candidates: Vec<&ListedFile> = files
+            .iter()
+            .copied()
+            .filter(|f| memory.is_new(f) && !compressing(f, &listed))
             .collect();
         status.passes = status.passes.saturating_add(1);
         status.last_pass_ns = Some(self.clock.utc_ns());
-        status.pending = files.iter().filter(|f| memory.is_new(f)).count();
-        let settle = self.settings.settle;
-        let new: Vec<&ListedFile> = files
+        status.pending = candidates.len();
+        let settle = match finishing {
+            Some(_) => self.settings.settle.max(self.settings.finish_settle),
+            None => self.settings.settle,
+        };
+        let new: Vec<&ListedFile> = candidates
             .iter()
             .copied()
-            .filter(|f| memory.is_new(f) && memory.settled(f, now, listing, settle))
+            .filter(|f| memory.settled(f, now, listing, settle))
             .collect();
-        if new.is_empty() {
-            return Ok(());
+        if let Some(since) = finishing {
+            // Files still changing: waited for, up to `finish_wait`.
+            let waited = now.saturating_sub(since) >= self.settings.finish_wait;
+            if new.len() < candidates.len() && !waited {
+                return Ok(Pass::Continue);
+            }
+            if new.is_empty() {
+                return Ok(Pass::Finished);
+            }
+        } else {
+            if new.is_empty() {
+                return Ok(Pass::Continue);
+            }
+            let due = memory
+                .last_append_end
+                .is_none_or(|end| now.saturating_sub(end) >= self.settings.interval);
+            if !due {
+                return Ok(Pass::Continue);
+            }
         }
-        let due = memory
-            .last_append_end
-            .is_none_or(|end| now.saturating_sub(end) >= self.settings.interval);
         // Stopped meanwhile (a sleep woken by the stop, or a slow listing): no new append.
-        if !due || self.stop.is_cancelled() || self.cancel.is_cancelled() {
-            return Ok(());
-        }
-        if !observer.may_append() {
-            return Ok(());
+        if self.stop.is_cancelled() || self.cancel.is_cancelled() || !observer.may_append() {
+            return Ok(Pass::Continue);
         }
         // The last chunk of the session still in the folder goes with the new ones (it is
         // skipped by the append): a tcpdump `-C` set needs two files to be recognized as such.
@@ -662,11 +798,37 @@ impl Watch<'_> {
             .copied()
             .filter(|f| memory.in_session(f) && memory.settled(f, now, listing, settle))
             .max_by(|a, b| natural_cmp(&a.name, &b.name));
-        let mut input: Vec<PathBuf> = new.iter().map(|f| f.path.clone()).collect();
+        let input: Vec<PathBuf> = new.iter().map(|f| f.path.clone()).collect();
         let handled: Vec<_> = new.iter().map(|f| f.key()).collect();
 
         status.appending = true;
         observer.status(status);
+        let result = self.append(folder, input, anchor.map(|a| a.path.clone()), observer);
+        status.appending = false;
+        let previous_end = memory.last_append_end.replace(self.clock.now());
+        observer.appended(&result);
+        match self.settle_append(result, &candidates, handled, memory, status)? {
+            Settled::Appended => {}
+            // Nothing was read: the next append need not wait for the interval.
+            Settled::NothingNew => memory.last_append_end = previous_end,
+            Settled::Retry => return Ok(Pass::Continue),
+        }
+        Ok(if finishing.is_some() {
+            Pass::Finished
+        } else {
+            Pass::Continue
+        })
+    }
+
+    /// Appends `input`, with the last chunk of the session still in the folder (`anchor`) when
+    /// it is the same set.
+    fn append(
+        &self,
+        folder: &Path,
+        mut input: Vec<PathBuf>,
+        anchor: Option<PathBuf>,
+        observer: &mut dyn WatchObserver,
+    ) -> Result<AppendReport, EngineError> {
         let mut append = |files: &[PathBuf]| {
             append_files(
                 self.catalog,
@@ -678,25 +840,19 @@ impl Watch<'_> {
                 &mut |p| observer.progress(p),
             )
         };
-        let result = match anchor {
-            Some(anchor) => {
-                input.push(anchor.path.clone());
-                match append(&input) {
-                    // The new files are another set than the session's last chunk (a stray
-                    // capture next to the ring): judged on their own. Refused before any write.
-                    Err(EngineError::MultipleGroups { .. }) => {
-                        input.pop();
-                        append(&input)
-                    }
-                    other => other,
-                }
-            }
-            None => append(&input),
+        let Some(anchor) = anchor else {
+            return append(&input);
         };
-        status.appending = false;
-        memory.last_append_end = Some(self.clock.now());
-        observer.appended(&result);
-        self.settle_append(result, &files, handled, memory, status)
+        input.push(anchor);
+        match append(&input) {
+            // The new files are another set than the session's last chunk (a stray capture next
+            // to the ring): judged on their own. Refused before any write.
+            Err(EngineError::MultipleGroups { .. }) => {
+                input.pop();
+                append(&input)
+            }
+            other => other,
+        }
     }
 
     /// What an append leaves to the next passes; the errors that end the watch.
@@ -707,7 +863,7 @@ impl Watch<'_> {
         handled: Vec<(PathBuf, u64, Option<i64>)>,
         memory: &mut Memory,
         status: &mut WatchStatus,
-    ) -> Result<(), WatchError> {
+    ) -> Result<Settled, WatchError> {
         match result {
             Ok(report) => {
                 status.last_append_ns = Some(self.clock.utc_ns());
@@ -718,7 +874,7 @@ impl Watch<'_> {
                 memory.handled.extend(handled);
                 memory.known = session_files(self.catalog, self.session)?;
                 status.pending = files.iter().filter(|f| memory.is_new(f)).count();
-                Ok(())
+                Ok(Settled::Appended)
             }
             // Copies of chunks of the session, or files that are not captures: nothing to read.
             Err(
@@ -727,12 +883,12 @@ impl Watch<'_> {
             ) => {
                 memory.handled.extend(handled);
                 status.pending = files.iter().filter(|f| memory.is_new(f)).count();
-                Ok(())
+                Ok(Settled::NothingNew)
             }
             // Another append (from the user or the CLI) runs: retried at the next pass.
             Err(EngineError::AppendRefused(AppendRefusal::NotAppendable {
                 state: SessionState::Importing,
-            })) => Ok(()),
+            })) => Ok(Settled::Retry),
             Err(EngineError::AppendRefused(r)) => Err(WatchError::Refused(r)),
             Err(EngineError::MultipleGroups { .. }) => Err(WatchError::MultipleGroups),
             Err(EngineError::Input { source, .. }) => Err(WatchError::FolderUnavailable {
@@ -746,6 +902,17 @@ impl Watch<'_> {
             }),
         }
     }
+}
+
+/// End of an append, as the watch sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Settled {
+    /// New chunks were read.
+    Appended,
+    /// The files held nothing new (copies, not captures): never proposed again.
+    NothingNew,
+    /// The session was busy: the files are proposed again at the next pass.
+    Retry,
 }
 
 #[cfg(test)]
@@ -793,6 +960,10 @@ mod tests {
         }
     }
 
+    fn open_indices(files: &[ListedFile]) -> Vec<usize> {
+        open_files(files, &|_| false).indices
+    }
+
     #[test]
     fn the_newest_and_the_last_captures_are_open() {
         let files = [
@@ -821,6 +992,76 @@ mod tests {
         let files = [file("cap.pcap1.gz", Some(9)), file("cap.pcap2", Some(8))];
         assert_eq!(open_indices(&files), [0, 1]);
         assert_eq!(open_indices(&[]), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn a_ring_that_reuses_a_name_writes_the_newest_file() {
+        // tcpdump -C -W 3: ring.pcap0 rewritten after ring.pcap2.
+        let files = [
+            file("ring.pcap0", Some(9)),
+            file("ring.pcap1", Some(5)),
+            file("ring.pcap2", Some(7)),
+        ];
+        let reused = |f: &ListedFile| f.name == "ring.pcap0";
+        let open = open_files(&files, &reused);
+        assert_eq!(open.indices, [0]);
+        assert_eq!(open.writing, Some(0));
+        // Without a name read before, the last by name stays open (clock step).
+        let open = open_files(&files, &|_| false);
+        assert_eq!(open.indices, [0, 2]);
+        assert_eq!(open.writing, Some(2));
+        // A compressed file being written is the newest: still open, and the ring is seen on
+        // the newest uncompressed capture.
+        let files = [
+            file("ring.pcap0", Some(9)),
+            file("ring.pcap1.gz", Some(10)),
+            file("ring.pcap2", Some(7)),
+        ];
+        let open = open_files(&files, &reused);
+        assert_eq!(open.indices, [1, 0]);
+        assert_eq!(open.writing, Some(0));
+    }
+
+    #[test]
+    fn compressed_files_wait_for_their_original_to_go() {
+        let files = [file("cap.pcap1", Some(1)), file("cap.pcap1.gz", Some(2))];
+        let listed: HashSet<&Path> = files.iter().map(|f| f.path.as_path()).collect();
+        assert!(!compressing(&files[0], &listed));
+        assert!(compressing(&files[1], &listed));
+        let alone: HashSet<&Path> = [files[1].path.as_path()].into_iter().collect();
+        assert!(!compressing(&files[1], &alone));
+    }
+
+    #[test]
+    fn known_files_tell_rewritten_names_and_compressed_copies() {
+        let mut memory = Memory::default();
+        memory.known.insert(
+            "/w/cap.pcap1".to_owned(),
+            Known {
+                size: 10,
+                mtime_ns: Some(5),
+                read: true,
+            },
+        );
+        memory.known.insert(
+            "/w/cap.pcap2".to_owned(),
+            Known {
+                size: 10,
+                mtime_ns: Some(6),
+                read: false,
+            },
+        );
+        assert!(memory.in_session(&file("cap.pcap1", Some(5))));
+        assert!(!memory.reused(&file("cap.pcap1", Some(5))));
+        assert!(memory.reused(&file("cap.pcap1", Some(8))));
+        // Never read: not a ring.
+        assert!(!memory.reused(&file("cap.pcap2", Some(8))));
+        // gzip keeps the date of the original: a copy, never opened.
+        assert!(memory.compressed_copy(&file("cap.pcap1.gz", Some(5))));
+        assert!(!memory.is_new(&file("cap.pcap1.gz", Some(5))));
+        // Another date: the append compares the content; a chunk never read: new.
+        assert!(memory.is_new(&file("cap.pcap1.gz", Some(9))));
+        assert!(memory.is_new(&file("cap.pcap2.gz", Some(6))));
     }
 
     #[test]

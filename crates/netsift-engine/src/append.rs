@@ -24,8 +24,8 @@ use std::time::Instant;
 
 use netsift_capture::PacketSource;
 use netsift_capture::chunkset::{
-    Anomaly, AnomalyKind, ChunkGroup, ChunkSpan, ChunkStats, ContinuityConfig, InventoryEntry,
-    MemberStatus, timing_checks,
+    Anomaly, AnomalyKind, ChunkGroup, ChunkSpan, ChunkStats, ContinuityConfig, GroupKind,
+    InventoryEntry, MemberStatus, timing_checks,
 };
 use netsift_store::append::{Tail, read_tail};
 use netsift_store::finalize::SESSION_FINALIZERS;
@@ -216,31 +216,72 @@ fn unchanged(row: &ChunkRow, entry: &InventoryEntry) -> bool {
         && (row.head_hash.is_none() || row.head_hash == hex(entry))
 }
 
+/// True when the file of `entry`, at the path of the chunk `row` already read, holds new content
+/// under a reused name (tcpdump `-C -W` ring, tcpdump `-G` with a name pattern that repeats): its
+/// first packet comes after the last packet of `row`, or, without packets, it is smaller (a new
+/// file holding a header only). A chunk that grew or was edited keeps its first packet, so it
+/// stays a modification ([`AppendRefusal::Modified`]).
+fn rewritten(row: &ChunkRow, entry: &InventoryEntry) -> bool {
+    match entry.first_ts() {
+        Some(first) => row.last_ts.is_none_or(|last| first > last),
+        None => entry.size < row.file_size,
+    }
+}
+
+/// True when `entry` is a compressed copy of a chunk already read from the same folder (`gzip`
+/// or `zstd` after the rotation, tcpdump `-z`): its name is that of the chunk with a compression
+/// suffix and it starts with the same packet time. A compressed file that starts later holds new
+/// content (the name was reused, then compressed before the chunk was read).
+fn compressed_copy(tail: &Tail, entry: &InventoryEntry) -> bool {
+    let compressed = entry.capture().is_some_and(|m| m.info.compressed);
+    let Some(stem) = crate::watch::strip_compression(&entry.name).filter(|_| compressed) else {
+        return false;
+    };
+    let original = entry.path.with_file_name(stem);
+    let original = original.to_string_lossy();
+    tail.chunks.iter().any(|c| {
+        read_status(c.status)
+            && !c.compressed
+            && c.path == original
+            && c.first_ts.is_some()
+            && c.first_ts == entry.first_ts()
+    })
+}
+
+/// True when `entry` holds a chunk already read: same size and first 64 KiB (a copy under another
+/// name or folder), or its compressed copy.
+fn copy_of_read(tail: &Tail, entry: &InventoryEntry) -> bool {
+    compressed_copy(tail, entry)
+        || tail.chunks.iter().any(|c| {
+            read_status(c.status)
+                && c.file_size == entry.size
+                && c.head_hash.is_some()
+                && c.head_hash == hex(entry)
+        })
+}
+
 /// The new chunks of `group` (members already in the session removed) and the number skipped.
+///
+/// A path read before is compared with its latest row: a name reused by a ring holds several
+/// chunks over time.
 fn new_members(tail: &Tail, group: &ChunkGroup) -> Result<(ChunkGroup, usize), AppendRefusal> {
     let mut entries = Vec::new();
     let mut skipped = 0usize;
     for member in &group.members {
         let entry = &member.entry;
         let path = entry.path.to_string_lossy();
-        let same_path = tail.chunks.iter().find(|c| c.path == path);
-        let present = match same_path {
+        let present = match tail.chunks.iter().rfind(|c| c.path == path) {
             Some(row) if unchanged(row, entry) => true,
-            // Read before and changed since: reading it again would count its packets twice.
-            Some(row) if read_status(row.status) => {
+            // Read before and changed since, without new content: reading it again would count
+            // its packets twice.
+            Some(row) if read_status(row.status) && !rewritten(row, entry) => {
                 return Err(AppendRefusal::Modified {
                     name: entry.name.clone(),
                 });
             }
-            // Listed but never read (duplicate, ignored) and changed: a new chunk.
-            Some(_) => false,
-            // A copy of a chunk already read, under another name or folder.
-            None => tail.chunks.iter().any(|c| {
-                read_status(c.status)
-                    && c.file_size == entry.size
-                    && c.head_hash.is_some()
-                    && c.head_hash == hex(entry)
-            }),
+            // A name reused for new content, a file listed but never read (duplicate, ignored)
+            // that changed since, or a new name: new unless it holds a chunk already read.
+            _ => copy_of_read(tail, entry),
         };
         if present {
             skipped += 1;
@@ -251,10 +292,56 @@ fn new_members(tail: &Tail, group: &ChunkGroup) -> Result<(ChunkGroup, usize), A
     if entries.is_empty() {
         return Err(AppendRefusal::NothingNew);
     }
+    if names_restarted(tail, group, &entries) {
+        // A ring that went back to its first name: the numbers no longer follow the capture,
+        // the first packets do (as the reader does). Without them, no sequence check either.
+        for (_, seq) in &mut entries {
+            *seq = None;
+        }
+    }
     Ok((
         ChunkGroup::new(group.kind, group.label.clone(), entries),
         skipped,
     ))
+}
+
+/// Sequence number of the latest chunk of the session (not a duplicate), if it has one: the
+/// largest except in a ring that reuses its names (tcpdump `-C -W`).
+fn latest_seq(tail: &Tail) -> Option<u64> {
+    tail.chunks
+        .iter()
+        .rfind(|c| c.status != ChunkStatus::Duplicate)
+        .and_then(|c| u64::try_from(c.seq?).ok())
+}
+
+fn same_set(tail: &Tail, group: &ChunkGroup) -> bool {
+    tail.group.as_deref() == Some(group.label.as_str())
+        && tail.group_kind.as_deref() == Some(kind_name(group.kind))
+}
+
+/// True when the numbers of the new chunks went back (tcpdump `-C -W` ring that wrapped around):
+/// a number below that of the latest chunk of the same set, or numbers whose order is not that of
+/// the first packets.
+fn names_restarted(
+    tail: &Tail,
+    group: &ChunkGroup,
+    entries: &[(InventoryEntry, Option<u64>)],
+) -> bool {
+    let mut numbered: Vec<(u64, i64)> = entries
+        .iter()
+        .filter_map(|(e, seq)| Some(((*seq)?, e.first_ts()?)))
+        .collect();
+    if numbered.is_empty() {
+        return false;
+    }
+    let behind = latest_seq(tail)
+        .filter(|_| same_set(tail, group) || group.kind == GroupKind::TcpdumpRotation)
+        .is_some_and(|last| numbered.iter().any(|(seq, _)| *seq < last));
+    numbered.sort_unstable();
+    behind
+        || numbered
+            .windows(2)
+            .any(|w| matches!(w, [(_, a), (_, b)] if b < a))
 }
 
 /// Refusals that need the new chunks: start before the session, foreign link types.
@@ -323,14 +410,9 @@ fn static_findings(tail: &Tail, group: &ChunkGroup, base: u32) -> Vec<Anomaly> {
             });
         }
     }
-    let same_set = tail.group.as_deref() == Some(group.label.as_str())
-        && tail.group_kind.as_deref() == Some(kind_name(group.kind));
-    let old_max = tail
-        .chunks
-        .iter()
-        .filter(|c| c.status != ChunkStatus::Duplicate)
-        .filter_map(|c| u64::try_from(c.seq?).ok())
-        .max();
+    // The number of the latest chunk, which is the largest except in a ring that reuses its
+    // names (tcpdump `-C -W`): `0` after `9` is the next lap, not a hole.
+    let old_max = latest_seq(tail);
     let new_min = group
         .members
         .iter()
@@ -338,7 +420,9 @@ fn static_findings(tail: &Tail, group: &ChunkGroup, base: u32) -> Vec<Anomaly> {
         .filter(|(_, m)| !matches!(m.status, MemberStatus::Duplicate { .. }))
         .filter_map(|(i, m)| Some((m.seq?, u32::try_from(i).ok()?)))
         .min();
-    if same_set && let (Some(old), Some((new, local))) = (old_max, new_min) {
+    if same_set(tail, group)
+        && let (Some(old), Some((new, local))) = (old_max, new_min)
+    {
         let chunk = Some(base.saturating_add(local));
         if new == old {
             out.push(Anomaly {

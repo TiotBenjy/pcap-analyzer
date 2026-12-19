@@ -95,7 +95,7 @@ export default function WifiView() {
     const props = { sessionId, enabled: viewable, oneDay, ranged };
     content = (
       <div className="flex min-w-0 flex-col gap-4" data-testid="wifi-tabs">
-        <SegmentedControl label={t('views.wifi.tabs.label')} value={tab} options={options} onChange={setTab} />
+        <SegmentedControl label={t('views.wifi.tabs.label')} hideLabel value={tab} options={options} onChange={setTab} />
         {tab === 'access-points' && <AccessPointsCard {...props} />}
         {tab === 'broadcast' && <BroadcastCard {...props} />}
         {tab === 'client-links' && <ClientLinksCard {...props} />}
@@ -354,14 +354,14 @@ function ClientLinksCard({ sessionId, enabled, oneDay, ranged }: TabProps) {
         meta: { card: 'title' },
         accessorFn: (l) => l.source.mac,
         header: t('views.wifi.clientLinks.col.source'),
-        size: 240,
+        size: 180,
         cell: ({ row }) => <MacAddress address={row.original.source} withVendor />,
       },
       {
         id: 'destination',
         accessorFn: (l) => l.destination.mac,
         header: t('views.wifi.clientLinks.col.destination'),
-        size: 240,
+        size: 180,
         cell: ({ row }) => <MacAddress address={row.original.destination} withVendor />,
       },
       {
@@ -415,14 +415,14 @@ function ProbeRequestsCard({ sessionId, enabled, oneDay, ranged }: TabProps) {
         meta: { card: 'title' },
         accessorFn: (p) => p.station.mac,
         header: t('views.wifi.probeRequests.col.station'),
-        size: 240,
+        size: 200,
         cell: ({ row }) => <MacAddress address={row.original.station} withVendor />,
       },
       {
         id: 'ssid',
         accessorFn: (p) => p.ssid,
         header: t('views.wifi.probeRequests.col.ssid'),
-        size: 240,
+        size: 160,
         cell: ({ row }) =>
           row.original.wildcard ? (
             <Badge>{t('views.wifi.probeRequests.wildcard')}</Badge>

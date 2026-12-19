@@ -335,7 +335,7 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       identifiants par invite (en, fr, de, es, pt, nl) et par saisie sans écho sous `WILL ECHO` jugée sur la réponse
       du serveur ; mot de passe jamais dans le texte stocké (colonne `secrets`, recomposé par le détail seul), y
       compris après un trou de réassemblage. Suivis : voir phase 6.
-- [~] **P5.10** `feat/wifi` — **Reprise le 2026-12-09, périmètre réduit**. Abandonnée le 2026-12-02 (garde-fou
+- [x] **P5.10** `feat/wifi` — **Reprise le 2026-12-09, périmètre réduit**. Abandonnée le 2026-12-02 (garde-fou
       Opus sur la partie handshakes WPA / hc22000) ; reprise tentée avec un agent **Sonnet** le 2026-12-09, mais les
       garde-fous « cyber » de Sonnet 5.5 l'ont aussi arrêtée (`[cyber]`, AUP) — ces garde-fous jugent le contenu, pas
       la formulation, et couvrent la conversation de l'orchestrateur. **Décision utilisateur du 2026-12-09** : on
@@ -346,6 +346,10 @@ disposition et est soumise à l'utilisateur avant d'implémenter la vue.
       Références `private/wifi-2`..`wifi-5-*.png`, OUI de P5.4, décodage 802.11/radiotap existant
       (`netsift_dissect::wifi`). Entrée désactivée de la barre latérale à activer. Note : si le Cyber Verification
       Program / Defense Access est obtenu plus tard, le sous-onglet handshakes pourra être ajouté (suivi hors P5.10).
+      Fusionnée le 2026-12-19 (migration 1700 ; trames à FCS invalide ou en-tête tronqué ignorées). Suivis : SSID tronqué
+      à 768 px alors qu'il reste de la place ; liste de chiffrement sans libellé visible à 375 px (« All ») ; libellé
+      « Destination » décalé de 5 px à 375 px (Client to client) ; barre d'onglets dont la largeur varie de 3 px selon
+      l'onglet actif (composant `Tabs` commun).
 - [x] **P5.15a** `feat/mqtt` — Sans référence ; spec `specs/mqtt.md` validée le 2026-11-23 avec les recommandations
       de ses questions ouvertes (extrait de 512 octets, 10 000 paquets stockés par connexion, broker public d'après la
       catégorie d'adresse, seuil de 5 refus, `mqtt` pour TCP 1883). MQTT 3.1, 3.1.1 et 5.0 sur TCP (1883 et détection

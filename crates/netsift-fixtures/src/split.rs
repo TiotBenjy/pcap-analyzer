@@ -4,6 +4,7 @@
 //! the chunk (the real tools use the local wall clock at file creation).
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ use flate2::write::GzEncoder;
 use flate2::{Compression, GzBuilder};
 
 use crate::packet::Packet;
-use crate::time::compact_timestamp;
+use crate::time::{NS_PER_SEC, compact_timestamp, utc_from_unix};
 use crate::writer::{
     Compress, Encoding, FileFormat, Interface, PcapNgWriter, PcapWriter, encode_with_interfaces,
     header_size, lz4_frame_info, record_size, resolve_interfaces, zstd,
@@ -44,13 +45,24 @@ pub enum Naming {
     Editcap,
     /// tcpdump `-C`: `prefix.ext`, then `prefix.ext1`, `prefix.ext2`, ...
     TcpdumpC,
+    /// tcpdump `-C` with `-W files`: a ring of `files` names, `prefix.ext0` to
+    /// `prefix.ext{files - 1}` zero-padded to the width of `files - 1` (`-W 12`: `prefix.ext00`
+    /// to `prefix.ext11`), then the names are reused from the first one. Chunks past the first
+    /// lap therefore share their name with an earlier chunk: write them one by one
+    /// ([`Chunk::encode`]), as the capture tool overwrites them.
+    TcpdumpRing { files: u64 },
+    /// tcpdump `-G` with a `strftime` name: the pattern is expanded with the UTC time of the
+    /// first packet of the chunk (`%Y`, `%m`, `%d`, `%H`, `%M`, `%S`, `%%`). A pattern without the
+    /// date repeats its names (`cap-%M.pcap`: every hour). `prefix` and `extension` are not
+    /// used; a compression suffix is appended for compressed chunks.
+    TcpdumpG(&'static str),
 }
 
 impl Naming {
     fn default_start(self) -> u64 {
         match self {
             Self::Dumpcap | Self::DumpcapNameTimeNum | Self::TcpdumpC => 1,
-            Self::Editcap => 0,
+            Self::Editcap | Self::TcpdumpRing { .. } | Self::TcpdumpG(_) => 0,
         }
     }
 }
@@ -266,6 +278,7 @@ fn chunk_number(opts: &SplitOptions, index: usize) -> u64 {
     match opts.naming {
         Naming::TcpdumpC if index == 0 => 0,
         Naming::TcpdumpC => start + index as u64 - 1,
+        Naming::TcpdumpRing { files } => (start + index as u64) % files.max(1),
         _ => start + index as u64,
     }
 }
@@ -315,7 +328,58 @@ fn file_name(opts: &SplitOptions, enc: &Encoding, index: usize, number: u64, ts_
         Naming::DumpcapNameTimeNum => format!("{prefix}_{ts}_{number:05}{dot_ext}{gz}"),
         Naming::TcpdumpC if index == 0 => format!("{prefix}{dot_ext}{gz}"),
         Naming::TcpdumpC => format!("{prefix}{dot_ext}{number}{gz}"),
+        Naming::TcpdumpRing { files } => {
+            let width = ring_width(files);
+            format!("{prefix}{dot_ext}{number:0width$}{gz}")
+        }
+        Naming::TcpdumpG(pattern) => format!("{}{gz}", strftime(pattern, ts_ns)),
     }
+}
+
+/// Digits of the numbers of a tcpdump `-W` ring: those of `files - 1` (tcpdump `getWflagChars`).
+fn ring_width(files: u64) -> usize {
+    let mut last = files.saturating_sub(1);
+    let mut width = 0;
+    while last > 0 {
+        width += 1;
+        last /= 10;
+    }
+    width.max(1)
+}
+
+/// `pattern` with `%Y`, `%m`, `%d`, `%H`, `%M`, `%S` (UTC time of `ts_ns`) and `%%` expanded;
+/// other sequences are kept as they are.
+fn strftime(pattern: &str, ts_ns: i64) -> String {
+    let t = utc_from_unix(ts_ns.div_euclid(NS_PER_SEC));
+    let mut out = String::with_capacity(pattern.len() + 8);
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        let field = match chars.next() {
+            Some('Y') => Some((t.year, 4)),
+            Some('m') => Some((i64::from(t.month), 2)),
+            Some('d') => Some((i64::from(t.day), 2)),
+            Some('H') => Some((i64::from(t.hour), 2)),
+            Some('M') => Some((i64::from(t.minute), 2)),
+            Some('S') => Some((i64::from(t.second), 2)),
+            Some('%') | None => None,
+            Some(other) => {
+                out.push('%');
+                out.push(other);
+                continue;
+            }
+        };
+        match field {
+            Some((value, width)) => {
+                let _ = write!(out, "{value:0width$}");
+            }
+            None => out.push('%'),
+        }
+    }
+    out
 }
 
 /// Writes planned chunks into `dir` (created if needed); returns the paths in chunk order.

@@ -1901,13 +1901,15 @@ acceptée : la remplacer par une nouvelle qui la référence.
     nom de la session surveillée ; liste rafraîchie toutes les 3 s tant qu'une surveillance est active.
 - Conséquences :
   - le dernier chunk d'une capture terminée reste le dernier par nom et n'est jamais lu par la surveillance :
-    une fois la capture arrêtée, l'utilisateur l'ajoute par « Ajouter des chunks » (ADR-040) ; de même, un
+    une fois la capture arrêtée, l'utilisateur l'ajoute par « Ajouter des chunks » (ADR-040) ou « Terminer »
+    (ADR-054) ; de même, un
     fichier daté dans le futur ou un chunk fermé plus récent que le suivant (recul d'horloge) attend qu'un
     fichier plus récent apparaisse ;
   - l'étape 2 de l'assistant inventorie le dossier (`/sessions/import/scan`), donc lit l'en-tête et le premier
     paquet du fichier en cours d'écriture, sans rien enregistrer : seul l'import puis la surveillance
     n'y touchent pas ;
-  - un anneau qui réutilise ses noms (tcpdump `-C` avec `-W`) réécrit des chunks déjà lus : refus `modified` ;
+  - un anneau qui réutilise ses noms (tcpdump `-C` avec `-W`) réécrit des chunks déjà lus : refus `modified`
+    (pris en charge depuis ADR-054) ;
     l'anneau de dumpcap (`-b files:N`) supprime les anciens fichiers et en crée de nouveaux, il est pris en
     charge (les chunks supprimés restent dans la session, mais Save PCAP ne peut plus les relire) ;
   - chaque ajout coûte au moins la phase `finalizing` de toute la session (suivi de P5.13) : l'intervalle le
@@ -2442,3 +2444,115 @@ acceptée : la remplacer par une nouvelle qui la référence.
   session dont l'étape `servers` est antérieure à la version 4 lit les vues sources (plus lent, jamais faux,
   ADR-023). Deux serveurs de segments différents qui ne répondent jamais à une même transaction ne sont pas
   signalés.
+
+## ADR-054 — Surveillance d'un dossier : noms réutilisés, compression après rotation, fin de la surveillance
+
+- Contexte : P6.10. La surveillance (ADR-041) refusait (`modified`) un anneau qui réutilise ses noms (tcpdump
+  `-C N -W M`, qui réécrit `file0` à `file(M-1)` ; tcpdump `-G` dont le motif `strftime` se répète, comme
+  `cap-%M.pcap`), tenait toujours pour ouvert le dernier fichier par nom (dans un anneau, il est fermé dès le
+  premier retour au premier nom), et ne savait reconnaître une copie compressée après rotation que par son nom,
+  ce qui perd en silence le contenu d'un nom réutilisé puis compressé avant d'être lu. Enfin, le dernier chunk
+  d'une capture terminée devait être ajouté à la main.
+- Décision :
+  - **nouveau contenu sous un nom déjà lu** (`netsift_engine::append`, donc aussi l'ajout manuel) : un fichier
+    au chemin d'un chunk lu et qui a changé est un **nouveau chunk** si son premier paquet est postérieur au
+    dernier paquet de la dernière ligne `chunks` de ce chemin (sans paquet : s'il est plus petit, un en-tête
+    seul). Un chunk qui a grandi ou a été modifié garde son premier paquet : il reste refusé (`modified`). Le
+    critère est le contenu, pas la taille, la date ni l'empreinte des 64 premiers Kio, qui changent dans les
+    deux cas. Un chemin a donc plusieurs lignes `chunks` au fil des tours ; la plus récente sert de référence.
+    Un fichier réécrit qui contient un chunk déjà lu (copie, copie compressée) reste ignoré ;
+  - **ordre d'un anneau** : quand des nouveaux chunks numérotés repartent en arrière (numéro inférieur à celui
+    du dernier chunk du même jeu ou égal à lui, ou numéros dans un autre ordre que les premiers paquets), ils sont ordonnés
+    par premier paquet et enregistrés sans numéro de séquence : pas de « numéro manquant » ni de « numéro
+    réutilisé » au passage du dernier nom au premier, identifiants de chunks dans l'ordre de la capture. Le
+    contrôle de numérotation à la jonction ne regarde que le numéro du dernier chunk de la session. Le même jeu
+    est celui du premier import, ou, pour tcpdump `-C`, le même nom de base dans le même dossier que le dernier
+    chunk de la session (un premier import qui n'a pris qu'un fichier de l'anneau est un préfixe commun) ;
+  - **fichier en cours d'écriture** : si la capture non compressée la plus récente porte un nom déjà lu et qui a
+    changé depuis, l'outil est revenu à ce nom : c'est lui qu'il écrit, et le dernier par nom est fermé. À date
+    égale (horodatage grossier de FAT, HFS+ ou d'un partage : `file0` tronqué dans la seconde de la dernière
+    écriture de `file2`), le nom réutilisé passe pour le plus récent. Un fichier lu puis modifié à la main
+    pendant la capture passerait pour ce retour : le dernier par nom, encore écrit, pourrait alors être lu s'il
+    n'a pas changé entre deux passages, puis refusé (`modified`) quand il grandit ;
+  - **nom plus petit jamais lu** (premier tour d'un tcpdump `-G` dont le motif se répète : `cap-%M` lancé à
+    10:30 passe de `cap-59` à `cap-00`) : le dernier par nom (`cap-59`) n'est plus tenu pour ouvert quand la
+    capture non compressée la plus récente (`cap-00`) **suit le même motif de noms** (noms comparés une fois
+    chaque suite de chiffres remplacée par un même jeton et le suffixe de compression retiré) et que l'outil
+    est passé à elle : elle est **apparue après** le dernier par nom, dans un listing qui ne précède pas son
+    dernier changement (la rotation), ou elle a été **vue grandir** après ce dernier changement (surveillance
+    démarrée alors que les deux existaient). Un fichier d'un autre nom (copie en cours, fichier daté dans le
+    futur) ne libère jamais le dernier par nom ; le chunk précédent après un recul d'horloge non plus (il est
+    apparu avant le dernier par nom et ne change plus). Tant que le dernier par nom est retenu pour son seul
+    nom alors qu'il n'est pas la capture la plus récente, **les fichiers fermés plus récents que lui (date)
+    attendent** : ils le suivraient dans la capture, et une session ne prend jamais un chunk qui commence avant
+    sa fin (`overlap`). Le lot attendu est ajouté d'un coup, ordonné par premier paquet, quand le dernier par
+    nom est libéré, quand l'anneau est détecté ou à « Terminer ». La même règle vaut pour l'import qui démarre
+    une surveillance (`folder_files`, deux listings) ;
+  - **compresseur** : la capture **non compressée la plus récente est toujours ouverte**, en plus de la plus
+    récente et du dernier par nom : un compresseur n'écrit jamais de fichier non compressé, et son `.gz` en
+    cours d'écriture (daté du moment) ou daté comme l'original dans la seconde de la rotation peut être à la
+    fois le plus récent et le dernier par nom (`ring.pcapng2.gz` pendant que l'anneau réécrit `ring.pcapng0`,
+    `cap-59.pcap.gz` pendant que `-G` écrit `cap-00`). L'état affiche alors ce fichier comme celui en cours ;
+  - **horodatage grossier** : les captures datées comme la plus récente sont ouvertes aussi (`cap-59` fermé et
+    `cap-00` créé dans la même seconde), sauf celles apparues avant une autre de ces captures (`cap.pcap9`
+    fermé quand `cap.pcap10` apparaît dans la même seconde) ;
+  - **compression après rotation** (tcpdump `-z`, `gzip`, `zstd` d'un chunk fermé) : un fichier compressé
+    (`.gz`, `.zst`, `.lz4`) n'est **jamais lu tant que son original non compressé est listé** (le compresseur
+    l'écrit peut-être ; l'original, complet, est lu). Une fois l'original supprimé, il n'est pas proposé s'il a
+    la date de modification du chunk lu sous ce nom (`gzip` et `zstd` la conservent), sans être ouvert ; avec
+    une autre date, il est proposé à l'ajout, qui l'ignore si son premier paquet est celui du chunk lu (copie,
+    `nothing-new` sans erreur ni délai d'intervalle) et le lit sinon (nom réutilisé puis compressé avant
+    lecture, ou original jamais lu) ;
+  - **terminer la surveillance** : `POST /sessions/{id}/watch/finish` (202 avec l'état, 409 sans surveillance
+    active ; `netsift_engine::watch::Watch::finish`), action « Terminer » de la carte de surveillance, distincte
+    d'« Arrêter » (`DELETE`, qui arrête sans rien ajouter). Les nouveaux fichiers, **y compris ceux que l'outil
+    peut écrire**, sont ajoutés en un dernier ajout, sans attendre l'intervalle, une fois inchangés (taille et
+    date) depuis `finish_settle` (10 s, au moins le délai de stabilité de la surveillance), mesurés par
+    l'horloge injectée de la surveillance et non par la date des fichiers (un partage réseau peut avoir une
+    autre horloge). Si un fichier change encore après `finish_wait` (60 s : la capture tourne toujours), les
+    fichiers stables sont ajoutés et lui est laissé de côté (compté dans `pending`). Puis la surveillance se
+    termine sans erreur et garde son état (`WatchInfo.finishing`, `active` faux) jusqu'à « Effacer ». « Arrêter »
+    reste possible pendant la fin ; une erreur de l'ajout final s'affiche comme toute erreur.
+- Conséquences :
+  - aucun fichier que l'outil de capture écrit n'est lu tant qu'un seul outil écrit dans le dossier (ADR-041) :
+    un fichier n'est lu qu'inchangé entre deux listings (et, en fin de surveillance, pendant `finish_settle`),
+    et un fichier écrit par un autre outil (copie) ne libère pas le dernier par nom. « Terminer » suppose que
+    la capture est arrêtée : un outil qui n'écrit plus depuis 10 s mais n'a pas fermé son fichier le verra lu
+    tel quel, et un ajout manuel ultérieur du même fichier grandi serait refusé (`modified`) ;
+  - un premier tour `-G` qui revient à un nom plus petit n'est ni refusé ni perdu, même sur un lien peu actif :
+    le fichier créé à la rotation libère le dernier par nom sans avoir à grandir. Reste un cas : surveillance
+    démarrée quand le nom plus petit existe déjà et qu'il ne grandit pas (tcpdump sans `-U` garde jusqu'à
+    environ 4 Kio en tampon, une capture filtrée peu active n'écrit rien pendant des minutes) : le dernier par
+    nom reste retenu, rien n'est ajouté, jusqu'au fichier suivant (une période `-G` plus tard, s'il arrive un
+    paquet) ou « Terminer » ; si le fichier suivant créé par l'outil est ce nom retenu lui-même, son premier
+    contenu est perdu. `tcpdump -U` (écriture à chaque paquet) l'évite ;
+  - erreurs d'utilisation hors ADR-041 (un seul outil par dossier) : une copie à la main qui suit le motif des
+    noms (`cp cap-31.pcap cap-07.pcap` pendant que `cap-45` est écrit sans grossir) passe pour la rotation et
+    libère aussitôt le dernier par nom ; deux tcpdump dans le même dossier dont les motifs ne diffèrent que par
+    des chiffres (`eth0-%M`, `eth1-%M`) ont le même motif : la rotation de l'un libère le fichier en cours de
+    l'autre ;
+  - un fichier copié daté dans le futur et nommé après la capture (`z-old.pcap`) est à la fois le plus récent
+    et le dernier par nom : le fichier que l'outil écrit n'est alors ni l'un ni l'autre et peut être lu s'il ne
+    change pas entre deux listings (comme avant, ADR-041 : un seul outil par dossier) ;
+  - un nom réutilisé figure une fois par tour dans la vue Sources et la section Sources du rapport
+    (`netsift-report/src/collect/overview.rs`), avec la taille et l'empreinte des 64 premiers Kio de ce tour :
+    seul le dernier tour correspond au fichier sur disque, les précédents paraissent modifiés à qui les compare ;
+  - Save PCAP ne peut plus relire un tour réécrit (comme les fichiers supprimés par l'anneau de dumpcap,
+    ADR-041) : un export qui le touche échoue (`source changed`), un export des tours encore sur disque passe ;
+  - l'import d'un dossier d'anneau qui a déjà bouclé (sans surveillance) ordonne toujours ses chunks par numéro (le lecteur
+    suit les horodatages, mais des numéros manquants sont signalés à tort) : hors périmètre ;
+  - tests : `netsift-engine/tests/watch.rs` (anneau tcpdump `-W 3` sur deux tours, avec et sans `-z gzip`, et
+    motifs `-G` `cap-%M` qui se répètent, dont des premiers tours qui commencent en milieu de cycle — blocs de
+    20 min depuis la minute 45 ou 59, avec et sans écriture visible entre deux listings, de 10 min de la
+    minute 40 à 10, surveillance démarrée pendant l'écriture du premier fichier —, comparés table par table à
+    l'import unique ; anneau compressé dans la seconde de sa rotation et compression lente du dernier nom qui ne
+    font jamais lire le fichier en cours ; fichiers fermés qui attendent le dernier nom retenu, à l'import (`folder_files`, avec
+    libération pendant la pause) et jusqu'à « Terminer » ; copie en cours qui ne libère pas le chunk ouvert ;
+    rotation dans la même seconde ; chunk réécrit sans paquet postérieur refusé ; fichier en cours de compression jamais lu,
+    copie à la même date ignorée, chunk compressé avant lecture lu une fois ; copie compressée à une autre date
+    comparée par contenu ; « Terminer » qui ajoute le dernier chunk sans attendre l'intervalle, demandé pendant
+    un ajout, interrompu par « Arrêter », qui laisse un fichier qui change encore, qui compte les fichiers
+    apparus pendant l'ajout final, qui finit sans rien de nouveau), tests unitaires (fichiers ouverts d'un
+    anneau, égalité de dates, nom plus petit, motif de noms, compression, noms réutilisés, retour des numéros d'un même jeu),
+    fixtures `Naming::TcpdumpRing` et `Naming::TcpdumpG`, test de l'API
+    (`finishing_a_watch_appends_the_last_chunk`) et de la vue Captures.

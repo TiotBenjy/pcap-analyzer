@@ -82,7 +82,7 @@ petit fichier coupé avant son premier bloc complet est signalé illisible (`unr
 ## Tests obligatoires (pcaps synthétiques via `netsift-fixtures`)
 
 Le crate de fixtures sait découper un scénario en chunks par taille **ou** par durée, avec les
-conventions de nommage dumpcap (les deux ordres), editcap et tcpdump `-C`. Cas à couvrir :
+conventions de nommage dumpcap (les deux ordres), editcap, tcpdump `-C`, tcpdump `-C -W` (anneau) et `-G` (motif `strftime`). Cas à couvrir :
 
 - flux TCP HTTP coupé au milieu d'une requête entre deux chunks -> une seule transaction ;
 - requête DNS dans le chunk N, réponse dans le chunk N+1 -> une transaction appariée ;
@@ -144,14 +144,45 @@ fermés.
 4. **Erreurs** : dossier disparu ou démonté, chunk refusé (chevauchement, types de lien, chunk lu modifié),
    ajout en échec (disque plein) : la surveillance s'arrête, l'erreur reste visible, la session garde ce qui a
    été ajouté.
+5. **Noms réutilisés** (P6.10, ADR-054 : tcpdump `-C N -W M`, qui réécrit `file0` à `file(M-1)` ; tcpdump `-G`
+   dont le motif se répète, `cap-%M.pcap`) : un fichier au nom d'un chunk lu qui a changé est un **nouveau
+   chunk** si son premier paquet suit le dernier paquet lu sous ce nom ; sinon (fichier qui a grandi ou modifié)
+   il est refusé (`modified`), sans double lecture. Quand la capture la plus récente est un nom déjà lu qui a
+   changé, c'est elle que l'outil écrit : le dernier par nom est fermé (à date égale, sur un système de
+   fichiers à horodatage grossier, le nom réutilisé l'emporte). Un lot qui repasse du dernier nom au premier
+   est ordonné par premier paquet, sans numéros (ni numéro manquant ni numéro réutilisé signalé).
+   Premier tour d'un motif `-G` qui revient à un nom plus petit jamais lu (`cap-%M` lancé à 10:30 : `cap-59`
+   puis `cap-00`) : le dernier par nom n'est plus tenu pour ouvert dès que la capture la plus récente, du même
+   motif de noms (chiffres mis à part), est apparue après lui à la rotation ou a grandi après lui ; une copie
+   d'un autre nom ne le libère jamais. Jusque-là, les fichiers fermés plus récents que lui attendent (ils le
+   suivent dans la capture), puis sont ajoutés avec lui, ordonnés par premier paquet. Ni chevauchement refusé
+   ni tour perdu. Les captures datées dans la même seconde que la plus récente sont ouvertes aussi, et la
+   capture non compressée la plus récente l'est toujours (un `.gz` en cours d'écriture peut être le plus récent
+   et le dernier par nom).
+6. **Compression après rotation** (tcpdump `-z`, `gzip` ou `zstd` d'un chunk fermé) : un fichier compressé
+   n'est jamais lu tant que son original est dans le dossier (le compresseur l'écrit) ; l'original est lu.
+   Une fois l'original supprimé, la copie compressée d'un chunk lu est ignorée sans être ouverte si elle a sa
+   date (`gzip` et `zstd` la gardent), sinon l'ajout compare son premier paquet à celui du chunk lu (copie
+   ignorée). Si l'outil compresse avant que la surveillance ait lu le chunk, c'est la copie compressée qui est
+   lue, une fois.
+7. **Terminer** (`POST /sessions/{id}/watch/finish`, bouton « Terminer ») : ajoute les nouveaux fichiers, y
+   compris celui que l'outil écrivait, une fois inchangés depuis 10 s, sans attendre l'intervalle, puis arrête
+   la surveillance (état « Terminée » jusqu'à « Effacer »). Un fichier qui change encore au bout de 60 s
+   (capture pas arrêtée) est laissé de côté. « Arrêter » arrête sans rien ajouter.
 
-Limites : le dernier chunk d'une capture terminée reste « ouvert » (l'ajouter à la main une fois la capture
-arrêtée), comme un fichier daté dans le futur ou un chunk daté après le suivant (recul d'horloge) tant
-qu'aucun fichier plus récent n'apparaît ; un anneau qui réutilise ses noms (tcpdump `-C -W`) n'est pas pris
-en charge ; un seul outil de capture par dossier. Compression après rotation (tcpdump `-z gzip`) : le chunk
-est lu non compressé quand le suivant apparaît ; sa copie compressée (même nom suffixé `.gz`, `.zst` ou
-`.lz4`) est ignorée, mais si l'outil compresse avant que la surveillance ait lu le chunk (intervalle long)
-et supprime l'original, c'est la copie compressée qui est lue. L'étape 2 de l'assistant inventorie le
+Limites : sans « Terminer », le dernier chunk d'une capture terminée reste « ouvert » (l'ajouter à la main
+une fois la capture arrêtée), comme un fichier daté dans le futur ou un chunk daté après le suivant (recul
+d'horloge) tant qu'aucun fichier plus récent n'apparaît ; au premier tour d'un motif `-G` qui revient à un
+nom plus petit, si la surveillance démarre quand ce nom existe déjà et qu'il ne grandit pas (tcpdump sans
+`-U` garde environ 4 Kio en tampon), rien n'est ajouté jusqu'au fichier suivant ou « Terminer », et le premier
+contenu du dernier nom est perdu si l'outil le réécrit avant d'avoir créé un autre fichier (`tcpdump -U`
+l'évite) ; un fichier copié daté dans le futur et nommé après la capture masque le fichier en cours ; une copie
+à la main qui suit le motif des noms, ou un second tcpdump au motif voisin (`eth0-%M`, `eth1-%M`), passe pour
+une rotation (un seul outil par dossier) ; les anciens tours d'un nom
+réutilisé apparaissent « modifiés » dans la vue Sources et le rapport, et Save PCAP ne peut plus les relire ;
+un seul outil de capture par dossier. L'étape 2 de l'assistant inventorie le
 dossier : elle lit l'en-tête et le premier paquet du fichier en cours d'écriture, sans rien enregistrer. La surveillance ne survit pas à l'arrêt de l'application. Tests :
 `netsift-engine/tests/watch.rs` (horloge simulée) : dossier qui grandit égal à l'import unique, fichier
-ouvert jamais lu, regroupement, arrêt, annulation, dossier disparu, refus.
+ouvert jamais lu, regroupement, arrêt, annulation, dossier disparu, refus ; anneau `-W` et motif `-G` qui se
+répète égaux à l'import unique, compression après rotation, « Terminer » (fixtures `Naming::TcpdumpRing` et
+`Naming::TcpdumpG`).

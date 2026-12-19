@@ -455,6 +455,7 @@ describe('Import wizard', () => {
       pending: 0,
       open_file: null,
       appending: false,
+      finishing: false,
       error: null,
     });
     await user.click(within(dialog).getByRole('button', { name: 'Start watching' }));

@@ -135,6 +135,8 @@ pub fn run(
         clock,
         stop,
         cancel: stop,
+        // Ctrl-C stops the watch; finishing is offered by the API and the UI.
+        finish: &CancelToken::new(),
     }
     .run(&mut Printer { err, pending: 0 });
     let status = &outcome.status;

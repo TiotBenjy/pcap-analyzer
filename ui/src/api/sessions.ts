@@ -81,6 +81,15 @@ export function startWatch(id: string, req: WatchRequest): Promise<WatchInfo> {
   return apiSend('POST', `${sessionPath(id)}/watch`, req);
 }
 
+/**
+ * Finishes the folder watch of a session (ADR-054): its last files, the one the capture tool wrote
+ * last included once unchanged, are added, then it ends and keeps its state until dismissed.
+ * 409 without a watch running.
+ */
+export function finishWatch(id: string): Promise<WatchInfo> {
+  return apiSend('POST', `${sessionPath(id)}/watch/finish`);
+}
+
 /** Stops the folder watch of a session (after the append that runs) and forgets its state. */
 export function stopWatch(id: string): Promise<void> {
   return apiSendEmpty('DELETE', `${sessionPath(id)}/watch`);

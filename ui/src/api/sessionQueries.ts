@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { PageParams } from './sessions';
 import {
   deleteSession,
+  finishWatch,
   getSession,
   listAnomalies,
   listChunks,
@@ -109,6 +110,17 @@ export function useStopWatch() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => stopWatch(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: sessionKeys.all });
+    },
+  });
+}
+
+/** Finishes the folder watch of a session: adds its last chunks, then ends it (ADR-054). */
+export function useFinishWatch() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => finishWatch(id),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: sessionKeys.all });
     },

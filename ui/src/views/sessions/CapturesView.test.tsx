@@ -62,6 +62,7 @@ describe('Captures view', () => {
       pending: 2,
       open_file: 'ring_00012_20261110120000.pcapng',
       appending: false,
+      finishing: false,
       error: null,
     };
     m.listSessions.mockResolvedValue(
@@ -96,6 +97,54 @@ describe('Captures view', () => {
       expect(m.stopWatch).toHaveBeenCalledWith('01JC0FFEE0000000000000000A');
     });
     expect(within(failed).getByRole('button', { name: 'Dismiss the stopped watch of dmz-tap' })).toBeEnabled();
+  });
+
+  it('finishes a folder watch and shows when it is finished', async () => {
+    const watch = {
+      path: '/captures/office',
+      active: true,
+      interval_s: 60,
+      settle_s: 0,
+      started_us: 1_700_000_000_000_000,
+      last_pass_us: 1_700_000_100_000_000,
+      last_append_us: null,
+      appends: 1,
+      chunks_added: 3,
+      pending: 0,
+      open_file: 'ring.pcap2',
+      appending: false,
+      finishing: false,
+      error: null,
+    };
+    m.listSessions.mockResolvedValue(
+      page([
+        session({ watch }),
+        session({ id: 'S2', name: 'dmz-tap', watch: { ...watch, finishing: true } }),
+        session({ id: 'S3', name: 'lab', watch: { ...watch, active: false, finishing: true, pending: 1 } }),
+      ]),
+    );
+    m.finishWatch.mockResolvedValue({ ...watch, finishing: true });
+    renderApp('/captures');
+    const panel = await screen.findByRole('list', { name: 'Folder watches' });
+    const [active, finishing, finished] = within(panel).getAllByTestId('watch-row') as [HTMLElement, HTMLElement, HTMLElement];
+    // Finishing: the last chunks are added, it can still be stopped, not finished twice.
+    expect(within(finishing).getByText('Finishing')).toBeInTheDocument();
+    expect(within(finishing).getByText('Adding the last chunks once they stop changing, waiting at most 1 min for files that still change.')).toBeInTheDocument();
+    expect(within(finishing).queryByRole('button', { name: /^Finish the watch/ })).not.toBeInTheDocument();
+    expect(within(finishing).getByRole('button', { name: 'Stop watching the folder of dmz-tap' })).toBeEnabled();
+    // Finished: what was left out, and dismissed like a stopped watch.
+    expect(within(finished).getByText('Finished')).toBeInTheDocument();
+    expect(within(finished).getByText('1 file still changing, not added')).toBeInTheDocument();
+    expect(within(finished).getByRole('button', { name: 'Dismiss the stopped watch of lab' })).toBeEnabled();
+    expect(within(finished).queryByRole('button', { name: /^Finish the watch/ })).not.toBeInTheDocument();
+
+    await user.click(
+      within(active).getByRole('button', { name: 'Finish the watch of office-uplink: add the last chunks, then stop' }),
+    );
+    await waitFor(() => {
+      expect(m.finishWatch).toHaveBeenCalledWith('01JC0FFEE0000000000000000A');
+    });
+    expect(m.stopWatch).not.toHaveBeenCalled();
   });
 
   it('shows no watch panel without watches', async () => {

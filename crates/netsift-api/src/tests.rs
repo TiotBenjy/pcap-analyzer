@@ -276,6 +276,7 @@ fn contract_routes() -> Vec<(&'static str, String)> {
         ("POST", format!("/api/v1/sessions/{id}/append")),
         ("POST", format!("/api/v1/sessions/{id}/watch")),
         ("DELETE", format!("/api/v1/sessions/{id}/watch")),
+        ("POST", format!("/api/v1/sessions/{id}/watch/finish")),
         ("GET", format!("/api/v1/sessions/{id}/events")),
         ("GET", format!("/api/v1/sessions/{id}/chunks")),
         ("GET", format!("/api/v1/sessions/{id}/anomalies")),
@@ -1492,6 +1493,60 @@ async fn import_and_watch_a_folder_end_to_end() {
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert!(env.state.watches.info(&id.parse().unwrap()).is_none());
+}
+
+#[tokio::test]
+async fn finishing_a_watch_appends_the_last_chunk() {
+    let env = Env::writable();
+    let files = write_chunks(&env.tmp.path().join("staging"), "cap", 4);
+    let n = files.len();
+    let run = env.captures().join("finish");
+    copy_in_order(&files[..n - 1], &run, 0);
+    let id = env.import(&run).await;
+    env.events(&id).await;
+    let finish_uri = format!("/api/v1/sessions/{id}/watch/finish");
+    // Without a watch running: nothing to finish.
+    let (status, json) = env.call("POST", &finish_uri, &Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+
+    // The capture wrote its last chunk and stopped: the newest file, never read by the watch.
+    copy_in_order(&files[n - 1..], &run, 100);
+    let settings = netsift_engine::watch::WatchSettings {
+        poll: Duration::from_millis(100),
+        finish_settle: Duration::from_millis(300),
+        ..crate::watches::settings(netsift_api_core::contract::WatchOptions::default()).unwrap()
+    };
+    let session: netsift_store::SessionId = id.parse().unwrap();
+    crate::watches::spawn(&env.state, &session, run.clone(), settings).unwrap();
+    let last = files[n - 1].file_name().unwrap().to_str().unwrap();
+    let summary = wait_summary(&env, &id, |s| s["watch"]["open_file"] == last).await;
+    assert!(summary["watch"]["last_pass_us"].is_i64());
+    assert_eq!(summary["watch"]["finishing"], false);
+    assert_eq!(summary["chunk_count"], n - 1);
+
+    let (status, json) = env.call("POST", &finish_uri, &Value::Null).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{json}");
+    assert_eq!(json["finishing"], true);
+    assert_eq!(json["active"], true);
+    let summary = wait_summary(&env, &id, |s| s["watch"]["active"] == false).await;
+    assert_eq!(summary["watch"]["error"], Value::Null);
+    assert_eq!(summary["watch"]["finishing"], true);
+    assert_eq!(summary["watch"]["chunks_added"], 1);
+    assert_eq!(summary["chunk_count"], n);
+    assert_eq!(summary["state"], "ready");
+    // Finished: kept until removed, not finished twice.
+    let (status, _) = env.call("POST", &finish_uri, &Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _) = env
+        .call(
+            "DELETE",
+            &format!("/api/v1/sessions/{id}/watch"),
+            &Value::Null,
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let summary = wait_summary(&env, &id, |_| true).await;
+    assert!(summary.get("watch").is_none(), "{summary}");
 }
 
 #[tokio::test]

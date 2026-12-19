@@ -689,6 +689,7 @@ fn documents_timings() {
         t.elapsed()
     );
     conn.execute_batch("COMMIT; ANALYZE").unwrap();
+    crate::testutil::keep(conn, "documents");
     let total = 200_000 * S;
     let text = |v: &str| Some(v.to_owned());
     for (name, range) in [
@@ -891,4 +892,147 @@ fn smb_files_become_objects_with_their_unc_path() {
     let st = stats(s.conn(), ObjectKind::Documents, 10, late).unwrap();
     assert_eq!((st.count, st.occurrences), (1, 1));
     assert_eq!(st.sources, vec![("smb".to_owned(), 1)]);
+}
+
+/// P6.6a: under a range, every form of the objects (digests of the range gathered once, objects
+/// read whole) answers as the former correlated look-ups, for every kind, sort and filter.
+#[test]
+fn range_forms_answer_like_the_correlated_look_ups() {
+    let (_dir, s) = session();
+    let conn = s.conn();
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = move |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    let mimes = ["image/png", "image/jpeg", "application/pdf", "text/plain"];
+    let pick = |i: u64| mimes[usize::try_from(i).unwrap()];
+    for flow in 0..1_200_i64 {
+        let d = next(250);
+        // The type sniffed for one digest, sometimes another one (a later transaction).
+        let mime = if next(10) == 0 {
+            pick(next(4))
+        } else {
+            pick(d % 4)
+        };
+        conn.execute(
+            "INSERT INTO http_transactions (flow_id, seq, client_ip, client_port, server_ip, \
+             server_port, ts, end_ts, method, method_group, uri, host, status, status_key, \
+             status_class, content_type, resp_ts, resp_body_len, resp_body_state, \
+             resp_mime_magic, resp_sha256) \
+             VALUES (?1, 0, '10.0.0.1', 40000, '10.0.0.2', 80, ?2, ?2, 'GET', 'GET', ?3, ?4, \
+             200, 200, '2xx', 'application/octet-stream', ?2, ?5, 'complete', ?6, ?7)",
+            params![
+                flow,
+                i64::try_from(next(100_000)).unwrap(),
+                format!("/files/{d}"),
+                format!("h{}.test", next(7)),
+                i64::try_from(d * 37 % 1_000).unwrap(),
+                mime,
+                format!("{d:064x}"),
+            ],
+        )
+        .unwrap();
+    }
+    for i in 0..150_u64 {
+        let d = 200 + next(100);
+        ftp_doc(
+            &s,
+            10_000 + i64::try_from(i).unwrap(),
+            i64::try_from(next(100_000)).unwrap(),
+            &format!("f{d}"),
+            pick(d % 4),
+            &format!("{d:064x}"),
+            b"x",
+        );
+    }
+    finalize(conn).unwrap();
+
+    // The former page filter, and the objects of the former queries in the order of a page.
+    let former = |filter: &ObjectFilter, sort: ObjectSort, descending: bool| -> Vec<i64> {
+        let (where_sql, values) = filter_sql(filter, RangeForm::Exists);
+        let key = match sort {
+            ObjectSort::Time => "o.id",
+            ObjectSort::Size => "o.size",
+        };
+        let dir = if descending { "DESC" } else { "ASC" };
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT o.id FROM objects o WHERE {where_sql} ORDER BY {key} {dir}, o.id {dir}"
+            ))
+            .unwrap();
+        stmt.query_map(rusqlite::params_from_iter(values.iter()), |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    let walk = |filter: &ObjectFilter, sort, descending, form| -> Vec<i64> {
+        let mut ids = Vec::new();
+        let mut request = PageRequest::first(9);
+        loop {
+            let page = page_with(conn, filter, sort, descending, &request, form).unwrap();
+            ids.extend(page.items.iter().map(|o| o.id));
+            match page.next_cursor {
+                Some(c) => {
+                    request = PageRequest {
+                        limit: 9,
+                        cursor: Some(c),
+                    };
+                }
+                None => return ids,
+            }
+        }
+    };
+    let mut seen = 0;
+    for range in [
+        TimeRange::new(0, 100_000),
+        TimeRange::new(40_000, 41_000),
+        TimeRange::new(10_000, 60_000),
+        TimeRange::new(99_990, 200_000),
+        TimeRange::new(500_000, 600_000),
+    ] {
+        for kind in [ObjectKind::All, ObjectKind::Images, ObjectKind::Documents] {
+            for (q, host, source) in [
+                (None, None, None),
+                (Some("files/1"), None, None),
+                (None, Some("h3.test"), None),
+                (None, None, Some("ftp")),
+            ] {
+                let filter = ObjectFilter {
+                    kind,
+                    range,
+                    q: q.map(str::to_owned),
+                    host: host.map(str::to_owned),
+                    source: source.map(str::to_owned),
+                    ..ObjectFilter::default()
+                };
+                for sort in [ObjectSort::Time, ObjectSort::Size] {
+                    for descending in [false, true] {
+                        let expected = former(&filter, sort, descending);
+                        seen += expected.len();
+                        for form in [RangeForm::Exists, RangeForm::PageDigests] {
+                            assert_eq!(
+                                walk(&filter, sort, descending, form),
+                                expected,
+                                "{filter:?} {sort:?} {descending} {form:?}"
+                            );
+                        }
+                    }
+                }
+                assert_eq!(
+                    count_with(conn, &filter, RangeForm::DigestsScan).unwrap(),
+                    count_with(conn, &filter, RangeForm::Digests).unwrap(),
+                    "{filter:?}"
+                );
+            }
+            assert_eq!(
+                stats_with(conn, kind, 3, range, true).unwrap(),
+                stats_with(conn, kind, 3, range, false).unwrap(),
+                "{kind:?} {range:?}"
+            );
+        }
+    }
+    assert!(seen > 1_000, "{seen}");
 }

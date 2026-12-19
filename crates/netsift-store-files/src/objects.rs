@@ -371,7 +371,7 @@ const RANGE_PAGE_FILTER: &str = "(EXISTS (SELECT 1 FROM http_transactions t \
 /// `docs/perf/ftp.md`). The set only keeps the digests of the `kind` (the type sniffed by the
 /// transaction is the type of its object, which is the content of the first one), so that the
 /// documents do not look through every image of the range (P5.11, `docs/perf/documents.md`).
-fn range_digests(kind: ObjectKind, from: &str, to: &str) -> String {
+fn range_digests(kind: ObjectKind, from: &str, to: &str, column: &str) -> String {
     let (http, ftp, smb) = match kind {
         ObjectKind::All => ("", "", ""),
         ObjectKind::Images => (
@@ -386,7 +386,7 @@ fn range_digests(kind: ObjectKind, from: &str, to: &str) -> String {
         ),
     };
     format!(
-        "o.sha256 IN (SELECT t.resp_sha256 FROM http_transactions t \
+        "{column} IN (SELECT t.resp_sha256 FROM http_transactions t \
          WHERE t.ts >= {from} AND t.ts < {to} AND t.resp_sha256 IS NOT NULL{http} \
          UNION ALL SELECT f.sha256 FROM ftp_transfers f \
          WHERE f.ts >= {from} AND f.ts < {to} AND f.sha256 IS NOT NULL{ftp} \
@@ -395,18 +395,57 @@ fn range_digests(kind: ObjectKind, from: &str, to: &str) -> String {
     )
 }
 
-/// [`FILTER`] and its values, plus the range when set (`page`: the form for a keyset page).
-fn filter_sql(f: &ObjectFilter, page: bool) -> (String, Vec<Value>) {
+/// How the objects of a range are found (see [`range_form`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RangeForm {
+    /// Correlated look-ups per object, which stop with a page ([`RANGE_PAGE_FILTER`]).
+    Exists,
+    /// Every digest of the range gathered once, whatever its type: the objects of the
+    /// correlated look-ups, for a page of a narrow range.
+    PageDigests,
+    /// The digests of the range gathered once ([`range_digests`]), probed per object.
+    Digests,
+    /// The same, the objects read whole in the order of a covering index (`+o.sha256`): a wide
+    /// range holds many of them, a search of each digest would read them one by one.
+    DigestsScan,
+}
+
+/// Transactions, FTP transfers and SMB files of a range beyond which the objects are read whole
+/// rather than searched by digest ([`wide_range`]).
+const NARROW_ROWS: i64 = 20_000;
+
+/// True when the range holds at least [`NARROW_ROWS`] transactions, FTP transfers and SMB files
+/// (counts bounded by it, on the indexes of `ts`): searching their digests one by one, or sorting
+/// their objects for a page, would then cost more than reading the objects in order.
+fn wide_range(conn: &Connection, range: TimeRange) -> Result<bool> {
+    let n: i64 = conn
+        .prepare_cached(
+            "SELECT (SELECT count(*) FROM (SELECT 1 FROM http_transactions \
+                 WHERE ts >= ?1 AND ts < ?2 LIMIT ?3)) \
+              + (SELECT count(*) FROM (SELECT 1 FROM ftp_transfers \
+                 WHERE ts >= ?1 AND ts < ?2 LIMIT ?3)) \
+              + (SELECT count(*) FROM (SELECT 1 FROM smb_files \
+                 WHERE ts >= ?1 AND ts < ?2 LIMIT ?3))",
+        )?
+        .query_row(params![range.from_ns(), range.to_ns(), NARROW_ROWS], |r| {
+            r.get(0)
+        })?;
+    Ok(n >= NARROW_ROWS)
+}
+
+/// [`FILTER`] and its values, plus the range when set, in the form `form`.
+fn filter_sql(f: &ObjectFilter, form: RangeForm) -> (String, Vec<Value>) {
     let mut values = filter_params(f).to_vec();
     let base = format!("{} AND {FILTER}", f.kind.sql());
     match f.range {
         None => (base, values),
         Some(r) => {
             values.extend(r.values());
-            let range = if page {
-                RANGE_PAGE_FILTER.to_owned()
-            } else {
-                range_digests(f.kind, "?11", "?12")
+            let range = match form {
+                RangeForm::Exists => RANGE_PAGE_FILTER.to_owned(),
+                RangeForm::PageDigests => range_digests(ObjectKind::All, "?11", "?12", "o.sha256"),
+                RangeForm::Digests => range_digests(f.kind, "?11", "?12", "o.sha256"),
+                RangeForm::DigestsScan => range_digests(f.kind, "?11", "?12", "+o.sha256"),
             };
             (format!("{base} AND {range}"), values)
         }
@@ -486,7 +525,25 @@ pub fn objects_page(
     descending: bool,
     request: &PageRequest,
 ) -> Result<Page<ObjectRow>> {
-    let (where_sql, values) = filter_sql(filter, true);
+    // A narrow range gathers its few digests (P6.6a: the correlated look-ups walked every object
+    // before the range, in order of appearance); a wide one finds a page among its first objects.
+    let form = match filter.range {
+        Some(r) if !wide_range(conn, r)? => RangeForm::PageDigests,
+        _ => RangeForm::Exists,
+    };
+    page_with(conn, filter, sort, descending, request, form)
+}
+
+/// [`objects_page`] with the range in the form `form`.
+fn page_with(
+    conn: &Connection,
+    filter: &ObjectFilter,
+    sort: ObjectSort,
+    descending: bool,
+    request: &PageRequest,
+    form: RangeForm,
+) -> Result<Page<ObjectRow>> {
+    let (where_sql, values) = filter_sql(filter, form);
     let query = Keyset {
         from: FROM,
         select: COLUMNS,
@@ -510,7 +567,16 @@ pub fn objects_page(
 
 /// Number of objects matching `filter`.
 pub fn count_objects(conn: &Connection, filter: &ObjectFilter) -> Result<u64> {
-    let (where_sql, values) = filter_sql(filter, false);
+    let form = match filter.range {
+        Some(r) if wide_range(conn, r)? => RangeForm::DigestsScan,
+        _ => RangeForm::Digests,
+    };
+    count_with(conn, filter, form)
+}
+
+/// [`count_objects`] with the range in the form `form`.
+fn count_with(conn: &Connection, filter: &ObjectFilter, form: RangeForm) -> Result<u64> {
+    let (where_sql, values) = filter_sql(filter, form);
     let sql = format!("SELECT count(*) FROM objects AS o WHERE {where_sql}");
     let n: i64 = conn.query_row(&sql, rusqlite::params_from_iter(values.iter()), |r| {
         r.get(0)
@@ -555,9 +621,27 @@ pub fn stats(
     top_hosts: u32,
     range: Option<TimeRange>,
 ) -> Result<ObjectStats> {
+    let wide = match range {
+        Some(r) => wide_range(conn, r)?,
+        None => false,
+    };
+    stats_with(conn, kind, top_hosts, range, wide)
+}
+
+/// [`stats`], the objects of a `wide` range read whole.
+fn stats_with(
+    conn: &Connection,
+    kind: ObjectKind,
+    top_hosts: u32,
+    range: Option<TimeRange>,
+    wide: bool,
+) -> Result<ObjectStats> {
     let kind_sql = kind.sql();
+    // A wide range reads the objects whole in the covering indexes of the figures and of the
+    // hosts (migration 2700), probing the digests of the range; a narrow one searches its digests.
+    let column = if wide { "+o.sha256" } else { "o.sha256" };
     let in_range = range.map_or_else(String::new, |_| {
-        format!(" AND {}", range_digests(kind, "?98", "?99"))
+        format!(" AND {}", range_digests(kind, "?98", "?99", column))
     });
     // One pass over the objects for every figure but the hosts: per (type, category, format,
     // origin), aggregated here (a few dozen groups).

@@ -133,6 +133,38 @@ impl Env {
         .session
     }
 
+    /// Imports the showcase plus the ARP, SSDP, FTP and SMB files showcases, on one shard.
+    fn import_local_files(&self) -> SessionId {
+        let path = self.captures.join("local-files.pcap");
+        if !path.exists() {
+            let mut packets = generate(Kind::Demo, 3, 1);
+            let start = packets.last().map_or(0, |p| p.ts_ns) + 1_000_000_000;
+            let mut sc = netsift_fixtures::Scenario::starting_at(start);
+            netsift_fixtures::servers::servers_showcase(&mut sc);
+            netsift_fixtures::ethernet::ethernet_showcase(&mut sc);
+            netsift_fixtures::arp::arp_showcase(&mut sc);
+            netsift_fixtures::ssdp::ssdp_showcase(&mut sc);
+            netsift_fixtures::ftp::ftp_showcase(&mut sc);
+            netsift_fixtures::smb_files::smb_files_showcase(&mut sc);
+            packets.extend(sc.into_packets());
+            std::fs::write(&path, encode(&packets, &Encoding::pcap()).unwrap()).unwrap();
+        }
+        let options = IngestOptions {
+            name: Some("local-files".to_owned()),
+            shards: Some(1),
+            ..IngestOptions::default()
+        };
+        ingest(
+            &self.catalog(),
+            &path,
+            &options,
+            &CancelToken::new(),
+            &mut |_| {},
+        )
+        .unwrap()
+        .session
+    }
+
     /// Asserts that `paths` (relative to the session) answer the same for both sessions, ids
     /// aside.
     async fn same_answers(&self, want_id: &SessionId, got_id: &SessionId, paths: &[&str]) {
@@ -741,4 +773,113 @@ async fn a_session_before_migration_2600_answers_the_same_after_its_opening() {
         !certificates["items"].as_array().unwrap().is_empty(),
         "{certificates}"
     );
+}
+
+/// Undoes migration 2700 (ARP, Ethernet, FTP, SMB and objects under a time range, P6.6a): the
+/// former indexes, none of the covering or partial ones.
+const BEFORE_2700: &str = "DROP INDEX arp_bindings_first_ts; \
+    CREATE INDEX arp_bindings_first_ts ON arp_bindings (first_ts); \
+    DROP INDEX arp_bindings_ip_span; DROP INDEX arp_bindings_top; DROP INDEX arp_bindings_mac; \
+    CREATE INDEX arp_bindings_mac ON arp_bindings (mac, ip); \
+    DROP INDEX eth_macs_frames; CREATE INDEX eth_macs_frames ON eth_macs (frames_total); \
+    DROP INDEX eth_macs_bytes; CREATE INDEX eth_macs_bytes ON eth_macs (bytes_total); \
+    DROP INDEX eth_macs_first_ts; \
+    CREATE INDEX eth_macs_first_ts ON eth_macs (first_ts, last_ts); \
+    DROP INDEX eth_macs_last_ts; CREATE INDEX eth_macs_last_ts ON eth_macs (last_ts); \
+    DROP INDEX eth_macs_named; DROP INDEX eth_macs_tagged; DROP INDEX eth_pairs_tagged; \
+    DROP INDEX ftp_sessions_span; \
+    CREATE INDEX ftp_sessions_span ON ftp_sessions (first_ts, last_ts); \
+    DROP INDEX ftp_sessions_client; DROP INDEX ftp_sessions_server; DROP INDEX ftp_sessions_user; \
+    DROP INDEX smb_sessions_client; DROP INDEX smb_sessions_server_ip; \
+    CREATE INDEX smb_sessions_server_ip ON smb_sessions (server_ip); \
+    DROP INDEX smb_announces_src; DROP INDEX objects_client; DROP INDEX objects_server; \
+    DROP INDEX objects_stats; DROP INDEX objects_host; \
+    CREATE INDEX objects_host ON objects (host, id); \
+    DELETE FROM schema_migrations WHERE version = 2700;";
+
+#[tokio::test]
+async fn a_session_before_migration_2700_answers_the_same_after_its_opening() {
+    let env = Env::new(false);
+    let current = env.import_local_files();
+    let previous = env.import_local_files();
+    env.tamper(&previous, BEFORE_2700);
+    assert!(env.outdated(&previous));
+    let (_, _, summary) = env
+        .get(&format!("/api/v1/sessions/{current}/summary"))
+        .await;
+    let first = summary["first_ts_us"].as_i64().unwrap();
+    let last = summary["last_ts_us"].as_i64().unwrap();
+    let (_, _, hosts) = env
+        .get(&format!("/api/v1/sessions/{current}/hosts?limit=4"))
+        .await;
+    let ips: Vec<String> = hosts["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["endpoint"]["ip"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(ips.len(), 4, "{hosts}");
+    let mut paths = Vec::new();
+    // No range, the second of the three demo rounds, then the whole capture as a range.
+    let middle = first + (last - first) / 2;
+    for range in [
+        String::new(),
+        format!("from_us={}&to_us={}", first + 900_000, first + 1_900_000),
+        format!("from_us={middle}&to_us={last}"),
+        format!("from_us={first}&to_us={last}"),
+    ] {
+        for path in [
+            "arp/stats",
+            "arp/bindings",
+            "arp/bindings?conflicts=true",
+            "arp/bindings?q=192.168",
+            "arp/conflicts",
+            "ethernet/stats",
+            "ethernet/macs",
+            "ethernet/macs?sort=last_seen",
+            "ethernet/macs?q=08:00",
+            "ethernet/pairs",
+            "ethernet/pairs?q=08:00",
+            "ftp/stats",
+            "ftp/sessions",
+            "smb/stats",
+            "ssdp/stats",
+            "ssdp/devices",
+            "objects?kind=image",
+            "objects?kind=document",
+            "objects/stats?kind=image",
+            "objects/stats?kind=document",
+        ] {
+            let sep = if path.contains('?') { '&' } else { '?' };
+            paths.push(format!("{path}{sep}{range}"));
+        }
+        for ip in &ips {
+            paths.push(format!("hosts/{ip}/files?{range}"));
+            paths.push(format!("hosts/{ip}/local?{range}"));
+        }
+    }
+    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    env.same_answers(&current, &previous, &refs).await;
+    assert!(!env.outdated(&previous));
+    // The compared lists are not empty.
+    for path in [
+        "arp/bindings",
+        "ethernet/macs",
+        "ethernet/pairs",
+        "ftp/sessions",
+        "ssdp/devices",
+        "objects?kind=all",
+        "objects?kind=document",
+    ] {
+        let (_, _, list) = env
+            .get(&format!(
+                "/api/v1/sessions/{previous}/{path}{}from_us={first}&to_us={last}",
+                if path.contains('?') { '&' } else { '?' }
+            ))
+            .await;
+        assert!(
+            !list["items"].as_array().unwrap().is_empty(),
+            "{path}: {list}"
+        );
+    }
 }

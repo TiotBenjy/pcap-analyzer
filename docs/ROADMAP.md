@@ -671,7 +671,7 @@ de sa taille. Ordre : P6.5 et P6.6b en parallèle, puis P6.6a, puis P6.7.
       MQTT-SN et IBM MQ, avec règles de risque testées si besoin ; aide de l'étendue qui répète « Toute la session ».
 - [~] **P6.9** `feat/servers-brokers` — Brokers MQTT et gestionnaires IBM MQ dans Servers (rôle et preuves, ADR-017) et
       Open Ports ; serveur DHCP pirate signalé (incohérence option 54 / adresse source, P3.8).
-- [ ] **P6.10** `feat/watch-rotation` — Surveillance de dossier (ADR-041) : noms réutilisés (`tcpdump -C -W`),
+- [~] **P6.10** `feat/watch-rotation` — Surveillance de dossier (ADR-041) : noms réutilisés (`tcpdump -C -W`),
       compression après rotation, action « Terminer la surveillance » qui ajoute les derniers chunks fermés.
 - [ ] **P6.11** `feat/protocol-detection` — Détection hors port connu de FTP et SIP (heuristique stricte, comme MQTT) ;
       STARTTLS (SMTP, IMAP, POP3, FTP) vu comme passage en TLS dans la session et l'onglet TLS. Aussi : les émetteurs

@@ -111,7 +111,8 @@ fn split_set_reads_like_the_single_file() {
         let kind = match naming {
             Naming::Dumpcap | Naming::Editcap => GroupKind::Dumpcap,
             Naming::DumpcapNameTimeNum => GroupKind::DumpcapNameTimeNum,
-            Naming::TcpdumpC => GroupKind::TcpdumpRotation,
+            Naming::TcpdumpC | Naming::TcpdumpRing { .. } => GroupKind::TcpdumpRotation,
+            Naming::TcpdumpG(_) => GroupKind::CommonPrefix,
         };
         assert_eq!(group.kind, kind);
         assert_eq!(group.members.len(), paths.len());
@@ -684,7 +685,8 @@ fn compressed_chunk_sets_read_like_the_single_file() {
         let kind = match naming {
             Naming::Dumpcap | Naming::Editcap => GroupKind::Dumpcap,
             Naming::DumpcapNameTimeNum => GroupKind::DumpcapNameTimeNum,
-            Naming::TcpdumpC => GroupKind::TcpdumpRotation,
+            Naming::TcpdumpC | Naming::TcpdumpRing { .. } => GroupKind::TcpdumpRotation,
+            Naming::TcpdumpG(_) => GroupKind::CommonPrefix,
         };
         assert_eq!(group.kind, kind, "{naming:?}");
         assert!(

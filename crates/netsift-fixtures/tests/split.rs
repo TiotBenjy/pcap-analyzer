@@ -109,6 +109,66 @@ fn tcpdump_c_naming() {
 }
 
 #[test]
+fn tcpdump_ring_reuses_its_names() {
+    let packets = traffic();
+    let opts = SplitOptions::new(SplitBy::Packets(40), Naming::TcpdumpRing { files: 3 })
+        .with_prefix("ring")
+        .with_encoding(Encoding::pcap());
+    let chunks = split(&packets, &opts);
+    assert!(chunks.len() > 6);
+    let names: Vec<&str> = chunks.iter().map(|c| c.file_name.as_str()).collect();
+    assert_eq!(
+        &names[..5],
+        &["ring.pcap0", "ring.pcap1", "ring.pcap2", "ring.pcap0", "ring.pcap1"]
+    );
+    assert_eq!(chunks[4].number, 1);
+    // Padded to the width of the last number, as tcpdump does (`-W 12`: 00 to 11).
+    let wide = split(
+        &packets,
+        &opts
+            .clone()
+            .with_encoding(Encoding::pcap().gz())
+            .with_extension(""),
+    );
+    assert_eq!(wide[0].file_name, "ring0.gz");
+    let wide = split(
+        &packets,
+        &SplitOptions::new(SplitBy::Packets(40), Naming::TcpdumpRing { files: 12 })
+            .with_prefix("ring"),
+    );
+    assert_eq!(wide[0].file_name, "ring.pcapng00");
+    assert_eq!(wide[11].file_name, "ring.pcapng11");
+    assert_eq!(wide[12].file_name, "ring.pcapng00");
+}
+
+#[test]
+fn tcpdump_g_names_follow_the_pattern() {
+    let packets = traffic();
+    let opts = SplitOptions::new(
+        SplitBy::Duration(10 * NS_PER_SEC),
+        Naming::TcpdumpG("cap-%Y%m%d-%H%M%S-%%.pcap"),
+    )
+    .with_encoding(Encoding::pcap().zst());
+    let chunks = split(&packets, &opts);
+    assert!(chunks.len() > 3);
+    for c in &chunks {
+        let t = time::utc_from_unix(c.first_ts().unwrap().div_euclid(NS_PER_SEC));
+        let expected = format!(
+            "cap-{:04}{:02}{:02}-{:02}{:02}{:02}-%.pcap.zst",
+            t.year, t.month, t.day, t.hour, t.minute, t.second
+        );
+        assert_eq!(c.file_name, expected);
+    }
+    // A pattern without the date repeats its names: the second of the minute here.
+    let opts = SplitOptions::new(SplitBy::Duration(10 * NS_PER_SEC), Naming::TcpdumpG("s%S"));
+    let chunks = split(&packets, &opts);
+    for c in &chunks {
+        let t = time::utc_from_unix(c.first_ts().unwrap().div_euclid(NS_PER_SEC));
+        assert_eq!(c.file_name, format!("s{:02}", t.second));
+    }
+}
+
+#[test]
 fn high_start_numbers_grow_past_five_digits() {
     let packets = traffic();
     let opts = SplitOptions::new(SplitBy::Packets(150), Naming::Dumpcap).with_start_number(99_998);

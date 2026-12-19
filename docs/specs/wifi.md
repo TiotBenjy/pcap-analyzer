@@ -47,17 +47,32 @@ Aucune lecture d'EAPOL ni du contenu chiffré : on ne décode que les en-têtes 
 
 ### Analyseur (`netsift-analyze-local`, `LocalRecord::Wifi`)
 
-Modèle : ARP (`arp.rs`) et Ethernet (`ethernet.rs`). Les trames 802.11 n'ont pas de couche IP : elles
-atteignent toutes le shard 0 dans l'ordre de capture (`netsift_flow::shard_hash` = 0). L'analyseur voit donc
-toute la capture, l'état est **par shard** et le résultat est identique quel que soit le nombre de shards et
-le découpage en chunks (test d'équivalence 1/4/7 shards obligatoire). Agrégats additifs commutatifs bornés
-(modèle Ethernet : deltas, top-N borné) ou étape de fin d'import si plus simple.
+Modèle : ARP (`arp.rs`) et Ethernet (`ethernet.rs`). Les trames 802.11 sans couche IP (gestion, contrôle,
+données non IP ou chiffrées) atteignent toutes le shard 0 dans l'ordre de capture (`netsift_flow::shard_hash`
+= 0) ; une trame de données en clair qui porte de l'IP (LLC/SNAP) va au shard de sa paire d'adresses IP, si
+bien que les deltas d'une même ligne (lien client à client, émetteur broadcast) peuvent venir de plusieurs
+shards. L'état est **par shard**, chaque décision est locale à la trame et les agrégats sont additifs et
+commutatifs (modèle Ethernet : deltas bornés repliés par le store) : le résultat est identique quel que soit
+le nombre de shards et le découpage en chunks (test d'équivalence 1/4/7 shards obligatoire, sur une capture
+qui contient aussi des trames de données IP).
+
+Trames corrompues : une trame dont radiotap signale un FCS invalide, ou dont l'en-tête radiotap ou 802.11 ne
+se décode pas (en-tête tronqué), est ignorée en entier. Ses adresses et son corps ne sont pas fiables, et une
+seule trame lue de travers laisserait un SSID ou un canal fantôme durable (le store garde le maximum).
 
 - **Access points** : repliés par BSSID (SSID, canal, chiffrement, compte de beacons/probe-resp, premier/
-  dernier ts).
-- **Probe requests** : repliées par (STA, SSID), compte.
+  dernier ts). Un SSID vide ou fait uniquement d'octets NUL est un réseau masqué (pas de nom). Si un AP
+  change de nom ou de canal pendant la capture, la ligne garde le **plus grand** SSID (octets bruts) et le
+  plus grand canal vus, et le chiffrement le plus fort : c'est le choix qui rend la fusion des deltas
+  commutative (indépendante de l'ordre et des shards), pas le dernier vu.
+- **Probe requests** : repliées par (STA, SSID), compte. Un élément SSID présent et vide est une sonde
+  générique (wildcard) ; une probe request sans élément SSID, ou avec un élément tronqué ou trop long, ne
+  produit pas de ligne.
 - **Broadcast** : émetteurs de trames à destination broadcast/multicast (adresse 1 = `ff:ff:ff:ff:ff:ff` ou
-  bit multicast) repliés par MAC source, compte.
+  bit multicast) repliés par **émetteur radio** (adresse 2, transmitter), compte. Conséquences : une trame
+  broadcast relayée par un AP (`from_ds`) est comptée pour l'AP, pas pour la station d'origine (adresse 3) ;
+  une trame montante `to_ds` vers l'AP a pour adresse 1 le BSSID (unicast) et n'est donc pas comptée, même si
+  sa destination finale (adresse 3) est broadcast.
 - **Client to client** : trames data `to_ds=from_ds=0` entre deux stations dont aucune n'est le BSSID de la
   trame (adresse 3) et dont la destination n'est ni broadcast ni multicast, repliées par paire (MAC source,
   MAC cible), compte. Le critère est local à la trame (pas de « BSSID connu » global) : le résultat ne dépend
@@ -80,6 +95,11 @@ ponctuels par chevauchement). Aucune donnée sensible (ni secret ni clé) n'est 
   et `encryption` (rang 0 ouvert .. 4 WPA3).
 - `GET /sessions/{id}/wifi/broadcast`, `/wifi/client-links` (filtre `mac`, source ou cible),
   `/wifi/probe-requests` — listes paginées, filtre `q`, tri `sort=frames|first_seen|last_seen`.
+- Paramètres invalides -> 400 avec un message propre au paramètre : `encryption` hors 0..4, `mac` qui n'est
+  pas une adresse MAC (`aa:bb:..` ou `aa-bb-..`), `q` trop long. Les égalités de tri sont départagées par la
+  clé naturelle (BSSID, MAC, (station, SSID), (source, cible)), jamais par l'ordre d'insertion qui dépend du
+  nombre de shards ; chaque probe request porte un `id` unique (le SSID rendu en UTF-8 avec pertes ne l'est
+  pas forcément).
 - `GET /sessions/{id}/wifi/counts` : compteurs des 4 sous-onglets (en-têtes) ; le badge de la barre latérale
   (= somme des 4) vient de `/summary` (module `wifi`).
 - Toutes les routes acceptent `from_us` / `to_us` (ADR-030) : une ligne repliée est gardée si sa période
@@ -101,8 +121,14 @@ composant `MacAddress`/`MacText` partagé (P5.20) ; toute IP éventuelle via `En
   d'emblée, et un clic n'est plus nécessaire.
 - **Probe Requests** : `MAC (constructeur) -> SSID`.
 
-Filtres et sous-onglet actif reflétés dans l'URL. État vide et « non analysé » (session ancienne migrée)
-gérés comme les autres vues.
+Filtres et sous-onglet actif reflétés dans l'URL (`tab`, `q`, `sort`, `encryption` ; valeurs par défaut
+omises) ; les filtres appartiennent au sous-onglet et sont remis à zéro quand on en change. Le tri est une
+liste dans l'en-tête de la carte (« Plus de trames », « Plus de requêtes » pour les probe requests, première
+ou dernière vue) ; sous 768 px, le filtre de chiffrement devient une liste déroulante. Sous une plage, les
+colonnes de compteurs et d'activité portent la mention « Session entière » (valeurs repliées à l'import) et,
+sous 768 px, une note le dit. Entre 768 et 1280 px, la colonne « Première vue » est masquée pour que le
+tableau tienne sans défilement horizontal. État vide et « non analysé » (session ancienne migrée) gérés comme
+les autres vues.
 
 ## Démo, fixtures, tests, fuzz
 

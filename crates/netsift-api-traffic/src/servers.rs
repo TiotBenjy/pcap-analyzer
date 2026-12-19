@@ -8,7 +8,9 @@
 //! a fixed order, even without server; `limit` bounds the servers listed per role (strongest
 //! evidence first, bounded per role in SQL after the category filter), `total` gives how many
 //! there are. A session upgraded after its import is not
-//! analyzed (`analyzed: false`, no server), ADR-013. Like the other views: 404 for an unknown
+//! analyzed (`analyzed: false`, no server), ADR-013; a role whose analyzer was added after the
+//! import (MQTT, IBM MQ) has `analyzed: false` alone. `signals` lists what deserves a check on the
+//! servers (rogue DHCP servers, ADR-053), after the same role and category filters. Like the other views: 404 for an unknown
 //! session, 409 while importing or failed. Under a time range (ADR-030) the evidence is derived from
 //! the records of the range (range database, `netsift_api_core::range::open_view`).
 
@@ -49,10 +51,14 @@ pub enum ServerRole {
     Kerberos,
     Smb,
     Http,
+    /// MQTT broker.
+    Mqtt,
+    /// IBM MQ queue manager.
+    IbmMq,
 }
 
 impl ServerRole {
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::Dns,
         Self::Dhcp,
         Self::Ldap,
@@ -60,6 +66,8 @@ impl ServerRole {
         Self::Kerberos,
         Self::Smb,
         Self::Http,
+        Self::Mqtt,
+        Self::IbmMq,
     ];
 
     /// Label of the `server_evidence` view.
@@ -72,6 +80,8 @@ impl ServerRole {
             Self::Kerberos => "kerberos",
             Self::Smb => "smb",
             Self::Http => "http",
+            Self::Mqtt => "mqtt",
+            Self::IbmMq => "ibm_mq",
         }
     }
 
@@ -110,6 +120,11 @@ pub enum EvidenceKind {
     BrowserDc,
     /// HTTP responses sent.
     HttpResponse,
+    /// MQTT connections where the broker sent MQTT packets (example: the software announced on
+    /// `$SYS/broker/version`, else the port and transport of the latest connection, `8080/ws`).
+    MqttConnection,
+    /// IBM MQ connections the queue manager answered (example: the queue manager name).
+    MqConnection,
 }
 
 impl EvidenceKind {
@@ -129,6 +144,8 @@ impl EvidenceKind {
             "browser_server" => Self::BrowserServer,
             "browser_dc" => Self::BrowserDc,
             "http_response" => Self::HttpResponse,
+            "mqtt_connection" => Self::MqttConnection,
+            "mq_connection" => Self::MqConnection,
             _ => return None,
         })
     }
@@ -167,10 +184,52 @@ pub struct RoleServer {
 #[ts(export)]
 pub struct RoleServers {
     pub role: ServerRole,
+    /// False when the analyzer of this role did not run (added after the import of the session).
+    pub analyzed: bool,
     /// Servers of this role (matching the category filter), listed or not.
     pub total: u64,
     /// At most `limit`, by decreasing evidence count, then address.
     pub servers: Vec<RoleServer>,
+}
+
+/// What deserves a check on a server (ADR-053).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ServerSignalKind {
+    /// DHCP replies carrying the identifier of the server (option 54) but sent from another
+    /// address (`other`), relay legs apart: a rogue server may claim the identifier of the
+    /// legitimate one.
+    DhcpIdMismatch,
+    /// DHCP transactions answered (OFFER or ACK) by this server and another one (`other`): two
+    /// servers answer the same clients.
+    DhcpCompeting,
+}
+
+impl ServerSignalKind {
+    fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "dhcp_id_mismatch" => Self::DhcpIdMismatch,
+            "dhcp_competing" => Self::DhcpCompeting,
+            _ => return None,
+        })
+    }
+}
+
+/// A signal of a server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct ServerSignal {
+    pub role: ServerRole,
+    /// The server (for `dhcp_id_mismatch`, the identifier the replies carry).
+    pub endpoint: Endpoint,
+    pub kind: ServerSignalKind,
+    /// Replies (`dhcp_id_mismatch`) or transactions (`dhcp_competing`).
+    pub count: u64,
+    pub first_ts_us: i64,
+    pub last_ts_us: i64,
+    /// The sender of the replies, or the competing server.
+    pub other: Option<Endpoint>,
 }
 
 /// `GET /servers`.
@@ -181,7 +240,14 @@ pub struct ServersOverview {
     pub analyzed: bool,
     /// Every role (or the requested one), in display order.
     pub roles: Vec<RoleServers>,
+    /// Signals of the servers of the listed roles, at most 100, by decreasing count.
+    pub signals: Vec<ServerSignal>,
+    /// Signals matching the filters, listed or not.
+    pub signals_total: u64,
 }
+
+/// Largest number of signals listed.
+pub(crate) const MAX_SIGNALS: u32 = 100;
 
 #[derive(Debug, Default, Deserialize)]
 struct ServersQuery {
@@ -209,6 +275,7 @@ pub(crate) fn group(
     roles: &[ServerRole],
     categories: Option<&[String]>,
     limit: usize,
+    unanalyzed: &[&str],
 ) -> Vec<RoleServers> {
     let mut by_role: HashMap<ServerRole, (Vec<RoleServer>, HashMap<IpAddr, usize>)> =
         HashMap::new();
@@ -277,11 +344,53 @@ pub(crate) fn group(
             servers.truncate(limit);
             RoleServers {
                 role: *role,
+                analyzed: !unanalyzed.contains(&role.as_str()),
                 total,
                 servers,
             }
         })
         .collect()
+}
+
+/// Signals of the listed roles whose server passes the category filter (servers without a stored
+/// category are filtered here from their address), at most [`MAX_SIGNALS`]; the total drops the
+/// signals filtered here.
+pub(crate) fn signals(
+    found: store::Signals,
+    roles: &[ServerRole],
+    categories: Option<&[String]>,
+) -> (Vec<ServerSignal>, u64) {
+    let mut dropped = 0u64;
+    let mut out = Vec::new();
+    for e in found.entries {
+        let (Some(role), Some(kind)) =
+            (ServerRole::parse(&e.role), ServerSignalKind::parse(&e.kind))
+        else {
+            dropped += 1;
+            continue;
+        };
+        let allowed = categories.is_none_or(|allowed| {
+            let label = category_label(e.ip, e.host.category.as_deref());
+            allowed.iter().any(|c| c == label)
+        });
+        if !roles.contains(&role) || !allowed {
+            dropped += 1;
+            continue;
+        }
+        if out.len() < MAX_SIGNALS as usize {
+            out.push(ServerSignal {
+                role,
+                endpoint: Endpoint::new(e.ip, e.host),
+                kind,
+                count: e.count,
+                first_ts_us: convert::us(e.first_ts),
+                last_ts_us: convert::us(e.last_ts),
+                other: e.other.map(|(ip, host)| Endpoint::new(ip, host)),
+            });
+        }
+    }
+    let total = found.total.saturating_sub(dropped).max(out.len() as u64);
+    (out, total)
 }
 
 async fn list(
@@ -305,11 +414,15 @@ async fn list(
         let (_, view) = open_view(s, &id, params, &cancel)?;
         let conn = view.conn();
         if !store::analyzed(conn)? {
+            let all: Vec<&str> = roles.iter().map(|r| r.as_str()).collect();
             return Ok(ServersOverview {
                 analyzed: false,
-                roles: group(RoleEvidence::default(), &roles, None, limit),
+                roles: group(RoleEvidence::default(), &roles, None, limit, &all),
+                signals: Vec::new(),
+                signals_total: 0,
             });
         }
+        let unanalyzed = store::unanalyzed_roles(conn)?;
         let role = match roles.as_slice() {
             [only] => Some(only.as_str()),
             _ => None,
@@ -320,9 +433,13 @@ async fn list(
             limit: u32::try_from(limit).unwrap_or(MAX_LIMIT),
         };
         let found = store::evidence(conn, &q)?;
+        let found_signals = store::signals(conn, role, categories.as_deref(), store::MAX_SIGNALS)?;
+        let (signals, signals_total) = signals(found_signals, &roles, categories.as_deref());
         Ok(ServersOverview {
             analyzed: true,
-            roles: group(found, &roles, categories.as_deref(), limit),
+            roles: group(found, &roles, categories.as_deref(), limit, &unanalyzed),
+            signals,
+            signals_total,
         })
     })
     .await

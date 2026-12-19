@@ -1716,7 +1716,9 @@ UNION ALL
 -- Services of the roles seen answering on their well-known ports (open_ports), with the flows
 -- that reached them.
 SELECT CASE o.port WHEN 53 THEN 'dns' WHEN 67 THEN 'dhcp' WHEN 88 THEN 'kerberos'
-                   WHEN 123 THEN 'ntp' WHEN 139 THEN 'smb' WHEN 445 THEN 'smb' ELSE 'ldap' END,
+                   WHEN 123 THEN 'ntp' WHEN 139 THEN 'smb' WHEN 445 THEN 'smb'
+                   WHEN 1414 THEN 'ibm_mq' WHEN 1883 THEN 'mqtt' WHEN 8883 THEN 'mqtt'
+                   ELSE 'ldap' END,
        o.ip, 'open_port',
        (SELECT count(*) FROM flows f
         WHERE f.dst_ip = o.ip AND f.dst_port = o.port AND f.transport = o.transport),
@@ -1727,6 +1729,7 @@ SELECT CASE o.port WHEN 53 THEN 'dns' WHEN 67 THEN 'dhcp' WHEN 88 THEN 'kerberos
                                          ELSE o.transport END
 FROM open_ports o
 WHERE o.port IN (53, 67, 88, 123, 139, 389, 445, 636, 3268, 3269)
+   OR (o.port IN (1414, 1883, 8883) AND o.transport = 6)
 UNION ALL
 -- DHCP: OFFER, ACK and NAK sent; the example is the address of the latest one. A relayed reply
 -- seen on both legs (server -> relay, then relay -> client, sent from giaddr) counts once: the
@@ -1787,7 +1790,33 @@ SELECT 'http', server_ip, 'http_response', count(*), count(DISTINCT client_ip), 
        max(resp_ts), NULL
 FROM http_transactions
 WHERE resp_ts IS NOT NULL
-GROUP BY server_ip;
+GROUP BY server_ip
+UNION ALL
+-- MQTT: connections where the broker sent MQTT packets (WebSocket included); the example is the
+-- software announced on `$SYS/broker/version` (latest), else the port and transport of the
+-- latest connection (`1883/tcp`, `8080/ws`).
+SELECT 'mqtt', m.server_ip, 'mqtt_connection', count(*), count(DISTINCT m.client_ip),
+       min(m.first_ts), max(m.last_ts),
+       (SELECT coalesce(x.broker_software, x.server_port || '/' || x.transport)
+        FROM mqtt_connections x
+        WHERE x.server_ip = m.server_ip AND x.packets_s2c > 0
+        ORDER BY x.broker_software IS NULL, x.last_ts DESC, 1 DESC LIMIT 1)
+FROM mqtt_connections m
+WHERE m.packets_s2c > 0
+GROUP BY m.server_ip
+UNION ALL
+-- IBM MQ: connections where the queue manager answered (its initial data, an MQCONN reply or
+-- messages returned); the example is the name of the queue manager of the latest one.
+SELECT 'ibm_mq', q.server_ip, 'mq_connection', count(*), count(DISTINCT q.client_ip),
+       min(q.first_ts), max(q.last_ts),
+       (SELECT coalesce(x.qmgr, x.qmgr_requested) FROM mq_connections x
+        WHERE x.server_ip = q.server_ip AND coalesce(x.qmgr, x.qmgr_requested) IS NOT NULL
+          AND (x.qmgr IS NOT NULL OR x.server_product IS NOT NULL OR x.conn_rc IS NOT NULL
+               OR x.gets > 0)
+        ORDER BY x.last_ts DESC, 1 DESC LIMIT 1)
+FROM mq_connections q
+WHERE q.qmgr IS NOT NULL OR q.server_product IS NOT NULL OR q.conn_rc IS NOT NULL OR q.gets > 0
+GROUP BY q.server_ip;
 
 -- table server_ranks
 CREATE TABLE server_ranks (
@@ -1832,8 +1861,12 @@ SELECT 'dns', coalesce(responder_ip, server_ip) FROM dns_messages
 WHERE proto = 'dns' AND has_response = 1
 UNION
 SELECT CASE port WHEN 53 THEN 'dns' WHEN 67 THEN 'dhcp' WHEN 88 THEN 'kerberos'
-                 WHEN 123 THEN 'ntp' WHEN 139 THEN 'smb' WHEN 445 THEN 'smb' ELSE 'ldap' END, ip
-FROM open_ports WHERE port IN (53, 67, 88, 123, 139, 389, 445, 636, 3268, 3269)
+                 WHEN 123 THEN 'ntp' WHEN 139 THEN 'smb' WHEN 445 THEN 'smb'
+                 WHEN 1414 THEN 'ibm_mq' WHEN 1883 THEN 'mqtt' WHEN 8883 THEN 'mqtt'
+                 ELSE 'ldap' END, ip
+FROM open_ports
+WHERE port IN (53, 67, 88, 123, 139, 389, 445, 636, 3268, 3269)
+   OR (port IN (1414, 1883, 8883) AND transport = 6)
 UNION
 SELECT 'dhcp', server_ip FROM dhcp_messages
 WHERE op = 2 AND msg_type IN ('offer', 'ack', 'nak')
@@ -1849,7 +1882,50 @@ SELECT 'smb', server_ip FROM smb_sessions
 UNION
 SELECT 'smb', src_ip FROM smb_announces WHERE server_type & 26 <> 0
 UNION
-SELECT 'http', server_ip FROM http_transactions WHERE resp_ts IS NOT NULL;
+SELECT 'http', server_ip FROM http_transactions WHERE resp_ts IS NOT NULL
+UNION
+SELECT 'mqtt', server_ip FROM mqtt_connections WHERE packets_s2c > 0
+UNION
+SELECT 'ibm_mq', server_ip FROM mq_connections
+WHERE qmgr IS NOT NULL OR server_product IS NOT NULL OR conn_rc IS NOT NULL OR gets > 0;
+
+-- table server_signals
+CREATE TABLE server_signals (
+    role     TEXT,
+    ip       TEXT,
+    kind     TEXT,
+    count    INTEGER,
+    first_ts INTEGER,
+    last_ts  INTEGER,
+    other    TEXT
+);
+
+-- index server_signals_role_ip
+CREATE INDEX server_signals_role_ip ON server_signals (role, ip);
+
+-- view server_signals_source
+CREATE VIEW server_signals_source (role, ip, kind, count, first_ts, last_ts, other) AS
+WITH replies AS (
+    SELECT d.xid, d.client_mac, d.server_ip, d.ts
+    FROM dhcp_messages d
+    WHERE d.op = 2 AND d.msg_type IN ('offer', 'ack')
+      AND NOT (d.src_ip IS d.giaddr AND EXISTS (
+          SELECT 1 FROM dhcp_messages s
+          WHERE s.xid = d.xid AND s.client_mac IS d.client_mac AND s.op = 2
+            AND s.msg_type = d.msg_type AND s.src_ip IS NOT d.giaddr))
+)
+SELECT 'dhcp', server_id, 'dhcp_id_mismatch', count(*), min(ts), max(ts), src_ip
+FROM dhcp_messages
+WHERE op = 2 AND msg_type IN ('offer', 'ack', 'nak') AND server_id IS NOT NULL
+  AND src_ip <> server_id AND src_ip IS NOT giaddr
+GROUP BY server_id, src_ip
+UNION ALL
+SELECT 'dhcp', a.server_ip, 'dhcp_competing',
+       count(DISTINCT a.xid || ' ' || coalesce(a.client_mac, '')), min(a.ts), max(a.ts),
+       b.server_ip
+FROM replies a JOIN replies b
+     ON b.xid = a.xid AND b.client_mac IS a.client_mac AND b.server_ip <> a.server_ip
+GROUP BY a.server_ip, b.server_ip;
 
 -- table sip_bucket_agents
 CREATE TABLE sip_bucket_agents (

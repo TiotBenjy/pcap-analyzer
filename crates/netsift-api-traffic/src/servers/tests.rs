@@ -130,8 +130,19 @@ async fn dns_and_dhcp_cards_are_populated_and_ldap_is_empty() {
         .collect();
     assert_eq!(
         order,
-        ["dns", "dhcp", "ldap", "ntp", "kerberos", "smb", "http"]
+        [
+            "dns", "dhcp", "ldap", "ntp", "kerberos", "smb", "http", "mqtt", "ibm_mq"
+        ]
     );
+    assert!(
+        json["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["analyzed"] == true)
+    );
+    assert_eq!(json["signals"].as_array().unwrap().len(), 0);
+    assert_eq!(json["signals_total"], 0);
 
     let dns = role(&json, "dns");
     assert_eq!(dns["total"], 1);
@@ -300,6 +311,7 @@ fn grouping_sorts_servers_and_evidence() {
         &[ServerRole::Dns],
         None,
         10,
+        &[],
     );
     let dns = &roles[0];
     assert_eq!(dns.total, 2);
@@ -315,6 +327,7 @@ fn grouping_sorts_servers_and_evidence() {
         &[ServerRole::Dns],
         None,
         0,
+        &[],
     );
     assert_eq!((limited[0].total, limited[0].servers.len()), (1, 0));
     // A server without stored category is filtered from its address and leaves the total.
@@ -329,6 +342,113 @@ fn grouping_sorts_servers_and_evidence() {
         &[ServerRole::Dns],
         Some(&["private".to_owned()]),
         10,
+        &[],
     );
     assert_eq!((filtered[0].total, filtered[0].servers.len()), (1, 1));
+}
+
+/// A rogue DHCP server next to the router, an MQTT broker (announcing its software, and a second
+/// one on a port without IANA name) and an IBM MQ queue manager.
+fn brokers_and_rogue_dhcp() -> Scenario {
+    use netsift_fixtures::ibm_mq::{self as mq, mq_hosts};
+    use netsift_fixtures::mqtt::{self, mqtt_hosts};
+    let mut sc = Scenario::new();
+    netsift_fixtures::servers::rogue_dhcp(&mut sc);
+    mqtt::dashboard_session(&mut sc, mqtt_hosts::dashboard(), mqtt_hosts::broker(), "pw");
+    mqtt::gateway_session(&mut sc, mqtt_hosts::gateway(), mqtt_hosts::cloud_broker());
+    mq::app_session(&mut sc, mq_hosts::app(), mq_hosts::qm1(), mq::PORT, "pw");
+    sc
+}
+
+fn evidence<'a>(server: &'a Value, kind: &str) -> &'a Value {
+    server["evidence"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["kind"] == kind)
+        .unwrap_or_else(|| panic!("{kind} missing in {server}"))
+}
+
+#[tokio::test]
+async fn brokers_queue_managers_and_rogue_dhcp_servers() {
+    let env = Env::new();
+    let id = env.import(&brokers_and_rogue_dhcp());
+    let base = format!("/api/v1/sessions/{id}/servers");
+    let (status, json) = env.get(&base).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+
+    let mqtt = role(&json, "mqtt");
+    assert_eq!(
+        (mqtt["analyzed"].as_bool(), mqtt["total"].as_u64()),
+        (Some(true), Some(2))
+    );
+    let lan = mqtt["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["endpoint"]["ip"] == "192.168.1.40")
+        .unwrap();
+    let connection = evidence(lan, "mqtt_connection");
+    assert_eq!(connection["count"], 1);
+    assert_eq!(connection["example"], "mosquitto version 2.0.18");
+    assert_eq!(evidence(lan, "open_port")["example"], "1883/tcp");
+    let cloud = mqtt["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["endpoint"]["ip"] == "82.165.30.12")
+        .unwrap();
+    assert_eq!(kinds(cloud), ["mqtt_connection"]);
+    assert_eq!(cloud["evidence"][0]["example"], "11883/tcp");
+
+    let mq = role(&json, "ibm_mq");
+    assert_eq!(mq["total"], 1);
+    let qm1 = &mq["servers"][0];
+    assert_eq!(qm1["endpoint"]["ip"], "192.168.1.45");
+    assert_eq!(evidence(qm1, "mq_connection")["example"], "QM1");
+    assert_eq!(evidence(qm1, "open_port")["example"], "1414/tcp");
+
+    // Both DHCP servers are listed, and signaled.
+    assert_eq!(role(&json, "dhcp")["total"], 2);
+    assert_eq!(json["signals_total"], 3);
+    let signals: Vec<(String, String, String, u64)> = json["signals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["kind"].as_str().unwrap().to_owned(),
+                s["endpoint"]["ip"].as_str().unwrap().to_owned(),
+                s["other"]["ip"].as_str().unwrap().to_owned(),
+                s["count"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    let has = |kind: &str, ip: &str, other: &str| {
+        signals
+            .iter()
+            .any(|s| (s.0.as_str(), s.1.as_str(), s.2.as_str(), s.3) == (kind, ip, other, 1))
+    };
+    assert!(
+        has("dhcp_id_mismatch", "192.168.1.1", "192.168.1.66"),
+        "{signals:?}"
+    );
+    assert!(
+        has("dhcp_competing", "192.168.1.1", "192.168.1.66"),
+        "{signals:?}"
+    );
+    assert!(
+        has("dhcp_competing", "192.168.1.66", "192.168.1.1"),
+        "{signals:?}"
+    );
+    assert_eq!(json["signals"][0]["role"], "dhcp");
+
+    // The signals follow the role and category filters.
+    let (_, json) = env.get(&format!("{base}?role=mqtt")).await;
+    assert_eq!(json["signals_total"], 0);
+    let (_, json) = env.get(&format!("{base}?category=public")).await;
+    assert_eq!(json["signals_total"], 0);
+    assert_eq!(role(&json, "mqtt")["total"], 1);
+    let (_, json) = env.get(&format!("{base}?role=dhcp&category=private")).await;
+    assert_eq!(json["signals_total"], 3);
 }

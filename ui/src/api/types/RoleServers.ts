@@ -7,6 +7,10 @@ import type { ServerRole } from "./ServerRole";
  */
 export type RoleServers = { role: ServerRole, 
 /**
+ * False when the analyzer of this role did not run (added after the import of the session).
+ */
+analyzed: boolean, 
+/**
  * Servers of this role (matching the category filter), listed or not.
  */
 total: number, 

@@ -105,7 +105,8 @@ impl Env {
         .session
     }
 
-    /// Imports the demo traffic plus the servers showcase (every role), on one shard.
+    /// Imports the demo traffic plus the servers showcase (every role, a rogue DHCP server, an
+    /// MQTT broker and an IBM MQ queue manager), on one shard.
     fn import_showcase(&self) -> SessionId {
         let path = self.captures.join("demo.pcap");
         if !path.exists() {
@@ -113,6 +114,20 @@ impl Env {
             let start = packets.last().map_or(0, |p| p.ts_ns) + 1_000_000_000;
             let mut sc = netsift_fixtures::Scenario::starting_at(start);
             netsift_fixtures::servers::servers_showcase(&mut sc);
+            netsift_fixtures::servers::rogue_dhcp(&mut sc);
+            netsift_fixtures::mqtt::dashboard_session(
+                &mut sc,
+                netsift_fixtures::mqtt::mqtt_hosts::dashboard(),
+                netsift_fixtures::mqtt::mqtt_hosts::broker(),
+                "pw",
+            );
+            netsift_fixtures::ibm_mq::app_session(
+                &mut sc,
+                netsift_fixtures::ibm_mq::mq_hosts::app(),
+                netsift_fixtures::ibm_mq::mq_hosts::qm1(),
+                netsift_fixtures::ibm_mq::PORT,
+                "pw",
+            );
             netsift_fixtures::ethernet::ethernet_showcase(&mut sc);
             packets.extend(sc.into_packets());
             std::fs::write(&path, encode(&packets, &Encoding::pcap()).unwrap()).unwrap();
@@ -223,13 +238,14 @@ const BEFORE_2000: &str = "DROP VIEW documents; DROP INDEX objects_category; \
     ALTER TABLE objects DROP COLUMN mismatch; \
     DELETE FROM schema_migrations WHERE version = 2000; \
     UPDATE meta SET value = replace(value, ',objects:2', ',objects:1') WHERE key = 'finalizers';";
-/// Undoes migrations 0800 (servers) and 0801 (materialized roles), views included: the session
-/// looks imported by a build that predates the Servers view.
+/// Undoes migrations 0800 (servers), 0801 (materialized roles) and 2800 (brokers, signals),
+/// views included: the session looks imported by a build that predates the Servers view.
 const BEFORE_0800: &str = "DROP TABLE server_roles; DROP TABLE server_evidence; \
     DROP VIEW server_roles_source; DROP VIEW server_evidence_source; \
+    DROP VIEW server_signals_source; DROP TABLE server_signals; \
     DROP INDEX dns_messages_responder; DROP INDEX http_transactions_server; \
     DROP TABLE dhcp_messages; DROP TABLE ntp_responses; DROP TABLE kerberos_replies; \
-    DELETE FROM schema_migrations WHERE version IN (800, 801);";
+    DELETE FROM schema_migrations WHERE version IN (800, 801, 2800);";
 /// Forgets the core migration: the session looks created by a build that lacked it, and the
 /// upgrade fails because its tables already exist.
 const FORGET_CORE: &str = "DELETE FROM schema_migrations WHERE version = 1;";
@@ -343,7 +359,7 @@ async fn servers_added_on_upgrade_are_not_analyzed() {
     assert_eq!(status, StatusCode::OK, "{json}");
     assert_eq!(json["analyzed"], false);
     let roles = json["roles"].as_array().unwrap();
-    assert_eq!(roles.len(), 7);
+    assert_eq!(roles.len(), 9);
     assert!(roles.iter().all(|r| r["total"] == 0), "{json}");
 }
 
@@ -602,7 +618,7 @@ async fn an_import_without_its_steps_reads_the_same_data_read_only() {
 /// in version 2, and no steps `connections` nor `ports`.
 const BEFORE_0802: &str = "DROP TABLE server_ranks; DROP TABLE conversation_categories; \
     DROP TABLE open_port_hosts; DELETE FROM schema_migrations WHERE version IN (402, 802); \
-    UPDATE meta SET value = replace(replace(replace(value, 'servers:3', 'servers:2'), \
+    UPDATE meta SET value = replace(replace(replace(value, 'servers:4', 'servers:2'), \
         ',connections:1', ''), ',ports:1', '') WHERE key = 'finalizers';";
 
 /// Paths of the views that P4.8 reads from tables of its steps.
@@ -632,12 +648,12 @@ async fn a_session_of_the_previous_build_gets_the_ranks_and_counts_at_its_openin
     let previous = env.import_showcase();
     env.tamper(&previous, BEFORE_0802);
     assert!(env.outdated(&previous));
-    // First opening: migrations 0402 and 0802, then the steps `servers` (v3), `connections`
+    // First opening: migrations 0402 and 0802, then the steps `servers` (v4), `connections`
     // and `ports`; same answers as a session imported by this build.
     env.same_answers(&current, &previous, P48_PATHS).await;
     assert!(!env.outdated(&previous));
     let done = markers(&env, &previous);
-    for step in ["servers:3", "connections:1", "ports:1"] {
+    for step in ["servers:4", "connections:1", "ports:1"] {
         assert!(done.contains(&step.to_owned()), "{step}: {done:?}");
     }
     assert!(!done.contains(&"servers:2".to_owned()));
@@ -646,13 +662,14 @@ async fn a_session_of_the_previous_build_gets_the_ranks_and_counts_at_its_openin
 #[tokio::test]
 async fn roles_of_version_2_are_read_while_the_ranks_are_missing() {
     // Migration 0802 applied but the step `servers` v3 not done (failed, or a read-only server):
-    // the roles come from the tables of version 2, the ranks are computed at read time.
+    // the roles come from the source views (the tables of version 2 lack the roles of version 4),
+    // the ranks are computed at read time.
     let env = Env::new(true);
     let current = env.import_showcase();
     let partial = env.import_showcase();
     env.tamper(
         &partial,
-        "DELETE FROM server_ranks; UPDATE meta SET value = replace(value, 'servers:3', \
+        "DELETE FROM server_ranks; UPDATE meta SET value = replace(value, 'servers:4', \
          'servers:2') WHERE key = 'finalizers';",
     );
     env.same_answers(&current, &partial, P48_PATHS).await;
@@ -664,6 +681,58 @@ async fn roles_of_version_2_are_read_while_the_ranks_are_missing() {
         .query_row("SELECT count(*) FROM server_ranks", [], |r| r.get(0))
         .unwrap();
     assert_eq!(ranks, 0, "a read-only server writes nothing");
+}
+
+/// What a build before P6.9 leaves: no migration 2800 (the source views of 0801 without the MQTT
+/// and IBM MQ roles, here placeholders that 2800 drops), no signals, the step `servers` in version
+/// 3 with roles and ranks of the roles it knew.
+const BEFORE_2800: &str = "DROP VIEW server_evidence_source; DROP VIEW server_roles_source; \
+    DROP VIEW server_signals_source; DROP TABLE server_signals; \
+    CREATE VIEW server_evidence_source AS SELECT 1; CREATE VIEW server_roles_source AS SELECT 1; \
+    DELETE FROM server_evidence WHERE role IN ('mqtt', 'ibm_mq'); \
+    DELETE FROM server_roles WHERE role IN ('mqtt', 'ibm_mq'); \
+    DELETE FROM server_ranks WHERE role IN ('mqtt', 'ibm_mq'); \
+    DELETE FROM schema_migrations WHERE version = 2800; \
+    UPDATE meta SET value = replace(value, 'servers:4', 'servers:3') WHERE key = 'finalizers';";
+
+#[tokio::test]
+async fn a_session_of_the_build_before_brokers_gets_them_at_its_opening() {
+    let env = Env::new(false);
+    let current = env.import_showcase();
+    let previous = env.import_showcase();
+    env.tamper(&previous, BEFORE_2800);
+    assert!(env.outdated(&previous));
+    // First opening: migration 2800, then the step `servers` (v4): brokers, queue managers and
+    // signals, same answers as a session imported by this build.
+    env.same_answers(
+        &current,
+        &previous,
+        &[
+            "summary",
+            "servers",
+            "servers?role=dhcp",
+            "servers?category=private",
+            "network/node/192.168.1.40",
+        ],
+    )
+    .await;
+    assert!(!env.outdated(&previous));
+    assert!(markers(&env, &previous).contains(&"servers:4".to_owned()));
+    let (_, _, json) = env
+        .get(&format!("/api/v1/sessions/{previous}/servers"))
+        .await;
+    assert_eq!(json["signals_total"], 3, "{json}");
+    let role = |name: &str| {
+        json["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["role"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(role("mqtt")["total"], 1);
+    assert_eq!(role("ibm_mq")["total"], 1);
 }
 
 /// Undoes migrations 0003, 0101, 0202 and 0302 (time filter): the session looks imported by a

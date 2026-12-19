@@ -27,7 +27,8 @@ pub const RANGE_TABLES: &[&str] = build::COPIED;
 /// Build of the range databases, given to `RangeCache::new` (`netsift_store::ASSEMBLY`).
 pub const BUILDER: RangeBuilder = RangeBuilder {
     // Bumped when the build changes what it writes: older range databases are no longer used.
-    version: 1,
+    // 2: MQTT and IBM MQ roles, DHCP signals (P6.9).
+    version: 2,
     build: build::build,
 };
 

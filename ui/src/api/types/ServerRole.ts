@@ -3,4 +3,4 @@
 /**
  * Infrastructure role of a host, in display order.
  */
-export type ServerRole = "dns" | "dhcp" | "ldap" | "ntp" | "kerberos" | "smb" | "http";
+export type ServerRole = "dns" | "dhcp" | "ldap" | "ntp" | "kerberos" | "smb" | "http" | "mqtt" | "ibm_mq";

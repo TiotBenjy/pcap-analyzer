@@ -4,7 +4,12 @@ import type { MacAddress } from "./MacAddress";
 /**
  * One probe request target (station and SSID).
  */
-export type WifiProbeRequest = { station: MacAddress, 
+export type WifiProbeRequest = { 
+/**
+ * Row identifier, unique in the session (the SSID text is lossy, so station and SSID may
+ * not be).
+ */
+id: number, station: MacAddress, 
 /**
  * SSID searched for, as lossy UTF-8 text (empty for a wildcard probe).
  */

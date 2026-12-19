@@ -255,7 +255,7 @@ struct MessageParams {
 }
 
 /// Normalizes a MAC address (`aa:bb:..`, `aa-bb-..`, any case) to the stored text.
-fn parse_mac(raw: &str) -> Option<String> {
+pub(crate) fn parse_mac(raw: &str) -> Option<String> {
     let parts: Vec<&str> = raw.trim().split([':', '-']).collect();
     if parts.len() != 6 {
         return None;

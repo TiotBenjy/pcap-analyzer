@@ -35,6 +35,8 @@ use crate::ethernet::{MacAddress, MacKind};
 
 /// Longest accepted search text, in bytes.
 const MAX_FILTER_LEN: usize = 512;
+/// Highest encryption rank (WPA3).
+const MAX_ENCRYPTION_RANK: u8 = 4;
 
 pub(crate) fn routes() -> Router<Arc<AppState>> {
     Router::new()
@@ -98,6 +100,9 @@ pub struct WifiAccessPoint {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
 pub struct WifiProbeRequest {
+    /// Row identifier, unique in the session (the SSID text is lossy, so station and SSID may
+    /// not be).
+    pub id: i64,
     pub station: MacAddress,
     /// SSID searched for, as lossy UTF-8 text (empty for a wildcard probe).
     pub ssid: String,
@@ -178,10 +183,31 @@ impl From<SortParam> for WifiSort {
     }
 }
 
-/// A text filter: trimmed, `None` when empty, 400 when too long.
-fn text(v: Option<String>) -> Result<Option<String>, ApiError> {
+/// The `q` search text: trimmed, `None` when empty, 400 when too long.
+fn search_text(v: Option<String>) -> Result<Option<String>, ApiError> {
     match v.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
         Some(s) if s.len() > MAX_FILTER_LEN => Err(ApiError::BadRequest("q: too long".to_owned())),
+        other => Ok(other),
+    }
+}
+
+/// The `mac` filter: a MAC address (`aa:bb:..`, `aa-bb-..`, any case) normalized to the stored
+/// text, `None` when empty, 400 otherwise.
+fn mac_param(v: Option<&str>) -> Result<Option<String>, ApiError> {
+    match v.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(raw) => crate::arp::parse_mac(raw)
+            .map(Some)
+            .ok_or_else(|| ApiError::BadRequest("mac: not a MAC address".to_owned())),
+    }
+}
+
+/// The `encryption` filter: a rank from 0 (open) to 4 (WPA3), 400 above.
+fn encryption_param(v: Option<u8>) -> Result<Option<u8>, ApiError> {
+    match v {
+        Some(rank) if rank > MAX_ENCRYPTION_RANK => Err(ApiError::BadRequest(
+            "encryption: rank from 0 (open) to 4 (wpa3)".to_owned(),
+        )),
         other => Ok(other),
     }
 }
@@ -237,8 +263,8 @@ async fn access_points(
     let id = parse_id(&id)?;
     let request = query.request();
     let sort = WifiSort::from(query.sort.unwrap_or_default());
-    let q = text(query.q)?;
-    let encryption = query.encryption;
+    let q = search_text(query.q)?;
+    let encryption = encryption_param(query.encryption)?;
     blocking(&state, move |s| {
         let (_, session) = open_ready(s, &id)?;
         let filter = ApFilter {
@@ -280,7 +306,7 @@ async fn probe_requests(
     let id = parse_id(&id)?;
     let request = query.request();
     let sort = WifiSort::from(query.sort.unwrap_or_default());
-    let q = text(query.q)?;
+    let q = search_text(query.q)?;
     blocking(&state, move |s| {
         let (_, session) = open_ready(s, &id)?;
         let filter = ProbeFilter {
@@ -301,6 +327,7 @@ async fn probe_requests(
 
 fn probe_request(e: WifiProbeEntry) -> WifiProbeRequest {
     WifiProbeRequest {
+        id: e.id,
         station: mac_address(e.station, e.vendor),
         wildcard: e.ssid.is_empty(),
         ssid: lossy(&e.ssid),
@@ -319,7 +346,7 @@ async fn broadcast(
     let id = parse_id(&id)?;
     let request = query.request();
     let sort = WifiSort::from(query.sort.unwrap_or_default());
-    let q = text(query.q)?;
+    let q = search_text(query.q)?;
     blocking(&state, move |s| {
         let (_, session) = open_ready(s, &id)?;
         let filter = MacFilter {
@@ -356,8 +383,8 @@ async fn client_links(
     let id = parse_id(&id)?;
     let request = query.request();
     let sort = WifiSort::from(query.sort.unwrap_or_default());
-    let q = text(query.q)?;
-    let mac = text(query.mac)?;
+    let q = search_text(query.q)?;
+    let mac = mac_param(query.mac.as_deref())?;
     blocking(&state, move |s| {
         let (_, session) = open_ready(s, &id)?;
         let filter = LinkFilter {

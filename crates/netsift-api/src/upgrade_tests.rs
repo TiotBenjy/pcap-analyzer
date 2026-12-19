@@ -369,7 +369,8 @@ async fn documents_added_on_upgrade_are_not_listed_as_run() {
     // "not run", while its objects are classified by the replayed `objects` step.
     let env = Env::new(false);
     let id = env.import_showcase();
-    env.tamper(&id, BEFORE_2000);
+    // Migration 2700 indexes the columns that 2000 added: undone first, in the same opening.
+    env.tamper(&id, &format!("{BEFORE_2700} {BEFORE_2000}"));
     assert!(env.outdated(&id));
 
     let (status, _, summary) = env.get(&format!("/api/v1/sessions/{id}/summary")).await;

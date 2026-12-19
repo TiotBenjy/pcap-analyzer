@@ -319,9 +319,38 @@ fn same_set(tail: &Tail, group: &ChunkGroup) -> bool {
         && tail.group_kind.as_deref() == Some(kind_name(group.kind))
 }
 
+/// True when the latest chunk of the session is a file of the tcpdump `-C` set `group`: same
+/// folder, same base name followed by a number (or none). [`same_set`] compares the set of the
+/// first import, which is a common prefix when it took a single file of the ring.
+fn same_rotation(tail: &Tail, group: &ChunkGroup) -> bool {
+    if group.kind != GroupKind::TcpdumpRotation {
+        return false;
+    }
+    let Some(latest) = tail
+        .chunks
+        .iter()
+        .rfind(|c| c.status != ChunkStatus::Duplicate)
+    else {
+        return false;
+    };
+    let latest = Path::new(&latest.path);
+    let Some(name) = latest.file_name().map(|n| n.to_string_lossy()) else {
+        return false;
+    };
+    let name = crate::watch::strip_compression(&name).unwrap_or(&name);
+    let same_dir = group
+        .members
+        .first()
+        .is_some_and(|m| Some(m.entry.dir()) == latest.parent());
+    same_dir
+        && name
+            .strip_prefix(group.label.as_str())
+            .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// True when the numbers of the new chunks went back (tcpdump `-C -W` ring that wrapped around):
-/// a number below that of the latest chunk of the same set, or numbers whose order is not that of
-/// the first packets.
+/// a number not above that of the latest chunk of the same set (`-W 1` rewrites the same name),
+/// or numbers whose order is not that of the first packets.
 fn names_restarted(
     tail: &Tail,
     group: &ChunkGroup,
@@ -334,9 +363,11 @@ fn names_restarted(
     if numbered.is_empty() {
         return false;
     }
+    // The chunks in the session are skipped: a new chunk numbered like the latest one holds new
+    // content under its name.
     let behind = latest_seq(tail)
-        .filter(|_| same_set(tail, group) || group.kind == GroupKind::TcpdumpRotation)
-        .is_some_and(|last| numbered.iter().any(|(seq, _)| *seq < last));
+        .filter(|_| same_set(tail, group) || same_rotation(tail, group))
+        .is_some_and(|last| numbered.iter().any(|(seq, _)| *seq <= last));
     numbered.sort_unstable();
     behind
         || numbered
@@ -706,5 +737,126 @@ impl RunCtx<'_> {
                 self.base.frame.saturating_add(reader.packets).to_string(),
             ),
         ])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use netsift_capture::chunkset::{CaptureMeta, EntryKind, Fingerprint};
+    use netsift_capture::{CaptureFormat, CaptureInfo};
+    use netsift_store::append::Totals;
+
+    use super::*;
+
+    fn row(path: &str, seq: Option<i64>, first_ts: i64) -> ChunkRow {
+        ChunkRow {
+            id: 0,
+            seq,
+            path: path.to_owned(),
+            format: None,
+            compressed: false,
+            linktypes: vec![1],
+            snaplen: None,
+            first_ts: Some(first_ts),
+            last_ts: Some(first_ts + 10),
+            packets: 1,
+            bytes: 1,
+            file_size: 100,
+            mtime_ns: None,
+            head_hash: None,
+            status: ChunkStatus::Ok,
+        }
+    }
+
+    fn tail(chunks: Vec<ChunkRow>, group: &str, kind: GroupKind) -> Tail {
+        Tail {
+            chunks,
+            next_chunk: 1,
+            next_frame: 1,
+            recovered: false,
+            last_ts: None,
+            first_ts: None,
+            group: Some(group.to_owned()),
+            group_kind: Some(kind_name(kind).to_owned()),
+            totals: Totals::default(),
+            appends: 0,
+        }
+    }
+
+    fn entry(path: &str, first_ts: i64) -> InventoryEntry {
+        let path = PathBuf::from(path);
+        InventoryEntry {
+            name: path.file_name().unwrap().to_string_lossy().into_owned(),
+            size: 100,
+            mtime_ns: None,
+            fingerprint: Some(Fingerprint::of_bytes(path.to_string_lossy().as_bytes())),
+            kind: EntryKind::Capture(Box::new(CaptureMeta {
+                info: CaptureInfo {
+                    format: CaptureFormat::Pcap,
+                    compressed: false,
+                    linktypes: vec![1],
+                    snaplen: None,
+                },
+                first_ts: Some(first_ts),
+                read_error: None,
+                warnings: Vec::new(),
+                first_packet: None,
+                scan: None,
+            })),
+            path,
+        }
+    }
+
+    fn restarted(tail: &Tail, entries: &[(&str, u64, i64)]) -> bool {
+        let entries: Vec<_> = entries
+            .iter()
+            .map(|(path, seq, ts)| (entry(path, *ts), Some(*seq)))
+            .collect();
+        let group = ChunkGroup::new(
+            GroupKind::TcpdumpRotation,
+            "ring.pcap".to_owned(),
+            entries.clone(),
+        );
+        names_restarted(tail, &group, &entries)
+    }
+
+    #[test]
+    fn a_ring_restart_is_seen_on_the_numbers_of_the_same_set() {
+        // First import: one file of the ring, a common prefix.
+        let one = tail(
+            vec![row("/w/ring.pcap2", Some(2), 100)],
+            "ring",
+            GroupKind::CommonPrefix,
+        );
+        assert!(restarted(&one, &[("/w/ring.pcap0", 0, 200)]));
+        // The same number (`-W 1`, or a name rewritten twice in a row): new content too.
+        assert!(restarted(&one, &[("/w/ring.pcap2", 2, 200)]));
+        assert!(!restarted(&one, &[("/w/ring.pcap3", 3, 200)]));
+        // Numbers in another order than the first packets.
+        assert!(restarted(
+            &one,
+            &[("/w/ring.pcap3", 3, 300), ("/w/ring.pcap4", 4, 200)]
+        ));
+        // The latest chunk is another set (another folder, another base name): numbers not
+        // compared.
+        let other_dir = tail(
+            vec![row("/x/ring.pcap2", Some(2), 100)],
+            "ring",
+            GroupKind::CommonPrefix,
+        );
+        assert!(!restarted(&other_dir, &[("/w/ring.pcap0", 0, 200)]));
+        let other_name = tail(
+            vec![row("/w/trace.pcap7", Some(7), 100)],
+            "trace.pcap",
+            GroupKind::TcpdumpRotation,
+        );
+        assert!(!restarted(&other_name, &[("/w/ring.pcap0", 0, 200)]));
+        // A compressed copy of the latest chunk keeps its number.
+        let gz = tail(
+            vec![row("/w/ring.pcap2.gz", Some(2), 100)],
+            "ring",
+            GroupKind::CommonPrefix,
+        );
+        assert!(restarted(&gz, &[("/w/ring.pcap1", 1, 200)]));
     }
 }

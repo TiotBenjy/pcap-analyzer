@@ -49,3 +49,4 @@ Index, une ligne par spec, triée par nom de fichier (une nouvelle spec ajoute s
 - [`telnet.md`](telnet.md) : Telnet (phase 5)
 - [`time-filter.md`](time-filter.md) : filtre temporel global, toutes les vues (phase 5)
 - [`tls.md`](tls.md) : SSL/TLS (phase 3)
+- [`wifi.md`](wifi.md) : WiFi (802.11), inventaire sans handshakes (phase 5)

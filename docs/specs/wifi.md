@@ -58,11 +58,15 @@ le découpage en chunks (test d'équivalence 1/4/7 shards obligatoire). Agrégat
 - **Probe requests** : repliées par (STA, SSID), compte.
 - **Broadcast** : émetteurs de trames à destination broadcast/multicast (adresse 1 = `ff:ff:ff:ff:ff:ff` ou
   bit multicast) repliés par MAC source, compte.
-- **Client to client** : trames data `to_ds=from_ds=0` entre deux stations dont aucune n'est un BSSID connu
-  et dont la destination n'est ni broadcast ni multicast, repliées par paire (MAC source, MAC cible), compte.
+- **Client to client** : trames data `to_ds=from_ds=0` entre deux stations dont aucune n'est le BSSID de la
+  trame (adresse 3) et dont la destination n'est ni broadcast ni multicast, repliées par paire (MAC source,
+  MAC cible), compte. Le critère est local à la trame (pas de « BSSID connu » global) : le résultat ne dépend
+  ni de l'ordre ni du découpage.
 
 Le constructeur (OUI) est résolu comme pour Ethernet/ARP (table IEEE de P5.4, `oui.rs`). Bornes mémoire :
-nombre d'entrées suivies plafonné (modèle Ethernet / ARP) ; dépassement compté dans `meta` (`wifi.*_dropped`).
+nombre d'entrées en attente plafonné par carte et par shard (`WifiConfig::max_pending`, modèle Ethernet) ;
+une carte pleine est vidée vers le store (deltas additifs) au lieu de perdre des entrées, rien n'est donc
+abandonné ni compté dans `meta`.
 
 ### Store (`netsift-store-local`, migration `1700_wifi.sql`)
 
@@ -72,10 +76,14 @@ ponctuels par chevauchement). Aucune donnée sensible (ni secret ni clé) n'est 
 
 ### API (`netsift-api-local`, routes `/wifi/...`)
 
-- `GET /sessions/{id}/wifi/access-points` — liste paginée (keyset).
-- `GET /sessions/{id}/wifi/broadcast`, `/wifi/client-links`, `/wifi/probe-requests` — listes paginées.
-- Compteurs des 4 sous-onglets pour le badge de la barre latérale (= somme des 4) et les en-têtes, via
-  `/summary` ou une route `/wifi/modules` comme les autres onglets.
+- `GET /sessions/{id}/wifi/access-points` — liste paginée (keyset), filtres `q` (BSSID, SSID, constructeur)
+  et `encryption` (rang 0 ouvert .. 4 WPA3).
+- `GET /sessions/{id}/wifi/broadcast`, `/wifi/client-links` (filtre `mac`, source ou cible),
+  `/wifi/probe-requests` — listes paginées, filtre `q`, tri `sort=frames|first_seen|last_seen`.
+- `GET /sessions/{id}/wifi/counts` : compteurs des 4 sous-onglets (en-têtes) ; le badge de la barre latérale
+  (= somme des 4) vient de `/summary` (module `wifi`).
+- Toutes les routes acceptent `from_us` / `to_us` (ADR-030) : une ligne repliée est gardée si sa période
+  chevauche la plage, avec les compteurs de toute la session (colonnes « toute la session »).
 
 DTO générés par ts-rs (`ui/src/api/types/`, ne pas éditer à la main).
 
@@ -87,8 +95,10 @@ compteur. Tableaux en cartes sous `md` (pas de débordement horizontal à 375/76
 composant `MacAddress`/`MacText` partagé (P5.20) ; toute IP éventuelle via `Endpoint`.
 
 - **Access Points** : `BSSID (constructeur), SSID=...`, canal et chiffrement.
-- **Broadcast** : `MAC (constructeur) (n)`, dépliable, paginé serveur.
-- **Client To Client** : `MAC (constructeur) (n)`, dépliable.
+- **Broadcast** : `MAC (constructeur)`, nombre de trames, première et dernière vue ; paginé serveur.
+- **Client To Client** : une ligne par paire `source -> destination` (MAC et constructeur des deux), nombre de
+  trames ; aplati plutôt que dépliable : la paire, que la référence montre en dépliant la source, est visible
+  d'emblée, et un clic n'est plus nécessaire.
 - **Probe Requests** : `MAC (constructeur) -> SSID`.
 
 Filtres et sous-onglet actif reflétés dans l'URL. État vide et « non analysé » (session ancienne migrée)

@@ -1,11 +1,17 @@
 //! `wifi`: IEEE 802.11 management frame bodies (beacon, probe response, probe request) of every
-//! announced encryption, prefixed with their subtype as the `wifi` target reads them.
+//! announced encryption, prefixed with their subtype as the `wifi` target reads them; and the Wi-Fi
+//! showcase behind radiotap headers as a source of every frame and file target.
 
-use netsift_fixtures::wifi::{self, Security, macs};
+use netsift_fixtures::wifi::{self, Security, WifiLink, macs};
 
-use super::{Out, Result, Seeds};
+use super::{Out, Result, Seeds, scenario};
 
 pub const SEEDS: Seeds = Seeds {
+    sources: || {
+        vec![scenario("wifi", &|sc| {
+            wifi::wifi_showcase_on(sc, WifiLink::Radiotap);
+        })]
+    },
     handmade,
     ..Seeds::NONE
 };
@@ -19,16 +25,19 @@ fn seed(out: &mut Out, name: &str, subtype: u8, frame: &[u8]) -> Result {
 }
 
 fn handmade(out: &mut Out) -> Result {
-    seed(out, "beacon-wpa3", 8, &wifi::beacon(macs::AP_CISCO, b"Corp-Secure", 36, Security::Wpa3))?;
-    seed(out, "beacon-wpa2", 8, &wifi::beacon(macs::AP_INTEL, b"HomeNet", 6, Security::Wpa2))?;
-    seed(out, "beacon-open", 8, &wifi::beacon(macs::AP_RASPBERRY, b"Cafe-Guest", 11, Security::Open))?;
-    seed(out, "beacon-wep", 8, &wifi::beacon(macs::AP_VBOX, b"OldRouter", 1, Security::Wep))?;
-    seed(
-        out,
-        "probe-resp",
-        5,
-        &wifi::probe_response(macs::AP_CISCO, macs::STA_LAPTOP, b"Corp-Secure", 36, Security::Wpa3),
-    )?;
+    let beacons: [(&str, [u8; 6], &[u8], u8, Security); 5] = [
+        ("beacon-wpa3", macs::AP_CISCO, b"Corp-Secure", 36, Security::Wpa3),
+        ("beacon-wpa2", macs::AP_INTEL, b"HomeNet", 6, Security::Wpa2),
+        ("beacon-wpa", macs::AP_UBIQUITI, b"Warehouse", 11, Security::Wpa),
+        ("beacon-open", macs::AP_RASPBERRY, b"Cafe-Guest", 11, Security::Open),
+        ("beacon-wep", macs::AP_VBOX, b"OldRouter", 1, Security::Wep),
+    ];
+    for (name, bssid, ssid, channel, security) in beacons {
+        seed(out, name, 8, &wifi::beacon(bssid, ssid, channel, security))?;
+    }
+    let response =
+        wifi::probe_response(macs::AP_HIDDEN, macs::STA_LAPTOP, b"Lab", 44, Security::Wpa2);
+    seed(out, "probe-resp", 5, &response)?;
     seed(out, "probe-req", 4, &wifi::probe_request(macs::STA_PHONE, b"HomeNet"))?;
     seed(out, "probe-wildcard", 4, &wifi::probe_request(macs::STA_PHONE, b""))?;
     Ok(())

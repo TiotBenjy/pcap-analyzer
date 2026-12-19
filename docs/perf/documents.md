@@ -49,3 +49,38 @@ Banc : `objects::tests::documents_timings` de `netsift-store-files` (ignoré, mo
   pour 5 000 documents lus sur disque. À remesurer sur machine calme ; aucune régression attendue
   (une requête par lot de 1 000 lignes en plus, un seul `UPDATE` pour toutes les images).
 
+
+## Pictures et Documents sous plage (P6.6a, 2026-12-19, `perf/files-local`)
+
+Mêmes bancs (`objects::tests::documents_timings`, `ftp::tests::objects_timings` : 200 000 images HTTP et
+50 000 fichiers FTP), plus le banc de 10 M paquets (`docs/PERFORMANCE.md`). Machine chargée par trois autres
+agents (charge de 20 à 60), médiane de 3 appels ; formes comparées en entrelacé sur des copies des bases.
+
+| Requête (ms) | session avant / après | 1 h avant / après | moitié avant / après |
+|---|---|---|---|
+| Pictures, page + total | 54-60 / 59-61 | 126-127 / 24-28 | 193-194 / 244-249 |
+| Pictures, `/objects/stats` | 378-400 / 106-111 | 13-14 / 15-16 | 516-521 / 470-490 |
+| Documents, page + total (6 cas) | 5-60 / 5-60 | 65-114 / 8-22 | 77-139 / 108-173 |
+| Documents, `/objects/stats` | 160-322 / 66 | 8-22 / 8 | 285-291 / 258 |
+
+- **Page d'une plage étroite** (moins de 20 000 transactions, transferts FTP et fichiers SMB dans la plage,
+  compte borné) : les empreintes de la plage sont réunies une fois et la page trie ses objets, au lieu de
+  parcourir les objets dans l'ordre d'apparition avec trois `EXISTS` corrélés chacun, jusqu'à la plage.
+  Plage large : `EXISTS` corrélés, qui s'arrêtent avec la page (inchangé).
+- **Statistiques sans plage** : index couvrants `objects_stats (mime, category, format, source, size,
+  occurrences, mismatch, sha256)` et `objects_host (host, id, mime, sha256)` (migration 2700) : plus de lecture
+  des lignes d'objets.
+- **Compte et statistiques d'une plage qui contient au moins la moitié des objets** : les objets sont lus dans
+  ces index couvrants et chacun est cherché dans l'ensemble des empreintes de la plage (`+o.sha256 IN (...)`),
+  au lieu d'une recherche de chaque empreinte puis de sa ligne. En dessous, la recherche par empreinte reste
+  moins chère (comparaison entrelacée, compte des images : 333 contre 499 ms à la moitié, 1 351 contre 954 ms
+  sur toute la session).
+
+Mêmes réponses : test d'équivalence (`range_forms_answer_like_the_correlated_look_ups` : 1 200 transactions et
+150 transferts FTP aléatoires, types détectés parfois différents de celui de l'objet, 5 plages, 3 genres,
+4 filtres, 2 tris dans les deux sens, pages parcourues jusqu'au bout) et réponses de l'API identiques avant et
+après la migration 2700.
+
+Limite restante : les statistiques d'une plage large sur ce banc extrême (100 000 images de la plage, environ
+0,5 s sous charge) restent linéaires en transferts de la plage : ensemble des empreintes, puis nombre
+d'occurrences par jointure.

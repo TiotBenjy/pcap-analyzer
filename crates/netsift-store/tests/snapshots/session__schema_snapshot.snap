@@ -1,5 +1,6 @@
 ---
 source: crates/netsift-store/tests/session.rs
+assertion_line: 143
 expression: schema
 ---
 -- table anomalies
@@ -35,10 +36,16 @@ CREATE TABLE arp_bindings (
 );
 
 -- index arp_bindings_first_ts
-CREATE INDEX arp_bindings_first_ts ON arp_bindings (first_ts);
+CREATE INDEX arp_bindings_first_ts ON arp_bindings (first_ts, last_ts, ip, mac);
+
+-- index arp_bindings_ip_span
+CREATE INDEX arp_bindings_ip_span ON arp_bindings (ip, first_ts, last_ts);
 
 -- index arp_bindings_mac
-CREATE INDEX arp_bindings_mac ON arp_bindings (mac, ip);
+CREATE INDEX arp_bindings_mac ON arp_bindings (mac, ip, first_ts, last_ts);
+
+-- index arp_bindings_top
+CREATE INDEX arp_bindings_top ON arp_bindings (messages DESC, ip, mac);
 
 -- table arp_messages
 CREATE TABLE arp_messages (
@@ -358,16 +365,23 @@ CREATE TABLE eth_macs (
 ) WITHOUT ROWID;
 
 -- index eth_macs_bytes
-CREATE INDEX eth_macs_bytes ON eth_macs (bytes_total);
+CREATE INDEX eth_macs_bytes ON eth_macs (bytes_total, mac, kind, local, vendor, first_ts, last_ts);
 
 -- index eth_macs_first_ts
-CREATE INDEX eth_macs_first_ts ON eth_macs (first_ts, last_ts);
+CREATE INDEX eth_macs_first_ts ON eth_macs (first_ts, mac, last_ts, kind, local, vendor);
 
 -- index eth_macs_frames
-CREATE INDEX eth_macs_frames ON eth_macs (frames_total);
+CREATE INDEX eth_macs_frames
+    ON eth_macs (frames_total, mac, kind, local, vendor, first_ts, last_ts);
 
 -- index eth_macs_last_ts
-CREATE INDEX eth_macs_last_ts ON eth_macs (last_ts);
+CREATE INDEX eth_macs_last_ts ON eth_macs (last_ts, mac, first_ts, kind, local, vendor);
+
+-- index eth_macs_named
+CREATE INDEX eth_macs_named ON eth_macs (vendor) WHERE vendor IS NOT NULL;
+
+-- index eth_macs_tagged
+CREATE INDEX eth_macs_tagged ON eth_macs (first_ts) WHERE vlans <> '[]';
 
 -- index eth_macs_vendor
 CREATE INDEX eth_macs_vendor ON eth_macs (kind, local, vendor, first_ts, last_ts);
@@ -400,6 +414,9 @@ CREATE INDEX eth_pairs_frames ON eth_pairs (frames);
 
 -- index eth_pairs_last_ts
 CREATE INDEX eth_pairs_last_ts ON eth_pairs (last_ts);
+
+-- index eth_pairs_tagged
+CREATE INDEX eth_pairs_tagged ON eth_pairs (first_ts) WHERE vlans <> '[]';
 
 -- table eth_types
 CREATE TABLE eth_types (
@@ -512,8 +529,17 @@ CREATE TABLE ftp_sessions (
     gaps                 INTEGER NOT NULL DEFAULT 0
 );
 
+-- index ftp_sessions_client
+CREATE INDEX ftp_sessions_client ON ftp_sessions (client_ip, first_ts, last_ts, server_ip);
+
+-- index ftp_sessions_server
+CREATE INDEX ftp_sessions_server ON ftp_sessions (server_ip, first_ts, last_ts, client_ip);
+
 -- index ftp_sessions_span
-CREATE INDEX ftp_sessions_span ON ftp_sessions (first_ts, last_ts);
+CREATE INDEX ftp_sessions_span ON ftp_sessions (first_ts, last_ts, login, tls);
+
+-- index ftp_sessions_user
+CREATE INDEX ftp_sessions_user ON ftp_sessions (username, first_ts, last_ts);
 
 -- table ftp_transfers
 CREATE TABLE ftp_transfers (
@@ -1571,6 +1597,9 @@ CREATE TABLE objects (
 -- index objects_category
 CREATE INDEX objects_category ON objects (category, id);
 
+-- index objects_client
+CREATE INDEX objects_client ON objects (client_ip, first_ts, last_ts, mime, size);
+
 -- index objects_documents
 CREATE INDEX objects_documents ON objects (id) WHERE mime NOT LIKE 'image/%';
 
@@ -1581,16 +1610,23 @@ CREATE INDEX objects_documents_size ON objects (size, id) WHERE mime NOT LIKE 'i
 CREATE INDEX objects_format ON objects (format, id);
 
 -- index objects_host
-CREATE INDEX objects_host ON objects (host, id);
+CREATE INDEX objects_host ON objects (host, id, mime, sha256);
 
 -- index objects_mime
 CREATE INDEX objects_mime ON objects (mime, id);
+
+-- index objects_server
+CREATE INDEX objects_server ON objects (server_ip, first_ts, last_ts, mime, size);
 
 -- index objects_size
 CREATE INDEX objects_size ON objects (size, id);
 
 -- index objects_source
 CREATE INDEX objects_source ON objects (source, id);
+
+-- index objects_stats
+CREATE INDEX objects_stats
+    ON objects (mime, category, format, source, size, occurrences, mismatch, sha256);
 
 -- index objects_thumb
 CREATE INDEX objects_thumb ON objects (thumb, id);
@@ -2007,6 +2043,9 @@ CREATE INDEX smb_announces_last_ts ON smb_announces (last_ts, src_ip);
 -- index smb_announces_os
 CREATE INDEX smb_announces_os ON smb_announces (kind, os_label, server_name);
 
+-- index smb_announces_src
+CREATE INDEX smb_announces_src ON smb_announces (src_ip, first_ts, last_ts, dst_name, announce_count);
+
 -- table smb_files
 CREATE TABLE smb_files (
     id          INTEGER PRIMARY KEY,                  -- tie-breaker only
@@ -2065,6 +2104,9 @@ CREATE TABLE smb_sessions (
 -- index smb_sessions_account
 CREATE INDEX smb_sessions_account ON smb_sessions (account);
 
+-- index smb_sessions_client
+CREATE INDEX smb_sessions_client ON smb_sessions (client_ip, first_ts, last_ts, server_ip);
+
 -- index smb_sessions_first_ts
 CREATE INDEX smb_sessions_first_ts ON smb_sessions (first_ts, flow_id);
 
@@ -2072,7 +2114,7 @@ CREATE INDEX smb_sessions_first_ts ON smb_sessions (first_ts, flow_id);
 CREATE INDEX smb_sessions_ntlm_phase ON smb_sessions (ntlm_phase);
 
 -- index smb_sessions_server_ip
-CREATE INDEX smb_sessions_server_ip ON smb_sessions (server_ip);
+CREATE INDEX smb_sessions_server_ip ON smb_sessions (server_ip, first_ts, last_ts, client_ip);
 
 -- table ssdp_devices
 CREATE TABLE ssdp_devices (

@@ -558,3 +558,662 @@ fn module_count_over_a_range() {
         .unwrap();
     assert_eq!(n, 3);
 }
+
+/// Addresses of every class (registered vendors in mixed case, unknown, locally administered,
+/// multicast), some tagged, and the pairs between them, at random times.
+#[allow(clippy::too_many_lines)]
+fn fill_random(conn: &Connection) {
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = move |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    let vendors = [
+        Some("PCS Systemtechnik GmbH"),
+        Some("Cisco Systems, Inc"),
+        Some("ACME 08"),
+        None,
+    ];
+    let stacks = ["10", "100.20", "20", "1"];
+    let mut addrs = Vec::new();
+    for i in 0..120_u8 {
+        let class = next(4);
+        let first = 0x08 | (u8::from(class == 1) << 1) | u8::from(class == 2);
+        let mac = [first, 0x00, 0x27, 0, i / 50, i];
+        let vendor = if class == 0 {
+            vendors[usize::try_from(next(4)).unwrap()]
+        } else {
+            None
+        };
+        addrs.push(mac);
+        for _ in 0..=next(3) {
+            let t = i64::try_from(next(10_000)).unwrap();
+            let span = i64::try_from(next(3)).unwrap() * i64::try_from(next(2_000)).unwrap();
+            let vlans = if next(4) == 0 {
+                vec![stacks[usize::try_from(next(4)).unwrap()].to_owned()]
+            } else {
+                Vec::new()
+            };
+            insert(
+                conn,
+                &EthernetRow::Mac(EthMacRow {
+                    mac,
+                    vendor: vendor.map(str::to_owned),
+                    registry: vendor.map(|_| "ma-l".to_owned()),
+                    kind: if class == 2 { "multicast" } else { "unicast" }.to_owned(),
+                    local: class == 1,
+                    group: None,
+                    frames_sent: next(5),
+                    bytes_sent: next(5) * 60,
+                    frames_received: next(3),
+                    bytes_received: next(3) * 60,
+                    first_ts: t,
+                    last_ts: t + span,
+                    vlans,
+                }),
+            );
+        }
+    }
+    let ethertypes = [0x0800, 0x86dd, 0x0806, 1, -1];
+    for _ in 0..600 {
+        let src = addrs[usize::try_from(next(120)).unwrap()];
+        let dst = addrs[usize::try_from(next(120)).unwrap()];
+        let t = i64::try_from(next(10_000)).unwrap();
+        let vlans = if next(5) == 0 {
+            vec![stacks[usize::try_from(next(4)).unwrap()].to_owned()]
+        } else {
+            Vec::new()
+        };
+        insert(
+            conn,
+            &EthernetRow::Pair(EthPairRow {
+                src,
+                dst,
+                frames: next(4),
+                bytes: next(4) * 60,
+                first_ts: t,
+                last_ts: t + i64::try_from(next(1_500)).unwrap(),
+                ethertypes: vec![ethertypes[usize::try_from(next(5)).unwrap()]],
+                vlans,
+            }),
+        );
+    }
+    for (key, frames) in [(0x0800, 900), (0x86dd, 30), (0x0806, 60), (1, 5), (-1, 5)] {
+        insert(
+            conn,
+            &EthernetRow::Type(
+                key,
+                EthVolume {
+                    frames,
+                    bytes: frames * 60,
+                    first_ts: 0,
+                    last_ts: 12_000,
+                },
+            ),
+        );
+    }
+    for (stack, frames) in [("10", 200), ("100.20", 20), ("20", 5)] {
+        let ids = stack.split('.').map(|v| v.parse().unwrap()).collect();
+        insert(
+            conn,
+            &EthernetRow::Vlan(EthVlanRow {
+                ids,
+                outer_tpid: 0x8100,
+                volume: EthVolume {
+                    frames,
+                    bytes: frames * 60,
+                    first_ts: 0,
+                    last_ts: 12_000,
+                },
+            }),
+        );
+    }
+}
+
+/// `%q%` of the former searches (LIKE wildcards escaped).
+fn former_like(s: &str) -> String {
+    let mut out = String::from("%");
+    for c in s.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('%');
+    out
+}
+
+/// The address normalized as the former search did.
+fn former_mac_text(q: &str) -> String {
+    let lower = q.trim().to_ascii_lowercase();
+    if lower.len() >= 4
+        && lower.len() <= 12
+        && lower.len().is_multiple_of(2)
+        && lower.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        lower
+            .as_bytes()
+            .chunks(2)
+            .map(|c| std::str::from_utf8(c).unwrap())
+            .collect::<Vec<_>>()
+            .join(":")
+    } else {
+        lower.replace(['-', '.'], ":")
+    }
+}
+
+/// Every address of the former list, in its order.
+fn former_macs(conn: &Connection, f: &MacFilter, sort: MacSort) -> Vec<String> {
+    let mut w = vec!["1".to_owned()];
+    let mut values: Vec<Value> = Vec::new();
+    if let Some(q) = f.q.as_deref().filter(|q| !q.trim().is_empty()) {
+        w.push("(m.mac LIKE ? ESCAPE '\\' OR m.vendor LIKE ? ESCAPE '\\')".to_owned());
+        values.push(Value::Text(former_like(&former_mac_text(q))));
+        values.push(Value::Text(former_like(q.trim())));
+    }
+    match f.class {
+        None => {}
+        Some(MacClass::Unicast) => w.push("m.kind = 'unicast'".to_owned()),
+        Some(MacClass::Local) => w.push("m.kind = 'unicast' AND m.local = 1".to_owned()),
+        Some(MacClass::Group) => w.push("m.kind != 'unicast'".to_owned()),
+    }
+    match &f.vendor {
+        None => {}
+        Some(VendorKey::Named(v)) => {
+            w.push("m.kind = 'unicast' AND m.local = 0 AND m.vendor = ?".to_owned());
+            values.push(Value::Text(v.clone()));
+        }
+        Some(VendorKey::Local) => w.push("m.kind = 'unicast' AND m.local = 1".to_owned()),
+        Some(VendorKey::Unknown) => {
+            w.push("m.kind = 'unicast' AND m.local = 0 AND m.vendor IS NULL".to_owned());
+        }
+    }
+    if let Some(v) = &f.vlan {
+        w.push("EXISTS (SELECT 1 FROM json_each(m.vlans) WHERE value = ?)".to_owned());
+        values.push(Value::Text(v.clone()));
+    }
+    if let Some(r) = f.range {
+        w.push("m.first_ts < ? AND m.last_ts >= ?".to_owned());
+        values.extend(r.values().into_iter().rev());
+    }
+    let (key, desc) = sort.key(false);
+    let dir = if desc { "DESC" } else { "ASC" };
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT m.mac FROM eth_macs m WHERE {} ORDER BY {key} {dir}, m.mac {dir}",
+            w.join(" AND ")
+        ))
+        .unwrap();
+    stmt.query_map(rusqlite::params_from_iter(values), |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+/// Every pair of the former list, in its order.
+fn former_pairs(conn: &Connection, f: &PairFilter, sort: PairSort) -> Vec<(String, String)> {
+    let mut w = vec!["1".to_owned()];
+    let mut values: Vec<Value> = Vec::new();
+    if let Some(q) = f.q.as_deref().filter(|q| !q.trim().is_empty()) {
+        w.push(
+            "(p.src_mac LIKE ? ESCAPE '\\' OR p.dst_mac LIKE ? ESCAPE '\\' \
+             OR s.vendor LIKE ? ESCAPE '\\' OR d.vendor LIKE ? ESCAPE '\\')"
+                .to_owned(),
+        );
+        let mac = former_like(&former_mac_text(q));
+        let text = former_like(q.trim());
+        values.extend([
+            Value::Text(mac.clone()),
+            Value::Text(mac),
+            Value::Text(text.clone()),
+            Value::Text(text),
+        ]);
+    }
+    if let Some(m) = &f.mac {
+        w.push("(p.src_mac = ? OR p.dst_mac = ?)".to_owned());
+        values.extend([Value::Text(m.clone()), Value::Text(m.clone())]);
+    }
+    if let Some(v) = &f.vlan {
+        w.push("EXISTS (SELECT 1 FROM json_each(p.vlans) WHERE value = ?)".to_owned());
+        values.push(Value::Text(v.clone()));
+    }
+    if let Some(t) = f.ethertype {
+        w.push("EXISTS (SELECT 1 FROM json_each(p.ethertypes) WHERE value = ?)".to_owned());
+        values.push(Value::Integer(i64::from(t)));
+    }
+    if let Some(r) = f.range {
+        w.push("p.first_ts < ? AND p.last_ts >= ?".to_owned());
+        values.extend(r.values().into_iter().rev());
+    }
+    let (key, desc) = sort.key(false);
+    let dir = if desc { "DESC" } else { "ASC" };
+    let mut stmt = conn
+        .prepare(&format!(
+            "SELECT p.src_mac, p.dst_mac FROM {PAIR_FROM} WHERE {} \
+             ORDER BY {key} {dir}, {PAIR_KEY} {dir}",
+            w.join(" AND ")
+        ))
+        .unwrap();
+    stmt.query_map(rusqlite::params_from_iter(values), |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })
+    .unwrap()
+    .collect::<rusqlite::Result<_>>()
+    .unwrap()
+}
+
+fn former_vendor_counts(
+    conn: &Connection,
+    limit: u32,
+    range: Option<TimeRange>,
+) -> Vec<(VendorKey, u64)> {
+    let a = and_overlap(range, "first_ts", "last_ts");
+    query_ranged(
+        conn,
+        &format!(
+            "SELECT local, CASE WHEN local = 1 THEN NULL ELSE vendor END AS v, count(*) AS n \
+             FROM eth_macs WHERE kind = 'unicast'{a} GROUP BY local, v \
+             ORDER BY n DESC, local, v IS NULL, v LIMIT ?1"
+        ),
+        &[&limit.min(MAX_VENDORS)],
+        range,
+        |r| {
+            let local: bool = r.get(0)?;
+            let vendor: Option<String> = r.get(1)?;
+            let key = match (local, vendor) {
+                (true, _) => VendorKey::Local,
+                (false, Some(v)) => VendorKey::Named(v),
+                (false, None) => VendorKey::Unknown,
+            };
+            Ok((key, count(r.get(2)?)))
+        },
+    )
+    .unwrap()
+}
+
+fn former_vendors(conn: &Connection, range: Option<TimeRange>) -> u64 {
+    let w = where_overlap(range, "first_ts", "last_ts");
+    query_row_ranged(
+        conn,
+        &format!(
+            "SELECT count(DISTINCT CASE WHEN kind = 'unicast' AND local = 0 THEN vendor END) \
+             FROM eth_macs{w}"
+        ),
+        &[],
+        range,
+        |r| Ok(count(r.get(0)?)),
+    )
+    .unwrap()
+}
+
+/// P6.6a: the counters, the vendors and both lists answer as the former queries, under every
+/// range, filter and sort.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn lists_and_counters_answer_like_the_former_queries() {
+    let conn = db();
+    fill_random(&conn);
+    let text = |s: &str| Some(s.to_owned());
+    let mut rows = 0;
+    for range in [
+        None,
+        TimeRange::new(0, 20_000),
+        TimeRange::new(3_000, 3_200),
+        TimeRange::new(5_000, 9_000),
+        TimeRange::new(50_000, 60_000),
+    ] {
+        let c = counts(&conn, range).unwrap();
+        assert_eq!(c.vendors, former_vendors(&conn, range), "{range:?}");
+        for limit in [1, 3, 12, 100] {
+            assert_eq!(
+                vendor_counts(&conn, limit, range).unwrap(),
+                former_vendor_counts(&conn, limit, range),
+                "{range:?} {limit}"
+            );
+        }
+        let mac_filters = [
+            MacFilter::default(),
+            MacFilter {
+                q: text("08-00-27-00-01"),
+                ..MacFilter::default()
+            },
+            MacFilter {
+                q: text("cisco"),
+                ..MacFilter::default()
+            },
+            MacFilter {
+                q: text("ACME 0"),
+                ..MacFilter::default()
+            },
+            MacFilter {
+                q: text("_"),
+                ..MacFilter::default()
+            },
+            MacFilter {
+                class: Some(MacClass::Unicast),
+                ..MacFilter::default()
+            },
+            MacFilter {
+                class: Some(MacClass::Local),
+                ..MacFilter::default()
+            },
+            MacFilter {
+                class: Some(MacClass::Group),
+                ..MacFilter::default()
+            },
+            MacFilter {
+                vendor: Some(VendorKey::Named("Cisco Systems, Inc".to_owned())),
+                ..MacFilter::default()
+            },
+            MacFilter {
+                vendor: Some(VendorKey::Local),
+                q: text("27"),
+                ..MacFilter::default()
+            },
+            MacFilter {
+                vendor: Some(VendorKey::Unknown),
+                ..MacFilter::default()
+            },
+            MacFilter {
+                vlan: text("10"),
+                ..MacFilter::default()
+            },
+            MacFilter {
+                vlan: text("20"),
+                class: Some(MacClass::Unicast),
+                ..MacFilter::default()
+            },
+        ];
+        for filter in mac_filters {
+            let filter = MacFilter { range, ..filter };
+            for sort in [
+                MacSort::Frames,
+                MacSort::Bytes,
+                MacSort::FirstSeen,
+                MacSort::LastSeen,
+                MacSort::Mac,
+            ] {
+                let expected = former_macs(&conn, &filter, sort);
+                rows += expected.len();
+                assert_eq!(macs(&conn, &filter, sort), expected, "{filter:?} {sort:?}");
+                assert_eq!(
+                    count_macs(&conn, &filter).unwrap(),
+                    u64::try_from(expected.len()).unwrap()
+                );
+            }
+        }
+        let pair_filters = [
+            PairFilter::default(),
+            PairFilter {
+                q: text("080027000101"),
+                ..PairFilter::default()
+            },
+            PairFilter {
+                q: text("systemtechnik"),
+                ..PairFilter::default()
+            },
+            PairFilter {
+                q: text("Acme"),
+                ..PairFilter::default()
+            },
+            PairFilter {
+                mac: text("08:00:27:00:00:05"),
+                ..PairFilter::default()
+            },
+            PairFilter {
+                vlan: text("10"),
+                ..PairFilter::default()
+            },
+            PairFilter {
+                vlan: text("20"),
+                ..PairFilter::default()
+            },
+            PairFilter {
+                ethertype: Some(0x86dd),
+                ..PairFilter::default()
+            },
+            PairFilter {
+                ethertype: Some(1),
+                ..PairFilter::default()
+            },
+            PairFilter {
+                ethertype: Some(-1),
+                q: text("08"),
+                ..PairFilter::default()
+            },
+        ];
+        for filter in pair_filters {
+            let filter = PairFilter { range, ..filter };
+            for sort in [
+                PairSort::Frames,
+                PairSort::Bytes,
+                PairSort::FirstSeen,
+                PairSort::LastSeen,
+            ] {
+                let expected = former_pairs(&conn, &filter, sort);
+                rows += expected.len();
+                assert_eq!(pairs(&conn, &filter, sort), expected, "{filter:?} {sort:?}");
+                assert_eq!(
+                    count_pairs(&conn, &filter).unwrap(),
+                    u64::try_from(expected.len()).unwrap()
+                );
+            }
+        }
+    }
+    assert!(rows > 10_000, "{rows}");
+}
+
+/// Forged worst case of `docs/perf/ethernet.md`: a flood of frames with random source and
+/// destination addresses (`macof`), one address row per end and one pair row per frame, as the
+/// analyzer writes them when every address is new, over 7 days, plus a LAN of 200 devices. About
+/// one random universally administered address in 64 falls in a registered prefix. Run on demand
+/// in release mode:
+/// `./x.sh cargo test --release -p netsift-store-local --lib ethernet::tests::timings -- --ignored --nocapture`.
+#[test]
+#[ignore = "measurement, run on demand in release mode"]
+#[allow(clippy::too_many_lines)]
+fn timings() {
+    const S: i64 = 1_000_000_000;
+    const FRAMES: u64 = 1_000_000;
+    let conn = db();
+    let total = 7 * 86_400 * S;
+    let step = total / i64::try_from(FRAMES).unwrap();
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let mac_of = |r: u64| -> EthMacRow {
+        let b = r.to_be_bytes();
+        let mac = [b[0], b[1], b[2], b[3], b[4], b[5]];
+        let group = mac[0] & 1 == 1;
+        let local = mac[0] & 2 == 2;
+        let vendor =
+            (!group && !local && b[6].is_multiple_of(64)).then(|| format!("Vendor {}", b[7]));
+        EthMacRow {
+            mac,
+            registry: vendor.as_ref().map(|_| "ma-l".to_owned()),
+            vendor,
+            kind: if group { "multicast" } else { "unicast" }.to_owned(),
+            local,
+            group: None,
+            frames_sent: 0,
+            bytes_sent: 0,
+            frames_received: 0,
+            bytes_received: 0,
+            first_ts: 0,
+            last_ts: 0,
+            vlans: Vec::new(),
+        }
+    };
+    conn.execute_batch("BEGIN").unwrap();
+    for i in 0..FRAMES {
+        let ts = i64::try_from(i).unwrap() * step;
+        let (src, dst) = if i % 10 == 0 {
+            // The LAN: 200 devices of one vendor.
+            let a = [0x08, 0x00, 0x27, 0, 0, u8::try_from(i / 10 % 200).unwrap()];
+            let b = [0x08, 0x00, 0x27, 0, 0, u8::try_from(i / 7 % 200).unwrap()];
+            let row = |mac| EthMacRow {
+                mac,
+                ..mac_row(0, Some("PCS Systemtechnik GmbH"), 0, (ts, ts))
+            };
+            (row(a), row(b))
+        } else {
+            (mac_of(next()), mac_of(next()))
+        };
+        let sent = EthMacRow {
+            frames_sent: 1,
+            bytes_sent: 60,
+            first_ts: ts,
+            last_ts: ts,
+            ..src.clone()
+        };
+        let received = EthMacRow {
+            frames_received: 1,
+            bytes_received: 60,
+            first_ts: ts,
+            last_ts: ts,
+            ..dst.clone()
+        };
+        insert(&conn, &EthernetRow::Mac(sent));
+        insert(&conn, &EthernetRow::Mac(received));
+        insert(
+            &conn,
+            &EthernetRow::Pair(EthPairRow {
+                src: src.mac,
+                dst: dst.mac,
+                frames: 1,
+                bytes: 60,
+                first_ts: ts,
+                last_ts: ts,
+                ethertypes: vec![0x0800],
+                vlans: Vec::new(),
+            }),
+        );
+    }
+    insert(
+        &conn,
+        &EthernetRow::Type(
+            0x0800,
+            EthVolume {
+                frames: FRAMES,
+                bytes: FRAMES * 60,
+                first_ts: 0,
+                last_ts: total,
+            },
+        ),
+    );
+    conn.execute_batch("COMMIT; ANALYZE").unwrap();
+    let rows: i64 = conn
+        .query_row("SELECT count(*) FROM eth_macs", [], |r| r.get(0))
+        .unwrap();
+    println!("{rows} addresses, {FRAMES} frames");
+    crate::testutil::keep(&conn, "ethernet");
+    for (name, range) in [
+        ("whole", None),
+        ("1 h", TimeRange::new(total / 2, total / 2 + 3_600 * S)),
+        ("half", TimeRange::new(total / 4, total * 3 / 4)),
+        ("6 days", TimeRange::new(total / 14, total * 13 / 14)),
+    ] {
+        let time = |label: &str, f: &dyn Fn()| crate::testutil::time(name, label, f);
+        time("stats", &|| {
+            counts(&conn, range).unwrap();
+            vendor_counts(&conn, 12, range).unwrap();
+            ethertypes(&conn, range).unwrap();
+            vlans(&conn, range).unwrap();
+        });
+        let mac_list = |label: &str, filter: MacFilter, sort: MacSort| {
+            let filter = MacFilter { range, ..filter };
+            time(label, &|| {
+                macs_page(&conn, &filter, sort, &PageRequest::first(100)).unwrap();
+                count_macs(&conn, &filter).unwrap();
+            });
+        };
+        let pair_list = |label: &str, filter: PairFilter, sort: PairSort| {
+            let filter = PairFilter { range, ..filter };
+            time(label, &|| {
+                pairs_page(&conn, &filter, sort, &PageRequest::first(100)).unwrap();
+                count_pairs(&conn, &filter).unwrap();
+            });
+        };
+        let text = |s: &str| Some(s.to_owned());
+        mac_list("macs", MacFilter::default(), MacSort::Frames);
+        mac_list(
+            "unicast by bytes",
+            MacFilter {
+                class: Some(MacClass::Unicast),
+                ..MacFilter::default()
+            },
+            MacSort::Bytes,
+        );
+        mac_list(
+            "q oui",
+            MacFilter {
+                q: text("08-00-27"),
+                ..MacFilter::default()
+            },
+            MacSort::Frames,
+        );
+        mac_list(
+            "q vendor",
+            MacFilter {
+                q: text("Vendor 7"),
+                ..MacFilter::default()
+            },
+            MacSort::Frames,
+        );
+        mac_list(
+            "vendor filter",
+            MacFilter {
+                vendor: Some(VendorKey::Named("Vendor 12".to_owned())),
+                ..MacFilter::default()
+            },
+            MacSort::Frames,
+        );
+        mac_list(
+            "local by last seen",
+            MacFilter {
+                class: Some(MacClass::Local),
+                ..MacFilter::default()
+            },
+            MacSort::LastSeen,
+        );
+        mac_list(
+            "vlan",
+            MacFilter {
+                vlan: text("10"),
+                ..MacFilter::default()
+            },
+            MacSort::Frames,
+        );
+        pair_list("pairs", PairFilter::default(), PairSort::Frames);
+        pair_list(
+            "pairs by last seen + q",
+            PairFilter {
+                q: text("08:00:27:00:00:0"),
+                ..PairFilter::default()
+            },
+            PairSort::LastSeen,
+        );
+        pair_list(
+            "pairs of a mac",
+            PairFilter {
+                mac: text("08:00:27:00:00:01"),
+                ..PairFilter::default()
+            },
+            PairSort::Frames,
+        );
+        pair_list(
+            "pairs of an ethertype",
+            PairFilter {
+                ethertype: Some(0x86dd),
+                ..PairFilter::default()
+            },
+            PairSort::Frames,
+        );
+    }
+}

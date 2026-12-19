@@ -15,7 +15,7 @@
 use std::sync::LazyLock;
 
 use rusqlite::types::Value;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::Result;
 use crate::query::{Conditions, Keyset, Page, PageRequest, keyset_page};
@@ -336,36 +336,53 @@ pub enum MacSort {
 }
 
 impl MacSort {
-    fn key(self) -> (&'static str, bool) {
-        match self {
-            Self::Frames => ("m.frames_total", true),
-            Self::Bytes => ("m.bytes_total", true),
-            Self::FirstSeen => ("m.first_ts", false),
-            Self::LastSeen => ("m.last_ts", true),
-            Self::Mac => ("m.mac", false),
+    /// Sort expression and direction; `sorted`: the expression kept out of the index choice
+    /// (`+`), for a rare filter whose few rows are found otherwise and sorted ([`rare_filter`]).
+    fn key(self, sorted: bool) -> (&'static str, bool) {
+        match (self, sorted) {
+            (Self::Frames, false) => ("m.frames_total", true),
+            (Self::Frames, true) => ("+m.frames_total", true),
+            (Self::Bytes, false) => ("m.bytes_total", true),
+            (Self::Bytes, true) => ("+m.bytes_total", true),
+            (Self::FirstSeen, false) => ("m.first_ts", false),
+            (Self::FirstSeen, true) => ("+m.first_ts", false),
+            (Self::LastSeen, false) => ("m.last_ts", true),
+            (Self::LastSeen, true) => ("+m.last_ts", true),
+            (Self::Mac, false) => ("m.mac", false),
+            (Self::Mac, true) => ("+m.mac", false),
         }
     }
 }
 
-/// `%q%` (LIKE wildcards escaped) for the vendor, and the same with the address normalized
-/// (lower case, `-` and `.` as `:`, bare hex digits grouped by two) for the address.
-fn search_patterns(q: &str) -> Option<(String, String)> {
+/// True when the VLAN or EtherType filter keeps few rows: its frames are less than a twentieth of
+/// the frames of the session (`eth_vlans`, `eth_types`, a few rows each). A page then finds its
+/// rows by another index (the partial index of the tagged rows) or a scan and sorts them, rather
+/// than walking the index of its sort key and reading the JSON sets of every row it passes
+/// (seconds over a flood of untagged frames, P6.6a).
+fn rare_filter(conn: &Connection, vlan: Option<&str>, ethertype: Option<i32>) -> Result<bool> {
+    if vlan.is_none() && ethertype.is_none() {
+        return Ok(false);
+    }
+    let (total, vlan_frames, type_frames): (i64, i64, i64) = conn.query_row(
+        "SELECT (SELECT coalesce(sum(frames), 0) FROM eth_types), \
+                (SELECT coalesce(sum(frames), 0) FROM eth_vlans WHERE stack = ?1), \
+                (SELECT coalesce(sum(frames), 0) FROM eth_types WHERE ethertype = ?2)",
+        params![vlan, ethertype],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let rare = |n: i64| n.saturating_mul(20) < total || total == 0;
+    Ok((vlan.is_some() && rare(vlan_frames)) || (ethertype.is_some() && rare(type_frames)))
+}
+
+/// The searched texts: the address normalized (lower case, `-` and `.` as `:`, bare hex digits
+/// grouped by two), then the text in lower case for the vendor. Matched with `instr`, the vendor
+/// in lower case: as `LIKE '%q%'` did (ASCII case folding only), at a fraction of its cost over a
+/// flood of random addresses (P6.6a).
+fn search_texts(q: &str) -> Option<(String, String)> {
     let q = q.trim();
     if q.is_empty() {
         return None;
     }
-    let like = |s: &str| {
-        let mut out = String::with_capacity(s.len() + 2);
-        out.push('%');
-        for c in s.chars() {
-            if matches!(c, '%' | '_' | '\\') {
-                out.push('\\');
-            }
-            out.push(c);
-        }
-        out.push('%');
-        out
-    };
     let lower = q.to_ascii_lowercase();
     let mac = if lower.len() >= 4
         && lower.len() <= 12
@@ -381,22 +398,46 @@ fn search_patterns(q: &str) -> Option<(String, String)> {
     } else {
         lower.replace(['-', '.'], ":")
     };
-    Some((like(&mac), like(q)))
+    Some((mac, lower))
 }
 
-fn mac_conditions(f: &MacFilter) -> Conditions {
+/// `EXISTS` a value of the JSON set `col` equal to `?`, first tested on the text of the set
+/// (`needle`, a cheap `instr` that every matching row passes) so that `json_each` only runs on
+/// the candidates (P6.6a: once per row, seconds over a flood).
+fn json_set_contains(col: &str) -> String {
+    format!("instr({col}, ?) > 0 AND EXISTS (SELECT 1 FROM json_each({col}) WHERE value = ?)")
+}
+
+/// A VLAN filter, which only tagged rows pass: the condition of the partial indexes of the tagged
+/// rows (migration 2700), then [`json_set_contains`].
+fn vlan_contains(col: &str) -> String {
+    format!("{col} <> '[]' AND {}", json_set_contains(col))
+}
+
+/// `page`: the conditions of a page, which walks the index of its sort key (each class and
+/// range column is in it, migration 2700); the class columns are then kept out of the index
+/// choice (`+m.kind`), else SQLite seeks the class in `(kind, local, vendor, ...)` and sorts every
+/// address of the class. A count seeks it.
+fn mac_conditions(f: &MacFilter, page: bool) -> Conditions {
     let mut c = Conditions::new();
-    if let Some((mac, text)) = f.q.as_deref().and_then(search_patterns) {
+    if let Some((mac, text)) = f.q.as_deref().and_then(search_texts) {
         c.push(
-            "m.mac LIKE ? ESCAPE '\\' OR m.vendor LIKE ? ESCAPE '\\'",
+            "instr(m.mac, ?) > 0 OR instr(lower(m.vendor), ?) > 0",
             [Value::Text(mac), Value::Text(text)],
         );
     }
+    let (kind, local) = if page {
+        ("+m.kind", "+m.local")
+    } else {
+        ("m.kind", "m.local")
+    };
     match f.class {
         None => {}
-        Some(MacClass::Unicast) => c.push("m.kind = 'unicast'", []),
-        Some(MacClass::Local) => c.push("m.kind = 'unicast' AND m.local = 1", []),
-        Some(MacClass::Group) => c.push("m.kind != 'unicast'", []),
+        Some(MacClass::Unicast) => c.push_owned(format!("{kind} = 'unicast'"), []),
+        Some(MacClass::Local) => {
+            c.push_owned(format!("{kind} = 'unicast' AND {local} = 1"), []);
+        }
+        Some(MacClass::Group) => c.push_owned(format!("{kind} != 'unicast'"), []),
     }
     match &f.vendor {
         None => {}
@@ -404,18 +445,21 @@ fn mac_conditions(f: &MacFilter) -> Conditions {
             "m.kind = 'unicast' AND m.local = 0 AND m.vendor = ?",
             [Value::Text(v.clone())],
         ),
-        Some(VendorKey::Local) => c.push("m.kind = 'unicast' AND m.local = 1", []),
+        Some(VendorKey::Local) => {
+            c.push_owned(format!("{kind} = 'unicast' AND {local} = 1"), []);
+        }
         Some(VendorKey::Unknown) => {
-            c.push(
-                "m.kind = 'unicast' AND m.local = 0 AND m.vendor IS NULL",
+            c.push_owned(
+                format!("{kind} = 'unicast' AND {local} = 0 AND m.vendor IS NULL"),
                 [],
             );
         }
     }
     if let Some(v) = &f.vlan {
-        c.push(
-            "EXISTS (SELECT 1 FROM json_each(m.vlans) WHERE value = ?)",
-            [Value::Text(v.clone())],
+        let needle = serde_json::Value::String(v.clone()).to_string();
+        c.push_owned(
+            vlan_contains("m.vlans"),
+            [Value::Text(needle), Value::Text(v.clone())],
         );
     }
     if let Some(r) = f.range {
@@ -462,23 +506,41 @@ pub fn macs_page(
     sort: MacSort,
     request: &PageRequest,
 ) -> Result<Page<MacEntry>> {
-    let c = mac_conditions(filter);
+    let c = mac_conditions(filter, true);
     let where_sql = c.sql();
-    let (sort, descending) = sort.key();
+    let (sort, descending) = sort.key(rare_filter(conn, filter.vlan.as_deref(), None)?);
+    // The addresses of the page first, then their rows: `eth_macs` has no rowid, so a query that
+    // reads a column outside the index it walks looks up every row it passes, not only the rows of
+    // the page (seconds over a flood of addresses under a range, P6.6a).
     let query = Keyset {
         from: "eth_macs m",
-        select: MAC_SELECT,
+        select: "m.mac",
         sort,
         tiebreak: "m.mac",
         descending,
         filter: where_sql.as_deref(),
     };
-    keyset_page(conn, &query, &c.params(), request, mac_entry)
+    let keys = keyset_page(conn, &query, &c.params(), request, |r| {
+        r.get::<_, String>(0)
+    })?;
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {MAC_SELECT} FROM eth_macs m WHERE m.mac = ?1"
+    ))?;
+    let mut items = Vec::with_capacity(keys.items.len());
+    for mac in &keys.items {
+        if let Some(entry) = stmt.query_row([mac], mac_entry).optional()? {
+            items.push(entry);
+        }
+    }
+    Ok(Page {
+        items,
+        next_cursor: keys.next_cursor,
+    })
 }
 
 /// Number of addresses matching `filter`.
 pub fn count_macs(conn: &Connection, filter: &MacFilter) -> Result<u64> {
-    let c = mac_conditions(filter);
+    let c = mac_conditions(filter, false);
     let w = c.sql().map_or_else(String::new, |s| format!(" WHERE {s}"));
     let n: i64 = conn.query_row(
         &format!("SELECT count(*) FROM eth_macs m{w}"),
@@ -526,12 +588,17 @@ pub enum PairSort {
 }
 
 impl PairSort {
-    fn key(self) -> (&'static str, bool) {
-        match self {
-            Self::Frames => ("p.frames", true),
-            Self::Bytes => ("p.bytes", true),
-            Self::FirstSeen => ("p.first_ts", false),
-            Self::LastSeen => ("p.last_ts", true),
+    /// As [`MacSort::key`].
+    fn key(self, sorted: bool) -> (&'static str, bool) {
+        match (self, sorted) {
+            (Self::Frames, false) => ("p.frames", true),
+            (Self::Frames, true) => ("+p.frames", true),
+            (Self::Bytes, false) => ("p.bytes", true),
+            (Self::Bytes, true) => ("+p.bytes", true),
+            (Self::FirstSeen, false) => ("p.first_ts", false),
+            (Self::FirstSeen, true) => ("+p.first_ts", false),
+            (Self::LastSeen, false) => ("p.last_ts", true),
+            (Self::LastSeen, true) => ("+p.last_ts", true),
         }
     }
 }
@@ -544,12 +611,21 @@ const PAIR_SELECT: &str = "p.id, p.src_mac, s.vendor, s.kind, s.local, s.grp, p.
     d.vendor, d.kind, d.local, d.grp, p.frames, p.bytes, p.first_ts, p.last_ts, p.ethertypes, \
     p.vlans";
 
+/// Addresses whose vendor name holds the searched text (`?`, lower case): few rows, those of a
+/// registered prefix (partial index of the named addresses, migration 2700).
+const VENDOR_MATCH: &str =
+    "(SELECT mac FROM eth_macs WHERE vendor IS NOT NULL AND instr(lower(vendor), ?) > 0)";
+
 fn pair_conditions(f: &PairFilter) -> Conditions {
     let mut c = Conditions::new();
-    if let Some((mac, text)) = f.q.as_deref().and_then(search_patterns) {
-        c.push(
-            "p.src_mac LIKE ? ESCAPE '\\' OR p.dst_mac LIKE ? ESCAPE '\\' \
-             OR s.vendor LIKE ? ESCAPE '\\' OR d.vendor LIKE ? ESCAPE '\\'",
+    if let Some((mac, text)) = f.q.as_deref().and_then(search_texts) {
+        // The vendor of either end through the set of the matching addresses, not the joins of
+        // each pair (two searches in `eth_macs` per pair, P6.6a); `mac` is its primary key.
+        c.push_owned(
+            format!(
+                "instr(p.src_mac, ?) > 0 OR instr(p.dst_mac, ?) > 0 \
+                 OR p.src_mac IN {VENDOR_MATCH} OR p.dst_mac IN {VENDOR_MATCH}"
+            ),
             [
                 Value::Text(mac.clone()),
                 Value::Text(mac),
@@ -566,15 +642,17 @@ fn pair_conditions(f: &PairFilter) -> Conditions {
         );
     }
     if let Some(v) = &f.vlan {
-        c.push(
-            "EXISTS (SELECT 1 FROM json_each(p.vlans) WHERE value = ?)",
-            [Value::Text(v.clone())],
+        let needle = serde_json::Value::String(v.clone()).to_string();
+        c.push_owned(
+            vlan_contains("p.vlans"),
+            [Value::Text(needle), Value::Text(v.clone())],
         );
     }
     if let Some(t) = f.ethertype {
-        c.push(
-            "EXISTS (SELECT 1 FROM json_each(p.ethertypes) WHERE value = ?)",
-            [Value::Integer(i64::from(t))],
+        // Every value of the set is a JSON integer: its decimal text is in the text of the set.
+        c.push_owned(
+            json_set_contains("p.ethertypes"),
+            [Value::Text(t.to_string()), Value::Integer(i64::from(t))],
         );
     }
     if let Some(r) = f.range {
@@ -620,7 +698,7 @@ pub fn pairs_page(
 ) -> Result<Page<PairEntry>> {
     let c = pair_conditions(filter);
     let where_sql = c.sql();
-    let (sort, descending) = sort.key();
+    let (sort, descending) = sort.key(rare_filter(conn, filter.vlan.as_deref(), filter.ethertype)?);
     let query = Keyset {
         from: PAIR_FROM,
         select: PAIR_SELECT,
@@ -636,15 +714,10 @@ pub fn pairs_page(
 /// Number of pairs matching `filter`.
 pub fn count_pairs(conn: &Connection, filter: &PairFilter) -> Result<u64> {
     let c = pair_conditions(filter);
-    // The joins are only needed by the vendor search.
-    let from = if filter.q.is_some() {
-        PAIR_FROM
-    } else {
-        "eth_pairs p"
-    };
+    // The vendor search reads the addresses through its own set: no join.
     let w = c.sql().map_or_else(String::new, |s| format!(" WHERE {s}"));
     let n: i64 = conn.query_row(
-        &format!("SELECT count(*) FROM {from}{w}"),
+        &format!("SELECT count(*) FROM eth_pairs p{w}"),
         c.params().as_slice(),
         |r| r.get(0),
     )?;
@@ -672,29 +745,59 @@ pub struct EthCounts {
     pub tagged_frames: u64,
 }
 
-/// See [`EthCounts`].
+/// See [`EthCounts`]. The addresses are counted from a covering index (P6.6a: `eth_macs` is
+/// `WITHOUT ROWID`, reading its rows is a search by address each, seconds over a flood of random
+/// addresses); the vendors from the index `(kind, local, vendor, ...)`, where only the addresses of
+/// a registered prefix have one.
 pub fn counts(conn: &Connection, range: Option<TimeRange>) -> Result<EthCounts> {
     let w = where_overlap(range, "first_ts", "last_ts");
-    let (macs, unicast, local, group, vendors) = query_row_ranged(
+    // Grouped by class in the order of a covering index: half the cost of conditional sums per
+    // row. Without range, three counts: SQLite counts the entries of an index without decoding
+    // them.
+    let classes: Vec<(String, bool, u64)> = match range {
+        None => {
+            let (all, unicast, local): (i64, i64, i64) = conn.query_row(
+                "SELECT (SELECT count(*) FROM eth_macs), \
+                        (SELECT count(*) FROM eth_macs WHERE kind = 'unicast'), \
+                        (SELECT count(*) FROM eth_macs WHERE kind = 'unicast' AND local = 1)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+            vec![
+                ("unicast".to_owned(), true, count(local)),
+                ("unicast".to_owned(), false, count(unicast - local)),
+                ("group".to_owned(), false, count(all - unicast)),
+            ]
+        }
+        Some(_) => query_ranged(
+            conn,
+            &format!("SELECT kind, local, count(*) FROM eth_macs{w} GROUP BY kind, local"),
+            &[],
+            range,
+            |r| Ok((r.get(0)?, r.get(1)?, count(r.get(2)?))),
+        )?,
+    };
+    let (mut macs, mut unicast, mut local, mut group) = (0, 0, 0, 0);
+    for (kind, is_local, n) in classes {
+        macs += n;
+        if kind == "unicast" {
+            unicast += n;
+            if is_local {
+                local += n;
+            }
+        } else {
+            group += n;
+        }
+    }
+    let vendors: i64 = query_row_ranged(
         conn,
         &format!(
-            "SELECT count(*), coalesce(sum(kind = 'unicast'), 0), \
-             coalesce(sum(kind = 'unicast' AND local = 1), 0), \
-             coalesce(sum(kind != 'unicast'), 0), \
-             count(DISTINCT CASE WHEN kind = 'unicast' AND local = 0 THEN vendor END) \
-             FROM eth_macs{w}"
+            "SELECT count(*) FROM (SELECT vendor FROM eth_macs WHERE {NAMED}{} GROUP BY vendor)",
+            and_overlap(range, "+first_ts", "+last_ts")
         ),
         &[],
         range,
-        |r| {
-            Ok((
-                count(r.get(0)?),
-                count(r.get(1)?),
-                count(r.get(2)?),
-                count(r.get(3)?),
-                count(r.get(4)?),
-            ))
-        },
+        |r| r.get(0),
     )?;
     let pairs: i64 = query_row_ranged(
         conn,
@@ -722,7 +825,7 @@ pub fn counts(conn: &Connection, range: Option<TimeRange>) -> Result<EthCounts> 
         unicast,
         local,
         group,
-        vendors,
+        vendors: count(vendors),
         pairs: count(pairs),
         vlans,
         frames,
@@ -731,6 +834,10 @@ pub fn counts(conn: &Connection, range: Option<TimeRange>) -> Result<EthCounts> 
     })
 }
 
+/// Universally administered unicast addresses of a registered prefix (a seek of the index
+/// `(kind, local, vendor, first_ts, last_ts)`).
+const NAMED: &str = "kind = 'unicast' AND local = 0 AND vendor IS NOT NULL";
+
 /// Unicast addresses per vendor, most common first (at most `limit`, clamped to
 /// [`MAX_VENDORS`]); the addresses of the other vendors are `unicast` minus their sum.
 pub fn vendor_counts(
@@ -738,27 +845,61 @@ pub fn vendor_counts(
     limit: u32,
     range: Option<TimeRange>,
 ) -> Result<Vec<(VendorKey, u64)>> {
-    let a = and_overlap(range, "first_ts", "last_ts");
-    query_ranged(
+    vendor_counts_with(conn, limit, range, &counts(conn, range)?)
+}
+
+/// [`vendor_counts`] from the [`counts`] of the same range: the named vendors are grouped in
+/// the order of their index, the locally administered and the unknown addresses are what the
+/// counts leave (P6.6a: one group per address class over every unicast address, sorted, took
+/// seconds over a flood of random addresses).
+pub fn vendor_counts_with(
+    conn: &Connection,
+    limit: u32,
+    range: Option<TimeRange>,
+    counts: &EthCounts,
+) -> Result<Vec<(VendorKey, u64)>> {
+    let named = query_ranged(
         conn,
         &format!(
-            "SELECT local, CASE WHEN local = 1 THEN NULL ELSE vendor END AS v, count(*) AS n \
-             FROM eth_macs WHERE kind = 'unicast'{a} GROUP BY local, v \
-             ORDER BY n DESC, local, v IS NULL, v LIMIT ?1"
+            "SELECT vendor, count(*) FROM eth_macs WHERE {NAMED}{} GROUP BY vendor",
+            and_overlap(range, "+first_ts", "+last_ts")
         ),
-        &[&limit.min(MAX_VENDORS)],
+        &[],
         range,
-        |r| {
-            let local: bool = r.get(0)?;
-            let vendor: Option<String> = r.get(1)?;
+        |r| Ok((r.get::<_, String>(0)?, count(r.get(1)?))),
+    )?;
+    let named_sum: u64 = named.iter().map(|(_, n)| n).sum();
+    let unknown = counts
+        .unicast
+        .saturating_sub(counts.local)
+        .saturating_sub(named_sum);
+    // The order of the former statement: count descending, universally administered first,
+    // named before unknown, then by name.
+    let mut out: Vec<(bool, Option<String>, u64)> = named
+        .into_iter()
+        .map(|(v, n)| (false, Some(v), n))
+        .collect();
+    out.push((false, None, unknown));
+    out.push((true, None, counts.local));
+    out.retain(|(_, _, n)| *n > 0);
+    out.sort_by(|a, b| {
+        b.2.cmp(&a.2)
+            .then(a.0.cmp(&b.0))
+            .then(a.1.is_none().cmp(&b.1.is_none()))
+            .then(a.1.cmp(&b.1))
+    });
+    out.truncate(usize::try_from(limit.min(MAX_VENDORS)).unwrap_or(0));
+    Ok(out
+        .into_iter()
+        .map(|(local, vendor, n)| {
             let key = match (local, vendor) {
                 (true, _) => VendorKey::Local,
                 (false, Some(v)) => VendorKey::Named(v),
                 (false, None) => VendorKey::Unknown,
             };
-            Ok((key, count(r.get(2)?)))
-        },
-    )
+            (key, n)
+        })
+        .collect())
 }
 
 /// One EtherType key with its volume.

@@ -331,14 +331,13 @@ async fn devices(
         let range = range.resolve(&session)?;
         let conn = session.conn();
         let page = ssdp::devices_page(conn, q.as_deref(), range, &request)?;
+        let targets = ssdp::devices_targets(conn, &page.items, DEVICE_TARGETS)?;
         let items = page
             .items
             .into_iter()
-            .map(|e| {
-                let targets = ssdp::device_targets(conn, &e.uuid, e.ip, DEVICE_TARGETS)?;
-                Ok(device_info(e, targets))
-            })
-            .collect::<Result<Vec<_>, ApiError>>()?;
+            .zip(targets)
+            .map(|(e, targets)| device_info(e, targets))
+            .collect();
         Ok(Page {
             items,
             next_cursor: page.next_cursor,

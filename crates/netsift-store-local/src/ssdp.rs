@@ -468,21 +468,52 @@ pub fn count_devices(conn: &Connection, q: Option<&str>, range: Option<TimeRange
     Ok(unsigned(n))
 }
 
-/// Distinct targets (`NT` / `ST`) of a device, sorted, at most `limit` (whole session).
-pub fn device_targets(
+/// Distinct targets (`NT` / `ST`) of each device of `devices` (a page of [`devices_page`]), sorted,
+/// at most `limit` each (whole session), in the order of `devices`.
+///
+/// One statement for the page, and `limit` index seeks per device whatever its number of messages:
+/// each target is the smallest one above the previous (`min` over the index `(uuid, src_ip,
+/// target)`). A `DISTINCT` per device read every message of the device (P5.5: the first page holds
+/// the devices with the most messages, millions under an SSDP reflection, P6.6a).
+pub fn devices_targets(
     conn: &Connection,
-    uuid: &str,
-    ip: IpAddr,
+    devices: &[SsdpDeviceEntry],
     limit: u32,
-) -> Result<Vec<String>> {
+) -> Result<Vec<Vec<String>>> {
+    let mut out = vec![Vec::new(); devices.len()];
+    if devices.is_empty() || limit == 0 {
+        return Ok(out);
+    }
+    let keys = serde_json::Value::Array(
+        devices
+            .iter()
+            .map(|d| serde_json::json!([d.uuid, d.ip.to_string()]))
+            .collect(),
+    );
     let mut stmt = conn.prepare_cached(
-        "SELECT DISTINCT target FROM ssdp_messages \
-         WHERE uuid = ?1 AND src_ip = ?2 AND target IS NOT NULL ORDER BY target LIMIT ?3",
+        "WITH RECURSIVE \
+         page(i, uuid, ip) AS (SELECT key, value ->> 0, value ->> 1 FROM json_each(?1)), \
+         t(i, uuid, ip, target, n) AS ( \
+             SELECT i, uuid, ip, (SELECT min(m.target) FROM ssdp_messages m \
+                                  WHERE m.uuid = page.uuid AND m.src_ip = page.ip), 1 \
+             FROM page \
+             UNION ALL \
+             SELECT i, uuid, ip, (SELECT min(m.target) FROM ssdp_messages m \
+                                  WHERE m.uuid = t.uuid AND m.src_ip = t.ip \
+                                  AND m.target > t.target), n + 1 \
+             FROM t WHERE target IS NOT NULL AND n < ?2) \
+         SELECT i, target FROM t WHERE target IS NOT NULL ORDER BY i, target",
     )?;
-    let rows = stmt
-        .query_map(params![uuid, ip.to_string(), limit], |r| r.get(0))?
-        .collect::<rusqlite::Result<Vec<String>>>()?;
-    Ok(rows)
+    let rows = stmt.query_map(params![keys.to_string(), limit], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+    })?;
+    for row in rows {
+        let (i, target) = row?;
+        if let Some(slot) = usize::try_from(i).ok().and_then(|i| out.get_mut(i)) {
+            slot.push(target);
+        }
+    }
+    Ok(out)
 }
 
 // ---- statistics --------------------------------------------------------------------------------

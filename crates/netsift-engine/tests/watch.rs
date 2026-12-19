@@ -1214,18 +1214,158 @@ fn a_tcpdump_g_minute_pattern_that_wraps_around_the_hour_gives_every_chunk() {
 }
 
 #[test]
+fn a_quiet_g_capture_whose_first_file_is_the_last_name_loses_nothing() {
+    // tcpdump -G 1200 -w cap-%M.pcapng started at minute 59 on a quiet link (no write visible
+    // between two listings): cap-19 appears once cap-59 is closed, which is read before the tool
+    // comes back to its name.
+    let (names, _, recorder) = watch_g_capture(5, 39, 1200, "cap-%M.pcapng", false);
+    assert_eq!(
+        names,
+        [
+            "cap-59.pcapng",
+            "cap-19.pcapng",
+            "cap-39.pcapng",
+            "cap-59.pcapng"
+        ]
+    );
+    assert_eq!(recorder.appends, [Some(1); 4]);
+}
+
+#[test]
+fn a_quiet_g_capture_that_goes_back_to_a_smaller_name_gives_every_chunk() {
+    let (_, _, recorder) = watch_g_capture(6, 25, 1200, "cap-%M.pcapng", false);
+    assert_eq!(recorder.appends, [Some(1); 5]);
+}
+
+/// tcpdump `-G 600 -w cap-%M.pcapng` from minute 30, past the hour when the watch starts:
+/// cap-30, cap-40, cap-50, cap-00 closed, cap-10 written last (complete when `complete`). The
+/// reference session of the five blocks, and the folder.
+fn wrapped_g_folder(tmp: &TempDir, catalog: &Catalog, complete: bool) -> (Named, SessionId) {
+    let (packets, starts) = timed_traffic(5, 30, 600);
+    let reference = reference(catalog, tmp, &packets, &starts);
+    let opts = SplitOptions::new(
+        SplitBy::At(starts.into_iter().skip(1).collect()),
+        Naming::TcpdumpG("cap-%M.pcapng"),
+    );
+    let named = Named::new(tmp, netsift_fixtures::split(&packets, &opts));
+    for i in 0..4 {
+        named.close(i, 1000 * (i as u64 + 1));
+    }
+    if complete {
+        named.close(4, 5000);
+    } else {
+        named.open(4, 5000);
+    }
+    (named, reference)
+}
+
+#[test]
 fn files_closed_after_a_name_held_open_wait_for_it() {
-    // The tool never writes between two listings: cap-50 stays held for its name, and cap-00,
-    // closed after it, waits for it. Both are read together, in capture order, once the tool
-    // writes cap-10 again (when it closes it); cap-10 by the finish.
-    let (_, _, recorder) = watch_g_capture(5, 30, 600, "cap-%M.pcapng", false);
-    assert_eq!(recorder.appends, [Some(1), Some(2), Some(1)]);
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+    // The capture stopped: cap-10 is complete and never changes again.
+    let (named, reference) = wrapped_g_folder(&tmp, &catalog, true);
+    let expected = content(&catalog, &reference);
+    // cap-50 is held for its name (cap-10 never grew while listed): cap-00, closed after it,
+    // waits; the import takes cap-30 and cap-40 only.
+    let files = folder_files(&named.dir, 1000, Duration::ZERO).unwrap();
+    let names = |files: &[netsift_engine::watch::ListedFile]| {
+        files.iter().map(|f| f.name.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&files.closed), ["cap-30.pcapng", "cap-40.pcapng"]);
+    assert_eq!(names(&files.open), ["cap-10.pcapng", "cap-50.pcapng"]);
+    let session = import_closed_dir(&catalog, &named.dir);
+
+    // Finished while cap-50 is still held: cap-50, cap-00 and cap-10 are read together, in
+    // capture order.
+    let clock = FakeClock::default();
+    let (outcome, recorder) = watch_and_finish(&catalog, &session, &named.dir, &clock, 30);
+    assert_eq!(outcome.error, None);
     assert!(
         recorder
             .statuses
             .iter()
             .any(|s| s.pending == 1 && s.open_file.as_deref() == Some("cap-50.pcapng"))
     );
+    assert_eq!(recorder.appends, [Some(3)]);
+    assert_eq!(
+        chunk_names(&catalog, &session),
+        (0..5).map(|i| named.name(i)).collect::<Vec<_>>()
+    );
+    let actual = content(&catalog, &session);
+    assert!(actual == expected, "{}", diff(&expected, &actual));
+}
+
+#[test]
+fn the_import_takes_a_held_name_once_the_tool_writes_the_next_file() {
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+    let (named, _) = wrapped_g_folder(&tmp, &catalog, false);
+    // cap-10 grows between the two listings: cap-50 and cap-00 are closed.
+    let n = named.clone();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(150));
+        n.grow(4, 6000);
+    });
+    let files = folder_files(&named.dir, 1000, Duration::from_millis(600)).unwrap();
+    writer.join().unwrap();
+    let names: Vec<_> = files.closed.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "cap-00.pcapng",
+            "cap-30.pcapng",
+            "cap-40.pcapng",
+            "cap-50.pcapng"
+        ]
+    );
+    assert_eq!(files.open.len(), 1);
+    assert_eq!(files.open[0].name, "cap-10.pcapng");
+}
+
+#[test]
+fn a_copy_in_progress_does_not_release_the_idle_open_chunk() {
+    let tmp = TempDir::new().unwrap();
+    let (catalog, live, session) = started(&tmp, 3);
+    let clock = FakeClock::default();
+    let l = clone(&live);
+    clock.at(10, move || {
+        let bytes = std::fs::read(&l.sources[0]).unwrap();
+        put(
+            &l.dir.join("a-copy.pcapng"),
+            &bytes[..bytes.len() / 2],
+            10_000,
+        );
+    });
+    let l = clone(&live);
+    clock.at(15, move || {
+        put(
+            &l.dir.join("a-copy.pcapng"),
+            &std::fs::read(&l.sources[0]).unwrap(),
+            15_000,
+        );
+    });
+    let l = clone(&live);
+    clock.at(50, move || l.rotate(1, 50));
+    let (outcome, _) = watch_until(&catalog, &session, &live, &clock, 200);
+    assert_eq!(outcome.error, None);
+    assert_eq!(
+        chunk_names(&catalog, &session),
+        [live.name(0), live.name(1)]
+    );
+}
+
+#[test]
+fn a_g_rotation_in_the_same_second_keeps_the_new_file_open() {
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+    let (named, _) = wrapped_g_folder(&tmp, &catalog, false);
+    // Coarse timestamps: cap-10 created in the second cap-00 closed; nothing grows after.
+    named.close(3, 4000);
+    named.open(4, 4000);
+    let files = folder_files(&named.dir, 1000, Duration::ZERO).unwrap();
+    let open: Vec<_> = files.open.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(open, ["cap-00.pcapng", "cap-10.pcapng", "cap-50.pcapng"]);
 }
 
 #[test]

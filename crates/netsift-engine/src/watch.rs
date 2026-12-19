@@ -19,11 +19,12 @@
 //!   ([`crate::append`] tells new content from a modification by its first packet). Ties on the
 //!   modification time (coarse timestamps) go to such a file;
 //! - **smaller names**: the first lap of a tcpdump `-G` pattern can go back to a smaller name
-//!   never read (`cap-59` then `cap-00`). Once the newest capture is seen growing after the last
-//!   change of the last by name, the tool writes it and the last by name is closed. Until then,
-//!   the closed files newer than the last by name wait for it (it would precede them), so that
-//!   no chunk starts before the end of the session; they are read together, ordered by first
-//!   packet;
+//!   never read (`cap-59` then `cap-00`). Once the newest capture, of the same name pattern,
+//!   appeared as the last by name stopped changing, or grew after it, the tool writes it and the
+//!   last by name is closed. Until then, the closed files newer than the last by name wait for
+//!   it (it would precede them), so that no chunk starts before the end of the session; they are
+//!   read together, ordered by first packet. Captures dated like the newest (coarse timestamps)
+//!   are open too;
 //! - **compression after the rotation**: a compressed file (`.gz`, `.zst`, `.lz4`) is never read
 //!   while its uncompressed original is listed (the compressor may be writing it), nor when it is
 //!   a copy of a chunk read (same name without the suffix, same modification time, as `gzip` and
@@ -438,17 +439,16 @@ struct Seen {
 }
 
 /// The files the capture tool may be writing, among those named like captures: the newest by
-/// modification time and the last in natural name order. Ties on the time (coarse timestamps)
-/// go to a name `reused` by a ring, then to the last name.
+/// modification time (all those dated like it: coarse timestamps) and the last in natural name
+/// order. Ties on the time go to a name `reused` by a ring, then to the last name.
 ///
 /// - **ring**: when the newest uncompressed capture is a name `reused` by a ring (read before,
 ///   changed since), the tool went back to its first name: that file is the one it writes, and
 ///   the last by name is closed;
-/// - **moved on**: when the newest uncompressed capture was seen growing (it changed after it
-///   first appeared) in a listing after the last change of the last by name, the tool writes it
-///   and the last by name is closed (first lap of a tcpdump `-G` pattern that goes back to a
-///   smaller name, `cap-59` then `cap-00`). A file copied with a date in the future, or the
-///   previous chunk after a clock step, does not grow: the last by name stays open;
+/// - **moved on** ([`moved_on`]): when the newest uncompressed capture follows the name pattern
+///   of the last by name and appeared once it stopped changing, or was seen growing after its
+///   last change, the tool writes it and the last by name is closed (first lap of a tcpdump `-G`
+///   pattern that goes back to a smaller name, `cap-59` then `cap-00`);
 /// - otherwise the last by name stays open, held for its name when it is not the newest
 ///   ([`OpenFiles::held`]).
 fn open_files(
@@ -480,12 +480,7 @@ fn open_files(
     let last = captures().max_by(|(_, a), (_, b)| by_name(a, b));
     let ring = newest_plain.filter(|(_, f)| reused(f)).map(|(i, _)| i);
     let moved_on = match (newest_plain, last) {
-        (Some((n, newest)), Some((l, last))) if n != l => match (seen(newest), seen(last)) {
-            (Some(newest), Some(last)) => {
-                newest.changed > newest.first && newest.changed > last.changed
-            }
-            _ => false,
-        },
+        (Some((n, newest)), Some((l, last))) if n != l => moved_on(newest, last, seen),
         _ => false,
     };
     let (writing, held) = match (ring, newest_plain, last) {
@@ -497,13 +492,72 @@ fn open_files(
         }
         (None, _, None) => (None, None),
     };
-    let mut indices: Vec<usize> = newest.into_iter().chain(writing).collect();
+    // Coarse timestamps: a capture dated like the newest may be the one written (`cap-59` closed
+    // and `cap-00` created in the same second): the tied captures that appeared last are open
+    // too, all of them when they appeared together.
+    let newest_time = newest.and_then(|i| files.get(i)).and_then(|f| f.mtime_ns);
+    let tied: Vec<(usize, Option<u64>)> = captures()
+        .filter(|(_, f)| newest_time.is_some() && f.mtime_ns == newest_time)
+        .map(|(i, f)| (i, seen(f).map(|s| s.first)))
+        .collect();
+    let latest = tied.iter().map(|(_, first)| *first).max().flatten();
+    let tied = tied
+        .into_iter()
+        .filter(move |(_, first)| latest.is_none() || *first == latest)
+        .map(|(i, _)| i);
+    let mut indices: Vec<usize> = newest.into_iter().chain(writing).chain(tied).collect();
+    indices.sort_unstable();
     indices.dedup();
     OpenFiles {
         indices,
         writing,
         held,
     }
+}
+
+/// Name pattern of a capture: its name without compression suffix, each run of digits replaced by
+/// `#`, a trailing number dropped (`cap-59.pcap` and `cap-00.pcap` -> `cap-#.pcap`; `ring.pcap`
+/// and `ring.pcap2` -> `ring.pcap`).
+fn name_pattern(name: &str) -> String {
+    let name = strip_compression(name).unwrap_or(name);
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        if c.is_ascii_digit() {
+            if !out.ends_with('#') {
+                out.push('#');
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    if let Some(stripped) = out.strip_suffix('#') {
+        stripped.to_owned()
+    } else {
+        out
+    }
+}
+
+/// True when the capture tool moved on from `last` (the last capture by name, not the newest) to
+/// `newest` (the newest uncompressed capture): both follow the same name pattern, `newest` changed
+/// no earlier than `last` last did, and either it appeared after `last`, once `last` stopped
+/// changing (the rotation of a tcpdump `-G` pattern that goes back to a smaller name), or it was
+/// seen growing after the last change of `last`. Never for a file of another name (a copy in
+/// progress, a file dated in the future), nor for the previous chunk after a clock step (it
+/// appeared before the last by name and no longer changes).
+fn moved_on(
+    newest: &ListedFile,
+    last: &ListedFile,
+    seen: &dyn Fn(&ListedFile) -> Option<Seen>,
+) -> bool {
+    if name_pattern(&newest.name) != name_pattern(&last.name) {
+        return false;
+    }
+    let (Some(n), Some(l)) = (seen(newest), seen(last)) else {
+        return false;
+    };
+    let appeared_after = n.first > l.first && n.first >= l.changed;
+    let grew_after = n.changed > n.first && n.changed > l.changed;
+    n.changed >= l.changed && (appeared_after || grew_after)
 }
 
 /// Natural order of file names: digit runs compare as numbers (`cap.pcap9` < `cap.pcap10`), the
@@ -1066,13 +1120,18 @@ mod tests {
         ];
         // A clock step: the last by name is older than the one before it.
         assert_eq!(open_indices(&files), [1, 2]);
-        // Same second (coarse timestamps): the next number is the open one.
+        // Same second (coarse timestamps): both are open, unless one appeared after the other.
         let files = [
             file("cap.pcap9", Some(5)),
             file("cap.pcap10", Some(5)),
             file("cap.pcap8", Some(4)),
         ];
-        assert_eq!(open_indices(&files), [1]);
+        assert_eq!(open_indices(&files), [0, 1]);
+        let appeared = |f: &ListedFile| {
+            let first = if f.name == "cap.pcap10" { 3 } else { 1 };
+            Some(Seen { first, changed: 3 })
+        };
+        assert_eq!(open_files(&files, &|_| false, &appeared).indices, [1]);
         // A newer file that is not a capture is not the open one.
         let files = [
             file("run_00001_20261206100000.pcapng", Some(5)),
@@ -1111,7 +1170,7 @@ mod tests {
             file("ring.pcap2", Some(7)),
         ];
         let open = open_files(&files, &reused, &|_| None);
-        assert_eq!(open.indices, [1, 0]);
+        assert_eq!(open.indices, [0, 1]);
         assert_eq!(open.writing, Some(0));
     }
 
@@ -1125,62 +1184,95 @@ mod tests {
         ];
         let reused = |f: &ListedFile| f.name == "ring.pcap0";
         let open = open_files(&files, &reused, &|_| None);
-        assert_eq!(open.indices, [0]);
+        assert_eq!(open.indices, [0, 2]);
         assert_eq!(open.writing, Some(0));
-        // A name never read: the last name wins the tie.
-        assert_eq!(open_indices(&files), [2]);
+        // A name never read: the last name wins the tie (both stay open).
+        let open = open_files(&files, &|_| false, &|_| None);
+        assert_eq!(open.indices, [0, 2]);
+        assert_eq!(open.writing, Some(2));
     }
 
     #[test]
-    fn the_last_name_is_closed_once_the_newest_file_grows_after_it() {
-        // tcpdump -G 60 -w cap-%M.pcap started at 10:30: cap-00 follows cap-59.
+    fn the_last_name_is_closed_once_the_tool_moved_on() {
+        // tcpdump -G 60 -w cap-%M.pcap: cap-00 follows cap-59.
         let files = [
             file("cap-00.pcap", Some(9)),
             file("cap-58.pcap", Some(7)),
             file("cap-59.pcap", Some(8)),
         ];
         let seen = |first: u64, changed: u64| Some(Seen { first, changed });
-        // cap-00 just created: cap-59 is held for its name, the files closed after it wait.
-        let created = |f: &ListedFile| match f.name.as_str() {
-            "cap-00.pcap" => seen(4, 4),
-            "cap-59.pcap" => seen(2, 3),
-            _ => seen(1, 2),
+        let by_name = |cap_00: Option<Seen>, cap_59: Option<Seen>| {
+            move |f: &ListedFile| match f.name.as_str() {
+                "cap-00.pcap" => cap_00,
+                "cap-59.pcap" => cap_59,
+                _ => seen(1, 1),
+            }
         };
-        let open = open_files(&files, &|_| false, &created);
+        // Both listed when the watch started: cap-59 is held for its name, the files closed
+        // after it wait.
+        let open = open_files(&files, &|_| false, &by_name(seen(1, 1), seen(1, 1)));
         assert_eq!(open.indices, [0, 2]);
         assert_eq!(open.writing, Some(2));
         assert_eq!(open.held, Some(2));
         assert!(open.waits(&files, &file("cap-01.pcap", Some(10))));
         assert!(!open.waits(&files, &file("cap-57.pcap", Some(6))));
         // cap-00 grew after cap-59 last changed: the tool writes it, cap-59 is closed.
-        let grown = |f: &ListedFile| match f.name.as_str() {
-            "cap-00.pcap" => seen(4, 5),
-            "cap-59.pcap" => seen(2, 3),
-            _ => seen(1, 2),
-        };
-        let open = open_files(&files, &|_| false, &grown);
+        let open = open_files(&files, &|_| false, &by_name(seen(1, 2), seen(1, 1)));
         assert_eq!(open.indices, [0]);
         assert_eq!(open.writing, Some(0));
         assert_eq!(open.held, None);
         assert!(!open.waits(&files, &file("cap-01.pcap", Some(10))));
-        // A clock step: the previous chunk (newest by date) does not change after the last one.
-        let step = |f: &ListedFile| match f.name.as_str() {
-            "cap-00.pcap" => seen(1, 3),
-            "cap-59.pcap" => seen(3, 3),
-            _ => seen(1, 2),
-        };
-        let open = open_files(&files, &|_| false, &step);
-        assert_eq!(open.writing, Some(2));
-        // A file copied with a date in the future does not grow.
-        let copied = |f: &ListedFile| match f.name.as_str() {
-            "cap-00.pcap" => seen(5, 5),
-            _ => seen(1, 2),
-        };
-        let open = open_files(&files, &|_| false, &copied);
+        // cap-00 appeared once cap-59 stopped changing (the rotation): closed at once.
+        let open = open_files(&files, &|_| false, &by_name(seen(4, 4), seen(2, 4)));
+        assert_eq!(open.writing, Some(0));
+        // A clock step: the previous chunk (newest by date) appeared before the last one and
+        // does not change after it.
+        let open = open_files(&files, &|_| false, &by_name(seen(1, 3), seen(3, 3)));
         assert_eq!(open.writing, Some(2));
         // The newest is the last name: nothing held.
         let open = open_files(&files[1..], &|_| false, &|_| None);
         assert_eq!(open.held, None);
+    }
+
+    #[test]
+    fn a_file_of_another_name_never_closes_the_last_name() {
+        // A copy in progress (or dated in the future): newest, grows, appeared after.
+        let files = [
+            file("a-copy.pcapng", Some(9)),
+            file("run_00001_20261206100000.pcapng", Some(5)),
+            file("run_00002_20261206100500.pcapng", Some(6)),
+        ];
+        let seen = |f: &ListedFile| {
+            Some(if f.name == "a-copy.pcapng" {
+                Seen {
+                    first: 3,
+                    changed: 4,
+                }
+            } else {
+                Seen {
+                    first: 1,
+                    changed: 1,
+                }
+            })
+        };
+        let open = open_files(&files, &|_| false, &seen);
+        assert_eq!(open.writing, Some(2));
+        assert_eq!(open.indices, [0, 2]);
+    }
+
+    #[test]
+    fn name_patterns_replace_numbers() {
+        assert_eq!(name_pattern("cap-59.pcap"), name_pattern("cap-00.pcap"));
+        assert_eq!(
+            name_pattern("ring.pcapng2.gz"),
+            name_pattern("ring.pcapng0")
+        );
+        assert_eq!(name_pattern("ring.pcapng"), name_pattern("ring.pcapng1"));
+        assert_eq!(
+            name_pattern("run_00001_20261206100000.pcapng"),
+            "run_#_#.pcapng"
+        );
+        assert_ne!(name_pattern("a-copy.pcapng"), name_pattern("cap-00.pcapng"));
     }
 
     #[test]

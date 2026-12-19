@@ -152,9 +152,11 @@ fermés.
    fichiers à horodatage grossier, le nom réutilisé l'emporte). Un lot qui repasse du dernier nom au premier
    est ordonné par premier paquet, sans numéros (ni numéro manquant ni numéro réutilisé signalé).
    Premier tour d'un motif `-G` qui revient à un nom plus petit jamais lu (`cap-%M` lancé à 10:30 : `cap-59`
-   puis `cap-00`) : le dernier par nom n'est plus tenu pour ouvert dès que la capture la plus récente a été vue
-   grandir après lui ; jusque-là, les fichiers fermés plus récents que lui attendent (ils le suivent dans la
-   capture), puis sont ajoutés avec lui, ordonnés par premier paquet. Ni chevauchement refusé ni tour perdu.
+   puis `cap-00`) : le dernier par nom n'est plus tenu pour ouvert dès que la capture la plus récente, du même
+   motif de noms (chiffres mis à part), est apparue après lui à la rotation ou a grandi après lui ; une copie
+   d'un autre nom ne le libère jamais. Jusque-là, les fichiers fermés plus récents que lui attendent (ils le
+   suivent dans la capture), puis sont ajoutés avec lui, ordonnés par premier paquet. Ni chevauchement refusé
+   ni tour perdu. Les captures datées dans la même seconde que la plus récente sont ouvertes aussi.
 6. **Compression après rotation** (tcpdump `-z`, `gzip` ou `zstd` d'un chunk fermé) : un fichier compressé
    n'est jamais lu tant que son original est dans le dossier (le compresseur l'écrit) ; l'original est lu.
    Une fois l'original supprimé, la copie compressée d'un chunk lu est ignorée sans être ouverte si elle a sa
@@ -169,8 +171,10 @@ fermés.
 Limites : sans « Terminer », le dernier chunk d'une capture terminée reste « ouvert » (l'ajouter à la main
 une fois la capture arrêtée), comme un fichier daté dans le futur ou un chunk daté après le suivant (recul
 d'horloge) tant qu'aucun fichier plus récent n'apparaît ; au premier tour d'un motif `-G` qui revient à un
-nom plus petit, si l'outil n'écrit rien de visible dans aucun fichier pendant tout un tour (lien muet), le
-dernier nom reste retenu jusqu'à sa réécriture et son premier contenu est perdu ; les anciens tours d'un nom
+nom plus petit, si la surveillance démarre quand ce nom existe déjà et qu'il ne grandit pas (tcpdump sans
+`-U` garde environ 4 Kio en tampon), rien n'est ajouté jusqu'au fichier suivant ou « Terminer », et le premier
+contenu du dernier nom est perdu si l'outil le réécrit avant d'avoir créé un autre fichier (`tcpdump -U`
+l'évite) ; un fichier copié daté dans le futur et nommé après la capture masque le fichier en cours ; les anciens tours d'un nom
 réutilisé apparaissent « modifiés » dans la vue Sources et le rapport, et Save PCAP ne peut plus les relire ;
 un seul outil de capture par dossier. L'étape 2 de l'assistant inventorie le
 dossier : elle lit l'en-tête et le premier paquet du fichier en cours d'écriture, sans rien enregistrer. La surveillance ne survit pas à l'arrêt de l'application. Tests :

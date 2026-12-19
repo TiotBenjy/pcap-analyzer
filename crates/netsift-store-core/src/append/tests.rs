@@ -88,7 +88,7 @@ fn an_interrupted_run_rebuilds_the_next_frame_from_the_rows() {
     let (_dir, session) = session();
     let conn = session.conn();
     imported(conn);
-    begin(conn, false, 20, 2).unwrap();
+    begin(conn, false, 2).unwrap();
     // The interrupted append wrote a flow and an ARP message past the previous frames, and a
     // host seen later than any chunk.
     conn.execute_batch(
@@ -137,7 +137,7 @@ fn begin_forgets_the_steps_and_the_next_frame() {
              ('time_gap', 1, '{\"last\":true}');",
     )
     .unwrap();
-    begin(conn, true, 10, 2).unwrap();
+    begin(conn, true, 2).unwrap();
     assert_eq!(meta(conn, MARKER_KEY), None);
     assert_eq!(meta(conn, NEXT_FRAME_KEY), None);
     assert_eq!(meta(conn, RUNNING_KEY).as_deref(), Some("1"));
@@ -151,7 +151,7 @@ fn begin_forgets_the_steps_and_the_next_frame() {
         .collect();
     assert_eq!(lasts, ["empty_chunk=0", "unreadable_chunk=0", "time_gap=1"]);
     set_meta(conn, NEXT_FRAME_KEY, "20");
-    begin(conn, false, 20, 2).unwrap();
+    begin(conn, false, 2).unwrap();
     assert_eq!(meta(conn, APPENDS_KEY).as_deref(), Some("2"));
 }
 
@@ -162,7 +162,7 @@ fn openings_leave_the_steps_to_a_running_append() {
     {
         let session = Session::open(dir.path(), OpenMode::ReadWrite).unwrap();
         imported(session.conn());
-        begin(session.conn(), false, 10, 2).unwrap();
+        begin(session.conn(), false, 2).unwrap();
         assert!(is_running(session.conn()).unwrap());
     }
     let opened = Session::open_finished(dir.path(), crate::Upgrade::Apply, steps).unwrap();
@@ -183,4 +183,30 @@ fn openings_leave_the_steps_to_a_running_append() {
         meta(opened.conn(), MARKER_KEY).as_deref(),
         Some("indexes:1")
     );
+}
+
+#[test]
+fn a_base_records_the_tables_with_rowids_only() {
+    let (_dir, session) = session();
+    let conn = session.conn();
+    conn.execute(
+        "INSERT INTO hosts (ip, first_ts, last_ts) VALUES ('192.0.2.1', 0, 0), ('192.0.2.2', 0, 0)",
+        [],
+    )
+    .unwrap();
+    let base = AppendBase::capture(conn, 3).unwrap();
+    assert_eq!(base.chunk, 3);
+    assert_eq!(base.rowid("hosts"), Some(2));
+    assert_eq!(base.rowid("flows"), Some(0), "empty");
+    // `WITHOUT ROWID`, virtual and shadow tables, internal tables: not recorded.
+    for table in [
+        "meta",
+        "timeseries",
+        "dns_fts",
+        "dns_fts_data",
+        "sqlite_sequence",
+    ] {
+        assert_eq!(base.rowid(table), None, "{table}");
+    }
+    assert_eq!(AppendBase::from_json(&base.to_json()), Some(base));
 }

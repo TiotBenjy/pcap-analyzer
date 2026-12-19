@@ -2567,8 +2567,8 @@ acceptée : la remplacer par une nouvelle qui la référence.
   que soit la taille de l'ajout. Le budget des objets extraits repartait aussi de zéro à chaque ajout.
 - Décision :
   - **base de l'ajout** : `append::begin` note, dans la transaction qui commence l'ajout, ce que la session
-    contient (`AppendBase` : première trame et premier chunk de l'ajout, plus grand `rowid` de chaque table à
-    `rowid`) pour chaque étape faite à ce moment (`meta` `import.append_bases` : bases et marqueur `id:version`
+    contient (`AppendBase` : premier chunk de l'ajout, plus grand `rowid` de chaque table ordinaire à `rowid`,
+    lues dans `pragma_table_list` ; les flux nouveaux sont ceux au-dessus du plus grand `rowid` de `flows`) pour chaque étape faite à ce moment (`meta` `import.append_bases` : bases et marqueur `id:version`
     de chaque étape). Une ligne n'est qu'ajoutée pendant un ajout (les upserts gardent le `rowid` de la ligne
     qu'ils mettent à jour) : tout ce qui dépasse la base vient de l'ajout ;
   - **forme incrémentale** facultative d'une étape (`Finalizer::incremental`) : avec la base, elle ne dérive
@@ -2585,7 +2585,8 @@ acceptée : la remplacer par une nouvelle qui la référence.
     sur tous leurs messages par `dns_messages_pair_ts` ; nouvelles lignes dans `dns_fts`, et une réponse
     antérieure prise par une nouvelle requête en sort avec sa paire recomptée ; noms donnés par les réponses
     des nouveaux messages à tous les hôtes, et par toutes les réponses aux hôtes ajoutés, candidates trouvées
-    par `dns_fts`), `http` (index de recherche : seules les nouvelles lignes, les tables n'étant qu'ajoutées).
+    par `dns_fts`, une recherche par hôte ; au-delà de 2 000 hôtes ajoutés, un balayage par exemple, toutes les
+    réponses pour tous les hôtes en une requête, mêmes noms), `http` (index de recherche : seules les nouvelles lignes, les tables n'étant qu'ajoutées).
     Les autres restent **globales** (tableau et coûts dans `docs/PERFORMANCE.md`) : leurs tables classent ou
     agrègent toute la session (rôles et rangs des serveurs, graphe borné, comptes par catégorie, arbre des
     topics, dialogues SIP) et coûtent environ 5 s ensemble sur le banc ;
@@ -2601,15 +2602,19 @@ acceptée : la remplacer par une nouvelle qui la référence.
     après ce contrôle attend la fin de l'étape, et l'ouverture s'arrête avant la suivante (`stopped`, sans délai
     de nouvel essai) : plus aucune fenêtre entre le contrôle et les étapes ;
   - **budget des objets** : `meta` `import.blob_bytes` cumule les octets d'objets imputés au budget par l'import
-    et les ajouts ; un ajout part de `max_blob_bytes` moins ce cumul (pour une session antérieure, la taille de
-    `blobs/`, certificats compris).
+    et les ajouts ; un ajout part de `max_blob_bytes` moins ce cumul. Pour une session antérieure, ou après un
+    run interrompu (`import.next_frame` absent : ses objets n'ont pas été comptés), la taille de `blobs/` le
+    remplace, certificats compris (jamais imputés, quelques Kio chacun : le budget restant est un peu sous-estimé).
 - Conséquences :
   - même contenu, table par table, qu'un import unique (ADR-040) et qu'un rejeu complet des étapes sur la
     session étendue (tests `netsift-engine/tests/append.rs` : ajouts successifs, ajout vide, flux et
     réponse DNS à la jonction, petit ajout sans index différés qui nomme un hôte d'après une réponse antérieure,
     index de recherche vérifiés contre leur table par `integrity-check`), à trois écarts près : les ids des
     paires DNS créées par un ajout suivent les existants au lieu de leur rang parmi toutes les paires (ordre
-    des ex aequo des listes triées par nombre de messages) ; `hosts.names` au plafond de 64 noms (déjà noté par
+    des ex aequo des listes triées par nombre de messages), et l'id d'une paire vidée par un ajout (sa réponse
+    prise par une nouvelle requête) peut être repris par une paire d'un ajout ultérieur ; le commentaire
+    « deterministic: order of (proto, client, server) » de `dns_pairs.id` (migration 0100, publiée, non
+    modifiée) ne vaut donc que pour un import unique ; `hosts.names` au plafond de 64 noms (déjà noté par
     ADR-040) ; les index FTS5 ont d'autres segments (mêmes résultats) ;
   - ajout de 27,5 Mo à la session du banc : 108,9 s avant, 8,6 s après ; 531 Mo : 57,4 s (détail et
     tableau des étapes dans `docs/PERFORMANCE.md`, section P6.7) ;

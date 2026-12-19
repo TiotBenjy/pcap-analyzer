@@ -361,6 +361,64 @@ fn resolved_names_feed_known_hosts_only() {
 }
 
 #[test]
+fn names_of_hosts_added_by_an_append_do_not_depend_on_their_number() {
+    let dir = tempfile::tempdir().unwrap();
+    // The session before an append: 203.0.113.80 is resolved but not a host yet.
+    let mut records: Vec<StoreRecord> = hosts()
+        .into_iter()
+        .filter(|h| !matches!(h, StoreRecord::Host(h) if h.ip.to_string() == "203.0.113.80"))
+        .collect();
+    records.extend(group_rows());
+    records.extend(dns_rows());
+    drop(import(dir.path(), records));
+    let session = Session::open(dir.path(), OpenMode::ReadWrite).unwrap();
+    let conn = session.conn();
+    let max = |table: &str| -> i64 {
+        conn.query_row(&format!("SELECT max(rowid) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    };
+    let (messages, base_hosts) = (max("dns_messages"), max("hosts"));
+    // The append brings the host.
+    conn.execute(
+        "INSERT INTO hosts (ip, first_ts, last_ts) VALUES ('203.0.113.80', 0, 0)",
+        [],
+    )
+    .unwrap();
+    let names = |resolved: &Resolved| -> Vec<(String, String)> {
+        conn.execute_batch("SAVEPOINT probe").unwrap();
+        feed_host_names(conn, resolved).unwrap();
+        let rows = conn
+            .prepare("SELECT ip, names FROM hosts ORDER BY ip")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        conn.execute_batch("ROLLBACK TO probe; RELEASE probe")
+            .unwrap();
+        rows
+    };
+    let few = names_since(conn, messages, base_hosts, 1).unwrap();
+    assert_eq!(
+        few,
+        Resolved::Since {
+            messages,
+            hosts: base_hosts
+        }
+    );
+    assert_eq!(
+        names_since(conn, messages, base_hosts, 0).unwrap(),
+        Resolved::All
+    );
+    let searched = names(&few);
+    assert!(searched.contains(&(
+        "203.0.113.80".to_owned(),
+        r#"["www.example.test"]"#.to_owned()
+    )));
+    assert_eq!(searched, names(&Resolved::All));
+}
+
+#[test]
 fn stats_count_every_category() {
     let dir = tempfile::tempdir().unwrap();
     let session = import(dir.path(), all_records());

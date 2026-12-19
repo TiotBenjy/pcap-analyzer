@@ -481,7 +481,7 @@ mod tests {
     }
 
     fn since(conn: &Connection, base: &AppendBase) -> Result<()> {
-        record(conn, &format!("since.{}", base.frame))
+        record(conn, &format!("since.{}", base.chunk))
     }
 
     const STEP: Finalizer = Finalizer {
@@ -506,12 +506,12 @@ mod tests {
         let steps = [STEP, plain];
         run_steps(conn, &steps, &mut |_| {}).unwrap();
         assert_eq!(meta(conn, "full").as_deref(), Some("2"));
-        crate::append::begin(conn, false, 100, 1).unwrap();
+        crate::append::begin(conn, false, 1).unwrap();
         assert!(meta(conn, crate::append::BASES_KEY).is_some());
         let report = run_steps(conn, &steps, &mut |_| {}).unwrap();
         assert_eq!(report.ran, ["step", "plain"]);
         assert_eq!(report.incremental, ["step"]);
-        assert_eq!(meta(conn, "since.100").as_deref(), Some("1"));
+        assert_eq!(meta(conn, "since.1").as_deref(), Some("1"));
         assert_eq!(meta(conn, "full").as_deref(), Some("3"), "plain in full");
         assert_eq!(
             meta(conn, crate::append::BASES_KEY),
@@ -525,7 +525,7 @@ mod tests {
             [MARKER_KEY],
         )
         .unwrap();
-        crate::append::begin(conn, false, 200, 2).unwrap();
+        crate::append::begin(conn, false, 2).unwrap();
         let report = run_steps(conn, &steps, &mut |_| {}).unwrap();
         assert_eq!(report.ran, ["step", "plain"]);
         assert_eq!(report.incremental, Vec::<&str>::new());
@@ -551,16 +551,16 @@ mod tests {
             .unwrap();
         };
         set_next_frame("100");
-        crate::append::begin(conn, false, 100, 1).unwrap();
+        crate::append::begin(conn, false, 1).unwrap();
         // The first append ended (next frame written) and only `other` ran since, then another
         // append starts: `step` still owes the rows from the first base.
         set_next_frame("150");
         run_steps(conn, &steps[1..], &mut |_| {}).unwrap();
-        crate::append::begin(conn, false, 150, 2).unwrap();
+        crate::append::begin(conn, false, 2).unwrap();
         let report = run_steps(conn, &steps, &mut |_| {}).unwrap();
         assert_eq!(report.incremental, ["step", "other"]);
-        assert_eq!(meta(conn, "since.100").as_deref(), Some("2"));
-        assert_eq!(meta(conn, "since.150").as_deref(), Some("1"));
+        assert_eq!(meta(conn, "since.1").as_deref(), Some("2"));
+        assert_eq!(meta(conn, "since.2").as_deref(), Some("1"));
 
         // After an interrupted run (no next frame index), what was owed runs in full.
         run_steps(conn, &steps[1..], &mut |_| {}).unwrap();
@@ -568,7 +568,7 @@ mod tests {
             .unwrap();
         run_steps(conn, &steps[1..], &mut |_| {}).unwrap();
         set_next_frame("200");
-        crate::append::begin(conn, false, 200, 3).unwrap();
+        crate::append::begin(conn, false, 3).unwrap();
         let owed = meta(conn, crate::append::BASES_KEY).unwrap();
         assert!(
             owed.contains("\"other:1\"") && !owed.contains("\"step:1\""),
@@ -579,7 +579,7 @@ mod tests {
             [crate::append::NEXT_FRAME_KEY],
         )
         .unwrap();
-        crate::append::begin(conn, false, 250, 4).unwrap();
+        crate::append::begin(conn, false, 4).unwrap();
         assert_eq!(meta(conn, crate::append::BASES_KEY), None);
         let report = run_steps(conn, &steps, &mut |_| {}).unwrap();
         assert_eq!(report.incremental, Vec::<&str>::new());

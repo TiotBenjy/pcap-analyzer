@@ -9,7 +9,7 @@
 //! last record because [`begin`] cleared their marker.
 //!
 //! Incremental steps (P6.7): [`begin`] also records what the session held ([`AppendBase`]: first
-//! frame and chunk of the append, largest rowid of every table) for each step done before it
+//! chunk of the append, largest rowid of every table) for each step done before it
 //! (`meta` [`BASES_KEY`]). A step that has an incremental form ([`Finalizer::incremental`]) then
 //! derives only what the rows above that base change, instead of its whole tables; the others
 //! run again over the whole session. A step not done before the append (failed, new version,
@@ -235,16 +235,11 @@ pub fn frame_floor(conn: &Connection) -> Result<u64> {
 /// done (they run again after the last record) and the next frame index (rewritten at the end of
 /// the run: its absence marks an interrupted append), counts the append and marks it running
 /// ([`RUNNING_KEY`], until [`end`]: openings meanwhile leave the steps to the writer). The steps
-/// done get the base of this append ([`AppendBase`], first frame `first_frame` and first chunk
-/// `first_chunk`): their incremental form derives only what comes after it. When the new chunks
+/// done get the base of this append ([`AppendBase`], first chunk `first_chunk`): their
+/// incremental form derives only what comes after it. When the new chunks
 /// hold a readable capture, the empty or unreadable chunks reported as the last ones of the session
 /// are no longer the last (`"last": false`, as a single import of every chunk would report them).
-pub fn begin(
-    conn: &Connection,
-    readable_follow: bool,
-    first_frame: u64,
-    first_chunk: u32,
-) -> Result<()> {
+pub fn begin(conn: &Connection, readable_follow: bool, first_chunk: u32) -> Result<()> {
     conn.execute_batch("BEGIN IMMEDIATE")?;
     let result = (|| -> Result<()> {
         let done = finalizers_done(conn)?;
@@ -256,7 +251,7 @@ pub fn begin(
             Bases::default()
         };
         if !done.is_empty() {
-            bases.push(AppendBase::capture(conn, first_frame, first_chunk)?, done);
+            bases.push(AppendBase::capture(conn, first_chunk)?, done);
         }
         bases.write(conn)?;
         conn.execute(
@@ -307,8 +302,6 @@ pub const BASES_KEY: &str = "import.append_bases";
 /// row they update), so the largest rowid of a table at the start splits it in two.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AppendBase {
-    /// Global index of the first frame of the append: flows from this id on are new.
-    pub frame: u64,
     /// Session id of the first chunk of the append.
     pub chunk: u32,
     /// Largest rowid of every table with rowids (0 when empty), by table name.
@@ -317,19 +310,18 @@ pub struct AppendBase {
 
 impl AppendBase {
     /// The base of a session about to take new rows: its current largest rowids.
-    pub fn capture(conn: &Connection, frame: u64, chunk: u32) -> Result<Self> {
-        let tables: Vec<(String, String)> = conn
+    pub fn capture(conn: &Connection, chunk: u32) -> Result<Self> {
+        // Ordinary tables with rowids: not virtual nor their shadow tables, not `WITHOUT ROWID`
+        // (`wr`), not internal.
+        let tables: Vec<String> = conn
             .prepare(
-                "SELECT name, sql FROM sqlite_master WHERE type = 'table' \
-                 AND name NOT LIKE 'sqlite_%' AND sql NOT LIKE 'CREATE VIRTUAL%' ORDER BY name",
+                "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table' \
+                 AND wr = 0 AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name",
             )?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         let mut rowids = BTreeMap::new();
-        for (table, sql) in tables {
-            if sql.to_ascii_uppercase().contains("WITHOUT ROWID") {
-                continue;
-            }
+        for table in tables {
             let max: i64 = conn.query_row(
                 &format!(
                     "SELECT coalesce(max(rowid), 0) FROM {}",
@@ -340,21 +332,12 @@ impl AppendBase {
             )?;
             rowids.insert(table, max);
         }
-        Ok(Self {
-            frame,
-            chunk,
-            rowids,
-        })
+        Ok(Self { chunk, rowids })
     }
 
     /// A base with the given largest rowids (tests of the incremental steps).
-    pub fn with_rowids<'a>(
-        frame: u64,
-        chunk: u32,
-        rowids: impl IntoIterator<Item = (&'a str, i64)>,
-    ) -> Self {
+    pub fn with_rowids<'a>(chunk: u32, rowids: impl IntoIterator<Item = (&'a str, i64)>) -> Self {
         Self {
-            frame,
             chunk,
             rowids: rowids.into_iter().map(|(t, n)| (t.to_owned(), n)).collect(),
         }
@@ -368,7 +351,6 @@ impl AppendBase {
 
     fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
-            "frame": self.frame,
             "chunk": self.chunk,
             "rowids": self.rowids,
         })
@@ -376,7 +358,6 @@ impl AppendBase {
 
     fn from_json(v: &serde_json::Value) -> Option<Self> {
         Some(Self {
-            frame: v.get("frame")?.as_u64()?,
             chunk: u32::try_from(v.get("chunk")?.as_u64()?).ok()?,
             rowids: v
                 .get("rowids")?

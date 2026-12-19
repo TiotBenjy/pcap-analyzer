@@ -487,6 +487,102 @@ mod tests {
         .unwrap();
     }
 
+    /// Rollups and totals, to compare two runs.
+    fn folded(conn: &Connection) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for (table, _) in ROLLUPS {
+            let mut stmt = conn
+                .prepare(&format!(
+                    "SELECT bucket_s, proto, bytes, packets FROM {table} ORDER BY bucket_s, proto"
+                ))
+                .unwrap();
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok(format!(
+                        "{table} {} {} {} {}",
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?
+                    ))
+                })
+                .unwrap();
+            out.extend(rows.map(Result::unwrap));
+        }
+        for key in [TOTAL_BYTES_META, TOTAL_PACKETS_META] {
+            out.push(format!(
+                "{key} {:?}",
+                crate::query::get_meta(conn, key).unwrap()
+            ));
+        }
+        out
+    }
+
+    fn chunk(conn: &Connection, id: u32, first_s: Option<i64>) {
+        conn.execute(
+            "INSERT INTO chunks (id, path, first_ts) VALUES (?1, 'c', ?2)",
+            rusqlite::params![id, first_s.map(|s| s * 1_000_000_000)],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn an_append_folds_from_the_hour_of_its_first_packet() {
+        let conn = db();
+        let t = 1_700_000_000 / 3_600 * 3_600;
+        // Before the append: three hours, one chunk.
+        chunk(&conn, 0, Some(t));
+        for (s, proto, bytes) in [
+            (t, "dns", 10),
+            (t + 3_700, "http", 20),
+            (t + 7_300, "tls", 30),
+        ] {
+            insert(&conn, s, proto, bytes, 1);
+        }
+        finalize(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, '3')",
+            [crate::append::NEXT_FRAME_KEY],
+        )
+        .unwrap();
+        let base = crate::append::AppendBase::with_rowids(1, []);
+        // The new chunk starts before the end of the previous one (overlap): its seconds land in
+        // the second hour (a second already counted grows) and after the last one.
+        chunk(&conn, 1, Some(t + 3_700));
+        conn.execute(
+            "UPDATE timeseries SET bytes = bytes + 5, packets = packets + 1              WHERE bucket_s = ?1",
+            [t + 3_700],
+        )
+        .unwrap();
+        insert(&conn, t + 3_710, "dns", 7, 1);
+        insert(&conn, t + 11_000, "http", 9, 1);
+        finalize_since(&conn, &base).unwrap();
+        let incremental = folded(&conn);
+        finalize(&conn).unwrap();
+        assert_eq!(incremental, folded(&conn));
+        assert!(incremental.contains(&format!("timeseries_hour {} http 25 2", t + 3_600)));
+
+        // An append without packets changes nothing (stale rows kept, as a check).
+        chunk(&conn, 2, None);
+        conn.execute(
+            "INSERT INTO timeseries_hour (bucket_s, proto, bytes, packets) VALUES (0, 'x', 1, 1)",
+            [],
+        )
+        .unwrap();
+        let base = crate::append::AppendBase::with_rowids(2, []);
+        finalize_since(&conn, &base).unwrap();
+        assert_eq!(folded(&conn).len(), incremental.len() + 1);
+
+        // Without the next frame index (an interrupted run), everything is folded again.
+        conn.execute(
+            "DELETE FROM meta WHERE key = ?1",
+            [crate::append::NEXT_FRAME_KEY],
+        )
+        .unwrap();
+        finalize_since(&conn, &base).unwrap();
+        assert_eq!(folded(&conn), incremental);
+    }
+
     #[test]
     fn plan_uses_round_aligned_steps_within_the_limit() {
         // Short period: one-second buckets, no alignment needed.

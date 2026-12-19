@@ -192,7 +192,9 @@ fn pair_window(conn: &Connection) -> Result<i64> {
 
 /// Incremental form of [`finalize`] after an append (P6.7), from what the session held when it
 /// started (`base`, step done then): the same tables as a run over the whole session, the ids of
-/// the new pairs aside (after the largest one instead of their rank among every pair).
+/// the new pairs aside (after the largest one instead of their rank among every pair, so that the
+/// id of a pair emptied by an append can come back with a later one: `dns_pairs.id` is only in
+/// key order after a single import, ADR-055).
 ///
 /// Only the group queries of the append are pending; a response that one of them takes may be an
 /// older row (same timestamp as the end of the session), whose search entry and pair are then
@@ -222,8 +224,35 @@ fn finalize_since(conn: &Connection, base: &crate::append::AppendBase) -> Result
          WHERE id > ?1",
         [messages],
     )?;
-    feed_host_names(conn, &Resolved::Since { messages, hosts })?;
+    feed_host_names(
+        conn,
+        &names_since(conn, messages, hosts, MAX_SEARCHED_HOSTS)?,
+    )?;
     Ok(())
+}
+
+/// Hosts added by an append beyond which their names are read from every answer at once instead
+/// of one search of `dns_fts` per host (a scan brings tens of thousands of hosts). Same names.
+const MAX_SEARCHED_HOSTS: i64 = 2_000;
+
+/// Answers that feed the names after an append that started above rowids `messages` and `hosts`:
+/// [`Resolved::Since`], or [`Resolved::All`] when more than `max_searched` hosts were added.
+fn names_since(
+    conn: &Connection,
+    messages: i64,
+    hosts: i64,
+    max_searched: i64,
+) -> Result<Resolved> {
+    let added: i64 = conn.query_row(
+        "SELECT count(*) FROM (SELECT 1 FROM hosts WHERE rowid > ?1 LIMIT ?2 + 1)",
+        params![hosts, max_searched],
+        |r| r.get(0),
+    )?;
+    Ok(if added > max_searched {
+        Resolved::All
+    } else {
+        Resolved::Since { messages, hosts }
+    })
 }
 
 struct PendingQuery {
@@ -438,6 +467,7 @@ fn build_pairs_since(conn: &Connection, messages: i64, lost: &[i64]) -> Result<(
 }
 
 /// Answers that [`feed_host_names`] reads.
+#[derive(Debug, PartialEq, Eq)]
 enum Resolved {
     /// Every answer, for every host.
     All,

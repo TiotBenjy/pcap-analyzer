@@ -525,7 +525,10 @@ async fn brokers_and_signals_follow_a_partial_range() {
     // From the spoofed ACK on: the rogue OFFER is out of the range, so the competing pair is too;
     // the identifier mismatch remains.
     let (_, json) = env
-        .get(&format!("{base}?from_us={mismatch}&to_us={}", mqtt_first - 1))
+        .get(&format!(
+            "{base}?from_us={mismatch}&to_us={}",
+            mqtt_first - 1
+        ))
         .await;
     assert_eq!(json["signals_total"], 1, "{json}");
     assert_eq!(json["signals"][0]["kind"], "dhcp_id_mismatch", "{json}");

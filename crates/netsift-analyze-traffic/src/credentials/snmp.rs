@@ -39,10 +39,25 @@ impl std::fmt::Debug for Community {
 /// Parses an SNMP v1/v2c message and returns its community (`None`: not SNMP v1/v2c, empty
 /// community or malformed).
 pub(crate) fn parse(payload: &[u8]) -> Option<Community> {
+    parse_message(payload, false)
+}
+
+/// SNMP v1/v2c recognized by content, on any port (ADR-056): the datagram is exactly one message
+/// (no byte left after it), of a known PDU type, with a community of printable ASCII. With the
+/// nested BER structure that the parser checks (version, community, PDU with request id, error
+/// status and index, variable bindings), that is many concordant clues.
+pub(crate) fn parse_strict(payload: &[u8]) -> Option<Community> {
+    parse_message(payload, true)
+}
+
+fn parse_message(payload: &[u8], strict: bool) -> Option<Community> {
     if payload.is_empty() || payload.len() > MAX_DATAGRAM {
         return None;
     }
-    let (_, msg) = parse_snmp_generic_message(payload).ok()?;
+    let (rest, msg) = parse_snmp_generic_message(payload).ok()?;
+    if strict && !rest.is_empty() {
+        return None;
+    }
     let (version, msg) = match msg {
         SnmpGenericMessage::V1(m) => ("v1", m),
         SnmpGenericMessage::V2(m) => ("v2c", m),
@@ -51,9 +66,13 @@ pub(crate) fn parse(payload: &[u8]) -> Option<Community> {
     if msg.community.is_empty() {
         return None;
     }
+    let pdu = pdu_label(msg.pdu.pdu_type());
+    if strict && (pdu == "other" || !msg.community.bytes().all(|b| (0x20..0x7f).contains(&b))) {
+        return None;
+    }
     Some(Community {
         version,
-        pdu: pdu_label(msg.pdu.pdu_type()),
+        pdu,
         value: clip(&msg.community, MAX_SECRET),
     })
 }
@@ -83,6 +102,22 @@ pub(crate) fn orient(src: (IpAddr, u16), dst: (IpAddr, u16)) -> Option<(Endpoint
         Some((ep(dst), ep(src)))
     } else {
         None
+    }
+}
+
+/// Orients a datagram recognized off the SNMP ports ([`parse_strict`]) by its PDU: a response
+/// comes from the agent (the server); requests come from the manager, traps and informs from the
+/// agent to the trap receiver (the server, as on port 162).
+pub(crate) fn orient_by_pdu(
+    pdu: &str,
+    src: (IpAddr, u16),
+    dst: (IpAddr, u16),
+) -> (Endpoint, Endpoint) {
+    let ep = |(ip, port): (IpAddr, u16)| Endpoint { ip, port };
+    if pdu == "response" {
+        (ep(dst), ep(src))
+    } else {
+        (ep(src), ep(dst))
     }
 }
 
@@ -162,6 +197,23 @@ mod tests {
         }
         // A huge announced length.
         let _ = parse(&[0x30, 0x84, 0xff, 0xff, 0xff, 0xff, 0x02, 0x01, 0x01]);
+    }
+
+    #[test]
+    fn strict_recognition_refuses_trailing_bytes_and_odd_communities() {
+        let good = message(SnmpVersion::V2c, "public", Fx::GetRequest);
+        assert!(parse_strict(&good).is_some());
+        let mut trailing = good.clone();
+        trailing.push(0);
+        assert!(parse(&trailing).is_some());
+        assert!(parse_strict(&trailing).is_none());
+        assert!(parse_strict(&message(SnmpVersion::V2c, "pub\x01lic", Fx::GetRequest)).is_none());
+        let a: IpAddr = "10.0.0.1".parse().unwrap();
+        let b: IpAddr = "10.0.0.2".parse().unwrap();
+        let (c, s) = orient_by_pdu("response", (b, 1161), (a, 40_000));
+        assert_eq!((c.ip, s.ip, s.port), (a, b, 1161));
+        let (c, s) = orient_by_pdu("get-request", (a, 40_000), (b, 1161));
+        assert_eq!((c.ip, s.ip), (a, b));
     }
 
     #[test]

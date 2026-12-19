@@ -3,6 +3,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 
+use netsift_analyze_core::classify::AppProto;
+use netsift_analyze_core::detect::{SniffTable, Sniffed};
 use netsift_dissect::Decoded;
 use netsift_dissect::ftp::{
     parse_command, parse_eprt_arg, parse_epsv_reply, parse_pasv_reply, parse_port_arg, parse_reply,
@@ -228,6 +230,11 @@ impl fmt::Debug for Control {
 impl Control {
     fn new(id: FlowId, key: &FlowKey) -> Self {
         let swapped = key.server.port != FTP_PORT && key.client.port == FTP_PORT;
+        Self::oriented(id, key, swapped)
+    }
+
+    /// A control whose server is the client side of `key` when `swapped`.
+    fn oriented(id: FlowId, key: &FlowKey, swapped: bool) -> Self {
         let (client, server) = if swapped {
             (key.server, key.client)
         } else {
@@ -354,6 +361,8 @@ pub struct FtpAnalyzer {
     /// Announced data ports -> controls waiting on them, in announcement order.
     expected: HashMap<u16, Vec<FlowId>>,
     data: HashMap<FlowId, DataFlow>,
+    /// Connections whose ports identify nothing: FTP controls recognized by content (ADR-056).
+    sniffers: SniffTable,
 }
 
 impl fmt::Debug for FtpAnalyzer {
@@ -374,7 +383,33 @@ impl FtpAnalyzer {
             controls: HashMap::new(),
             expected: HashMap::new(),
             data: HashMap::new(),
+            sniffers: SniffTable::replaying(),
         }
+    }
+
+    /// Recognizes an FTP control on a port that identifies nothing; once recognized, the segments
+    /// seen before the decision are replayed into the new control, then `data`.
+    fn sniff_control(
+        &mut self,
+        ctx: &StreamCtx,
+        dir: Direction,
+        data: &[u8],
+        out: &mut dyn RecordSink<FilesRecord>,
+    ) {
+        let Sniffed::Decided { verdict, replay } = self.sniffers.push(ctx, dir, data) else {
+            return;
+        };
+        if verdict.proto != AppProto::Ftp || self.controls.len() >= self.config.max_controls {
+            return;
+        }
+        self.controls.insert(
+            ctx.id,
+            Control::oriented(ctx.id, &ctx.key, verdict.swapped()),
+        );
+        for seg in replay {
+            self.control_stream(&seg.ctx, seg.dir, &seg.data, out);
+        }
+        self.control_stream(ctx, dir, data, out);
     }
 
     fn is_control(key: &FlowKey) -> bool {
@@ -1125,19 +1160,21 @@ impl Analyzer<FilesRecord> for FtpAnalyzer {
         data: &[u8],
         out: &mut dyn RecordSink<FilesRecord>,
     ) {
-        if Self::is_control(&ctx.key) {
+        if Self::is_control(&ctx.key) || self.controls.contains_key(&ctx.id) {
             self.control_stream(ctx, dir, data, out);
             return;
         }
         if !self.data.contains_key(&ctx.id)
             && (self.expected.is_empty() || !self.pair(ctx.id, &ctx.key, ctx.ts_ns))
         {
+            self.sniff_control(ctx, dir, data, out);
             return;
         }
         self.data_stream(ctx, dir, data);
     }
 
     fn on_flow_end(&mut self, ctx: &FlowCtx, out: &mut dyn RecordSink<FilesRecord>) {
+        self.sniffers.remove(ctx.id);
         if self.controls.contains_key(&ctx.id) {
             self.control_end(ctx, out);
             return;
@@ -1152,6 +1189,7 @@ impl Analyzer<FilesRecord> for FtpAnalyzer {
     }
 
     fn finish(&mut self, out: &mut dyn RecordSink<FilesRecord>) {
+        self.sniffers.clear();
         // Every flow ended before `finish`: only sessions waiting on nothing are left, in a
         // deterministic order.
         let mut open: Vec<FlowId> = self.data.keys().copied().collect();

@@ -52,6 +52,7 @@ pub mod anomaly;
 pub mod arp;
 pub mod craft;
 pub mod credentials;
+pub mod detection;
 pub mod documents;
 pub mod ethernet;
 pub mod ftp;

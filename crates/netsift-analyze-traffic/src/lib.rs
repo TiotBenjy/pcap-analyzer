@@ -2,6 +2,7 @@
 //!
 //! - [`core`]: the built-in `core` analyzer (traffic time series, hosts, flows);
 //! - [`connections`]: conversations between hosts and traffic per host;
+//! - [`content`]: UDP services recognized by content (SIP, SNMP) off their ports;
 //! - [`credentials`]: FTP, mail (SMTP AUTH, POP3, IMAP), LDAP simple bind and SNMP community
 //!   credentials (the other protocols emit theirs from their own analyzers);
 //! - [`ports`]: open ports (SYN-ACK, UDP replies) with services detected by content;
@@ -19,6 +20,7 @@
 )]
 
 pub mod connections;
+pub mod content;
 pub mod core;
 pub mod credentials;
 #[cfg(any(test, feature = "fuzzing"))]

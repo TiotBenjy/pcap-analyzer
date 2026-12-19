@@ -8,6 +8,8 @@
 //! - [`classify`]: application protocol labels ([`AppProto`]) from flows and well-known ports;
 //! - [`credential`]: the [`Credential`] record every protocol emits, and the helpers of the
 //!   emitters;
+//! - [`detect`]: protocols recognized by content on any port (FTP, SMTP, POP3, IMAP, SIP, LDAP)
+//!   and the upgrade of a text protocol to TLS (`STARTTLS`), ADR-056;
 //! - [`ntlmssp`]: NTLMSSP messages and their hashcat lines (SMB, HTTP);
 //! - [`services`]: IANA service names of ports (embedded registry);
 //! - [`sniff`]: MIME types of extracted contents, from their magic numbers (HTTP, FTP);
@@ -32,6 +34,7 @@ pub mod bounds;
 pub mod bytes;
 pub mod classify;
 pub mod credential;
+pub mod detect;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzz;

@@ -1,0 +1,286 @@
+use std::net::{IpAddr, Ipv4Addr};
+
+use netsift_flow::{Direction, Endpoint, FlowId, FlowKey, StreamCtx};
+
+use super::*;
+
+fn key(client_port: u16, server_port: u16) -> FlowKey {
+    FlowKey {
+        proto: 6,
+        client: Endpoint {
+            ip: IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)),
+            port: client_port,
+        },
+        server: Endpoint {
+            ip: IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)),
+            port: server_port,
+        },
+    }
+}
+
+fn ctx(gap: u64) -> StreamCtx {
+    StreamCtx {
+        ts_ns: 0,
+        chunk_id: 0,
+        frame: 0,
+        id: FlowId(1),
+        key: key(50_000, 2121),
+        gap_before: gap,
+    }
+}
+
+/// An exchange: `(direction, bytes)`.
+type Exchange<'a> = [(Direction, &'a [u8])];
+
+const S: Direction = Direction::ToClient;
+const C: Direction = Direction::ToServer;
+
+/// Runs an exchange through a replaying sniffer: final state, and number of segments kept.
+fn sniff(exchange: &Exchange<'_>) -> (Sniff, usize) {
+    let mut s = TcpSniffer::replaying();
+    let mut state = Sniff::Pending;
+    for (dir, data) in exchange {
+        state = s.push(&ctx(0), *dir, data);
+    }
+    (state, s.take_segments().len())
+}
+
+fn detected(proto: AppProto, server_dir: Direction) -> Sniff {
+    Sniff::Detected(Verdict { proto, server_dir })
+}
+
+#[test]
+fn greeting_protocols_need_greeting_command_and_reply() {
+    let cases: [(&Exchange<'_>, AppProto); 6] = [
+        (
+            &[
+                (S, b"220 Welcome\r\n"),
+                (C, b"USER alice\r\n"),
+                (S, b"331 Password\r\n"),
+            ],
+            AppProto::Ftp,
+        ),
+        (
+            &[
+                (S, b"220-Hello\r\n220-there\r\n220 ready\r\n"),
+                (C, b"AUTH TLS\r\n"),
+                (S, b"234 go\r\n"),
+            ],
+            AppProto::Ftp,
+        ),
+        (
+            &[
+                (S, b"220 mx.example ESMTP\r\n"),
+                (C, b"EHLO ws\r\n"),
+                (S, b"250-mx\r\n250 OK\r\n"),
+            ],
+            AppProto::Smtp,
+        ),
+        (
+            &[
+                (S, b"+OK POP3 ready\r\n"),
+                (C, b"CAPA\r\n"),
+                (S, b"+OK\r\nUSER\r\n.\r\n"),
+            ],
+            AppProto::Pop3,
+        ),
+        (
+            &[
+                (S, b"* OK [CAPABILITY IMAP4rev1] ready\r\n"),
+                (C, b"a1 LOGIN u p\r\n"),
+                (S, b"a1 OK done\r\n"),
+            ],
+            AppProto::Imap,
+        ),
+        (
+            &[
+                (S, b"* OK ready\r\n"),
+                (C, b"x STARTTLS\r\n"),
+                (S, b"x OK Begin TLS\r\n"),
+            ],
+            AppProto::Imap,
+        ),
+    ];
+    for (exchange, proto) in cases {
+        let (state, kept) = sniff(exchange);
+        assert_eq!(state, detected(proto, S), "{exchange:?}");
+        // Every segment before the deciding one is kept for the replay.
+        assert_eq!(kept, exchange.len() - 1);
+        // One step less: still pending.
+        assert_eq!(sniff(&exchange[..exchange.len() - 1]).0, Sniff::Pending);
+    }
+}
+
+#[test]
+fn greeting_protocols_reject_mismatches() {
+    let cases: [&Exchange<'_>; 9] = [
+        // SMTP greeting, FTP command; FTP greeting, SMTP command.
+        &[
+            (S, b"220 mx ESMTP Postfix\r\n"),
+            (C, b"USER a\r\n"),
+            (S, b"331 x\r\n"),
+        ],
+        &[
+            (S, b"220 FTP server\r\n"),
+            (C, b"EHLO a\r\n"),
+            (S, b"250 x\r\n"),
+        ],
+        // Unknown command, reply of another protocol, command before the greeting.
+        &[(S, b"220 hi\r\n"), (C, b"HELLO\r\n"), (S, b"200 x\r\n")],
+        &[(S, b"220 hi\r\n"), (C, b"USER a\r\n"), (S, b"+OK\r\n")],
+        &[(C, b"USER a\r\n"), (S, b"220 hi\r\n"), (S, b"331 x\r\n")],
+        // POP3 greeting answered like SMTP; IMAP command without a tag.
+        &[
+            (S, b"+OK ready\r\n"),
+            (C, b"USER a\r\n"),
+            (S, b"250 ok\r\n"),
+        ],
+        &[
+            (S, b"* OK ready\r\n"),
+            (C, b"LOGIN a b\r\n"),
+            (S, b"* OK\r\n"),
+        ],
+        // Binary after a greeting-like start; control bytes in a line.
+        &[(S, b"220 \x00\x01\x02\r\n")],
+        &[(S, b"+OK\r\n"), (C, b"USER \x1b[31m\r\n")],
+    ];
+    for exchange in cases {
+        assert_eq!(sniff(exchange).0, Sniff::Rejected, "{exchange:?}");
+    }
+}
+
+#[test]
+fn client_first_protocols() {
+    let register =
+        b"REGISTER sip:example.test SIP/2.0\r\nVia: SIP/2.0/TCP 10.0.0.1:5070;branch=z9hG4bK1\r\n\
+Max-Forwards: 70\r\nFrom: <sip:alice@example.test>;tag=1\r\nTo: <sip:alice@example.test>\r\n\
+Call-ID: abc@10.0.0.1\r\nCSeq: 1 REGISTER\r\nContent-Length: 0\r\n\r\n";
+    assert_eq!(sniff(&[(C, register)]).0, detected(AppProto::Sip, S));
+    // Split anywhere: pending, then detected.
+    let (a, b) = register.split_at(40);
+    assert_eq!(sniff(&[(C, a), (C, b)]), (detected(AppProto::Sip, S), 1));
+    // HTTP, Redis, TLS, random binary.
+    for first in [
+        &b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"[..],
+        b"*1\r\n$4\r\nPING\r\n",
+        b"\x16\x03\x01\x02\x00\x01\x00\x01\xfc\x03\x03",
+        b"\x00\x00\x00\x2c\xfeSMB",
+        b"hello world\r\n",
+    ] {
+        assert_eq!(sniff(&[(C, first)]).0, Sniff::Rejected, "{first:?}");
+    }
+}
+
+#[test]
+fn ldap_needs_its_response() {
+    let bind = b"\x30\x13\x02\x01\x01\x60\x0e\x02\x01\x03\x04\x05cn=me\x80\x02pw";
+    let response = b"\x30\x0c\x02\x01\x01\x61\x07\x0a\x01\x00\x04\x00\x04\x00";
+    assert_eq!(sniff(&[(C, bind)]).0, Sniff::Pending);
+    assert_eq!(
+        sniff(&[(C, bind), (S, response)]).0,
+        detected(AppProto::Ldap, S)
+    );
+    // The server answering in the direction of the flow key's client: swapped verdict.
+    let (state, _) = sniff(&[(S, bind), (C, response)]);
+    assert_eq!(state, detected(AppProto::Ldap, C));
+    assert!(matches!(state, Sniff::Detected(v) if v.swapped()));
+}
+
+#[test]
+fn gaps_bounds_and_finality() {
+    let mut s = TcpSniffer::new();
+    assert_eq!(s.push(&ctx(5), S, b"220 x\r\n"), Sniff::Rejected);
+    assert_eq!(s.push(&ctx(0), C, b"USER a\r\n"), Sniff::Rejected);
+    // A greeting line that never ends.
+    let mut s = TcpSniffer::replaying();
+    assert_eq!(s.push(&ctx(0), S, b"220 "), Sniff::Pending);
+    assert_eq!(s.push(&ctx(0), S, &[b'a'; 600]), Sniff::Rejected);
+    assert!(s.take_segments().is_empty());
+    // Too much data while pending (a SIP head without its end).
+    let mut s = TcpSniffer::new();
+    let mut head = b"OPTIONS sip:x SIP/2.0\r\n".to_vec();
+    while head.len() <= MAX_SNIFF {
+        head.extend_from_slice(b"X-Pad: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n");
+    }
+    assert_eq!(s.push(&ctx(0), C, &head), Sniff::Rejected);
+    // A verdict is final.
+    let mut s = TcpSniffer::new();
+    s.push(&ctx(0), S, b"220 x\r\n");
+    s.push(&ctx(0), C, b"USER a\r\n");
+    assert_eq!(s.push(&ctx(0), S, b"331 x\r\n"), detected(AppProto::Ftp, S));
+    assert_eq!(s.push(&ctx(9), S, b"garbage"), detected(AppProto::Ftp, S));
+}
+
+#[test]
+fn ports_and_sniffable_flows() {
+    assert!(sniffable(&key(50_000, 2121)));
+    assert!(!sniffable(&key(50_000, 21)));
+    assert!(!sniffable(&key(50_000, 443)));
+    let udp = FlowKey {
+        proto: 17,
+        ..key(50_000, 2121)
+    };
+    assert!(!sniffable(&udp));
+    let v = text_proto_by_port(&key(50_000, 587)).unwrap();
+    assert_eq!((v.proto, v.server_dir), (AppProto::Smtp, S));
+    let v = text_proto_by_port(&key(143, 50_000)).unwrap();
+    assert_eq!((v.proto, v.server_dir), (AppProto::Imap, C));
+    assert_eq!(text_proto_by_port(&key(50_000, 20)), None);
+    assert_eq!(text_proto_by_port(&key(50_000, 80)), None);
+}
+
+#[test]
+fn hostile_bytes_never_panic() {
+    let samples: [&[u8]; 6] = [
+        b"220 a\r\nUSER\r\n",
+        b"* OK\r\n",
+        b"\x30\x84\xff\xff\xff\xff",
+        b"INVITE sip:a SIP/2.0\r\nContent-Length: 99999999\r\n\r\n",
+        b"+OK\n",
+        b"\r\n\r\n\r\n",
+    ];
+    for a in samples {
+        for b in samples {
+            for split in 0..a.len() {
+                let mut s = TcpSniffer::replaying();
+                s.push(&ctx(0), S, &a[..split]);
+                s.push(&ctx(0), C, b);
+                s.push(&ctx(0), S, &a[split..]);
+                let _ = s.take_segments();
+            }
+        }
+    }
+}
+
+#[test]
+fn table_replays_and_remembers() {
+    let mut t = SniffTable::replaying();
+    assert!(matches!(t.push(&ctx(0), S, b"220 hi\r\n"), Sniffed::Skip));
+    assert!(matches!(t.push(&ctx(0), C, b"USER a\r\n"), Sniffed::Skip));
+    match t.push(&ctx(0), S, b"331 x\r\n") {
+        Sniffed::Decided { verdict, replay } => {
+            assert_eq!(verdict.proto, AppProto::Ftp);
+            let data: Vec<&[u8]> = replay.iter().map(|s| s.data.as_slice()).collect();
+            assert_eq!(data, [&b"220 hi\r\n"[..], b"USER a\r\n"]);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        t.push(&ctx(0), C, b"PASS b\r\n"),
+        Sniffed::Known(_)
+    ));
+    assert_eq!(t.verdict(FlowId(1)).map(|v| v.proto), Some(AppProto::Ftp));
+    t.remove(FlowId(1));
+    assert_eq!(t.verdict(FlowId(1)), None);
+    // Rejected flows stay rejected; flows with a well-known port are never sniffed.
+    let mut t = SniffTable::new();
+    assert!(matches!(
+        t.push(&ctx(0), C, b"GET / HTTP/1.1\r\n"),
+        Sniffed::Skip
+    ));
+    assert!(matches!(t.push(&ctx(0), S, b"220 hi\r\n"), Sniffed::Skip));
+    let mut web = ctx(0);
+    web.key = key(50_000, 80);
+    assert!(matches!(t.push(&web, S, b"220 hi\r\n"), Sniffed::Skip));
+    assert_eq!(t.flows.len(), 1);
+}

@@ -329,6 +329,63 @@ pub fn parse(data: &[u8]) -> Option<SipMessage> {
     Some(msg)
 }
 
+/// Methods of RFC 3261 and of its extensions (RFC 3262, 3265, 3311, 3428, 3515, 3903, 6086):
+/// the only ones accepted when SIP is recognized by content ([`parse_strict`]).
+pub const METHODS: &[&str] = &[
+    "ACK",
+    "BYE",
+    "CANCEL",
+    "INFO",
+    "INVITE",
+    "MESSAGE",
+    "NOTIFY",
+    "OPTIONS",
+    "PRACK",
+    "PUBLISH",
+    "REFER",
+    "REGISTER",
+    "SUBSCRIBE",
+    "UPDATE",
+];
+
+/// Decodes the message at the start of `data` (a datagram, or the start of a TCP stream) only
+/// when it is recognized as SIP by content alone, whatever the port: see [`is_strict`]. The head
+/// must be complete (its empty line seen) and the body as long as `Content-Length` says.
+pub fn parse_strict(data: &[u8]) -> Option<SipMessage> {
+    let total = message_len(data).ok()??;
+    let msg = parse(data.get(..total)?)?;
+    is_strict(&msg).then_some(msg)
+}
+
+/// True when a decoded message has everything RFC 3261 section 8.1.1 requires (Max-Forwards
+/// aside): `Via` with a `SIP/2.0/` transport, `From` and `To` URIs, a non-empty `Call-ID`, and a
+/// `CSeq` whose method is a known one ([`METHODS`]); a request also needs a known method equal
+/// to its `CSeq` method and a `sip:`, `sips:` or `tel:` request URI. Several concordant clues,
+/// never one word: the rule that lets SIP be recognized off port 5060.
+pub fn is_strict(msg: &SipMessage) -> bool {
+    let known = |m: &str| METHODS.contains(&m);
+    let start = match &msg.start {
+        StartLine::Request { method, uri } => {
+            let scheme = uri.split_once(':').map(|(s, _)| s.to_ascii_lowercase());
+            known(method)
+                && msg.cseq_method.as_deref() == Some(method.as_str())
+                && matches!(scheme.as_deref(), Some("sip" | "sips" | "tel"))
+        }
+        StartLine::Response { .. } => msg.cseq_method.as_deref().is_some_and(known),
+    };
+    let via = msg.via.as_deref().is_some_and(|v| {
+        v.get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("SIP/2.0/"))
+            && v.len() > 8
+    });
+    start
+        && via
+        && msg.cseq.is_some()
+        && msg.call_id.as_deref().is_some_and(|c| !c.trim().is_empty())
+        && msg.from.uri.is_some()
+        && msg.to.uri.is_some()
+}
+
 /// Positions of the head of a message within the parsed window.
 #[derive(Debug, Clone, Copy)]
 struct Head {

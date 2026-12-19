@@ -84,7 +84,19 @@ pub fn smtp_auth(
     password: &str,
     accepted: bool,
 ) {
-    let mut s = sc.tcp_open(client, server, &TcpOptions::new(587));
+    smtp_auth_on(sc, (client, server, 587), mech, user, password, accepted);
+}
+
+/// [`smtp_auth`] to `server_port` (`(client, server, server_port)`).
+pub fn smtp_auth_on(
+    sc: &mut Scenario,
+    (client, server, server_port): (Host, Host, u16),
+    mech: SaslMech,
+    user: &str,
+    password: &str,
+    accepted: bool,
+) {
+    let mut s = sc.tcp_open(client, server, &TcpOptions::new(server_port));
     s.server_send(b"220 mail.example.test ESMTP\r\n");
     s.client_send(b"EHLO ws01.example.test\r\n");
     s.server_send(b"250-mail.example.test\r\n250-AUTH PLAIN LOGIN CRAM-MD5\r\n250 8BITMIME\r\n");
@@ -121,7 +133,17 @@ pub fn smtp_auth(
 
 /// POP3 (110): banner, `USER`, `PASS`, `+OK`, `QUIT`.
 pub fn pop3_login(sc: &mut Scenario, client: Host, server: Host, user: &str, password: &str) {
-    let mut s = sc.tcp_open(client, server, &TcpOptions::new(110));
+    pop3_login_on(sc, (client, server, 110), user, password);
+}
+
+/// [`pop3_login`] to `server_port` (`(client, server, server_port)`).
+pub fn pop3_login_on(
+    sc: &mut Scenario,
+    (client, server, server_port): (Host, Host, u16),
+    user: &str,
+    password: &str,
+) {
+    let mut s = sc.tcp_open(client, server, &TcpOptions::new(server_port));
     s.server_send(b"+OK POP3 server ready\r\n");
     s.client_send(format!("USER {user}\r\n").as_bytes());
     s.server_send(b"+OK\r\n");
@@ -141,7 +163,18 @@ pub fn imap_login(
     password: &str,
     accepted: bool,
 ) {
-    let mut s = sc.tcp_open(client, server, &TcpOptions::new(143));
+    imap_login_on(sc, (client, server, 143), user, password, accepted);
+}
+
+/// [`imap_login`] to `server_port` (`(client, server, server_port)`).
+pub fn imap_login_on(
+    sc: &mut Scenario,
+    (client, server, server_port): (Host, Host, u16),
+    user: &str,
+    password: &str,
+    accepted: bool,
+) {
+    let mut s = sc.tcp_open(client, server, &TcpOptions::new(server_port));
     s.server_send(b"* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] ready\r\n");
     s.client_send(format!("a1 LOGIN {user} \"{password}\"\r\n").as_bytes());
     let reply: &[u8] = if accepted {
@@ -187,7 +220,18 @@ pub fn ldap_simple_bind(
     password: &str,
     result_code: u8,
 ) {
-    let mut s = sc.tcp_open(client, server, &TcpOptions::new(389));
+    ldap_simple_bind_on(sc, (client, server, 389), dn, password, result_code);
+}
+
+/// [`ldap_simple_bind`] to `server_port` (`(client, server, server_port)`).
+pub fn ldap_simple_bind_on(
+    sc: &mut Scenario,
+    (client, server, server_port): (Host, Host, u16),
+    dn: &str,
+    password: &str,
+    result_code: u8,
+) {
+    let mut s = sc.tcp_open(client, server, &TcpOptions::new(server_port));
     s.client_send(&ldap_bind_request(1, dn, password));
     s.server_send(&ldap_bind_response(1, result_code));
     // UnbindRequest ([APPLICATION 2], NULL).

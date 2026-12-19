@@ -27,12 +27,14 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 
+use netsift_analyze_core::detect::{SniffTable, Sniffed, Verdict};
 use netsift_dissect::{Decoded, TcpFlags, TcpInfo, Transport};
 use netsift_flow::{Direction, Endpoint, FlowCtx, FlowId, FlowKey, PacketCtx, StreamCtx};
 
 use crate::TrafficConfig;
 use crate::analyzer::{Analyzer, AnalyzerId, RecordSink};
-use crate::classify::ip_proto;
+use crate::classify::{AppProto, flow_app_proto, ip_proto};
+use crate::content::udp_service;
 use crate::geo::AddressCategory;
 use crate::record::TrafficRecord;
 use crate::services::iana_service;
@@ -162,6 +164,8 @@ pub struct PortsAnalyzer {
     config: PortsConfig,
     pending: HashMap<PortKey, OpenPortSeen>,
     tcp: HashMap<FlowId, TcpTrack>,
+    /// Connections whose ports identify nothing, recognized by content.
+    sniffers: SniffTable,
     /// Packet time of the last flush (or of the first observation).
     since: Option<i64>,
 }
@@ -177,8 +181,46 @@ impl PortsAnalyzer {
             config,
             pending: HashMap::new(),
             tcp: HashMap::new(),
+            sniffers: SniffTable::replaying(),
             since: None,
         }
+    }
+
+    /// Records the service of a connection recognized by content, with the greeting of a
+    /// greeting protocol as its banner (first server data, replayed or current).
+    fn recognized(
+        &mut self,
+        ctx: &StreamCtx,
+        verdict: Verdict,
+        greeting: Option<&[u8]>,
+        out: &mut dyn RecordSink<TrafficRecord>,
+    ) {
+        let server = if verdict.swapped() {
+            ctx.key.client
+        } else {
+            ctx.key.server
+        };
+        if server.port == 0 || !answers(server.ip) {
+            return;
+        }
+        let evidence = match self.tcp.get(&ctx.id) {
+            Some(t) if t.syn_ack => PortEvidence::SynAck,
+            _ => PortEvidence::ServerData,
+        };
+        let detected = Some(verdict.proto.as_str());
+        self.record(
+            OpenPortSeen {
+                ip: server.ip,
+                transport: ip_proto::TCP,
+                port: server.port,
+                evidence,
+                detected,
+                banner: greeting.and_then(|g| banner(g, detected)),
+                first_ts: ctx.ts_ns,
+                last_ts: ctx.ts_ns,
+            },
+            out,
+        );
     }
 
     fn record(&mut self, seen: OpenPortSeen, out: &mut dyn RecordSink<TrafficRecord>) {
@@ -414,13 +456,18 @@ impl Analyzer<TrafficRecord> for PortsAnalyzer {
                     && service_score(server.port) >= service_score(flow.key.client.port)
                     && answers(server.ip)
                 {
+                    let detected = if flow_app_proto(&flow.key).is_none() {
+                        udp_service(pkt.payload).map(AppProto::as_str)
+                    } else {
+                        None
+                    };
                     self.record(
                         OpenPortSeen {
                             ip: server.ip,
                             transport: ip_proto::UDP,
                             port: server.port,
                             evidence: PortEvidence::UdpReply,
-                            detected: None,
+                            detected,
                             banner: None,
                             first_ts: ctx.ts_ns,
                             last_ts: ctx.ts_ns,
@@ -442,6 +489,14 @@ impl Analyzer<TrafficRecord> for PortsAnalyzer {
     ) {
         if data.is_empty() || ctx.key.proto != ip_proto::TCP {
             return;
+        }
+        if let Sniffed::Decided { verdict, replay } = self.sniffers.push(ctx, dir, data) {
+            let greeting = replay
+                .iter()
+                .find(|s| verdict.from_server(s.dir))
+                .map(|s| s.data.as_slice())
+                .or_else(|| verdict.from_server(dir).then_some(data));
+            self.recognized(ctx, verdict, greeting, out);
         }
         let Some(track) = self.tcp.get_mut(&ctx.id) else {
             return;
@@ -507,12 +562,14 @@ impl Analyzer<TrafficRecord> for PortsAnalyzer {
 
     fn on_flow_end(&mut self, ctx: &FlowCtx, _out: &mut dyn RecordSink<TrafficRecord>) {
         self.tcp.remove(&ctx.id);
+        self.sniffers.remove(ctx.id);
     }
 
     fn finish(&mut self, out: &mut dyn RecordSink<TrafficRecord>) {
         self.flush(out);
         self.since = None;
         self.tcp.clear();
+        self.sniffers.clear();
     }
 }
 

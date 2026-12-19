@@ -40,10 +40,12 @@ defineShots({
     path: '/captures',
     mock: mockWatches,
     check: async ({ page, D }) => {
-      // Folder watches: one active, one stopped on a refused chunk.
+      // Folder watches: one active, one stopped on a refused chunk, one finished.
       const panel = page.getByRole('list', { name: D.views.captures.watch.title });
-      await expect(panel.getByTestId('watch-row')).toHaveCount(2);
+      await expect(panel.getByTestId('watch-row')).toHaveCount(3);
       await expect(panel.getByText(D.views.captures.watch.state.active, { exact: true })).toBeVisible();
+      await expect(panel.getByText(D.views.captures.watch.state.finished, { exact: true })).toBeVisible();
+      await expect(panel.getByRole('button', { name: D.views.captures.watch.finishLabel, exact: true })).toBeVisible();
       await expect(panel.getByRole('status')).toBeVisible();
     },
   },

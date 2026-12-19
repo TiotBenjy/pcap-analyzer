@@ -2,12 +2,14 @@ import type { Page } from '@playwright/test';
 import type { SessionSummary } from '../../../src/api/types/SessionSummary';
 import type { WatchInfo } from '../../../src/api/types/WatchInfo';
 
-// `captures-watch`: folder watches (ADR-041), one active and one stopped on a refused chunk. The
-// shots server is read-only and has no watch: the sessions list is mocked.
+// `captures-watch`: folder watches (ADR-041), one active, one stopped on a refused chunk and one
+// finished with a file left out (ADR-055). The shots server is read-only and has no watch: the
+// sessions list is mocked.
 
 const T0 = Date.UTC(2026, 10, 8, 12) * 1000;
 export const WATCHED_SESSION = 'branch-office-live-capture-of-the-uplink';
 export const FAILED_WATCH_SESSION = 'dmz-tap';
+export const FINISHED_WATCH_SESSION = 'lab-ring';
 
 const ACTIVE: WatchInfo = {
   path: '/captures/branch-office/uplink-ring-buffer-with-a-rather-long-folder-name',
@@ -22,6 +24,7 @@ const ACTIVE: WatchInfo = {
   pending: 2,
   open_file: 'uplink_00052_20261108130000.pcapng',
   appending: false,
+  finishing: false,
   error: null,
 };
 
@@ -61,6 +64,16 @@ export async function mockWatches(page: Page): Promise<void> {
           chunks_added: 3,
           open_file: null,
           error: { code: 'append-overlap', file: 'dmz_00009_20261108121500.pcapng' },
+        }),
+        summary('01JZZZZZZZZZZZZZZZZZZZZZZU', FINISHED_WATCH_SESSION, {
+          ...ACTIVE,
+          path: '/captures/lab/ring',
+          active: false,
+          finishing: true,
+          pending: 1,
+          appends: 8,
+          chunks_added: 24,
+          open_file: 'ring.pcap07',
         }),
       ];
       return route.fulfill({ response: res, json: { ...body, items: [...watched, ...body.items] } });

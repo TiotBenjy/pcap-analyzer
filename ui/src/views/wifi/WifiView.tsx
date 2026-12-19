@@ -1,7 +1,7 @@
-import { getRouteApi } from '@tanstack/react-router';
+import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Wifi } from 'lucide-react';
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSession } from '../../api/sessionQueries';
 import type { WifiAccessPoint } from '../../api/types/WifiAccessPoint';
@@ -16,7 +16,7 @@ import {
   useWifiCounts,
   useWifiProbeRequests,
 } from '../../api/wifiQueries';
-import { WIFI_ENCRYPTIONS, type WifiSort } from '../../api/wifi';
+import { WIFI_ENCRYPTIONS, WIFI_SORTS, type WifiSort } from '../../api/wifi';
 import { useViewRange } from '../../app/timeRange';
 import { Badge, type BadgeTone } from '../../components/Badge';
 import { CaptureText } from '../../components/CaptureText';
@@ -31,7 +31,10 @@ import { SegmentedControl } from '../../components/SegmentedControl';
 import { Skeleton } from '../../components/Skeleton';
 import { Timestamp } from '../../components/Timestamp';
 import { wholeSessionHeader } from '../../components/wholeSessionHeader';
+import { cn } from '../../lib/cn';
 import { formatCount } from '../../lib/format';
+import { MD_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
+import { useDebounced } from '../../lib/useDebounced';
 import { visibleText } from '../../lib/visibleText';
 import { SessionGate } from '../connections/SessionGate';
 import { useViewableSession } from '../http/state';
@@ -46,6 +49,53 @@ function searchTab(search: Record<string, unknown>): Tab {
   return TABS.find((t) => t === search['tab']) ?? 'access-points';
 }
 
+/** Filters of the active sub-tab, kept in the URL with it (`q`, `sort`, `encryption`). */
+interface ListSearch {
+  q: string;
+  sort: WifiSort;
+  encryption: WifiEncryption | 'all';
+}
+
+function readListSearch(search: Record<string, unknown>): ListSearch {
+  const q = search['q'];
+  return {
+    q: typeof q === 'string' ? q : typeof q === 'number' ? String(q) : '',
+    sort: WIFI_SORTS.find((s) => s === search['sort']) ?? 'frames',
+    encryption: WIFI_ENCRYPTIONS.find((e) => e === search['encryption']) ?? 'all',
+  };
+}
+
+/**
+ * The filters of a sub-tab, read from the URL and written back to it (defaults left out): the
+ * search text goes to the URL once it stops changing, the sort and the encryption at once.
+ */
+function useListSearch() {
+  const search = route.useSearch() as Record<string, unknown>;
+  const navigate = useNavigate();
+  const current = readListSearch(search);
+  const patch = (p: Partial<Record<keyof ListSearch, string | undefined>>) => {
+    void navigate({ to: '.', search: ((prev: Record<string, unknown>) => ({ ...prev, ...p })) as never, replace: true });
+  };
+  const [text, setText] = useState(current.q);
+  const q = useDebounced(text.trim());
+  useEffect(() => {
+    if (q !== current.q) patch({ q: q === '' ? undefined : q });
+    // Only the debounced text drives the URL.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q]);
+  return {
+    ...current,
+    text,
+    setText,
+    setSort: (sort: WifiSort) => {
+      patch({ sort: sort === 'frames' ? undefined : sort });
+    },
+    setEncryption: (encryption: WifiEncryption | 'all') => {
+      patch({ encryption: encryption === 'all' ? undefined : encryption });
+    },
+  };
+}
+
 /** Wi-Fi view (docs/specs/wifi.md): 802.11 management inventory in four sub-tabs. */
 export default function WifiView() {
   const { t } = useTranslation();
@@ -55,10 +105,15 @@ export default function WifiView() {
   const counts = useWifiCounts(sessionId, viewable);
   const ranged = useViewRange() !== null;
   const search = route.useSearch() as Record<string, unknown>;
-  const navigate = route.useNavigate();
+  const navigate = useNavigate();
   const tab = searchTab(search);
+  // The filters belong to the sub-tab they were set on.
   const setTab = (next: Tab) => {
-    void navigate({ search: (prev) => ({ ...prev, tab: next }) as typeof prev, replace: true });
+    void navigate({
+      to: '.',
+      search: ((prev: Record<string, unknown>) => ({ ...prev, tab: next, q: undefined, sort: undefined, encryption: undefined })) as never,
+      replace: true,
+    });
   };
 
   const c = counts.data;
@@ -123,16 +178,55 @@ interface TabProps {
   ranged: boolean;
 }
 
-/** Sort control shared by every sub-tab (server-side, keeps the strongest rows when truncated). */
-function SortControl({ value, onChange }: { value: WifiSort; onChange: (v: WifiSort) => void }) {
+/** A labelled drop-down list (the label is read by screen readers only). */
+function SelectControl<V extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: V;
+  options: readonly { value: V; label: string }[];
+  onChange: (v: V) => void;
+}) {
+  const id = useId();
+  return (
+    <>
+      <label htmlFor={id} className="sr-only">
+        {label}
+      </label>
+      <select
+        id={id}
+        value={value}
+        onChange={(e) => {
+          const next = options.find((o) => o.value === e.target.value);
+          if (next !== undefined) onChange(next.value);
+        }}
+        className="h-8 min-w-0 rounded-md border border-line bg-surface px-2 text-body"
+      >
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </>
+  );
+}
+
+/**
+ * Sort control of a sub-tab, in the card header (server-side, keeps the strongest rows when
+ * truncated). `counter`: the name of the counter the first order ranks by.
+ */
+function SortControl({ value, onChange, counter = 'frames' }: { value: WifiSort; onChange: (v: WifiSort) => void; counter?: 'frames' | 'requests' }) {
   const { t } = useTranslation();
   return (
-    <SegmentedControl
+    <SelectControl
       label={t('views.wifi.sort.label')}
-      hideLabel
       value={value}
       options={[
-        { value: 'frames', label: t('views.wifi.sort.frames') },
+        { value: 'frames', label: t(`views.wifi.sort.${counter}`) },
         { value: 'first_seen', label: t('views.wifi.sort.firstSeen') },
         { value: 'last_seen', label: t('views.wifi.sort.lastSeen') },
       ]}
@@ -140,6 +234,38 @@ function SortControl({ value, onChange }: { value: WifiSort; onChange: (v: WifiS
     />
   );
 }
+
+/** Tailwind `xl` breakpoint: below it the card is at most about 990 px wide (sidebar shown). */
+const XL_QUERY = '(min-width: 1280px)';
+
+/**
+ * Table layout of the sub-tabs: whether the table (not the cards) is drawn, and whether it is
+ * narrow (768 to 1280 px: about 736 px for the table, narrower columns and no first activity).
+ */
+function useLayout() {
+  const wide = useMediaQuery(MD_QUERY);
+  const large = useMediaQuery(XL_QUERY);
+  return { wide, compact: wide && !large };
+}
+
+/**
+ * Header of a counter column: under a range, a second line says that the value is that of the
+ * session. Below 768 px the rows are cards: the card note says it ([`CountersNote`]).
+ */
+function counterHeader(label: string, ranged: boolean, wide: boolean): string | (() => ReactNode) {
+  return wholeSessionHeader(label, ranged && wide);
+}
+
+/** Under a range, below 768 px: the counters of the rows are those of the whole session. */
+function CountersNote({ ranged, className }: { ranged: boolean; className?: string }) {
+  const { t } = useTranslation();
+  const wide = useMediaQuery(MD_QUERY);
+  if (!ranged || wide) return null;
+  return <p className={cn('text-meta text-muted', className)}>{t('views.wifi.countersNote')}</p>;
+}
+
+/** Width of a counter column (two header lines under a range). */
+const counterSize = (ranged: boolean) => (ranged ? 116 : 88);
 
 const ENCRYPTION_TONE: Record<WifiEncryption, BadgeTone> = {
   open: 'danger',
@@ -154,39 +280,39 @@ function EncryptionBadge({ encryption }: { encryption: WifiEncryption }) {
   return <Badge tone={ENCRYPTION_TONE[encryption]}>{t(`views.wifi.encryption.${encryption}`)}</Badge>;
 }
 
-/** Common timestamp columns (folded rows: counters and span stay those of the session). */
+/**
+ * Common timestamp columns (folded rows: counters and span stay those of the session). Between
+ * 768 and 1280 px (`compact`) only the last activity is shown, so that the table fits.
+ */
 function timeColumns<T extends { first_ts_us: number; last_ts_us: number }>(
   firstLabel: string,
   lastLabel: string,
-  oneDay: boolean,
-  ranged: boolean,
+  { oneDay, ranged, wide, compact }: { oneDay: boolean; ranged: boolean; wide: boolean; compact: boolean },
 ): ColumnDef<T, unknown>[] {
-  return [
-    {
-      id: 'first',
-      accessorFn: (r) => r.first_ts_us,
-      header: wholeSessionHeader(firstLabel, ranged),
-      size: oneDay ? 120 : 168,
-      cell: ({ row }) => <Timestamp us={row.original.first_ts_us} withDate={!oneDay} />,
-    },
-    {
-      id: 'last',
-      accessorFn: (r) => r.last_ts_us,
-      header: wholeSessionHeader(lastLabel, ranged),
-      size: oneDay ? 120 : 168,
-      cell: ({ row }) => <Timestamp us={row.original.last_ts_us} withDate={!oneDay} />,
-    },
-  ];
+  const size = oneDay ? 120 : 160;
+  const first: ColumnDef<T, unknown> = {
+    id: 'first',
+    accessorFn: (r) => r.first_ts_us,
+    header: counterHeader(firstLabel, ranged, wide),
+    size,
+    cell: ({ row }) => <Timestamp us={row.original.first_ts_us} withDate={!oneDay} />,
+  };
+  const last: ColumnDef<T, unknown> = {
+    id: 'last',
+    accessorFn: (r) => r.last_ts_us,
+    header: counterHeader(lastLabel, ranged, wide),
+    size,
+    cell: ({ row }) => <Timestamp us={row.original.last_ts_us} withDate={!oneDay} />,
+  };
+  return compact ? [last] : [first, last];
 }
 
 function AccessPointsCard({ sessionId, enabled, oneDay, ranged }: TabProps) {
   const { t } = useTranslation();
-  const [search, setSearch] = useState('');
-  const q = useDeferredValue(search);
-  const [encryption, setEncryption] = useState<WifiEncryption | 'all'>('all');
-  const [sort, setSort] = useState<WifiSort>('frames');
+  const { q, sort, encryption, text, setText, setSort, setEncryption } = useListSearch();
   const filters = useMemo(() => ({ q, ...(encryption === 'all' ? {} : { encryption }) }), [q, encryption]);
   const list = useWifiAccessPoints(sessionId, filters, sort, enabled);
+  const { wide, compact } = useLayout();
 
   const columns = useMemo<ColumnDef<WifiAccessPoint, unknown>[]>(() => {
     const cols: ColumnDef<WifiAccessPoint, unknown>[] = [
@@ -195,14 +321,14 @@ function AccessPointsCard({ sessionId, enabled, oneDay, ranged }: TabProps) {
         meta: { card: 'title' },
         accessorFn: (a) => a.bssid.mac,
         header: t('views.wifi.accessPoints.col.bssid'),
-        size: 240,
+        size: compact ? 160 : 192,
         cell: ({ row }) => <MacAddress address={row.original.bssid} withVendor />,
       },
       {
         id: 'ssid',
         accessorFn: (a) => a.ssid ?? '',
         header: t('views.wifi.accessPoints.col.ssid'),
-        size: 200,
+        size: compact ? 120 : 168,
         cell: ({ row }) =>
           row.original.ssid === null || row.original.ssid === '' ? (
             <span className="text-faint">{t('views.wifi.accessPoints.noSsid')}</span>
@@ -217,7 +343,7 @@ function AccessPointsCard({ sessionId, enabled, oneDay, ranged }: TabProps) {
         meta: { align: 'right' },
         accessorFn: (a) => a.channel ?? -1,
         header: t('views.wifi.accessPoints.col.channel'),
-        size: 96,
+        size: compact ? 72 : 80,
         cell: ({ row }) =>
           row.original.channel === null ? <span className="text-faint">{'—'}</span> : <span className="num">{row.original.channel}</span>,
       },
@@ -226,15 +352,15 @@ function AccessPointsCard({ sessionId, enabled, oneDay, ranged }: TabProps) {
         meta: { card: 'action' },
         accessorFn: (a) => a.encryption,
         header: t('views.wifi.accessPoints.col.encryption'),
-        size: 112,
+        size: 104,
         cell: ({ row }) => <EncryptionBadge encryption={row.original.encryption} />,
       },
       {
         id: 'frames',
         meta: { align: 'right' },
         accessorFn: (a) => a.beacons + a.probe_responses,
-        header: t('views.wifi.accessPoints.col.frames'),
-        size: ranged ? 116 : 104,
+        header: counterHeader(t('views.wifi.accessPoints.col.frames'), ranged, wide),
+        size: counterSize(ranged),
         cell: ({ row }) => (
           <span
             className="num"
@@ -247,30 +373,45 @@ function AccessPointsCard({ sessionId, enabled, oneDay, ranged }: TabProps) {
           </span>
         ),
       },
-      ...timeColumns<WifiAccessPoint>(t('views.wifi.accessPoints.col.first'), t('views.wifi.accessPoints.col.last'), oneDay, ranged),
+      ...timeColumns<WifiAccessPoint>(t('views.wifi.accessPoints.col.first'), t('views.wifi.accessPoints.col.last'), {
+        oneDay,
+        ranged,
+        wide,
+        compact,
+      }),
     ];
     return cols;
-  }, [t, oneDay, ranged]);
+  }, [t, oneDay, ranged, wide, compact]);
 
+  const encryptionOptions = [
+    { value: 'all' as const, label: t('views.wifi.encryption.all') },
+    ...WIFI_ENCRYPTIONS.map((e) => ({ value: e, label: t(`views.wifi.encryption.${e}`) })),
+  ];
   return (
     <Card
       title={t('views.wifi.accessPoints.title')}
       flush
+      actions={<SortControl value={sort} onChange={setSort} />}
       filters={
-        <div className="flex min-w-0 flex-wrap items-center gap-2" data-testid="wifi-ap-filters">
-          <SearchInput value={search} onChange={setSearch} placeholder={t('views.wifi.accessPoints.search')} />
-          <SegmentedControl
-            label={t('views.wifi.encryption.label')}
-            hideLabel
-            value={encryption}
-            options={[
-              { value: 'all' as const, label: t('views.wifi.encryption.all') },
-              ...WIFI_ENCRYPTIONS.map((e) => ({ value: e, label: t(`views.wifi.encryption.${e}`) })),
-            ]}
-            onChange={setEncryption}
-          />
-          <SortControl value={sort} onChange={setSort} />
-        </div>
+        <>
+          <div className="flex min-w-0 flex-wrap items-center gap-2" data-testid="wifi-ap-filters">
+            {/* Wide enough for the whole placeholder: on a phone the encryption list wraps below. */}
+            <SearchInput value={text} onChange={setText} placeholder={t('views.wifi.accessPoints.search')} className="flex-1 basis-64 sm:max-w-xs" />
+            {/* Below 768 px the classes do not fit on one line: a drop-down list instead. */}
+            {wide ? (
+              <SegmentedControl
+                label={t('views.wifi.encryption.label')}
+                hideLabel
+                value={encryption}
+                options={encryptionOptions}
+                onChange={setEncryption}
+              />
+            ) : (
+              <SelectControl label={t('views.wifi.encryption.label')} value={encryption} options={encryptionOptions} onChange={setEncryption} />
+            )}
+          </div>
+          <CountersNote ranged={ranged} />
+        </>
       }
     >
       <ListBody
@@ -287,11 +428,10 @@ function AccessPointsCard({ sessionId, enabled, oneDay, ranged }: TabProps) {
 
 function BroadcastCard({ sessionId, enabled, oneDay, ranged }: TabProps) {
   const { t } = useTranslation();
-  const [search, setSearch] = useState('');
-  const q = useDeferredValue(search);
-  const [sort, setSort] = useState<WifiSort>('frames');
+  const { q, sort, text, setText, setSort } = useListSearch();
   const filters = useMemo(() => ({ q }), [q]);
   const list = useWifiBroadcast(sessionId, filters, sort, enabled);
+  const { wide, compact } = useLayout();
 
   const columns = useMemo<ColumnDef<WifiBroadcast, unknown>[]>(
     () => [
@@ -307,24 +447,27 @@ function BroadcastCard({ sessionId, enabled, oneDay, ranged }: TabProps) {
         id: 'frames',
         meta: { align: 'right' },
         accessorFn: (b) => b.frames,
-        header: t('views.wifi.broadcast.col.frames'),
-        size: ranged ? 116 : 104,
+        header: counterHeader(t('views.wifi.broadcast.col.frames'), ranged, wide),
+        size: counterSize(ranged),
         cell: ({ row }) => <span className="num">{formatCount(row.original.frames)}</span>,
       },
-      ...timeColumns<WifiBroadcast>(t('views.wifi.broadcast.col.first'), t('views.wifi.broadcast.col.last'), oneDay, ranged),
+      ...timeColumns<WifiBroadcast>(t('views.wifi.broadcast.col.first'), t('views.wifi.broadcast.col.last'), { oneDay, ranged, wide, compact }),
     ],
-    [t, oneDay, ranged],
+    [t, oneDay, ranged, wide, compact],
   );
 
   return (
     <Card
       title={t('views.wifi.broadcast.title')}
       flush
+      actions={<SortControl value={sort} onChange={setSort} />}
       filters={
-        <div className="flex min-w-0 flex-wrap items-center gap-2" data-testid="wifi-broadcast-filters">
-          <SearchInput value={search} onChange={setSearch} placeholder={t('views.wifi.broadcast.search')} />
-          <SortControl value={sort} onChange={setSort} />
-        </div>
+        <>
+          <div className="flex min-w-0 flex-wrap items-center gap-2" data-testid="wifi-broadcast-filters">
+            <SearchInput value={text} onChange={setText} placeholder={t('views.wifi.broadcast.search')} />
+          </div>
+          <CountersNote ranged={ranged} />
+        </>
       }
     >
       <ListBody
@@ -341,11 +484,10 @@ function BroadcastCard({ sessionId, enabled, oneDay, ranged }: TabProps) {
 
 function ClientLinksCard({ sessionId, enabled, oneDay, ranged }: TabProps) {
   const { t } = useTranslation();
-  const [search, setSearch] = useState('');
-  const q = useDeferredValue(search);
-  const [sort, setSort] = useState<WifiSort>('frames');
+  const { q, sort, text, setText, setSort } = useListSearch();
   const filters = useMemo(() => ({ q }), [q]);
   const list = useWifiClientLinks(sessionId, filters, sort, enabled);
+  const { wide, compact } = useLayout();
 
   const columns = useMemo<ColumnDef<WifiClientLink, unknown>[]>(
     () => [
@@ -368,24 +510,27 @@ function ClientLinksCard({ sessionId, enabled, oneDay, ranged }: TabProps) {
         id: 'frames',
         meta: { align: 'right' },
         accessorFn: (l) => l.frames,
-        header: t('views.wifi.clientLinks.col.frames'),
-        size: ranged ? 116 : 104,
+        header: counterHeader(t('views.wifi.clientLinks.col.frames'), ranged, wide),
+        size: counterSize(ranged),
         cell: ({ row }) => <span className="num">{formatCount(row.original.frames)}</span>,
       },
-      ...timeColumns<WifiClientLink>(t('views.wifi.clientLinks.col.first'), t('views.wifi.clientLinks.col.last'), oneDay, ranged),
+      ...timeColumns<WifiClientLink>(t('views.wifi.clientLinks.col.first'), t('views.wifi.clientLinks.col.last'), { oneDay, ranged, wide, compact }),
     ],
-    [t, oneDay, ranged],
+    [t, oneDay, ranged, wide, compact],
   );
 
   return (
     <Card
       title={t('views.wifi.clientLinks.title')}
       flush
+      actions={<SortControl value={sort} onChange={setSort} />}
       filters={
-        <div className="flex min-w-0 flex-wrap items-center gap-2" data-testid="wifi-links-filters">
-          <SearchInput value={search} onChange={setSearch} placeholder={t('views.wifi.clientLinks.search')} />
-          <SortControl value={sort} onChange={setSort} />
-        </div>
+        <>
+          <div className="flex min-w-0 flex-wrap items-center gap-2" data-testid="wifi-links-filters">
+            <SearchInput value={text} onChange={setText} placeholder={t('views.wifi.clientLinks.search')} />
+          </div>
+          <CountersNote ranged={ranged} />
+        </>
       }
     >
       <ListBody
@@ -402,11 +547,10 @@ function ClientLinksCard({ sessionId, enabled, oneDay, ranged }: TabProps) {
 
 function ProbeRequestsCard({ sessionId, enabled, oneDay, ranged }: TabProps) {
   const { t } = useTranslation();
-  const [search, setSearch] = useState('');
-  const q = useDeferredValue(search);
-  const [sort, setSort] = useState<WifiSort>('frames');
+  const { q, sort, text, setText, setSort } = useListSearch();
   const filters = useMemo(() => ({ q }), [q]);
   const list = useWifiProbeRequests(sessionId, filters, sort, enabled);
+  const { wide, compact } = useLayout();
 
   const columns = useMemo<ColumnDef<WifiProbeRequest, unknown>[]>(
     () => [
@@ -436,30 +580,38 @@ function ProbeRequestsCard({ sessionId, enabled, oneDay, ranged }: TabProps) {
         id: 'count',
         meta: { align: 'right' },
         accessorFn: (p) => p.count,
-        header: t('views.wifi.probeRequests.col.count'),
-        size: ranged ? 116 : 104,
+        header: counterHeader(t('views.wifi.probeRequests.col.count'), ranged, wide),
+        size: counterSize(ranged),
         cell: ({ row }) => <span className="num">{formatCount(row.original.count)}</span>,
       },
-      ...timeColumns<WifiProbeRequest>(t('views.wifi.probeRequests.col.first'), t('views.wifi.probeRequests.col.last'), oneDay, ranged),
+      ...timeColumns<WifiProbeRequest>(t('views.wifi.probeRequests.col.first'), t('views.wifi.probeRequests.col.last'), {
+        oneDay,
+        ranged,
+        wide,
+        compact,
+      }),
     ],
-    [t, oneDay, ranged],
+    [t, oneDay, ranged, wide, compact],
   );
 
   return (
     <Card
       title={t('views.wifi.probeRequests.title')}
       flush
+      actions={<SortControl value={sort} onChange={setSort} counter="requests" />}
       filters={
-        <div className="flex min-w-0 flex-wrap items-center gap-2" data-testid="wifi-probe-filters">
-          <SearchInput value={search} onChange={setSearch} placeholder={t('views.wifi.probeRequests.search')} />
-          <SortControl value={sort} onChange={setSort} />
-        </div>
+        <>
+          <div className="flex min-w-0 flex-wrap items-center gap-2" data-testid="wifi-probe-filters">
+            <SearchInput value={text} onChange={setText} placeholder={t('views.wifi.probeRequests.search')} />
+          </div>
+          <CountersNote ranged={ranged} />
+        </>
       }
     >
       <ListBody
         list={list}
         columns={columns}
-        getRowId={(p) => `${p.station.mac} ${p.ssid}`}
+        getRowId={(p) => String(p.id)}
         ariaLabel={t('views.wifi.probeRequests.label')}
         emptyText={q !== '' ? t('views.wifi.probeRequests.noMatch') : t('views.wifi.probeRequests.empty')}
         truncated={t('views.wifi.probeRequests.truncated', { count: list.data?.items.length ?? 0 })}

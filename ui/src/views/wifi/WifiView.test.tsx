@@ -60,8 +60,11 @@ beforeEach(() => {
   );
   vi.mocked(wifiApi.listWifiProbeRequests).mockResolvedValue(
     page([
-      { station: mac('08:00:27:11:22:33'), ssid: 'HomeNet', wildcard: false, count: 7, first_ts_us: T0, last_ts_us: T0 + 1_000_000 },
-      { station: mac('08:00:27:11:22:33'), ssid: '', wildcard: true, count: 2, first_ts_us: T0, last_ts_us: T0 + 1_000_000 },
+      { id: 1, station: mac('08:00:27:11:22:33'), ssid: 'HomeNet', wildcard: false, count: 7, first_ts_us: T0, last_ts_us: T0 + 1_000_000 },
+      { id: 2, station: mac('08:00:27:11:22:33'), ssid: '', wildcard: true, count: 2, first_ts_us: T0, last_ts_us: T0 + 1_000_000 },
+      // Two SSIDs that differ only by invalid UTF-8 bytes read the same once decoded (lossy).
+      { id: 3, station: mac('08:00:27:11:22:33'), ssid: 'Cafe\uFFFD', wildcard: false, count: 1, first_ts_us: T0, last_ts_us: T0 + 1_000_000 },
+      { id: 4, station: mac('08:00:27:11:22:33'), ssid: 'Cafe\uFFFD', wildcard: false, count: 1, first_ts_us: T0, last_ts_us: T0 + 1_000_000 },
     ]),
   );
 });
@@ -106,6 +109,81 @@ describe('Wi-Fi view', () => {
         null,
       );
     });
+  });
+
+  it('keeps the search, the sort and the encryption in the URL', async () => {
+    const user = setupUser();
+    const { router } = renderApp(`/sessions/${ID}/wifi`);
+    const filters = await screen.findByTestId('wifi-ap-filters');
+    await user.type(within(filters).getByRole('searchbox'), 'Corp');
+    await waitFor(() => {
+      expect(router.state.location.search).toMatchObject({ q: 'Corp' });
+    });
+    await user.click(within(filters).getByRole('radio', { name: 'WPA3' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Order' }), 'last_seen');
+    await waitFor(() => {
+      expect(router.state.location.search).toMatchObject({ q: 'Corp', encryption: 'wpa3', sort: 'last_seen' });
+    });
+    // Back to the defaults: nothing left in the URL.
+    await user.click(within(filters).getByRole('radio', { name: 'All' }));
+    await waitFor(() => {
+      expect(router.state.location.search).not.toHaveProperty('encryption');
+    });
+    // Another sub-tab starts without the filters of the previous one.
+    await user.click(screen.getByRole('radio', { name: /Broadcast \(3\)/ }));
+    await waitFor(() => {
+      expect(router.state.location.search).toEqual({ tab: 'broadcast' });
+    });
+  });
+
+  it('opens with the filters named in the URL', async () => {
+    renderApp(`/sessions/${ID}/wifi?tab=broadcast&q=intel&sort=first_seen`);
+    const filters = await screen.findByTestId('wifi-broadcast-filters');
+    expect(within(filters).getByRole('searchbox')).toHaveValue('intel');
+    expect(screen.getByRole('combobox', { name: 'Order' })).toHaveValue('first_seen');
+    await waitFor(() => {
+      expect(wifiApi.listWifiBroadcast).toHaveBeenLastCalledWith(ID, { q: 'intel' }, 'first_seen', expect.anything(), expect.anything(), null);
+    });
+  });
+
+  it('ignores invalid filters in the URL', async () => {
+    renderApp(`/sessions/${ID}/wifi?encryption=nope&sort=nope`);
+    const filters = await screen.findByTestId('wifi-ap-filters');
+    expect(within(filters).getByRole('radio', { name: 'All' })).toBeChecked();
+    await waitFor(() => {
+      expect(wifiApi.listWifiAccessPoints).toHaveBeenLastCalledWith(ID, { q: '' }, 'frames', expect.anything(), expect.anything(), null);
+    });
+  });
+
+  it('names the counter of each sub-tab in its sort order', async () => {
+    renderApp(`/sessions/${ID}/wifi?tab=probe-requests`);
+    const order = await screen.findByRole('combobox', { name: 'Order' });
+    expect(within(order).getByRole('option', { name: 'Most requests' })).toBeInTheDocument();
+  });
+
+  it('marks the counters as those of the whole session under a range', async () => {
+    renderApp(`/sessions/${ID}/wifi?tab=broadcast&from_us=${T0}&to_us=${T0 + 59_999_999}`);
+    const table = await screen.findByRole('table', { name: 'Broadcast and multicast senders' });
+    const frames = within(table).getByRole('columnheader', { name: /Frames/ });
+    expect(within(frames).getByText('Whole session')).toBeInTheDocument();
+  });
+
+  it('chooses the encryption in a list on narrow screens, with a note on the counters', async () => {
+    setViewportWide(false);
+    const user = setupUser();
+    renderApp(`/sessions/${ID}/wifi?from_us=${T0}&to_us=${T0 + 59_999_999}`);
+    const filters = await screen.findByTestId('wifi-ap-filters');
+    await user.selectOptions(within(filters).getByRole('combobox', { name: 'Encryption' }), 'wep');
+    await waitFor(() => {
+      expect(wifiApi.listWifiAccessPoints).toHaveBeenLastCalledWith(ID, expect.objectContaining({ encryption: 'wep' }), expect.anything(), expect.anything(), expect.anything(), expect.anything());
+    });
+    expect(screen.getByText('In a time range, the counters are those of the whole session.')).toBeInTheDocument();
+  });
+
+  it('lists probe requests whose SSIDs read the same once decoded', async () => {
+    renderApp(`/sessions/${ID}/wifi?tab=probe-requests`);
+    const table = await screen.findByRole('table', { name: 'Probe requests' });
+    await waitFor(() => expect(within(table).getAllByTitle('Cafe\uFFFD')).toHaveLength(2));
   });
 
   it('applies the time range to the counts and the list', async () => {

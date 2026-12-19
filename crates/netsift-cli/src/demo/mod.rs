@@ -101,6 +101,7 @@ showcases! {
     mqtt,
     mqtt_sn,
     mqtt_ws,
+    servers,
     sip,
     smb,
     ssdp,
@@ -254,7 +255,7 @@ mod tests {
             .parse()
             .unwrap();
         assert!(packets > 1000);
-        // Infrastructure roles for the Servers view: DNS, DHCP, LDAP, NTP, Kerberos, SMB.
+        // Infrastructure roles for the Servers view: DNS, DHCP, LDAP, NTP, Kerberos, SMB, MQTT, IBM MQ.
         let roles: Vec<String> = session
             .conn()
             .prepare("SELECT DISTINCT role FROM server_roles ORDER BY role")
@@ -263,7 +264,9 @@ mod tests {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        for role in ["dhcp", "dns", "kerberos", "ldap", "ntp", "smb"] {
+        for role in [
+            "dhcp", "dns", "ibm_mq", "kerberos", "ldap", "mqtt", "ntp", "smb",
+        ] {
             assert!(roles.iter().any(|r| r == role), "{role} missing: {roles:?}");
         }
         // One check per view module.

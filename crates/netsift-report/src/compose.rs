@@ -717,7 +717,8 @@ fn traffic(l: Lang, s: &Strings, d: &HostsData, out: &mut Vec<Block>) {
             .iter()
             .map(|x| {
                 vec![
-                    x.role.to_uppercase(),
+                    // `ibm_mq` -> `IBM MQ`.
+                    x.role.replace('_', " ").to_uppercase(),
                     x.ip.clone(),
                     x.name.clone().unwrap_or_default(),
                 ]

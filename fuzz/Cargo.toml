@@ -202,3 +202,10 @@ path = "fuzz_targets/websocket.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "wifi"
+path = "fuzz_targets/wifi.rs"
+test = false
+doc = false
+bench = false

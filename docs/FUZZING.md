@@ -78,6 +78,7 @@ trié, dans `fuzz/Cargo.toml`).
 | `tls` | mode + octets | pur : couche record, ClientHello / ServerHello, JA3 / JA4, X.509 ; ou analyseur TLS sur une conversation |
 | `websocket` | sélecteur + conversation | bit 7 : lecteur pur WebSocket (`netsift_dissect::websocket` : têtes d'Upgrade, décodeur de trames, démasquage par morceaux, trames de contrôle, bit 0 : `permessage-deflate`) ; sinon analyseur `mqtt` sur le port 80 (MQTT sur WebSocket, ADR-044) |
 | `udp_services` | message | DHCP, NTP, Kerberos (UDP et préfixe TCP), SSDP (`ssdp::parser`), SIP et SDP (`sip`, `sdp` : datagramme et découpage TCP) |
+| `wifi` | sous-type + corps | corps des trames de gestion 802.11 (`netsift_dissect::wifi::mgmt` : beacon, probe response/request, association request ; Capabilities, IE TLV, SSID, canal, chiffrement RSN / WPA) |
 
 Formats d'entrée (`fuzz/src/lib.rs`, partagés avec le générateur de graines) :
 

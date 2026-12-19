@@ -83,6 +83,7 @@ protocols! {
     tls,
     udp_services,
     websocket,
+    wifi,
 }
 
 /// Largest capture-file seed.

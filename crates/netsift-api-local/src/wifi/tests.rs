@@ -266,7 +266,8 @@ async fn mac_filter_accepts_dashes() {
     let env = Env::new();
     let links = env.all("/wifi/client-links?mac=00-1B-21-77-88-99").await;
     assert_eq!(links.len() as u64, env.counts.client_links);
-    assert!(env.all("/wifi/client-links?mac=").await.len() as u64 == env.counts.client_links);
+    let empty = env.all("/wifi/client-links?mac=").await;
+    assert_eq!(empty.len() as u64, env.counts.client_links);
 }
 
 /// Follows the cursors of `rel` with pages of `limit` rows.

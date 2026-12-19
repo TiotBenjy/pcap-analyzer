@@ -1,5 +1,7 @@
 //! Radiotap pseudo-header and IEEE 802.11 MAC header.
 
+pub mod mgmt;
+
 use crate::bytes::{le16, le32, split, u8_at};
 use crate::decoded::{Decoded, MacAddr, RadiotapInfo, WifiFrameType, WifiInfo};
 use crate::error::{DecodeError, Layer};

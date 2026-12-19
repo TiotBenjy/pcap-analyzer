@@ -103,6 +103,7 @@ mod tests {
             (1500, "telnet"),
             (1600, "mqtt"),
             (1601, "mqtt_tls"),
+            (1700, "wifi"),
             (1900, "ibm_mq"),
             (1901, "ibm_mq_tls"),
         ] {

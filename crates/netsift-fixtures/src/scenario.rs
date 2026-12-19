@@ -174,6 +174,19 @@ impl Scenario {
         self.packets.len() - 1
     }
 
+    /// Appends a raw frame of `linktype` at the current clock; returns its index (used by the
+    /// Wi-Fi showcase, which writes IEEE 802.11 frames rather than Ethernet).
+    pub fn push_link(&mut self, linktype: u32, data: Vec<u8>) -> usize {
+        self.packets.push(Packet {
+            ts_ns: self.clock_ns,
+            linktype,
+            interface: self.interface,
+            data,
+        });
+        self.clock_ns += self.gap_ns;
+        self.packets.len() - 1
+    }
+
     /// One UDP datagram; returns its packet index.
     pub fn udp(&mut self, src: Host, dst: Host, sport: u16, dport: u16, payload: &[u8]) -> usize {
         let mut frame = build_frame(&src, &dst, self.ttl, &L4::Udp { sport, dport }, payload);

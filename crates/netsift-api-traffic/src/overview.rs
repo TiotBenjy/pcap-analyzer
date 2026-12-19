@@ -272,6 +272,7 @@ const MODULES: &[(&str, &str)] = &[
     ("ssdp", "ssdp_messages"),
     ("telnet", "telnet_sessions"),
     ("tls", "tls_sessions"),
+    ("wifi", "wifi_access_points"),
 ];
 
 /// Rows counted with a module besides the rows of its table (sub-tabs of its view, or a filtered
@@ -283,6 +284,9 @@ const MODULE_EXTRAS: &[(&str, &str, ModuleRows)] = &[
     ("mqtt", "mqttsn_discovery", ModuleRows::MqttSnDiscovery),
     ("mqtt", "mqttsn_sessions", ModuleRows::MqttSnSessions),
     ("mqtt", "tls_sessions", ModuleRows::MqttTls),
+    ("wifi", "wifi_broadcast", ModuleRows::WifiBroadcast),
+    ("wifi", "wifi_client_links", ModuleRows::WifiClientLinks),
+    ("wifi", "wifi_probe_requests", ModuleRows::WifiProbeRequests),
 ];
 
 /// Count over a time range of a module of [`MODULES`] read from the session; `None` for the
@@ -305,6 +309,7 @@ fn ranged_rows(module: &str) -> Option<ModuleRows> {
         "ssdp" => Some(ModuleRows::Ssdp),
         "telnet" => Some(ModuleRows::Telnet),
         "tls" => Some(ModuleRows::TlsSessions),
+        "wifi" => Some(ModuleRows::WifiAccessPoints),
         _ => None,
     }
 }

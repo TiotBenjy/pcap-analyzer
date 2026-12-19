@@ -107,6 +107,7 @@ showcases! {
     ssdp,
     telnet,
     tls,
+    wifi,
 }
 
 /// The showcases by rank (stable: equal ranks keep the order of the list).

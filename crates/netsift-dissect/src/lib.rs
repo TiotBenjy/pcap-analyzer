@@ -61,6 +61,7 @@ pub use decoded::{
 };
 pub use error::{DecodeError, ErrorKind, Layer};
 pub use transport::{decode_transport, proto};
+pub use wifi::mgmt;
 
 /// Crate name, used by smoke tests and diagnostics.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");

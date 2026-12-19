@@ -38,6 +38,7 @@ pub use netsift_store_local::arp;
 pub use netsift_store_local::ethernet;
 pub use netsift_store_local::host_local;
 pub use netsift_store_local::ssdp;
+pub use netsift_store_local::wifi;
 pub use netsift_store_messaging::host_messaging;
 pub use netsift_store_messaging::ibm_mq;
 pub use netsift_store_messaging::mqtt;

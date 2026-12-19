@@ -1,0 +1,25 @@
+---
+source: crates/netsift-analyze-local/src/wifi/tests.rs
+expression: render(&m)
+---
+ap 00:00:0c:a1:b2:c3 ssid=Some("Corp-Secure") ch=Some(36) enc=wpa3 beacons=3 responses=1 vendor=Some("Cisco Systems, Inc") 1700000000000000000..1700000000316199988
+ap 00:1b:21:10:20:30 ssid=Some("HomeNet") ch=Some(6) enc=wpa2 beacons=3 responses=0 vendor=Some("Intel Corporate") 1700000000017566666..1700000000228366658
+ap 00:1b:21:40:50:60 ssid=Some("Lab-Hidden") ch=Some(44) enc=wpa2 beacons=3 responses=1 vendor=Some("Intel Corporate") 1700000000087833330..1700000000316699988
+ap 08:00:27:aa:bb:cc ssid=Some("OldRouter") ch=Some(1) enc=wep beacons=3 responses=0 vendor=Some("PCS Systemtechnik GmbH") 1700000000052699998..1700000000263499990
+ap b8:27:eb:44:55:66 ssid=Some("Cafe-Guest") ch=Some(11) enc=open beacons=3 responses=0 vendor=Some("Raspberry Pi Foundation") 1700000000035133332..1700000000245933324
+ap f0:9f:c2:0d:0e:0f ssid=Some("Warehouse-Legacy") ch=Some(11) enc=wpa beacons=3 responses=0 vendor=Some("Ubiquiti Inc") 1700000000070266664..1700000000281066656
+probe 00:1b:21:77:88:99 ssid="Corp-Secure" n=1 vendor=Some("Intel Corporate")
+probe 52:55:0a:11:22:33 ssid="Cafe-Guest" n=1 vendor=None
+probe da:a1:19:3c:4e:7f ssid="" n=1 vendor=None
+probe da:a1:19:3c:4e:7f ssid="HomeNet" n=2 vendor=None
+broadcast 00:00:0c:a1:b2:c3 n=3 vendor=Some("Cisco Systems, Inc")
+broadcast 00:1b:21:10:20:30 n=3 vendor=Some("Intel Corporate")
+broadcast 00:1b:21:40:50:60 n=3 vendor=Some("Intel Corporate")
+broadcast 00:1b:21:77:88:99 n=1 vendor=Some("Intel Corporate")
+broadcast 08:00:27:aa:bb:cc n=3 vendor=Some("PCS Systemtechnik GmbH")
+broadcast 52:55:0a:11:22:33 n=2 vendor=None
+broadcast b8:27:eb:44:55:66 n=3 vendor=Some("Raspberry Pi Foundation")
+broadcast da:a1:19:3c:4e:7f n=3 vendor=None
+broadcast f0:9f:c2:0d:0e:0f n=3 vendor=Some("Ubiquiti Inc")
+link 00:1b:21:77:88:99 -> da:a1:19:3c:4e:7f n=2
+link da:a1:19:3c:4e:7f -> 00:1b:21:77:88:99 n=2

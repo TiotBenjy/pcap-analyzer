@@ -30,6 +30,10 @@ pub struct WriterConfig {
     pub flush_interval: Duration,
     /// Capacity of the channel, in messages (a message is one record or one `Vec`).
     pub channel_capacity: usize,
+    /// For a session opened for an import or an append: drop the secondary indexes before the
+    /// first record, the step `indexes` creating them again (ADR-023). An append of few rows
+    /// next to many keeps them instead, maintaining them row by row (P6.7).
+    pub defer_indexes: bool,
 }
 
 impl Default for WriterConfig {
@@ -38,6 +42,7 @@ impl Default for WriterConfig {
             batch_rows: 200_000,
             flush_interval: Duration::from_secs(1),
             channel_capacity: 4096,
+            defer_indexes: true,
         }
     }
 }
@@ -157,13 +162,14 @@ impl<R: WriteRecord> StoreWriter<R> {
     /// Moves the session connection to a new writer thread, which runs `steps` (in their order)
     /// after the last record. A session opened for an import ([`OpenMode::Import`]) or an append
     /// ([`OpenMode::Append`]) first drops its secondary indexes, except those of the tables
-    /// `steps` fill (step `indexes`, ADR-023).
+    /// `steps` fill (step `indexes`, ADR-023), unless `config` keeps them
+    /// ([`WriterConfig::defer_indexes`]).
     pub fn spawn(
         session: Session,
         config: WriterConfig,
         steps: &'static [Finalizer],
     ) -> Result<Self> {
-        if matches!(session.mode(), OpenMode::Import | OpenMode::Append) {
+        if config.defer_indexes && matches!(session.mode(), OpenMode::Import | OpenMode::Append) {
             crate::deferred::defer(session.conn(), steps)?;
         }
         let conn = session.into_conn();

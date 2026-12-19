@@ -69,6 +69,7 @@ fn write(dir: &Path, records: Vec<StoreRecord>, batch_rows: usize) {
             batch_rows,
             flush_interval: Duration::from_secs(3600),
             channel_capacity: 16,
+            ..WriterConfig::default()
         },
     )
     .unwrap();

@@ -569,6 +569,8 @@ pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
     fills: &["mqtt_topics", "mqtt_topic_spans"],
     reads: &["mqtt_topic_flows", "mqtt_connections"],
     run: finalize,
+    // Over the whole session after an append: ranks of the topics (P6.7).
+    incremental: None,
 };
 
 /// End-of-import step `mqtt`: the topic tree, in one pass over the topic aggregates in tree order

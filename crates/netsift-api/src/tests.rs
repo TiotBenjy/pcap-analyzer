@@ -1528,7 +1528,12 @@ async fn finishing_a_watch_appends_the_last_chunk() {
     assert_eq!(status, StatusCode::ACCEPTED, "{json}");
     assert_eq!(json["finishing"], true);
     assert_eq!(json["active"], true);
-    let summary = wait_summary(&env, &id, |s| s["watch"]["active"] == false).await;
+    // A summary reads the catalog entry before the watch: one read while the append ends can
+    // show the watch ended with the entry still `importing`.
+    let summary = wait_summary(&env, &id, |s| {
+        s["watch"]["active"] == false && s["state"] != "importing"
+    })
+    .await;
     assert_eq!(summary["watch"]["error"], Value::Null);
     assert_eq!(summary["watch"]["finishing"], true);
     assert_eq!(summary["watch"]["chunks_added"], 1);

@@ -377,6 +377,7 @@ pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
     fills: &["http_transactions_fts", "http_headers_fts"],
     reads: &["http_transactions", "http_headers"],
     run: finalize,
+    incremental: Some(finalize_since),
 };
 
 /// End-of-import step `http` ([`FINALIZER`]): rebuilds both search
@@ -389,6 +390,28 @@ pub(crate) fn finalize(conn: &Connection) -> Result<()> {
     conn.execute(
         "INSERT INTO http_headers_fts (http_headers_fts) VALUES ('rebuild')",
         [],
+    )?;
+    Ok(())
+}
+
+/// Incremental form of [`finalize`] after an append (P6.7): transactions and headers are only ever
+/// inserted, so the rows above the base are those the search indexes lack; they are added, the
+/// others are already indexed.
+fn finalize_since(conn: &Connection, base: &crate::append::AppendBase) -> Result<()> {
+    let (Some(transactions), Some(headers)) =
+        (base.rowid("http_transactions"), base.rowid("http_headers"))
+    else {
+        return finalize(conn);
+    };
+    conn.execute(
+        "INSERT INTO http_transactions_fts (rowid, host, uri, user_agent) \
+         SELECT id, host, uri, user_agent FROM http_transactions WHERE id > ?1",
+        [transactions],
+    )?;
+    conn.execute(
+        "INSERT INTO http_headers_fts (rowid, name, value) \
+         SELECT id, name, value FROM http_headers WHERE id > ?1",
+        [headers],
     )?;
     Ok(())
 }

@@ -16,6 +16,11 @@
 //!   of the capture).
 //!
 //! The result does not depend on the arrival order of the rows.
+//!
+//! After an append (ADR-040), [`finalize_since`] does the same from the rows the append added
+//! (P6.7): its group queries are the only ones pending, the pairs of its messages are created
+//! (after the largest id) or counted again, its rows enter `dns_fts`, and names are fed from its
+//! answers to every host and from every answer to the hosts it added.
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -163,21 +168,91 @@ pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
     fills: &["dns_pairs", "dns_fts"],
     reads: &["dns_messages"],
     run: finalize,
+    incremental: Some(finalize_since),
 };
 
 /// End-of-import processing of the DNS tables (see the module documentation), registered in
 /// [`FINALIZER`]: runs inside the transaction of the caller.
 /// Idempotent.
 pub(crate) fn finalize(conn: &Connection) -> Result<()> {
-    let window = crate::query::get_meta(conn, PAIR_WINDOW_META_KEY)?
-        .and_then(|v| v.parse::<i64>().ok())
-        .filter(|w| *w >= 0)
-        .unwrap_or(PAIR_WINDOW_NS);
-    pair_pending(conn, window)?;
+    pair_pending(conn, pair_window(conn)?, None)?;
     build_pairs(conn)?;
     conn.execute("INSERT INTO dns_fts (dns_fts) VALUES ('rebuild')", [])?;
-    feed_host_names(conn)?;
+    feed_host_names(conn, &Resolved::All)?;
     Ok(())
+}
+
+/// Response window of the pairing: the one of the analyzer, recorded by the engine.
+fn pair_window(conn: &Connection) -> Result<i64> {
+    Ok(crate::query::get_meta(conn, PAIR_WINDOW_META_KEY)?
+        .and_then(|v| v.parse::<i64>().ok())
+        .filter(|w| *w >= 0)
+        .unwrap_or(PAIR_WINDOW_NS))
+}
+
+/// Incremental form of [`finalize`] after an append (P6.7), from what the session held when it
+/// started (`base`, step done then): the same tables as a run over the whole session, the ids of
+/// the new pairs aside (after the largest one instead of their rank among every pair, so that the
+/// id of a pair emptied by an append can come back with a later one: `dns_pairs.id` is only in
+/// key order after a single import, ADR-055).
+///
+/// Only the group queries of the append are pending; a response that one of them takes may be an
+/// older row (same timestamp as the end of the session), whose search entry and pair are then
+/// updated too. Pairs of the new messages are created or counted again over all their messages
+/// (`dns_messages_pair_ts`); new rows enter `dns_fts` (its content table only grows otherwise);
+/// names are fed from the answers of the new messages to every host, and from every answer to the
+/// hosts that the append added (candidates found by `dns_fts`).
+fn finalize_since(conn: &Connection, base: &crate::append::AppendBase) -> Result<()> {
+    let (Some(messages), Some(hosts)) = (base.rowid("dns_messages"), base.rowid("hosts")) else {
+        return finalize(conn);
+    };
+    // Every query of the base was settled by the step: an older pending row means another
+    // writer, and a full run is always right.
+    let older_pending: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM dns_messages WHERE pending = 1 AND id <= ?1)",
+        [messages],
+        |r| r.get(0),
+    )?;
+    if older_pending {
+        return finalize(conn);
+    }
+    let touched = pair_pending(conn, pair_window(conn)?, Some(messages))?;
+    build_pairs_since(conn, messages, &touched)?;
+    conn.execute(
+        "INSERT INTO dns_fts (rowid, qname, client_ip, server_ip, responder_ip, answers_text) \
+         SELECT id, qname, client_ip, server_ip, responder_ip, answers_text FROM dns_messages \
+         WHERE id > ?1",
+        [messages],
+    )?;
+    feed_host_names(
+        conn,
+        &names_since(conn, messages, hosts, MAX_SEARCHED_HOSTS)?,
+    )?;
+    Ok(())
+}
+
+/// Hosts added by an append beyond which their names are read from every answer at once instead
+/// of one search of `dns_fts` per host (a scan brings tens of thousands of hosts). Same names.
+const MAX_SEARCHED_HOSTS: i64 = 2_000;
+
+/// Answers that feed the names after an append that started above rowids `messages` and `hosts`:
+/// [`Resolved::Since`], or [`Resolved::All`] when more than `max_searched` hosts were added.
+fn names_since(
+    conn: &Connection,
+    messages: i64,
+    hosts: i64,
+    max_searched: i64,
+) -> Result<Resolved> {
+    let added: i64 = conn.query_row(
+        "SELECT count(*) FROM (SELECT 1 FROM hosts WHERE rowid > ?1 LIMIT ?2 + 1)",
+        params![hosts, max_searched],
+        |r| r.get(0),
+    )?;
+    Ok(if added > max_searched {
+        Resolved::All
+    } else {
+        Resolved::Since { messages, hosts }
+    })
 }
 
 struct PendingQuery {
@@ -193,7 +268,10 @@ struct PendingQuery {
 /// Group queries read per batch by [`pair_pending`].
 const PENDING_BATCH: i64 = 10_000;
 
-fn pair_pending(conn: &Connection, window: i64) -> Result<()> {
+/// Pairs the pending group queries (see the module documentation). With `indexed`, the rows up to
+/// that id are in `dns_fts` and `dns_pairs` already (incremental run): a response taken among
+/// them leaves the search index, and the pair it counted in is returned.
+fn pair_pending(conn: &Connection, window: i64, indexed: Option<i64>) -> Result<Vec<i64>> {
     let mut next_batch = conn.prepare_cached(
         "SELECT id, ts, proto, transport, client_ip, client_port, txid \
          FROM dns_messages WHERE pending = 1 \
@@ -221,6 +299,7 @@ fn pair_pending(conn: &Connection, window: i64) -> Result<()> {
     )?;
     let mut delete = conn.prepare_cached("DELETE FROM dns_messages WHERE id = ?1")?;
     let mut settle = conn.prepare_cached("UPDATE dns_messages SET pending = 0 WHERE id = ?1")?;
+    let mut touched = Vec::new();
     // Every query of a batch leaves the pending set, so the next batch starts after it.
     loop {
         let batch: Vec<PendingQuery> = next_batch
@@ -237,12 +316,37 @@ fn pair_pending(conn: &Connection, window: i64) -> Result<()> {
             })?
             .collect::<rusqlite::Result<_>>()?;
         if batch.is_empty() {
-            return Ok(());
+            return Ok(touched);
         }
         for q in batch {
-            pair_one(&q, window, &mut find, &mut merge, &mut delete, &mut settle)?;
+            // The response row merged into its query goes.
+            if let Some(response) = pair_one(&q, window, &mut find, &mut merge, &mut settle)? {
+                if indexed.is_some_and(|i| response <= i) {
+                    touched.extend(unindex(conn, response)?);
+                }
+                delete.execute([response])?;
+            }
         }
     }
+}
+
+/// Removes the row `id` from `dns_fts` before it is deleted (an external content index must be
+/// told the old values), and returns its pair.
+fn unindex(conn: &Connection, id: i64) -> Result<Option<i64>> {
+    conn.prepare_cached(
+        "INSERT INTO dns_fts (dns_fts, rowid, qname, client_ip, server_ip, responder_ip, \
+         answers_text) SELECT 'delete', id, qname, client_ip, server_ip, responder_ip, \
+         answers_text FROM dns_messages WHERE id = ?1",
+    )?
+    .execute([id])?;
+    Ok(conn
+        .query_row(
+            "SELECT pair_id FROM dns_messages WHERE id = ?1",
+            [id],
+            |r| r.get::<_, Option<i64>>(0),
+        )
+        .optional()?
+        .flatten())
 }
 
 fn pair_one(
@@ -250,9 +354,8 @@ fn pair_one(
     window: i64,
     find: &mut rusqlite::CachedStatement<'_>,
     merge: &mut rusqlite::CachedStatement<'_>,
-    delete: &mut rusqlite::CachedStatement<'_>,
     settle: &mut rusqlite::CachedStatement<'_>,
-) -> Result<()> {
+) -> Result<Option<i64>> {
     let found = find
         .query_row(
             params![
@@ -270,14 +373,13 @@ fn pair_one(
     match found {
         Some(response) => {
             merge.execute(params![q.id, response])?;
-            delete.execute([response])?;
         }
         // Unpaired: keeps its outcome (`timeout`, or none when no response is expected).
         None => {
             settle.execute([q.id])?;
         }
     }
-    Ok(())
+    Ok(found)
 }
 
 fn build_pairs(conn: &Connection) -> Result<()> {
@@ -294,33 +396,178 @@ fn build_pairs(conn: &Connection) -> Result<()> {
              AND p.client_ip = dns_messages.client_ip AND p.server_ip = dns_messages.server_ip);",
     )?;
     conn.execute(
-        "UPDATE dns_pairs SET top_names = (
-             SELECT json_group_array(qname ORDER BY n DESC, qname) FROM (
-                 SELECT qname, count(*) AS n FROM dns_messages m
-                 WHERE m.pair_id = dns_pairs.id AND qname <> ''
-                 GROUP BY qname ORDER BY n DESC, qname LIMIT ?1))",
+        &format!("UPDATE dns_pairs SET top_names = {TOP_NAMES_SQL}"),
         [i64::try_from(TOP_NAMES).unwrap_or(5)],
     )?;
     Ok(())
 }
 
-fn feed_host_names(conn: &Connection) -> Result<()> {
+/// The [`TOP_NAMES`] most frequent names of the pair `dns_pairs.id` (`?1`: their number).
+const TOP_NAMES_SQL: &str = "(SELECT json_group_array(qname ORDER BY n DESC, qname) FROM (
+         SELECT qname, count(*) AS n FROM dns_messages m
+         WHERE m.pair_id = dns_pairs.id AND qname <> ''
+         GROUP BY qname ORDER BY n DESC, qname LIMIT ?1))";
+
+/// [`build_pairs`] after an append (P6.7): the new rows (above `messages`) get their pair, created
+/// after the largest id when it is new, and every pair they belong to, or that lost a row
+/// (`lost`, responses of older rows taken by a new query), is counted again over all its messages
+/// (`dns_messages_pair_ts`). A pair left without messages goes, as a full build would not have it.
+fn build_pairs_since(conn: &Connection, messages: i64, lost: &[i64]) -> Result<()> {
+    let last: i64 = conn.query_row("SELECT coalesce(max(id), 0) FROM dns_pairs", [], |r| {
+        r.get(0)
+    })?;
+    conn.execute(
+        "INSERT INTO dns_pairs (id, proto, client_ip, server_ip, messages, errors, names, \
+                                first_ts, last_ts)
+         SELECT ?2 + row_number() OVER (ORDER BY proto, client_ip, server_ip), proto, client_ip,
+                server_ip, 0, 0, 0, 0, 0
+         FROM (SELECT DISTINCT proto, client_ip, server_ip FROM dns_messages WHERE id > ?1) n
+         WHERE NOT EXISTS (SELECT 1 FROM dns_pairs p WHERE p.proto = n.proto \
+                           AND p.client_ip = n.client_ip AND p.server_ip = n.server_ip)",
+        params![messages, last],
+    )?;
+    conn.execute(
+        "UPDATE dns_messages SET pair_id = (
+             SELECT p.id FROM dns_pairs p WHERE p.proto = dns_messages.proto
+             AND p.client_ip = dns_messages.client_ip AND p.server_ip = dns_messages.server_ip)
+         WHERE id > ?1",
+        [messages],
+    )?;
+    conn.execute_batch(
+        "DROP TABLE IF EXISTS temp.dns_touched;
+         CREATE TEMP TABLE dns_touched (id INTEGER PRIMARY KEY);",
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO temp.dns_touched (id) \
+         SELECT DISTINCT pair_id FROM dns_messages WHERE id > ?1 AND pair_id IS NOT NULL",
+        [messages],
+    )?;
+    let mut add = conn.prepare("INSERT OR IGNORE INTO temp.dns_touched (id) VALUES (?1)")?;
+    for id in lost {
+        add.execute([id])?;
+    }
+    drop(add);
+    conn.execute_batch(
+        "DELETE FROM dns_pairs WHERE id IN (SELECT id FROM temp.dns_touched)
+             AND NOT EXISTS (SELECT 1 FROM dns_messages m WHERE m.pair_id = dns_pairs.id);
+         UPDATE dns_pairs SET (messages, errors, names, first_ts, last_ts) = (
+             SELECT count(*), sum(is_error), count(DISTINCT nullif(qname, '')), min(ts), max(ts)
+             FROM dns_messages m WHERE m.pair_id = dns_pairs.id)
+         WHERE id IN (SELECT id FROM temp.dns_touched);",
+    )?;
+    conn.execute(
+        &format!(
+            "UPDATE dns_pairs SET top_names = {TOP_NAMES_SQL} \
+             WHERE id IN (SELECT id FROM temp.dns_touched)"
+        ),
+        [i64::try_from(TOP_NAMES).unwrap_or(5)],
+    )?;
+    conn.execute_batch("DROP TABLE temp.dns_touched")?;
+    Ok(())
+}
+
+/// Answers that [`feed_host_names`] reads.
+#[derive(Debug, PartialEq, Eq)]
+enum Resolved {
+    /// Every answer, for every host.
+    All,
+    /// After an append (P6.7): the answers of the messages above `messages`, for every host, and
+    /// every answer for the hosts above `hosts` (rowid; candidates found by `dns_fts`).
+    Since { messages: i64, hosts: i64 },
+}
+
+/// Adds to `temp.dns_resolved` the pairs (address, name) of the A, AAAA and NB answers of the
+/// messages that match `scope` (SQL condition on `m`): owner names, and query names of the A and
+/// AAAA queries; with `new_hosts`, only those of the addresses of `temp.dns_new_hosts`.
+fn resolved_sql(scope: &str, new_hosts: bool) -> String {
+    let only = if new_hosts {
+        " WHERE ip IN (SELECT ip FROM temp.dns_new_hosts)"
+    } else {
+        ""
+    };
+    format!(
+        "INSERT OR IGNORE INTO temp.dns_resolved (ip, name) SELECT ip, name FROM (
+             SELECT json_extract(a.value, '$.v') AS ip, json_extract(a.value, '$.n') AS name
+             FROM dns_messages m, json_each(m.answers) a
+             WHERE {scope} AND json_extract(a.value, '$.t') IN ('A', 'AAAA', 'NB')
+             UNION
+             SELECT json_extract(a.value, '$.v'), m.qname
+             FROM dns_messages m, json_each(m.answers) a
+             WHERE {scope} AND m.qtype IN ('A', 'AAAA')
+               AND json_extract(a.value, '$.t') IN ('A', 'AAAA')){only}"
+    )
+}
+
+/// Fills `temp.dns_resolved` (address, name) from `resolved`, for the hosts present.
+fn resolve(conn: &Connection, resolved: &Resolved) -> Result<()> {
     conn.execute_batch(
         "DROP TABLE IF EXISTS temp.dns_resolved;
          CREATE TEMP TABLE dns_resolved (ip TEXT NOT NULL, name TEXT NOT NULL,
-                                         PRIMARY KEY (ip, name)) WITHOUT ROWID;
-         INSERT OR IGNORE INTO temp.dns_resolved (ip, name)
-         SELECT json_extract(a.value, '$.v'), json_extract(a.value, '$.n')
-         FROM dns_messages m, json_each(m.answers) a
-         WHERE json_extract(a.value, '$.t') IN ('A', 'AAAA', 'NB')
-         UNION
-         SELECT json_extract(a.value, '$.v'), m.qname
-         FROM dns_messages m, json_each(m.answers) a
-         WHERE m.qtype IN ('A', 'AAAA') AND json_extract(a.value, '$.t') IN ('A', 'AAAA');
-         DELETE FROM temp.dns_resolved
+                                         PRIMARY KEY (ip, name)) WITHOUT ROWID;",
+    )?;
+    match *resolved {
+        Resolved::All => {
+            conn.execute(&resolved_sql("1", false), [])?;
+        }
+        Resolved::Since { messages, hosts } => {
+            conn.execute(&resolved_sql(&format!("m.id > {messages}"), false), [])?;
+            resolve_new_hosts(conn, hosts)?;
+        }
+    }
+    conn.execute_batch(
+        "DELETE FROM temp.dns_resolved
          WHERE ip IS NULL OR name IS NULL OR name = '' OR length(CAST(name AS BLOB)) > 255
             OR ip NOT IN (SELECT ip FROM hosts);",
     )?;
+    Ok(())
+}
+
+/// Adds to `temp.dns_resolved` the names that every message gives to the hosts above rowid
+/// `hosts` (added by an append). The messages read are those whose search text holds one of their
+/// addresses (`dns_fts`, trigram: a superset of the exact values compared by [`resolved_sql`]).
+fn resolve_new_hosts(conn: &Connection, hosts: i64) -> Result<()> {
+    conn.execute_batch(
+        "DROP TABLE IF EXISTS temp.dns_new_hosts;
+         CREATE TEMP TABLE dns_new_hosts (ip TEXT PRIMARY KEY) WITHOUT ROWID;
+         DROP TABLE IF EXISTS temp.dns_scope;
+         CREATE TEMP TABLE dns_scope (id INTEGER PRIMARY KEY);",
+    )?;
+    conn.execute(
+        "INSERT INTO temp.dns_new_hosts (ip) SELECT ip FROM hosts WHERE rowid > ?1",
+        [hosts],
+    )?;
+    let new_hosts: Vec<String> = conn
+        .prepare("SELECT ip FROM temp.dns_new_hosts")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut by_text = conn.prepare(
+        "INSERT OR IGNORE INTO temp.dns_scope (id) \
+         SELECT rowid FROM dns_fts WHERE dns_fts MATCH ?1",
+    )?;
+    let mut every = false;
+    for ip in &new_hosts {
+        // Shorter than a trigram (`::`): not searchable, every message is read.
+        if ip.chars().count() < 3 {
+            every = true;
+            break;
+        }
+        by_text.execute([format!("answers_text : \"{}\"", ip.replace('"', "\"\""))])?;
+    }
+    drop(by_text);
+    let scope = if every {
+        "1"
+    } else {
+        "m.id IN (SELECT id FROM temp.dns_scope)"
+    };
+    if !new_hosts.is_empty() {
+        conn.execute(&resolved_sql(scope, true), [])?;
+    }
+    conn.execute_batch("DROP TABLE temp.dns_new_hosts; DROP TABLE temp.dns_scope;")?;
+    Ok(())
+}
+
+fn feed_host_names(conn: &Connection, resolved: &Resolved) -> Result<()> {
+    resolve(conn, resolved)?;
     // Names from other sources are kept; resolved names fill the room left, smallest first.
     let rows: Vec<(String, String, String)> = conn
         .prepare(

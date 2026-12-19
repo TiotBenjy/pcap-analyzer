@@ -21,6 +21,7 @@ fn writer(dir: &Path, batch_rows: usize, flush_interval: Duration) -> StoreWrite
             batch_rows,
             flush_interval,
             channel_capacity: 64,
+            ..WriterConfig::default()
         },
     )
     .unwrap()
@@ -411,6 +412,7 @@ fn fatal_errors_stop_the_writer_and_are_reported_by_finish() {
             batch_rows: 100,
             flush_interval: LONG,
             channel_capacity: 64,
+            ..WriterConfig::default()
         },
     )
     .unwrap();

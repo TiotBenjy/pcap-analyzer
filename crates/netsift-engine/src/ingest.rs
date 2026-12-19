@@ -260,6 +260,7 @@ fn join_rest(
     decoder: Option<thread::ScopedJoinHandle<'_, bool>>,
     shard_handles: Vec<thread::ScopedJoinHandle<'_, Result<ShardOutcome, StoreError>>>,
     mut failure: Option<String>,
+    parts: &Parts,
 ) -> Result<Threads, String> {
     // Shards first: their errors are more precise than the decoder's.
     let mut routed = 0u64;
@@ -299,6 +300,9 @@ fn join_rest(
         reader,
         failure,
         panicked,
+        blob_bytes: parts
+            .blob_allowance
+            .saturating_sub(parts.blob_budget.remaining()),
     })
 }
 
@@ -312,6 +316,8 @@ struct Parts {
     budget: Arc<Budget>,
     /// Bytes of extracted objects the import may still write (all shards).
     blob_budget: Arc<BlobBudget>,
+    /// Bytes `blob_budget` started with.
+    blob_allowance: u64,
     fault: Option<Arc<WriterFault>>,
     registry: netsift_analyze::Registry,
     flow: netsift_analyze::flow::FlowConfig,
@@ -352,6 +358,8 @@ struct Threads {
     failure: Option<String>,
     /// Analyzer instances disabled after a panic (one anomaly row each).
     panicked: u64,
+    /// Bytes of the objects stored by the run, charged to the budget of the session.
+    blob_bytes: u64,
 }
 
 impl RunCtx<'_> {
@@ -385,6 +393,7 @@ impl RunCtx<'_> {
             reader,
             failure,
             panicked,
+            blob_bytes,
         } = threads;
         let stats: Vec<ChunkStats> = reader.source.chunk_stats().cloned().collect();
         let anomalies = reader.source.anomalies();
@@ -411,11 +420,12 @@ impl RunCtx<'_> {
         } else {
             state
         };
-        let meta = match self.append {
-            Some(ext) => self.append_meta(ext, &reader, &stats, recorded_state, junction.len()),
-            None => self.meta(&reader, &stats, shards, recorded_state),
-        };
-        tail.extend(meta.into_iter().map(StoreRecord::Meta));
+        let meta = (&reader, stats.as_slice(), recorded_state, blob_bytes);
+        tail.extend(
+            self.run_meta(meta, shards, junction.len())
+                .into_iter()
+                .map(StoreRecord::Meta),
+        );
         // A send error is reported by `finish` below.
         let _ = sender.send_batch(tail);
         drop(sender);
@@ -462,7 +472,8 @@ impl RunCtx<'_> {
         Ok(report)
     }
 
-    /// Opens the session for the run and starts its writer (which drops the secondary indexes).
+    /// Opens the session for the run and starts its writer (which drops the secondary indexes,
+    /// unless a small append keeps them).
     fn open_writer(&self) -> netsift_store::Result<StoreWriter> {
         let mode = if self.append.is_some() {
             OpenMode::Append
@@ -473,10 +484,14 @@ impl RunCtx<'_> {
         if self.append.is_some() {
             // Before the writer drops the indexes: steps to replay, next frame unknown (ADR-040).
             let readable = self.group.active().next().is_some();
-            netsift_store::append::begin(session.conn(), readable)?;
+            netsift_store::append::begin(session.conn(), readable, self.base.chunk)?;
         }
         self.begun.set(true);
-        StoreWriter::spawn(session, self.options.writer)
+        let mut config = self.options.writer;
+        if let Some(ext) = self.append {
+            config.defer_indexes &= ext.defer_indexes;
+        }
+        StoreWriter::spawn(session, config)
     }
 
     /// Continuity findings between the chunks of the session and the new ones, in session ids
@@ -672,6 +687,11 @@ impl RunCtx<'_> {
         // So are the memory bounds of the analyzers (HTTP, FTP, MQTT: P4.2, ADR-032), each
         // group crate sharing its own (ADR-034); shared budgets are fresh for each import.
         registry.config_mut().for_import(shards);
+        // The objects of a session share one budget, an append taking what the session left
+        // (P6.7).
+        let blob_allowance = o
+            .max_blob_bytes
+            .saturating_sub(self.append.map_or(0, Extension::blob_bytes));
         Parts {
             capacity: o.channel_batches.max(1),
             limits: BatchLimits {
@@ -679,7 +699,8 @@ impl RunCtx<'_> {
                 bytes: o.batch_bytes.max(1),
             },
             budget: Arc::new(Budget::new(o.max_in_flight_bytes)),
-            blob_budget: Arc::new(BlobBudget::new(o.max_blob_bytes)),
+            blob_budget: Arc::new(BlobBudget::new(blob_allowance)),
+            blob_allowance,
             fault: o.fail_writer_after_records.map(|n| {
                 Arc::new(WriterFault {
                     remaining: AtomicU64::new(n),
@@ -819,8 +840,21 @@ impl RunCtx<'_> {
             };
             progress(&self.progress_snapshot(&shared, total, Phase::Finishing));
 
-            join_rest(reader, decoder, shard_handles, failure)
+            join_rest(reader, decoder, shard_handles, failure, &parts)
         })
+    }
+
+    /// `meta` rows of the run: those of an import, or of an append.
+    fn run_meta(
+        &self,
+        (reader, stats, state, blob_bytes): (&ReaderOutcome, &[ChunkStats], SessionState, u64),
+        shards: usize,
+        junction: usize,
+    ) -> Vec<MetaRow> {
+        match self.append {
+            Some(ext) => self.append_meta(ext, reader, stats, state, junction, blob_bytes),
+            None => self.meta(reader, stats, shards, state, blob_bytes),
+        }
     }
 
     fn meta(
@@ -829,6 +863,7 @@ impl RunCtx<'_> {
         stats: &[ChunkStats],
         shards: usize,
         state: SessionState,
+        blob_bytes: u64,
     ) -> Vec<MetaRow> {
         let o = self.options;
         let selection = match o.selection {
@@ -875,6 +910,11 @@ impl RunCtx<'_> {
             (
                 netsift_store::append::NEXT_FRAME_KEY,
                 reader.packets.to_string(),
+            ),
+            // What a later append may still store (P6.7).
+            (
+                netsift_store::append::BLOB_BYTES_KEY,
+                blob_bytes.to_string(),
             ),
         ];
         pairs

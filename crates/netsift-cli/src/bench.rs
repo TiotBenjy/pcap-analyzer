@@ -3,6 +3,8 @@
 //! - `bench ingest`: imports a capture like `netsift ingest`, sampling the CPU time of every
 //!   thread of the process (`/proc/self/task/*/stat`) and reading the peak resident memory
 //!   (`VmHWM` of `/proc/self/status`) at the end. Linux only.
+//! - `bench append`: appends a capture to a session (ADR-040) and reports the time of the run,
+//!   of its reading and of each end-of-import step.
 //! - `bench queries`: calls every view endpoint of the API in-process (the axum router, no
 //!   socket) on a session, with representative filters and sorts, and prints the median, p95
 //!   and maximum time of each.
@@ -29,6 +31,8 @@ use tower::ServiceExt as _;
 pub enum BenchCommand {
     /// Import a capture and report throughput, CPU per thread and peak memory.
     Ingest(IngestArgs),
+    /// Append a capture to a session and report the time of the run and of each step.
+    Append(AppendArgs),
     /// Time the view endpoints of the API on a session.
     Queries(QueriesArgs),
     /// Time SQL statements on a session (read-only) and print their query plans.
@@ -68,6 +72,21 @@ pub struct IngestArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct AppendArgs {
+    /// Capture file or folder of chunks to append.
+    pub input: PathBuf,
+    /// Data directory holding the session.
+    #[arg(long)]
+    pub data_dir: PathBuf,
+    /// Session id (default: the most recent session).
+    #[arg(long)]
+    pub session: Option<String>,
+    /// Number of flow shards (default: cores - 2).
+    #[arg(long)]
+    pub shards: Option<usize>,
+}
+
+#[derive(Debug, Args)]
 pub struct QueriesArgs {
     /// Data directory holding the session.
     #[arg(long)]
@@ -86,6 +105,7 @@ pub struct QueriesArgs {
 pub fn run(command: &BenchCommand, out: &mut dyn Write) -> Result<()> {
     match command {
         BenchCommand::Ingest(args) => bench_ingest(args, out),
+        BenchCommand::Append(args) => bench_append(args, out),
         BenchCommand::Queries(args) => {
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
@@ -371,6 +391,114 @@ fn bench_ingest(args: &IngestArgs, out: &mut dyn Write) -> Result<()> {
         report.writer.commit_time.as_secs_f64(),
         report.writer.batches
     )?;
+    Ok(())
+}
+
+// --- append -------------------------------------------------------------------------------
+
+#[allow(clippy::cast_precision_loss, clippy::too_many_lines)]
+fn bench_append(args: &AppendArgs, out: &mut dyn Write) -> Result<()> {
+    let dir = session_dir(&args.data_dir, args.session.as_deref())?;
+    let id: netsift_store::SessionId = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .context("invalid session directory")?
+        .parse()
+        .context("invalid session id")?;
+    let catalog = Catalog::open(&args.data_dir)?;
+    // Pending migrations and steps first (a session imported by an older build), not timed.
+    let opened = std::time::Instant::now();
+    drop(netsift_store::Session::open_finished(
+        &dir,
+        netsift_store::Upgrade::Apply,
+        netsift_store::finalize::SESSION_FINALIZERS,
+    )?);
+    let upgrade = opened.elapsed();
+    let options = IngestOptions {
+        shards: args.shards,
+        ..IngestOptions::default()
+    };
+    let start = Instant::now();
+    let mut reading_done: Option<Duration> = None;
+    let report = netsift_engine::append(
+        &catalog,
+        &id,
+        &args.input,
+        &options,
+        &CancelToken::new(),
+        &mut |p: &Progress| {
+            if p.phase != Phase::Reading && reading_done.is_none() {
+                reading_done = Some(start.elapsed());
+            }
+        },
+    )?;
+    let total = start.elapsed();
+    let reading = reading_done.unwrap_or(total);
+    let finalize = &report.report.writer.finalize;
+    let steps: Duration = finalize.timings.iter().map(|(_, d)| *d).sum();
+    writeln!(out, "| Mesure | Valeur |")?;
+    writeln!(out, "|---|---|")?;
+    let rows = [
+        ("session", id.to_string()),
+        (
+            "mise à niveau préalable (non comptée)",
+            format!("{:.1} s", upgrade.as_secs_f64()),
+        ),
+        (
+            "fichiers ajoutés",
+            format!(
+                "{} ({:.1} Mo)",
+                report.report.chunks_read,
+                report.report.bytes_read as f64 / 1e6
+            ),
+        ),
+        ("paquets ajoutés", report.report.packets.to_string()),
+        (
+            "index secondaires différés",
+            if report.indexes_deferred {
+                "oui"
+            } else {
+                "non"
+            }
+            .to_owned(),
+        ),
+        ("flux de la session", report.report.flows.to_string()),
+        (
+            "durée totale de l'ajout",
+            format!("{:.1} s", total.as_secs_f64()),
+        ),
+        (
+            "lecture + analyse",
+            format!("{:.1} s", reading.as_secs_f64()),
+        ),
+        (
+            "fin d'ajout",
+            format!("{:.1} s", total.saturating_sub(reading).as_secs_f64()),
+        ),
+        (
+            "étapes de fin d'import",
+            format!(
+                "{:.1} s : {}",
+                steps.as_secs_f64(),
+                finalize
+                    .timings
+                    .iter()
+                    .map(|(id, d)| {
+                        let mode = if finalize.incremental.contains(id) {
+                            " (incrémentale)"
+                        } else {
+                            ""
+                        };
+                        format!("{id} {:.2} s{mode}", d.as_secs_f64())
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ),
+    ];
+    for (k, v) in rows {
+        writeln!(out, "| {k} | {v} |")?;
+    }
     Ok(())
 }
 

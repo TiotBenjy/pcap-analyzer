@@ -243,6 +243,7 @@ fn importing_a_then_appending_b_equals_importing_both() {
         assert_eq!(added.first_chunk, 2);
         assert_eq!(added.first_frame, n as u64);
         assert!(!added.recovered);
+        assert!(added.indexes_deferred, "as large as the session");
         assert_eq!(added.report.state, SessionState::Ready);
         assert_eq!(added.report.packets, b.len() as u64);
         assert_eq!(added.report.chunks_read, 2);
@@ -357,6 +358,30 @@ fn index_names(catalog: &Catalog, id: &SessionId) -> Vec<String> {
         .collect()
 }
 
+/// The session once its end-of-import steps ran again over all its rows (markers and bases of the
+/// appends forgotten): what the incremental steps of an append must have left (P6.7).
+fn replayed_in_full(catalog: &Catalog, id: &SessionId) -> BTreeMap<String, Vec<String>> {
+    let session = catalog.open_session(id, OpenMode::ReadWrite).unwrap();
+    session
+        .conn()
+        .execute(
+            "DELETE FROM meta WHERE key IN (?1, ?2)",
+            [
+                netsift_store::finalize::MARKER_KEY,
+                netsift_store::append::BASES_KEY,
+            ],
+        )
+        .unwrap();
+    let report = netsift_store::finalize::run_finalizers(session.conn()).unwrap();
+    assert!(report.is_complete(), "{report:?}");
+    assert_eq!(report.incremental, Vec::<&str>::new());
+    drop(session);
+    dump(catalog, id)
+}
+
+/// Steps that have an incremental form (ADR-040, P6.7).
+const INCREMENTAL_STEPS: [&str; 3] = ["timeseries", "dns", "http"];
+
 #[test]
 fn flows_across_the_junction_are_split_in_two() {
     let tmp = TempDir::new().unwrap();
@@ -410,6 +435,11 @@ fn flows_across_the_junction_are_split_in_two() {
         meta(&catalog, id, "stats.packets"),
         meta(&catalog, &reference.session, "stats.packets")
     );
+    // The incremental steps leave what a replay over the whole session gives, cut transactions
+    // and flows included (an old response taken by a new query, pairs counted again).
+    assert_eq!(added.report.writer.finalize.incremental, INCREMENTAL_STEPS);
+    let replayed = replayed_in_full(&catalog, id);
+    assert!(actual == replayed, "{}", diff(&replayed, &actual));
 }
 
 #[test]
@@ -677,7 +707,7 @@ fn an_append_stopped_by_a_crash_is_recovered_from_the_rows() {
     // A crash right after an append started and wrote a flow, before its last rows.
     {
         let session = catalog.open_session(id, OpenMode::Append).unwrap();
-        netsift_store::append::begin(session.conn(), true).unwrap();
+        netsift_store::append::begin(session.conn(), true, 1).unwrap();
         session
             .conn()
             .execute(
@@ -857,4 +887,370 @@ fn a_session_opened_during_an_append_keeps_its_steps_for_the_writer() {
     let actual = dump(&catalog, id);
     assert!(actual == expected, "{}", diff(&expected, &actual));
     assert_eq!(meta(&catalog, id, "import.append_running"), None);
+}
+
+/// A capture written as one pcapng file.
+fn file(dir: &Path, name: &str, packets: &[Packet]) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join(name);
+    netsift_fixtures::write_file(&path, packets, &netsift_fixtures::Encoding::pcapng()).unwrap();
+    path
+}
+
+#[test]
+fn successive_appends_equal_a_single_import() {
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+    let (a, b) = two_captures();
+    let span = b.last().unwrap().ts_ns - a[0].ts_ns;
+    let c = shifted(a.clone(), span + GAP);
+    let all: Vec<Packet> = a.iter().chain(&b).chain(&c).cloned().collect();
+    let full = tmp.path().join("full");
+    let files = chunks(&full, &all, vec![a.len(), a.len() + b.len()]);
+    let reference = import(&catalog, &full, 3);
+    let expected = dump(&catalog, &reference.session);
+
+    for shards in [1, 3] {
+        let growing = tmp.path().join(format!("growing-{shards}"));
+        copy(&files[..1], &growing);
+        let first = import(&catalog, &growing, shards);
+        for (n, upto) in [(1, 2), (2, 3)] {
+            copy(&files[n..upto], &growing);
+            let added = add(&catalog, &first.session, &growing, shards);
+            assert_eq!(added.chunks_skipped, n);
+            assert_eq!(added.report.writer.finalize.incremental, INCREMENTAL_STEPS);
+        }
+        let actual = dump(&catalog, &first.session);
+        assert!(
+            actual == expected,
+            "{shards} shards:\n{}",
+            diff(&expected, &actual)
+        );
+        assert_eq!(
+            meta(&catalog, &first.session, "import.appends").as_deref(),
+            Some("2")
+        );
+        assert_eq!(
+            meta(&catalog, &first.session, netsift_store::append::BASES_KEY),
+            None,
+            "every step ran"
+        );
+    }
+}
+
+#[test]
+fn an_empty_append_changes_only_the_chunks() {
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+    let a = capture();
+    let first = import(&catalog, &file(&tmp.path().join("a"), "a.pcapng", &a), 2);
+    let id = &first.session;
+    let before = dump(&catalog, id);
+    let empty = file(&tmp.path().join("b"), "b.pcapng", &[]);
+    let added = add(&catalog, id, &empty, 2);
+    assert_eq!(added.report.packets, 0);
+    assert!(!added.indexes_deferred);
+    assert_eq!(added.report.writer.finalize.incremental, INCREMENTAL_STEPS);
+    let after = dump(&catalog, id);
+    let changed: Vec<&String> = after
+        .iter()
+        .filter(|(table, rows)| before.get(*table) != Some(rows))
+        .map(|(table, _)| table)
+        .collect();
+    assert_eq!(changed, ["chunks", "meta"]);
+    let replayed = replayed_in_full(&catalog, id);
+    assert!(after == replayed, "{}", diff(&replayed, &after));
+}
+
+#[test]
+fn a_small_append_keeps_the_indexes_and_names_hosts_from_earlier_answers() {
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+    let client = netsift_fixtures::Host::v4([2, 0, 0, 0, 0, 0x31], [192, 168, 1, 31]);
+    let resolver = netsift_fixtures::Host::v4([2, 0, 0, 0, 0, 1], [192, 168, 1, 1]);
+    let late = netsift_fixtures::Host::v4([2, 0, 0, 0, 0, 1], [203, 0, 113, 7]);
+    // A: the traffic of every analyzer, then a name resolved to an address not seen yet.
+    let mut a = capture();
+    let mut sc = Scenario::starting_at(a.last().unwrap().ts_ns + SEC).with_seed(11);
+    sc.dns(
+        client,
+        resolver,
+        &netsift_fixtures::scenario::DnsExchange::a("late.example.test", [203, 0, 113, 7]),
+    );
+    a.extend(sc.into_packets());
+    // B, much smaller: a connection to that address, a host of the session from B on.
+    let mut sc = Scenario::starting_at(a.last().unwrap().ts_ns + GAP).with_seed(12);
+    let mut s = sc.tcp_open(
+        client,
+        late,
+        &netsift_fixtures::scenario::TcpOptions::new(8443),
+    );
+    s.client_send(b"hello");
+    s.close();
+    let b = sc.into_packets();
+    let full = tmp.path().join("full");
+    let a_file = file(&full, "a.pcapng", &a);
+    let b_file = file(&full, "b.pcapng", &b);
+    let reference = import_with(
+        &catalog,
+        &full,
+        &IngestOptions {
+            selection: netsift_engine::GroupSelection::MergeAll,
+            ..options(2)
+        },
+    );
+    let expected = dump(&catalog, &reference.session);
+    let names = |d: &BTreeMap<String, Vec<String>>| -> Vec<String> {
+        d["hosts"]
+            .iter()
+            .filter(|r| r.starts_with("'203.0.113.7'"))
+            .cloned()
+            .collect()
+    };
+    assert_eq!(names(&expected).len(), 1);
+    assert!(names(&expected)[0].contains("late.example.test"));
+
+    let first = import(&catalog, &a_file, 2);
+    let id = &first.session;
+    let indexes = index_names(&catalog, id);
+    let added = add(&catalog, id, &b_file, 2);
+    assert!(!added.indexes_deferred, "B is small next to A");
+    assert_eq!(index_names(&catalog, id), indexes);
+    let actual = dump(&catalog, id);
+    // The chunk rows and their anomalies differ (two files grouped as one set or appended one
+    // after the other): every derived table must not.
+    for (table, rows) in &expected {
+        if ["chunks", "anomalies", "meta"].contains(&table.as_str()) {
+            continue;
+        }
+        assert!(
+            actual.get(table) == Some(rows),
+            "{table}:\n{}",
+            diff(&expected, &actual)
+        );
+    }
+    let replayed = replayed_in_full(&catalog, id);
+    assert!(actual == replayed, "{}", diff(&replayed, &actual));
+}
+
+#[test]
+fn a_response_at_the_junction_is_taken_by_a_query_of_the_append() {
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+    let querier = netsift_fixtures::Host::v4([2, 0, 0, 0, 0, 0x41], [192, 168, 1, 41]);
+    let responder = netsift_fixtures::Host::v4([2, 0, 0, 0, 0, 0x42], [192, 168, 1, 42]);
+    let group = netsift_fixtures::Host::v4([1, 0, 0x5e, 0, 0, 0xfc], [224, 0, 0, 252]);
+    let name = "printer";
+    let qtype = netsift_fixtures::proto::dns::DnsType::A;
+    let mut packets = generate(Kind::Demo, 2, 7);
+    let mut sc = Scenario::starting_at(packets.last().unwrap().ts_ns + SEC).with_seed(5);
+    // The last packet of A is an LLMNR response whose query is the first packet of B, at the
+    // same time (the end of the session: allowed by the order check).
+    let answer = netsift_fixtures::proto::dns::DnsAnswer::new(
+        name,
+        30,
+        netsift_fixtures::proto::dns::DnsData::A([192, 168, 1, 42].into()),
+    );
+    sc.udp(
+        responder,
+        querier,
+        5355,
+        50_001,
+        &netsift_fixtures::proto::dns::encode_response(0x4242, name, qtype, 0, &[answer]),
+    );
+    sc.udp(
+        querier,
+        group,
+        50_001,
+        5355,
+        &netsift_fixtures::proto::dns::encode_query(0x4242, name, qtype),
+    );
+    let mut tail = sc.into_packets();
+    let at = tail[0].ts_ns;
+    for p in &mut tail {
+        p.ts_ns = at;
+    }
+    let cut = packets.len() + 1;
+    packets.extend(tail);
+    let full = tmp.path().join("full");
+    let files = chunks(&full, &packets, vec![cut]);
+    let reference = import(&catalog, &full, 2);
+    let expected = dump(&catalog, &reference.session);
+    let llmnr = |d: &BTreeMap<String, Vec<String>>| -> Vec<String> {
+        d["dns_messages"]
+            .iter()
+            .filter(|r| r.contains("'llmnr'"))
+            .cloned()
+            .collect()
+    };
+    assert_eq!(llmnr(&expected).len(), 1, "paired: {:?}", llmnr(&expected));
+
+    let first_part = tmp.path().join("first");
+    let second_part = tmp.path().join("second");
+    copy(&files[..1], &first_part);
+    copy(&files[1..], &second_part);
+    let first = import(&catalog, &first_part, 2);
+    let id = &first.session;
+    let before = dump(&catalog, id);
+    assert_eq!(llmnr(&before).len(), 1, "the response alone");
+    assert!(
+        before["dns_pairs"]
+            .iter()
+            .any(|p| p.starts_with("'llmnr'|'192.168.1.41'|'192.168.1.42'")),
+        "{:?}",
+        before["dns_pairs"]
+    );
+    let added = add(&catalog, id, &second_part, 2);
+    assert_eq!(added.report.writer.finalize.incremental, INCREMENTAL_STEPS);
+    let actual = dump(&catalog, id);
+    assert!(actual == expected, "{}", diff(&expected, &actual));
+    let replayed = replayed_in_full(&catalog, id);
+    assert!(actual == replayed, "{}", diff(&replayed, &actual));
+}
+
+#[test]
+fn an_append_that_fails_before_its_first_write_gives_the_entry_back() {
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+    let a = generate(Kind::Demo, 3, 7);
+    let span = a.last().unwrap().ts_ns - a[0].ts_ns;
+    let b = shifted(a.clone(), span + GAP);
+    let first = import(&catalog, &file(tmp.path(), "a.pcapng", &a), 2);
+    let id = &first.session;
+    let entry = catalog.get(id).unwrap().unwrap();
+    let before = dump(&catalog, id);
+    // Another connection holds the write lock of the session: the append cannot start writing
+    // (`append::begin`), after the catalog marked the session `importing`.
+    let holder = catalog.open_session(id, OpenMode::ReadWrite).unwrap();
+    holder.conn().execute_batch("BEGIN IMMEDIATE").unwrap();
+    let b_file = file(tmp.path(), "b.pcapng", &b);
+    let err = append(
+        &catalog,
+        id,
+        &b_file,
+        &options(2),
+        &CancelToken::new(),
+        &mut |_| {},
+    )
+    .unwrap_err();
+    assert!(matches!(err, EngineError::ImportFailed { .. }), "{err}");
+    holder.conn().execute_batch("ROLLBACK").unwrap();
+    drop(holder);
+    // The entry is the one read before the append, the session untouched.
+    let after = catalog.get(id).unwrap().unwrap();
+    assert_eq!(after.state, SessionState::Ready);
+    assert_eq!(after.state_detail, None);
+    assert_eq!(after.sources, entry.sources);
+    assert_eq!(after.source_bytes, entry.source_bytes);
+    assert_eq!(dump(&catalog, id), before);
+    assert_eq!(meta(&catalog, id, "import.appends"), None);
+    // Nothing was read: the same file is accepted afterwards.
+    let added = add(&catalog, id, &b_file, 2);
+    assert_eq!(added.report.state, SessionState::Ready);
+    assert_eq!(added.report.packets, b.len() as u64);
+}
+
+/// HTTP responses carrying `images`, one per request, on one keep-alive connection from `start`.
+fn image_responses(start: i64, seed: u64, images: &[&[u8]]) -> Vec<Packet> {
+    let browser = netsift_fixtures::Host::v4([2, 0, 0, 0, 0, 0x51], [192, 168, 1, 51]);
+    let server = netsift_fixtures::Host::v4([2, 0, 0, 0, 0, 1], [198, 51, 100, 80]);
+    let mut sc = Scenario::starting_at(start).with_seed(seed);
+    let mut s = sc.tcp_open(
+        browser,
+        server,
+        &netsift_fixtures::scenario::TcpOptions::new(80),
+    );
+    for (i, body) in images.iter().enumerate() {
+        let req = format!("GET /img/{seed}-{i}.png HTTP/1.1\r\nHost: img.example.test\r\n\r\n");
+        s.client_send(req.as_bytes());
+        let mut resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        resp.extend_from_slice(body);
+        s.server_send(&resp);
+    }
+    s.close();
+    sc.into_packets()
+}
+
+/// Names of the stored objects (SHA-256) of a session.
+fn blob_digests(catalog: &Catalog, id: &SessionId) -> Vec<String> {
+    let session = catalog.open_session(id, OpenMode::ReadOnly).unwrap();
+    let mut stmt = session
+        .conn()
+        .prepare("SELECT sha256 FROM objects ORDER BY sha256")
+        .unwrap();
+    stmt.query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+#[test]
+fn the_blob_budget_is_shared_by_the_import_and_its_appends() {
+    use netsift_fixtures::images::png;
+    let a1 = png(96, 64, 0);
+    let a2 = png(80, 72, 1);
+    let b1 = png(72, 56, 2);
+    let b2 = png(64, 64, 3);
+    let size = |b: &[u8]| b.len() as u64;
+    let digest = |b: &[u8]| {
+        use sha2::Digest;
+        use std::fmt::Write;
+        sha2::Sha256::digest(b)
+            .iter()
+            .fold(String::new(), |mut out, x| {
+                let _ = write!(out, "{x:02x}");
+                out
+            })
+    };
+    // A stores a1 and a2; B sees a1 again (already stored: free), then b1 (fits), then b2 (the
+    // budget is spent). Without the shared budget, B could store b2; if a1 cost again, not b1.
+    let spare = size(&a1).min(size(&b2)) - 1;
+    let max = size(&a1) + size(&a2) + size(&b1) + spare;
+    let a = image_responses(SEC * 1_700_000_000, 1, &[&a1, &a2]);
+    let b = image_responses(a.last().unwrap().ts_ns + GAP, 2, &[&a1, &b1, &b2]);
+    let opts = IngestOptions {
+        max_blob_bytes: max,
+        ..options(1)
+    };
+    for case in ["recorded", "forgotten", "interrupted"] {
+        let tmp = TempDir::new().unwrap();
+        let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+        let first = import_with(&catalog, &file(tmp.path(), "a.pcapng", &a), &opts);
+        let id = &first.session;
+        let stored = (size(&a1) + size(&a2)).to_string();
+        assert_eq!(
+            meta(&catalog, id, "import.blob_bytes").as_deref(),
+            Some(stored.as_str())
+        );
+        let session = catalog.open_session(id, OpenMode::ReadWrite).unwrap();
+        let sql = match case {
+            // A session imported before the key existed: the size of `blobs/` stands for it.
+            "forgotten" => "DELETE FROM meta WHERE key = 'import.blob_bytes'",
+            // An interrupted run (next frame index unknown) stored objects it did not count:
+            // the size of `blobs/` again.
+            "interrupted" => {
+                "UPDATE meta SET value = '0' WHERE key = 'import.blob_bytes'; \
+                 DELETE FROM meta WHERE key = 'import.next_frame'; \
+                 INSERT OR REPLACE INTO meta (key, value) VALUES ('import.appends', '1');"
+            }
+            _ => "",
+        };
+        session.conn().execute_batch(sql).unwrap();
+        drop(session);
+        let added = add_with(&catalog, id, &file(tmp.path(), "b.pcapng", &b), &opts);
+        assert_eq!(added.recovered, case == "interrupted");
+        let mut expected = vec![digest(&a1), digest(&a2), digest(&b1)];
+        expected.sort();
+        assert_eq!(blob_digests(&catalog, id), expected, "{case}");
+        let total = (size(&a1) + size(&a2) + size(&b1)).to_string();
+        assert_eq!(
+            meta(&catalog, id, "import.blob_bytes").as_deref(),
+            Some(total.as_str()),
+            "{case}"
+        );
+    }
 }

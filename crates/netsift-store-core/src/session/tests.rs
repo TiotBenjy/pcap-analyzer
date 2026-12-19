@@ -425,6 +425,7 @@ fn a_failed_step_is_not_retried_by_every_opening() {
         fills: &[],
         reads: &[],
         run: probe,
+        incremental: None,
     }];
     let dir = tempfile::tempdir().unwrap();
     // A finished session whose end-of-import step cannot run yet.

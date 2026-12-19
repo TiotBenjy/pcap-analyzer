@@ -254,6 +254,8 @@ pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
     ],
     reads: &["dhcp_messages"],
     run: finalize,
+    // Over the whole session after an append: roles and ranks of every server (P6.7).
+    incremental: None,
 };
 
 /// End-of-import step `servers` (ADR-014): adds the DHCP host names to `hosts.names`, then

@@ -23,11 +23,17 @@ pub const SCAN_MAX_SENT: u64 = 3;
 pub const SCAN_MAX_REPLIES: u64 = 1;
 
 /// Extensions of programs and scripts that rule `smb-executable-write` looks for (lower case,
-/// without the dot).
-pub const EXECUTABLE_EXTENSIONS: [&str; 18] = [
-    "bat", "cmd", "com", "cpl", "dll", "exe", "hta", "jar", "js", "lnk", "msi", "ps1", "psm1",
-    "scr", "sh", "sys", "vbe", "vbs",
+/// without the dot). Shortcuts (`lnk`) are left out: roaming profiles and folder redirection
+/// write them all day.
+pub const EXECUTABLE_EXTENSIONS: [&str; 17] = [
+    "bat", "cmd", "com", "cpl", "dll", "exe", "hta", "jar", "js", "msi", "ps1", "psm1", "scr",
+    "sh", "sys", "vbe", "vbs",
 ];
+
+/// Characters at the end of a path in which rule `smb-executable-write` looks for the extension:
+/// longer than any of [`EXECUTABLE_EXTENSIONS`] with its dot, and short enough to bound the cost
+/// of the extraction (quadratic in the length of the text it reads).
+pub const EXTENSION_TAIL: usize = 16;
 
 type Eval = fn(&Connection, Window) -> Result<(u64, Vec<Evidence>)>;
 
@@ -698,13 +704,16 @@ fn smb_executable_filter() -> String {
         .map(|e| format!("'{e}'"))
         .collect::<Vec<_>>()
         .join(", ");
-    // The extension is what follows the last dot: `rtrim` with every other character of the path
-    // strips the name back to that dot (one pass per row instead of one `LIKE` per extension).
+    // The extension is what follows the last dot of the end of the path: `rtrim` with every
+    // other character of that end strips it back to the dot (one pass per row instead of one
+    // `LIKE` per extension, on at most EXTENSION_TAIL characters whatever the length of the path).
     // GLOB: `\\` and `$` are literal, `[A-Za-z]` one drive letter.
+    let tail = format!("substr(path, -{EXTENSION_TAIL})");
     format!(
         "direction = 'write' AND status <> 'failed' \
-         AND ((instr(path, '.') > 0 \
-               AND lower(replace(path, rtrim(path, replace(path, '.', '')), '')) IN ({extensions})) \
+         AND ((instr({tail}, '.') > 0 \
+               AND lower(replace({tail}, rtrim({tail}, replace({tail}, '.', '')), '')) \
+                   IN ({extensions})) \
          OR mime IN ('application/vnd.microsoft.portable-executable', 'application/x-elf', \
                      'application/x-mach-binary') \
          OR upper(share) GLOB '*\\ADMIN$' OR share GLOB '*\\[A-Za-z]$') \

@@ -1255,7 +1255,10 @@ pub fn list_columns(lang: Lang, k: ListKey) -> (&'static str, &'static str) {
             tr(lang, "Queue manager", "Gestionnaire de files"),
             connections,
         ),
-        ListKey::IbmMqQueues => (tr(lang, "Queue", "File"), messages),
+        ListKey::IbmMqQueues => (
+            tr(lang, "Queue (queue manager)", "File (gestionnaire)"),
+            messages,
+        ),
         ListKey::SipUserAgents | ListKey::SsdpServers => {
             (tr(lang, "Software", "Logiciel"), messages)
         }

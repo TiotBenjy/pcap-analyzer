@@ -15,8 +15,8 @@ expression: findings
   ],
   [
     "crackable-hashes",
-    2,
-    2
+    3,
+    3
   ],
   [
     "ibm-mq-system-channel",
@@ -30,6 +30,11 @@ expression: findings
   ],
   [
     "mqtt-sn-public",
+    1,
+    1
+  ],
+  [
+    "smb-executable-write",
     1,
     1
   ],

@@ -252,8 +252,11 @@ pub static SPECS: &[Spec] = &[
                  WHERE ts >= ?1 AND ts < ?2 GROUP BY 1",
             ),
             (
+                // The same path on two shares is two files: `\\server\share\path`, as the
+                // Documents view names them (the path alone when the share was not seen).
                 ListKey::SmbFilePaths,
-                "SELECT path, count(*) FROM smb_files WHERE ts >= ?1 AND ts < ?2 GROUP BY 1",
+                "SELECT coalesce(share || '\\' || path, path), count(*) FROM smb_files \
+                 WHERE ts >= ?1 AND ts < ?2 GROUP BY 1",
             ),
         ],
     },
@@ -430,10 +433,14 @@ pub static SPECS: &[Spec] = &[
                  WHERE first_ts < ?2 AND last_ts >= ?1 GROUP BY 1",
             ),
             (
-                // Predefined and unresolved ids by their number; the bucket of the topics beyond
-                // the bound (no type) is left out.
+                // A topic id without a name (predefined or unresolved) only means something to its
+                // gateway: `gateway id n`, never merged with the same id of another gateway. The
+                // bucket of the topics beyond the bound (no type) is left out.
                 ListKey::MqttSnTopics,
-                "SELECT coalesce(topic, 'id ' || topic_id), sum(messages) FROM mqttsn_topic_sessions \
+                "SELECT coalesce(topic, (SELECT CASE WHEN instr(s.gateway_ip, ':') > 0 \
+                   THEN '[' || s.gateway_ip || ']' ELSE s.gateway_ip END || ':' || s.gateway_port \
+                   FROM mqttsn_sessions s WHERE s.id = session_id) || ' id ' || topic_id), \
+                   sum(messages) FROM mqttsn_topic_sessions \
                  WHERE topic_type IS NOT NULL AND first_ts < ?2 AND last_ts >= ?1 GROUP BY 1",
             ),
         ],
@@ -487,9 +494,12 @@ pub static SPECS: &[Spec] = &[
                  WHERE first_ts < ?2 AND last_ts >= ?1 GROUP BY 1",
             ),
             (
-                // The empty name is the bucket of the objects beyond the bound.
+                // A queue belongs to its queue manager: `name (queue manager)`, never merged with
+                // the queue of the same name of another manager. The empty name is the bucket of
+                // the objects beyond the bound.
                 ListKey::IbmMqQueues,
-                "SELECT object_name, sum(puts + gets) FROM mq_objects \
+                "SELECT object_name || CASE WHEN object_qmgr <> '' THEN ' (' || object_qmgr || ')' \
+                   ELSE '' END, sum(puts + gets) FROM mq_objects \
                  WHERE object_name <> '' AND first_ts < ?2 AND last_ts >= ?1 GROUP BY 1",
             ),
         ],

@@ -2869,31 +2869,31 @@ expression: report
           "key": "smb_file_paths",
           "rows": [
             {
-              "label": "backups\\projects-2026-12.zip",
+              "label": "\\\\FILESRV02\\projects\\backups\\projects-2026-12.zip",
               "value": 1
             },
             {
-              "label": "badges\\new-hire.jpg",
+              "label": "\\\\FILESRV02\\projects\\badges\\new-hire.jpg",
               "value": 1
             },
             {
-              "label": "data\\readings-2026.zip",
+              "label": "\\\\FILESRV02\\projects\\data\\readings-2026.zip",
               "value": 1
             },
             {
-              "label": "plans\\site-plan.bmp",
+              "label": "\\\\FILESRV02\\projects\\plans\\site-plan.bmp",
               "value": 1
             },
             {
-              "label": "reports\\q3-board.pdf",
+              "label": "\\\\FILESRV02\\projects\\reports\\q3-board.pdf",
               "value": 1
             },
             {
-              "label": "templates\\offer-letter.docx",
+              "label": "\\\\FILESRV02\\projects\\templates\\offer-letter.docx",
               "value": 1
             },
             {
-              "label": "uploads\\notes.txt",
+              "label": "\\\\FILESRV02\\projects\\uploads\\notes.txt",
               "value": 1
             }
           ]
@@ -3246,7 +3246,7 @@ expression: report
               "value": 6
             },
             {
-              "label": "id 1",
+              "label": "82.165.30.13:1883 id 1",
               "value": 3
             },
             {
@@ -3258,23 +3258,23 @@ expression: report
               "value": 2
             },
             {
+              "label": "192.168.1.50:1884 id 20",
+              "value": 1
+            },
+            {
+              "label": "192.168.1.50:1884 id 3",
+              "value": 1
+            },
+            {
+              "label": "192.168.1.50:1884 id 42",
+              "value": 1
+            },
+            {
               "label": "bt",
               "value": 1
             },
             {
               "label": "field/soil/moisture",
-              "value": 1
-            },
-            {
-              "label": "id 20",
-              "value": 1
-            },
-            {
-              "label": "id 3",
-              "value": 1
-            },
-            {
-              "label": "id 42",
               "value": 1
             },
             {
@@ -3377,35 +3377,35 @@ expression: report
           "key": "ibm_mq_queues",
           "rows": [
             {
-              "label": "ORDERS.IN",
+              "label": "ORDERS.IN (QM1)",
               "value": 13
             },
             {
-              "label": "ORDERS.REPLY",
+              "label": "ORDERS.REPLY (QM1)",
               "value": 6
             },
             {
-              "label": "INVOICES",
+              "label": "INVOICES (QM2)",
               "value": 2
             },
             {
-              "label": "ORDERS.BULK",
+              "label": "ORDERS.BULK (QM1)",
               "value": 1
             },
             {
-              "label": "PARTNER.ORDERS",
+              "label": "PARTNER.ORDERS (QMCLOUD)",
               "value": 1
             },
             {
-              "label": "PAYROLL.REQUEST",
+              "label": "PAYROLL.REQUEST (QMZ1)",
               "value": 1
             },
             {
-              "label": "STOCK.EAST",
+              "label": "STOCK.EAST (QM1)",
               "value": 1
             },
             {
-              "label": "STOCK.WEST",
+              "label": "STOCK.WEST (QM1)",
               "value": 1
             }
           ]

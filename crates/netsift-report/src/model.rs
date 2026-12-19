@@ -440,11 +440,6 @@ pub struct ModuleData {
 }
 
 impl ModuleData {
-    /// The first metric, the count of the main item of the module (queries, transactions...).
-    pub fn main_count(&self) -> u64 {
-        self.metrics.first().map_or(0, |m| m.value)
-    }
-
     /// True when at least one figure is not zero: a module can have seen something without its
     /// main item (MQTT over TLS only, SMB host announcements without sessions...).
     pub fn seen(&self) -> bool {

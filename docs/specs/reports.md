@@ -56,7 +56,7 @@ Une section par protocole est déclarée comme des données (`collect/modules.rs
 chiffres, listes) : « non analysé » si la table manque ou a été ajoutée après l'import (ADR-013), « rien
 observé » si tous ses chiffres sont nuls (MQTT vu seulement en TLS, ou des sessions SMB chiffrées sans fichier, ne
 sont pas « rien »). Les fichiers SMB forment leur propre section (table `smb_files`, migration 2300) : une session
-importée avant P5.25 les dit « non analysés » au lieu de « rien observé ». Les sessions TLS de MQTT et d'IBM MQ sont
+importée avant P5.25 les dit « non analysés » au lieu de « rien observé ». Les listes ne fusionnent pas des éléments de contextes différents : chemins SMB préfixés par leur partage (`\\serveur\partage\chemin`), files IBM MQ suivies de leur gestionnaire, identifiants de topic MQTT-SN sans nom précédés de leur passerelle (`passerelle id n`). Les sessions TLS de MQTT et d'IBM MQ sont
 lues par les index partiels de leurs vues (`tls_sessions_mqtt`, `tls_sessions_ibm_mq`, même expression, vérifié par
 un test de plan). La synthèse lit en plus quelques chiffres transverses
 (`Observed` : noms DNS distincts, noms de serveurs joints, documents, identifiants, modules vus).
@@ -83,7 +83,7 @@ quand aucune de ses tables n'a été analysée (`cleartext-remote-access` lit Te
 | `ibm-mq-system-channel` | moyenne | connexion IBM MQ sur un canal `SYSTEM.*` non rejetée | flux, canal, gestionnaire, utilisateur |
 | `misleading-document` | moyenne | document dont extension et contenu divergent (ADR-039) | flux, fichier, format réel, type déclaré |
 | `smb1` | moyenne | session SMB1 | flux, dialecte |
-| `smb-executable-write` | moyenne | fichier écrit en SMB2/3, écriture non refusée, dont le nom finit par une extension de programme ou de script (`EXECUTABLE_EXTENSIONS` : exe, dll, ps1, bat, vbs, msi...), ou dont le contenu est un programme (PE, ELF, Mach-O), ou écrit sur un partage d'administration (`ADMIN$`, lettre de lecteur suivie de `$`) ; fichier ponctuel (`ts`, première donnée) | flux, partage, fichier, format réel |
+| `smb-executable-write` | moyenne | fichier écrit en SMB2/3, écriture non refusée, dont le nom finit par une extension de programme ou de script (`EXECUTABLE_EXTENSIONS` : exe, dll, ps1, bat, vbs, msi..., lue dans les 16 derniers caractères du chemin ; pas `lnk`, que les profils itinérants et la redirection de dossiers écrivent sans cesse ; un flux de données alternatif `a.exe:flux` n'est pas vu), ou dont le contenu est un programme (PE, ELF, Mach-O), ou écrit sur un partage d'administration (`ADMIN$`, lettre de lecteur suivie de `$`) ; fichier ponctuel (`ts`, première donnée) | flux, partage, fichier, format réel |
 | `arp-conflict` | moyenne | adresse IPv4 liée à plusieurs MAC sur la période | trame du premier message ARP de l'adresse dans la période, MAC |
 
 Les numéros de trame sont ceux de l'application (à partir de 0 dans l'ordre de lecture ; Wireshark

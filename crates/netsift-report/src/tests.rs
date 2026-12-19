@@ -274,6 +274,21 @@ fn messaging_and_files() -> Scenario {
     netsift_fixtures::mqtt_ws::mqtt_ws_showcase(&mut sc);
     netsift_fixtures::mqtt_sn::mqtt_sn_showcase(&mut sc);
     netsift_fixtures::ibm_mq::ibm_mq_showcase(&mut sc);
+    // A service program copied to the administrative share, as remote execution tools do.
+    {
+        use netsift_fixtures::smb_files::{SmbClient, smb_hosts};
+        let mut c = SmbClient::connect(
+            &mut sc,
+            smb_hosts::workstation(),
+            smb_hosts::file_server(),
+            "admin",
+            r"\\FILESRV02\ADMIN$",
+        );
+        let mut program = b"MZ".to_vec();
+        program.resize(4096, 0);
+        c.write_file("PSEXESVC.exe", &program);
+        c.finish();
+    }
     sc
 }
 
@@ -456,6 +471,49 @@ fn smb_files_and_messaging_follow_the_range() {
     assert!(html.contains(strings_en().nothing_seen));
 }
 
+/// A session older than the SMB file extraction: `smb_files` added after its import is "not
+/// analyzed", never "nothing seen", and its rule is skipped.
+#[test]
+fn smb_files_added_after_the_import_are_not_analyzed() {
+    let (_t, s) = handmade();
+    s.conn()
+        .execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, 'smb_files')",
+            [netsift_store::session::TABLES_ADDED_AFTER_IMPORT],
+        )
+        .unwrap();
+    // A row the rule would count if the table were read.
+    s.conn()
+        .execute_batch(
+            "INSERT INTO smb_files (flow_id, seq, ts, end_ts, client_ip, server_ip, path, \
+               direction, status) VALUES (3, 1, 1500, 1500, '10.0.0.1', '203.0.113.7', 'x.exe', \
+               'write', 'complete');",
+        )
+        .unwrap();
+    let options = ReportOptions::new(ReportKind::Technical, Lang::En)
+        .with_sections([Section::Findings, Section::Files]);
+    let (r, html) = generate(s.conn(), &options);
+    let files = r
+        .modules
+        .iter()
+        .find(|m| m.module == model::Module::SmbFiles)
+        .unwrap();
+    assert!(!files.analyzed);
+    assert!(files.metrics.is_empty() && files.lists.is_empty());
+    assert!(html.contains(strings_en().not_analyzed));
+    assert!(
+        r.findings
+            .iter()
+            .all(|f| f.rule != model::RuleId::SmbExecutableWrite)
+    );
+    assert!(
+        r.observed
+            .modules
+            .iter()
+            .all(|(m, _)| *m != model::Module::SmbFiles)
+    );
+}
+
 fn strings_en() -> &'static i18n::Strings {
     i18n::strings(Lang::En)
 }
@@ -539,7 +597,8 @@ fn the_range_filters_records_and_folded_items() {
         r.modules
             .iter()
             .find(|m| m.module == model::Module::Dns)
-            .map(model::ModuleData::main_count)
+            .and_then(|m| m.metrics.first())
+            .map(|m| m.value)
     };
     assert_eq!(dns(&all), Some(1));
 

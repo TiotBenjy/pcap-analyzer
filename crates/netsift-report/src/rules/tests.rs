@@ -426,6 +426,9 @@ fn smb_files_sql(files: &[SmbFile<'_>]) -> String {
 fn programs_written_over_smb() {
     const PE: &str = "application/vnd.microsoft.portable-executable";
     let (_t, s) = session();
+    // Very long names: only the end of the path is read for the extension.
+    let long_program = format!("{}.exe", "a".repeat(20_000));
+    let long_name = format!(r"v1.0\{}", "b".repeat(20_000));
     let rows = smb_files_sql(&[
         // Program by its extension (any case), on an ordinary share.
         (1, r"\\FS\tools", r"bin\Setup.EXE", "write", "complete", ""),
@@ -456,11 +459,30 @@ fn programs_written_over_smb() {
             "",
         ),
         (10, "", "exec.txt", "write", "complete", ""),
+        // Counted: a program with a very long name.
+        (11, r"\\FS\projects", &long_program, "write", "complete", ""),
+        // Not counted: a long name without extension, a shortcut, an alternate data stream (a
+        // limit of the rule: the stream name hides the extension).
+        (12, r"\\FS\projects", &long_name, "write", "complete", ""),
+        (13, r"\\FS\projects", "Desktop.lnk", "write", "complete", ""),
+        (
+            14,
+            r"\\FS\projects",
+            "a.exe:payload",
+            "write",
+            "complete",
+            "",
+        ),
     ]);
     s.conn().execute_batch(&rows).unwrap();
     let (n, ev) = run(&s, RuleId::SmbExecutableWrite, ALL);
-    assert_eq!(n, 4);
-    let files: Vec<_> = ev.iter().map(|e| fact_of(e, FactKey::File)).collect();
+    assert_eq!(n, 5);
+    assert_eq!(ev[4].flow, Some(111), "the program with a long name");
+    let files: Vec<_> = ev
+        .iter()
+        .take(4)
+        .map(|e| fact_of(e, FactKey::File))
+        .collect();
     assert_eq!(
         files,
         [
@@ -486,7 +508,7 @@ fn programs_written_over_smb() {
         2
     );
     assert_eq!(
-        run(&s, RuleId::SmbExecutableWrite, TimeRange::new(41, 200)).0,
+        run(&s, RuleId::SmbExecutableWrite, TimeRange::new(41, 105)).0,
         0
     );
 }

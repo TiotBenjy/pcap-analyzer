@@ -584,27 +584,18 @@ fn session_timings() {
         }
     }
     conn.execute_batch("COMMIT; ANALYZE").unwrap();
+    crate::testutil::keep(&conn, "ftp");
     for (name, range) in [
         ("whole", None),
         ("1 h", TimeRange::new(total / 2, total / 2 + 3_600 * S)),
         ("half", TimeRange::new(total / 4, total * 3 / 4)),
         ("6 days", TimeRange::new(total / 14, total * 13 / 14)),
     ] {
-        let time = |f: &dyn Fn()| {
-            let mut v: Vec<std::time::Duration> = (0..5)
-                .map(|_| {
-                    let t = std::time::Instant::now();
-                    f();
-                    t.elapsed()
-                })
-                .collect();
-            v.sort();
-            v[2]
-        };
-        let stats_time = time(&|| {
+        let time = |label: &str, f: &dyn Fn()| crate::testutil::time(name, label, f);
+        time("stats", &|| {
             stats(&conn, range).unwrap();
         });
-        let sessions_time = time(&|| {
+        time("sessions page + count", &|| {
             let f = FtpSessionFilter {
                 range,
                 ..FtpSessionFilter::default()
@@ -612,15 +603,11 @@ fn session_timings() {
             sessions_page(&conn, &f, &PageRequest::first(100)).unwrap();
             count_sessions(&conn, &f).unwrap();
         });
-        let client = time(&|| {
+        time("host page, client", &|| {
             crate::host_files::host_files(&conn, "10.0.0.42".parse().unwrap(), range).unwrap();
         });
-        let server = time(&|| {
+        time("host page, server", &|| {
             crate::host_files::host_files(&conn, "172.16.0.42".parse().unwrap(), range).unwrap();
         });
-        println!(
-            "{name}: stats {stats_time:?}, sessions {sessions_time:?}, host page client \
-             {client:?}, server {server:?}"
-        );
     }
 }

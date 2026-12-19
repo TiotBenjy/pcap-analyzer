@@ -666,113 +666,108 @@ fn timings() {
         .query_row("SELECT count(*) FROM eth_macs", [], |r| r.get(0))
         .unwrap();
     println!("{rows} addresses, {FRAMES} frames");
+    crate::testutil::keep(&conn, "ethernet");
     for (name, range) in [
         ("whole", None),
         ("1 h", TimeRange::new(total / 2, total / 2 + 3_600 * S)),
         ("half", TimeRange::new(total / 4, total * 3 / 4)),
         ("6 days", TimeRange::new(total / 14, total * 13 / 14)),
     ] {
-        let time = |f: &dyn Fn()| {
-            let mut v: Vec<std::time::Duration> = (0..5)
-                .map(|_| {
-                    let t = std::time::Instant::now();
-                    f();
-                    t.elapsed()
-                })
-                .collect();
-            v.sort();
-            v[2]
-        };
-        let stats = time(&|| {
+        let time = |label: &str, f: &dyn Fn()| crate::testutil::time(name, label, f);
+        time("stats", &|| {
             counts(&conn, range).unwrap();
             vendor_counts(&conn, 12, range).unwrap();
             ethertypes(&conn, range).unwrap();
             vlans(&conn, range).unwrap();
         });
-        let mac_list = |filter: MacFilter, sort: MacSort| {
+        let mac_list = |label: &str, filter: MacFilter, sort: MacSort| {
             let filter = MacFilter { range, ..filter };
-            time(&|| {
+            time(label, &|| {
                 macs_page(&conn, &filter, sort, &PageRequest::first(100)).unwrap();
                 count_macs(&conn, &filter).unwrap();
-            })
+            });
         };
-        let pair_list = |filter: PairFilter, sort: PairSort| {
+        let pair_list = |label: &str, filter: PairFilter, sort: PairSort| {
             let filter = PairFilter { range, ..filter };
-            time(&|| {
+            time(label, &|| {
                 pairs_page(&conn, &filter, sort, &PageRequest::first(100)).unwrap();
                 count_pairs(&conn, &filter).unwrap();
-            })
+            });
         };
         let text = |s: &str| Some(s.to_owned());
-        println!(
-            "{name}: stats {stats:?}, macs {:?}, unicast by bytes {:?}, q oui {:?}, q vendor {:?}, \
-             vendor filter {:?}, local {:?}, vlan {:?}; pairs {:?}, last seen + q {:?}, mac {:?}, \
-             ethertype {:?}",
-            mac_list(MacFilter::default(), MacSort::Frames),
-            mac_list(
-                MacFilter {
-                    class: Some(MacClass::Unicast),
-                    ..MacFilter::default()
-                },
-                MacSort::Bytes
-            ),
-            mac_list(
-                MacFilter {
-                    q: text("08-00-27"),
-                    ..MacFilter::default()
-                },
-                MacSort::Frames
-            ),
-            mac_list(
-                MacFilter {
-                    q: text("Vendor 7"),
-                    ..MacFilter::default()
-                },
-                MacSort::Frames
-            ),
-            mac_list(
-                MacFilter {
-                    vendor: Some(VendorKey::Named("Vendor 12".to_owned())),
-                    ..MacFilter::default()
-                },
-                MacSort::Frames
-            ),
-            mac_list(
-                MacFilter {
-                    class: Some(MacClass::Local),
-                    ..MacFilter::default()
-                },
-                MacSort::LastSeen
-            ),
-            mac_list(
-                MacFilter {
-                    vlan: text("10"),
-                    ..MacFilter::default()
-                },
-                MacSort::Frames
-            ),
-            pair_list(PairFilter::default(), PairSort::Frames),
-            pair_list(
-                PairFilter {
-                    q: text("08:00:27:00:00:0"),
-                    ..PairFilter::default()
-                },
-                PairSort::LastSeen
-            ),
-            pair_list(
-                PairFilter {
-                    mac: text("08:00:27:00:00:01"),
-                    ..PairFilter::default()
-                },
-                PairSort::Frames
-            ),
-            pair_list(
-                PairFilter {
-                    ethertype: Some(0x86dd),
-                    ..PairFilter::default()
-                },
-                PairSort::Frames
-            ),
+        mac_list("macs", MacFilter::default(), MacSort::Frames);
+        mac_list(
+            "unicast by bytes",
+            MacFilter {
+                class: Some(MacClass::Unicast),
+                ..MacFilter::default()
+            },
+            MacSort::Bytes,
+        );
+        mac_list(
+            "q oui",
+            MacFilter {
+                q: text("08-00-27"),
+                ..MacFilter::default()
+            },
+            MacSort::Frames,
+        );
+        mac_list(
+            "q vendor",
+            MacFilter {
+                q: text("Vendor 7"),
+                ..MacFilter::default()
+            },
+            MacSort::Frames,
+        );
+        mac_list(
+            "vendor filter",
+            MacFilter {
+                vendor: Some(VendorKey::Named("Vendor 12".to_owned())),
+                ..MacFilter::default()
+            },
+            MacSort::Frames,
+        );
+        mac_list(
+            "local by last seen",
+            MacFilter {
+                class: Some(MacClass::Local),
+                ..MacFilter::default()
+            },
+            MacSort::LastSeen,
+        );
+        mac_list(
+            "vlan",
+            MacFilter {
+                vlan: text("10"),
+                ..MacFilter::default()
+            },
+            MacSort::Frames,
+        );
+        pair_list("pairs", PairFilter::default(), PairSort::Frames);
+        pair_list(
+            "pairs by last seen + q",
+            PairFilter {
+                q: text("08:00:27:00:00:0"),
+                ..PairFilter::default()
+            },
+            PairSort::LastSeen,
+        );
+        pair_list(
+            "pairs of a mac",
+            PairFilter {
+                mac: text("08:00:27:00:00:01"),
+                ..PairFilter::default()
+            },
+            PairSort::Frames,
+        );
+        pair_list(
+            "pairs of an ethertype",
+            PairFilter {
+                ethertype: Some(0x86dd),
+                ..PairFilter::default()
+            },
+            PairSort::Frames,
         );
     }
 }

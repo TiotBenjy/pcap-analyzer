@@ -636,39 +636,30 @@ fn reflection_timings() {
         .unwrap();
     }
     conn.execute_batch("COMMIT; ANALYZE").unwrap();
+    crate::testutil::keep(&conn, "ssdp");
     for (name, range) in [
         ("whole", None),
         ("1 h", TimeRange::new(total / 2, total / 2 + 3_600 * S)),
         ("half", TimeRange::new(total / 4, total * 3 / 4)),
         ("6 days", TimeRange::new(total / 14, total * 13 / 14)),
     ] {
-        let time = |f: &dyn Fn()| {
-            let mut v: Vec<std::time::Duration> = (0..5)
-                .map(|_| {
-                    let t = std::time::Instant::now();
-                    f();
-                    t.elapsed()
-                })
-                .collect();
-            v.sort();
-            v[2]
-        };
-        let stats_time = time(&|| {
+        let time = |label: &str, f: &dyn Fn()| crate::testutil::time(name, label, f);
+        time("stats", &|| {
             stats(&conn, 10, range).unwrap();
         });
-        let devices_time = time(&|| {
+        time("devices page + targets + count", &|| {
             let page = devices_page(&conn, None, range, &PageRequest::first(200)).unwrap();
             devices_targets(&conn, &page.items, 16).unwrap();
             count_devices(&conn, None, range).unwrap();
         });
-        let devices_before = time(&|| {
+        time("devices, one query of targets per device", &|| {
             let page = devices_page(&conn, None, range, &PageRequest::first(200)).unwrap();
             for d in &page.items {
                 device_targets(&conn, &d.uuid, d.ip, 16);
             }
             count_devices(&conn, None, range).unwrap();
         });
-        let messages_time = time(&|| {
+        time("messages page + count", &|| {
             let filter = SsdpMessageFilter {
                 range,
                 ..SsdpMessageFilter::default()
@@ -676,9 +667,5 @@ fn reflection_timings() {
             messages_page(&conn, &filter, &PageRequest::first(200)).unwrap();
             count_messages(&conn, &filter).unwrap();
         });
-        println!(
-            "{name}: stats {stats_time:?}, devices {devices_time:?} (one query per device: \
-             {devices_before:?}), messages {messages_time:?}"
-        );
     }
 }

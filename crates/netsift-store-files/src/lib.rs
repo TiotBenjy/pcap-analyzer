@@ -8,6 +8,8 @@ pub mod ftp;
 pub mod host_files;
 pub mod objects;
 pub mod smb;
+#[cfg(test)]
+mod testutil;
 
 // The modules of the core, under the paths the modules of this crate use.
 use netsift_store_core::{finalize, query, range, records};

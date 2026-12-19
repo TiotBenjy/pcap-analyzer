@@ -336,23 +336,14 @@ fn timings() {
         row.insert(&conn).unwrap();
     }
     conn.execute_batch("COMMIT; ANALYZE").unwrap();
+    crate::testutil::keep(&conn, "arp");
     for (name, range) in [
         ("whole", None),
         ("1 h", TimeRange::new(total / 2, total / 2 + 3_600 * S)),
         ("half", TimeRange::new(total / 4, total * 3 / 4)),
         ("6 days", TimeRange::new(total / 14, total * 13 / 14)),
     ] {
-        let time = |label: &str, f: &dyn Fn()| {
-            let mut v: Vec<std::time::Duration> = (0..3)
-                .map(|_| {
-                    let t = std::time::Instant::now();
-                    f();
-                    t.elapsed()
-                })
-                .collect();
-            v.sort();
-            println!("{name}: {label} {:?}", v[1]);
-        };
+        let time = |label: &str, f: &dyn Fn()| crate::testutil::time(name, label, f);
         time("kinds + period", &|| {
             kind_counts(&conn, range).unwrap();
             period(&conn, range).unwrap();

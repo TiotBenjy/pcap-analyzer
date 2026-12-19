@@ -921,6 +921,8 @@ pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
     ],
     reads: &["conversations", "hosts", "host_traffic"],
     run: finalize,
+    // Over the whole session after an append: the bounded graph is chosen among every host (P6.7).
+    incremental: None,
 };
 
 /// The end-of-import step that fills the tables read by [`graph`] (ADR-014).

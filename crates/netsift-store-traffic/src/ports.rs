@@ -199,6 +199,8 @@ pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
     fills: &["open_port_hosts"],
     reads: &["open_ports", "hosts"],
     run: finalize,
+    // Over the whole session after an append (P6.7).
+    incremental: None,
 };
 
 /// End-of-import step `ports` ([`FINALIZER`]): the number of open

@@ -11,6 +11,10 @@
 //! is reported, its marker stays absent, and the next run (at the next opening of the session)
 //! tries again.
 //!
+//! After an append (ADR-040), a step that has an incremental form ([`Finalizer::incremental`]) and
+//! was done before the append derives only what the new rows change, from the base the append
+//! recorded ([`crate::append::AppendBase`], P6.7); the others run again over the whole session.
+//!
 //! Cost: each step is set-based SQL over its own tables (the DNS one is linear in the
 //! transactions, plus one indexed lookup per group query). [`run_steps`]
 //! reports the step running and the number of steps done: the writer publishes it, and the
@@ -18,6 +22,7 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::append::AppendBase;
 use crate::error::Result;
 
 /// End-of-import step of an analyzer.
@@ -39,6 +44,11 @@ pub struct Finalizer {
     /// The step, run inside a transaction (it must not control transactions itself).
     /// Idempotent, independent of the arrival order of the records.
     pub run: fn(&Connection) -> Result<()>,
+    /// Incremental form of `run` after an append (P6.7), same transaction: given what the session
+    /// held when the append started ([`AppendBase`]), with the step done then, it derives only what
+    /// the rows added since change, and leaves the tables `run` would leave. `None`: the step runs
+    /// in full after every append.
+    pub incremental: Option<fn(&Connection, &AppendBase) -> Result<()>>,
 }
 
 impl Finalizer {
@@ -80,11 +90,16 @@ pub struct FinalizeReport {
     pub skipped: Vec<&'static str>,
     /// Wall-clock time of every step run (succeeded or failed), in order.
     pub timings: Vec<(&'static str, std::time::Duration)>,
+    /// Steps run from the base of an append ([`Finalizer::incremental`]), in order.
+    pub incremental: Vec<&'static str>,
+    /// The run stopped before its pending steps because an append started meanwhile
+    /// ([`run_steps_unless_appending`]): its writer runs them.
+    pub stopped: bool,
 }
 
 impl FinalizeReport {
     pub fn is_complete(&self) -> bool {
-        self.failed.is_empty() && self.skipped.is_empty()
+        self.failed.is_empty() && self.skipped.is_empty() && !self.stopped
     }
 }
 
@@ -123,11 +138,33 @@ pub fn steps_complete(conn: &Connection, steps: &[Finalizer]) -> Result<bool> {
 /// with its marker, calling `progress` before each pending step and once after the last one
 /// (`step` = `None`, `done` = `total`). Idempotent: a second call does nothing. Errors of a step
 /// are reported in the result; only an error outside the steps (reading `meta`) is returned.
-/// Requires a writable connection outside any transaction.
+/// Requires a writable connection outside any transaction. A step owed by an append runs from its
+/// base when it can ([`Finalizer::incremental`]).
 pub fn run_steps(
     conn: &Connection,
     steps: &[Finalizer],
     progress: &mut dyn FnMut(StepProgress),
+) -> Result<FinalizeReport> {
+    run_steps_with(conn, steps, progress, false)
+}
+
+/// [`run_steps`] for an opening of the session (ADR-014, ADR-040): stops before the next step as
+/// soon as an append runs (`import.append_running`), checked in the transaction of each step,
+/// which holds the write lock from its start: an append that starts after a check
+/// (`append::begin`, which takes the same lock) only does so once that step is committed, and no
+/// step of the opening runs while its writer writes (`stopped` in the report).
+pub fn run_steps_unless_appending(
+    conn: &Connection,
+    steps: &[Finalizer],
+) -> Result<FinalizeReport> {
+    run_steps_with(conn, steps, &mut |_| {}, true)
+}
+
+fn run_steps_with(
+    conn: &Connection,
+    steps: &[Finalizer],
+    progress: &mut dyn FnMut(StepProgress),
+    unless_appending: bool,
 ) -> Result<FinalizeReport> {
     let mut done = finalizers_done(conn)?;
     let mut report = FinalizeReport::default();
@@ -153,22 +190,29 @@ pub fn run_steps(
             total,
             step: Some(step.id),
         });
-        // Older versions of the same step are replaced by the new marker.
-        let mut next: Vec<String> = done
-            .iter()
-            .filter(|m| m.split(':').next() != Some(step.id))
-            .cloned()
-            .collect();
-        next.push(marker);
         let started = std::time::Instant::now();
-        let outcome = run_one(conn, step, &next.join(","));
-        report.timings.push((step.id, started.elapsed()));
+        let outcome = run_one(conn, step, unless_appending);
         match outcome {
-            Ok(()) => {
-                done = next;
+            Ok(Outcome::Ran {
+                markers,
+                incremental,
+            }) => {
+                report.timings.push((step.id, started.elapsed()));
+                done = markers;
                 report.ran.push(step.id);
+                if incremental {
+                    report.incremental.push(step.id);
+                }
             }
-            Err(e) => report.failed.push((step.id, e.to_string())),
+            Ok(Outcome::AlreadyDone { markers }) => done = markers,
+            Ok(Outcome::Appending) => {
+                report.stopped = true;
+                break;
+            }
+            Err(e) => {
+                report.timings.push((step.id, started.elapsed()));
+                report.failed.push((step.id, e.to_string()));
+            }
         }
         finished += 1;
     }
@@ -180,21 +224,70 @@ pub fn run_steps(
     Ok(report)
 }
 
-fn run_one(conn: &Connection, step: &Finalizer, markers: &str) -> Result<()> {
-    conn.execute_batch("BEGIN")?;
-    let result = (step.run)(conn).and_then(|()| {
+/// What [`run_one`] did.
+enum Outcome {
+    /// The step ran (from the base of an append when `incremental`); `markers` are those now
+    /// recorded.
+    Ran {
+        markers: Vec<String>,
+        incremental: bool,
+    },
+    /// Another connection ran it meanwhile.
+    AlreadyDone { markers: Vec<String> },
+    /// An append runs: nothing done.
+    Appending,
+}
+
+/// Runs one step in a transaction that takes the write lock first, with what it reads of `meta`
+/// (markers, bases of appends) read inside it.
+fn run_one(conn: &Connection, step: &Finalizer, unless_appending: bool) -> Result<Outcome> {
+    conn.execute_batch("BEGIN IMMEDIATE")?;
+    let result = (|| -> Result<Outcome> {
+        if unless_appending && crate::append::is_running(conn)? {
+            return Ok(Outcome::Appending);
+        }
+        let done = finalizers_done(conn)?;
+        let marker = step.marker();
+        if done.contains(&marker) {
+            return Ok(Outcome::AlreadyDone { markers: done });
+        }
+        let base = crate::append::base_of(conn, step)?;
+        let incremental = match (step.incremental, &base) {
+            (Some(run), Some(base)) => {
+                run(conn, base)?;
+                true
+            }
+            _ => {
+                (step.run)(conn)?;
+                false
+            }
+        };
+        crate::append::forget_step(conn, step.id)?;
         unlist_filled(conn, step)?;
+        // Older versions of the same step are replaced by the new marker.
+        let mut markers: Vec<String> = done
+            .into_iter()
+            .filter(|m| m.split(':').next() != Some(step.id))
+            .collect();
+        markers.push(marker);
         conn.execute(
             "INSERT INTO meta (key, value) VALUES (?1, ?2) \
              ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            params![MARKER_KEY, markers],
+            params![MARKER_KEY, markers.join(",")],
         )?;
-        Ok(())
-    });
+        Ok(Outcome::Ran {
+            markers,
+            incremental,
+        })
+    })();
     match result {
-        Ok(()) => {
+        Ok(outcome @ Outcome::Ran { .. }) => {
             conn.execute_batch("COMMIT")?;
-            Ok(())
+            Ok(outcome)
+        }
+        Ok(other) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            Ok(other)
         }
         Err(e) => {
             let _ = conn.execute_batch("ROLLBACK");
@@ -277,6 +370,7 @@ mod tests {
                 fills: &[],
                 reads: &[],
                 run: ok,
+                incremental: None,
             },
             Finalizer {
                 id: "broken",
@@ -285,6 +379,7 @@ mod tests {
                 fills: &[],
                 reads: &[],
                 run: fails,
+                incremental: None,
             },
             Finalizer {
                 id: "dependent",
@@ -293,6 +388,7 @@ mod tests {
                 fills: &[],
                 reads: &[],
                 run: ok,
+                incremental: None,
             },
         ];
         let mut seen = Vec::new();
@@ -360,6 +456,7 @@ mod tests {
             fills: &[],
             reads: &[],
             run: ok,
+            incremental: None,
         };
         assert!(!servers.done(conn).unwrap(), "the current version is 3");
         set("servers:10");
@@ -373,6 +470,160 @@ mod tests {
         assert!(!step_done_since(conn, "nope", 0).unwrap());
     }
 
+    fn record(conn: &Connection, key: &str) -> Result<()> {
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, '1') \
+             ON CONFLICT (key) DO UPDATE SET value = value + 1",
+            [key],
+        )?;
+        Ok(())
+    }
+
+    fn full(conn: &Connection) -> Result<()> {
+        record(conn, "full")
+    }
+
+    fn since(conn: &Connection, base: &AppendBase) -> Result<()> {
+        record(conn, &format!("since.{}", base.frame))
+    }
+
+    const STEP: Finalizer = Finalizer {
+        id: "step",
+        version: 1,
+        after: &[],
+        fills: &[],
+        reads: &[],
+        run: full,
+        incremental: Some(since),
+    };
+
+    #[test]
+    fn a_step_done_before_an_append_runs_from_its_base() {
+        let (_dir, session) = session();
+        let conn = session.conn();
+        let plain = Finalizer {
+            id: "plain",
+            incremental: None,
+            ..STEP
+        };
+        let steps = [STEP, plain];
+        run_steps(conn, &steps, &mut |_| {}).unwrap();
+        assert_eq!(meta(conn, "full").as_deref(), Some("2"));
+        crate::append::begin(conn, false, 100, 1).unwrap();
+        assert!(meta(conn, crate::append::BASES_KEY).is_some());
+        let report = run_steps(conn, &steps, &mut |_| {}).unwrap();
+        assert_eq!(report.ran, ["step", "plain"]);
+        assert_eq!(report.incremental, ["step"]);
+        assert_eq!(meta(conn, "since.100").as_deref(), Some("1"));
+        assert_eq!(meta(conn, "full").as_deref(), Some("3"), "plain in full");
+        assert_eq!(
+            meta(conn, crate::append::BASES_KEY),
+            None,
+            "every entry used"
+        );
+
+        // A step not done when an append starts (failed, new version) has no base: in full.
+        conn.execute(
+            "UPDATE meta SET value = 'plain:1' WHERE key = ?1",
+            [MARKER_KEY],
+        )
+        .unwrap();
+        crate::append::begin(conn, false, 200, 2).unwrap();
+        let report = run_steps(conn, &steps, &mut |_| {}).unwrap();
+        assert_eq!(report.ran, ["step", "plain"]);
+        assert!(report.incremental.is_empty());
+        assert_eq!(meta(conn, "full").as_deref(), Some("5"));
+    }
+
+    #[test]
+    fn a_step_owed_by_an_earlier_append_keeps_its_older_base() {
+        let (_dir, session) = session();
+        let conn = session.conn();
+        let other = Finalizer {
+            id: "other",
+            ..STEP
+        };
+        let steps = [STEP, other];
+        run_steps(conn, &steps, &mut |_| {}).unwrap();
+        let set_next_frame = |n: &str| {
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2) \
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                params![crate::append::NEXT_FRAME_KEY, n],
+            )
+            .unwrap();
+        };
+        set_next_frame("100");
+        crate::append::begin(conn, false, 100, 1).unwrap();
+        // The first append ended (next frame written) and only `other` ran since, then another
+        // append starts: `step` still owes the rows from the first base.
+        set_next_frame("150");
+        run_steps(conn, &steps[1..], &mut |_| {}).unwrap();
+        crate::append::begin(conn, false, 150, 2).unwrap();
+        let report = run_steps(conn, &steps, &mut |_| {}).unwrap();
+        assert_eq!(report.incremental, ["step", "other"]);
+        assert_eq!(meta(conn, "since.100").as_deref(), Some("2"));
+        assert_eq!(meta(conn, "since.150").as_deref(), Some("1"));
+
+        // After an interrupted run (no next frame index), what was owed runs in full.
+        run_steps(conn, &steps[1..], &mut |_| {}).unwrap();
+        conn.execute("DELETE FROM meta WHERE key = ?1", [MARKER_KEY])
+            .unwrap();
+        run_steps(conn, &steps[1..], &mut |_| {}).unwrap();
+        set_next_frame("200");
+        crate::append::begin(conn, false, 200, 3).unwrap();
+        let owed = meta(conn, crate::append::BASES_KEY).unwrap();
+        assert!(
+            owed.contains("\"other:1\"") && !owed.contains("\"step:1\""),
+            "{owed}"
+        );
+        conn.execute(
+            "DELETE FROM meta WHERE key = ?1",
+            [crate::append::NEXT_FRAME_KEY],
+        )
+        .unwrap();
+        crate::append::begin(conn, false, 250, 4).unwrap();
+        assert_eq!(meta(conn, crate::append::BASES_KEY), None);
+        let report = run_steps(conn, &steps, &mut |_| {}).unwrap();
+        assert!(report.incremental.is_empty());
+    }
+
+    #[test]
+    fn an_opening_stops_its_steps_once_an_append_started() {
+        let (_dir, session) = session();
+        let conn = session.conn();
+        // The first step ends just as an append begins (it takes the write lock once the step
+        // commits): the next steps are left to its writer.
+        fn starts_an_append(conn: &Connection) -> Result<()> {
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, '1')",
+                [crate::append::RUNNING_KEY],
+            )?;
+            Ok(())
+        }
+        let steps = [
+            Finalizer {
+                id: "first",
+                run: starts_an_append,
+                incremental: None,
+                ..STEP
+            },
+            Finalizer {
+                id: "second",
+                incremental: None,
+                ..STEP
+            },
+        ];
+        let report = run_steps_unless_appending(conn, &steps).unwrap();
+        assert_eq!(report.ran, ["first"]);
+        assert!(report.stopped && !report.is_complete());
+        assert_eq!(meta(conn, "full"), None);
+        // The writer of the append runs them whatever the flag.
+        let report = run_steps(conn, &steps, &mut |_| {}).unwrap();
+        assert_eq!(report.ran, ["second"]);
+        assert_eq!(meta(conn, "full").as_deref(), Some("1"));
+    }
+
     #[test]
     fn a_new_version_replays_the_step() {
         let (_dir, session) = session();
@@ -384,6 +635,7 @@ mod tests {
             fills: &[],
             reads: &[],
             run: ok,
+            incremental: None,
         }];
         run_steps(conn, &v1, &mut |_| {}).unwrap();
         let v2 = [Finalizer {

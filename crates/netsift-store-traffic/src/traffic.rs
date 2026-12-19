@@ -161,17 +161,54 @@ pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
     fills: &["timeseries_minute", "timeseries_hour"],
     reads: &["timeseries"],
     run: finalize,
+    incremental: Some(finalize_since),
 };
 
 /// End-of-import step `timeseries` ([`FINALIZER`]): rebuilds the
 /// minute and hour tables and the totals, in the transaction of the caller. Idempotent.
+pub(crate) fn finalize(conn: &Connection) -> Result<()> {
+    fold_from(conn, None)
+}
+
+/// Incremental form of [`finalize`] after an append (P6.7): every packet of the append is at or
+/// after the earliest packet of its chunks (`chunks.first_ts` of the chunks from `base.chunk`, the
+/// earliest packet of each chunk once read), so only the hours from that one are folded again, and
+/// the totals summed over the hour table. Without the statistics of those chunks (append stopped by
+/// a crash: `import.next_frame` absent, ADR-040), the whole table is folded.
+fn finalize_since(conn: &Connection, base: &crate::append::AppendBase) -> Result<()> {
+    if crate::query::get_meta(conn, crate::append::NEXT_FRAME_KEY)?.is_none() {
+        return finalize(conn);
+    }
+    let first: Option<i64> = conn.query_row(
+        "SELECT min(first_ts) FROM chunks WHERE id >= ?1",
+        [base.chunk],
+        |r| r.get(0),
+    )?;
+    // No packet added: nothing changed.
+    let Some(first) = first else {
+        return Ok(());
+    };
+    let (_, hour) = ROLLUPS[1];
+    let from = first
+        .div_euclid(1_000_000_000)
+        .div_euclid(hour)
+        .saturating_mul(hour);
+    fold_from(conn, Some(from))
+}
+
+/// Folds the seconds from `from` (a whole hour, every one when `None`) into the minute and hour
+/// tables, replacing their rows from there, then records the totals.
 ///
 /// One scan of `timeseries` in key order (bucket, then label): bucket starts of every level
 /// only grow, so each level keeps the sums of its current bucket only (memory bounded by the
 /// number of labels) and inserts rows in key order.
-pub(crate) fn finalize(conn: &Connection) -> Result<()> {
+fn fold_from(conn: &Connection, from: Option<i64>) -> Result<()> {
+    let from_s = from.unwrap_or(i64::MIN);
     for (table, _) in ROLLUPS {
-        conn.execute(&format!("DELETE FROM {table}"), [])?;
+        conn.execute(
+            &format!("DELETE FROM {table} WHERE bucket_s >= ?1"),
+            [from_s],
+        )?;
     }
     let mut minute = conn.prepare_cached(
         "INSERT INTO timeseries_minute (bucket_s, proto, bytes, packets) VALUES (?1, ?2, ?3, ?4)",
@@ -186,9 +223,10 @@ pub(crate) fn finalize(conn: &Connection) -> Result<()> {
     });
     let (mut total_bytes, mut total_packets) = (0u64, 0u64);
     let mut read = conn.prepare(
-        "SELECT bucket_s, proto, bytes, packets FROM timeseries ORDER BY bucket_s, proto",
+        "SELECT bucket_s, proto, bytes, packets FROM timeseries WHERE bucket_s >= ?1 \
+         ORDER BY bucket_s, proto",
     )?;
-    let mut rows = read.query([])?;
+    let mut rows = read.query([from_s])?;
     while let Some(row) = rows.next()? {
         let bucket_s: i64 = row.get(0)?;
         let proto = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
@@ -203,6 +241,16 @@ pub(crate) fn finalize(conn: &Connection) -> Result<()> {
     let [m, h] = &mut folds;
     m.flush(&mut minute)?;
     h.flush(&mut hour)?;
+    if from.is_some() {
+        // The hours before `from` are unchanged: their sums plus those just folded.
+        let (bytes, packets): (Option<i64>, Option<i64>) = conn.query_row(
+            "SELECT sum(bytes), sum(packets) FROM timeseries_hour WHERE bucket_s < ?1",
+            [from_s],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        total_bytes = total_bytes.saturating_add(unsigned(bytes.unwrap_or(0)));
+        total_packets = total_packets.saturating_add(unsigned(packets.unwrap_or(0)));
+    }
     for (key, value) in [
         (TOTAL_BYTES_META, total_bytes),
         (TOTAL_PACKETS_META, total_packets),

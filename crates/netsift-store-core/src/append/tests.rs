@@ -88,7 +88,7 @@ fn an_interrupted_run_rebuilds_the_next_frame_from_the_rows() {
     let (_dir, session) = session();
     let conn = session.conn();
     imported(conn);
-    begin(conn, false).unwrap();
+    begin(conn, false, 20, 2).unwrap();
     // The interrupted append wrote a flow and an ARP message past the previous frames, and a
     // host seen later than any chunk.
     conn.execute_batch(
@@ -137,7 +137,7 @@ fn begin_forgets_the_steps_and_the_next_frame() {
              ('time_gap', 1, '{\"last\":true}');",
     )
     .unwrap();
-    begin(conn, true).unwrap();
+    begin(conn, true, 10, 2).unwrap();
     assert_eq!(meta(conn, MARKER_KEY), None);
     assert_eq!(meta(conn, NEXT_FRAME_KEY), None);
     assert_eq!(meta(conn, RUNNING_KEY).as_deref(), Some("1"));
@@ -151,7 +151,7 @@ fn begin_forgets_the_steps_and_the_next_frame() {
         .collect();
     assert_eq!(lasts, ["empty_chunk=0", "unreadable_chunk=0", "time_gap=1"]);
     set_meta(conn, NEXT_FRAME_KEY, "20");
-    begin(conn, false).unwrap();
+    begin(conn, false, 20, 2).unwrap();
     assert_eq!(meta(conn, APPENDS_KEY).as_deref(), Some("2"));
 }
 
@@ -162,7 +162,7 @@ fn openings_leave_the_steps_to_a_running_append() {
     {
         let session = Session::open(dir.path(), OpenMode::ReadWrite).unwrap();
         imported(session.conn());
-        begin(session.conn(), false).unwrap();
+        begin(session.conn(), false, 10, 2).unwrap();
         assert!(is_running(session.conn()).unwrap());
     }
     let opened = Session::open_finished(dir.path(), crate::Upgrade::Apply, steps).unwrap();

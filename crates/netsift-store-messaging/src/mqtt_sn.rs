@@ -490,6 +490,8 @@ pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
         "mqttsn_topic_sessions",
     ],
     run: finalize,
+    // Over the whole session after an append: gateways and topics fold every session (P6.7).
+    incremental: None,
 };
 
 /// Last timestamp of the capture: the one of the session summary (`stats.last_ts`), else the

@@ -28,6 +28,8 @@ pub const FINALIZER: Finalizer = Finalizer {
     fills: &[],
     reads: &[],
     run: finalize,
+    // Creates whatever is recorded, deferred by this run or an earlier one.
+    incremental: None,
 };
 
 /// Drops every non-unique secondary index of a session being imported or appended to and records
@@ -58,6 +60,8 @@ pub fn defer(conn: &Connection, steps: &[Finalizer]) -> Result<usize> {
     }
     // Definitions still pending from an earlier run (an import or append whose step `indexes`
     // has not run yet) are kept: an append to such a session must not forget them (ADR-040).
+    // An index that exists now has the definition of this build (a migration may have replaced
+    // the one an older build recorded before it was interrupted): that one wins.
     let mut recorded: Vec<(String, String)> = match conn
         .query_row("SELECT value FROM meta WHERE key = ?1", [META_KEY], |r| {
             r.get::<_, String>(0)
@@ -68,8 +72,9 @@ pub fn defer(conn: &Connection, steps: &[Finalizer]) -> Result<usize> {
         None => Vec::new(),
     };
     for def in &defs {
-        if !recorded.iter().any(|(name, _)| *name == def.0) {
-            recorded.push(def.clone());
+        match recorded.iter_mut().find(|(name, _)| *name == def.0) {
+            Some(old) => old.1.clone_from(&def.1),
+            None => recorded.push(def.clone()),
         }
     }
     recorded.sort();
@@ -221,6 +226,35 @@ mod tests {
         ));
         expected.sort();
         assert_eq!(indexes(conn), expected);
+    }
+
+    #[test]
+    fn the_definition_of_an_existing_index_replaces_the_one_recorded_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = Session::open(dir.path(), OpenMode::ReadWrite).unwrap();
+        let conn = session.conn();
+        let current = indexes(conn);
+        let (name, sql) = current
+            .iter()
+            .find(|(name, _)| name == "hosts_country")
+            .cloned()
+            .unwrap();
+        // An older build recorded another definition under the same name, then stopped before
+        // its step `indexes`; a migration of this build created the index again since.
+        let old = format!("CREATE INDEX {name} ON hosts (country, ip)");
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2)",
+            params![META_KEY, serde_json::to_string(&[(&name, &old)]).unwrap()],
+        )
+        .unwrap();
+        assert!(defer(conn, &[]).unwrap() > 0);
+        finalize(conn).unwrap();
+        let after = indexes(conn);
+        assert_eq!(
+            after.iter().find(|(n, _)| *n == name).map(|(_, s)| s),
+            Some(&sql)
+        );
+        assert_eq!(after, current);
     }
 
     #[test]

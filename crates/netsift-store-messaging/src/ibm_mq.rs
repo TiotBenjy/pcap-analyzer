@@ -30,6 +30,8 @@ pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
     fills: &["mq_queue_managers", "mq_queues"],
     reads: &["mq_connections", "mq_objects"],
     run: queries::build_tables,
+    // Over the whole session after an append (P6.7).
+    incremental: None,
 };
 
 /// `meta` key: IBM MQ connections detected but not followed (connection maximum or state budget

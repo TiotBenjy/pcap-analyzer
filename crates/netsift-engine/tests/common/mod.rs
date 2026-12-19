@@ -14,13 +14,19 @@ const RUN_META: &[&str] = &[
     "import.source",
     "import.shards",
     "import.appends",
+    // Objects charged to the budget: two shards storing the same new content at once both pay.
+    "import.blob_bytes",
 ];
 
 /// Every table of a session, one sorted line per row (`quote()` of each column), without what
 /// depends on the order or the time of the writes: surrogate ids (`INTEGER PRIMARY KEY id` of every
 /// table but `flows`, whose id is the frame index of the flow, ADR-022) and the columns that refer
-/// to them, random public ids of credentials, file locations of the chunks, metadata of the runs.
+/// to them (or the key of the row referred to: the pair of a DNS message), random public ids of
+/// credentials, file locations of the chunks, metadata of the runs. The search indexes (FTS5) are
+/// checked against their content tables by [`check_search_indexes`].
 pub fn dump(catalog: &Catalog, id: &SessionId) -> BTreeMap<String, Vec<String>> {
+    // The check writes nothing, but FTS5 takes its commands on a writable connection only.
+    check_search_indexes(&catalog.open_session(id, OpenMode::ReadWrite).unwrap());
     let session = catalog.open_session(id, OpenMode::ReadOnly).unwrap();
     dump_session(&session)
 }
@@ -66,6 +72,12 @@ pub fn dump_session(session: &Session) -> BTreeMap<String, Vec<String>> {
                 if table == "chunks" && name == "path" {
                     // File name only: the sets are written in different folders.
                     "quote(replace(path, rtrim(path, replace(path, '/', '')), ''))".to_owned()
+                } else if table == "dns_messages" && name == "pair_id" {
+                    // The pair referred to, by its key: pair ids are surrogates (a pair created by
+                    // an append comes after the existing ones, P6.7).
+                    "quote((SELECT p.proto || ' ' || p.client_ip || ' ' || p.server_ip \
+                     FROM dns_pairs p WHERE p.id = dns_messages.pair_id))"
+                        .to_owned()
                 } else {
                     format!("quote(\"{name}\")")
                 }
@@ -90,6 +102,31 @@ pub fn dump_session(session: &Session) -> BTreeMap<String, Vec<String>> {
         out.insert(table, rows);
     }
     out
+}
+
+/// Checks every search index (FTS5 with a content table) against its content table: an index
+/// built from part of the rows, or that still holds a deleted row, fails (`integrity-check` with
+/// rank 1). Returns the tables checked.
+pub fn check_search_indexes(session: &Session) -> Vec<String> {
+    let conn = session.conn();
+    let tables: Vec<String> = conn
+        .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' \
+             AND sql LIKE 'CREATE VIRTUAL TABLE%fts5%content%' ORDER BY name",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    for table in &tables {
+        conn.execute(
+            &format!("INSERT INTO \"{table}\" (\"{table}\", rank) VALUES ('integrity-check', 1)"),
+            [],
+        )
+        .unwrap_or_else(|e| panic!("{table}: {e}"));
+    }
+    tables
 }
 
 /// Tables that differ, with the rows found on one side only.

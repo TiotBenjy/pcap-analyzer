@@ -365,9 +365,12 @@ fn upgrade(path: &Path, set: &MigrationSet, steps: &[Finalizer]) -> Result<()> {
     }
     // End-of-import steps missing from the marker, on the same write connection, after the
     // migrations (ADR-014). A failed step is not an upgrade failure: the session stays
-    // readable, the step is retried at the next opening.
-    let report = crate::finalize::run_steps(&conn, steps, &mut |_| {})?;
-    record_steps(path, report.is_complete());
+    // readable, the step is retried at the next opening. Each step checks again, holding the
+    // write lock, that no append started since: its writer runs them then.
+    let report = crate::finalize::run_steps_unless_appending(&conn, steps)?;
+    if !report.stopped {
+        record_steps(path, report.is_complete());
+    }
     Ok(())
 }
 

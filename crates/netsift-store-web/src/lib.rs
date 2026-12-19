@@ -8,7 +8,7 @@ pub mod http;
 pub mod tls;
 
 // The modules of the core, under the paths the modules of this crate use.
-use netsift_store_core::{finalize, query, range, records};
+use netsift_store_core::{append, finalize, query, range, records};
 #[cfg(test)]
 use netsift_store_core::{migrate, schema, session};
 

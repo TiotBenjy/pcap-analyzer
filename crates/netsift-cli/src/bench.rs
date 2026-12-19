@@ -452,9 +452,24 @@ fn bench_append(args: &AppendArgs, out: &mut dyn Write) -> Result<()> {
             ),
         ),
         ("paquets ajoutés", report.report.packets.to_string()),
+        (
+            "index secondaires différés",
+            if report.indexes_deferred {
+                "oui"
+            } else {
+                "non"
+            }
+            .to_owned(),
+        ),
         ("flux de la session", report.report.flows.to_string()),
-        ("durée totale de l'ajout", format!("{:.1} s", total.as_secs_f64())),
-        ("lecture + analyse", format!("{:.1} s", reading.as_secs_f64())),
+        (
+            "durée totale de l'ajout",
+            format!("{:.1} s", total.as_secs_f64()),
+        ),
+        (
+            "lecture + analyse",
+            format!("{:.1} s", reading.as_secs_f64()),
+        ),
         (
             "fin d'ajout",
             format!("{:.1} s", total.saturating_sub(reading).as_secs_f64()),
@@ -467,7 +482,14 @@ fn bench_append(args: &AppendArgs, out: &mut dyn Write) -> Result<()> {
                 finalize
                     .timings
                     .iter()
-                    .map(|(id, d)| format!("{id} {:.2} s", d.as_secs_f64()))
+                    .map(|(id, d)| {
+                        let mode = if finalize.incremental.contains(id) {
+                            " (incrémentale)"
+                        } else {
+                            ""
+                        };
+                        format!("{id} {:.2} s{mode}", d.as_secs_f64())
+                    })
                     .collect::<Vec<_>>()
                     .join(", ")
             ),

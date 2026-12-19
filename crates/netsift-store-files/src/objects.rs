@@ -55,6 +55,8 @@ pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
     fills: &[],
     reads: &["http_transactions", "ftp_transfers", "smb_files"],
     run: finalize,
+    // Over the whole session after an append (P6.7).
+    incremental: None,
 };
 
 /// End-of-import step `objects` (ADR-014): one row per stored body, see the module

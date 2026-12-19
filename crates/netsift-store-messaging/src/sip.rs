@@ -561,6 +561,8 @@ pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
     ],
     reads: &["sip_messages", "flows"],
     run: finalize,
+    // Over the whole session after an append: dialogs pair messages of every call (P6.7).
+    incremental: None,
 };
 
 /// End-of-import step `sip` ([`FINALIZER`]): rebuilds `sip_dialogs` and

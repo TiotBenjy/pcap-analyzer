@@ -267,6 +267,8 @@ pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
     fills: &["conversation_categories"],
     reads: &["conversations", "hosts"],
     run: finalize,
+    // Over the whole session after an append: counts by category of every conversation (P6.7).
+    incremental: None,
 };
 
 /// End-of-import step `connections` ([`FINALIZER`]): counts the

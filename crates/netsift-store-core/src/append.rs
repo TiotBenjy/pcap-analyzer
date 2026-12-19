@@ -8,21 +8,35 @@
 //! `mqtt.connections_unfollowed` cumulate exactly), and the end-of-import steps run again after the
 //! last record because [`begin`] cleared their marker.
 //!
+//! Incremental steps (P6.7): [`begin`] also records what the session held ([`AppendBase`]: first
+//! frame and chunk of the append, largest rowid of every table) for each step done before it
+//! (`meta` [`BASES_KEY`]). A step that has an incremental form ([`Finalizer::incremental`]) then
+//! derives only what the rows above that base change, instead of its whole tables; the others
+//! run again over the whole session. A step not done before the append (failed, new version,
+//! interrupted earlier run) has no base of its own: it runs in full, or from the base of an
+//! earlier append whose run it still owes (the older base bounds every row added since).
+//!
 //! Interruption: [`begin`] also removes [`NEXT_FRAME_KEY`], written back by the meta rows at the end
 //! of the run. A session that lacks it (append or import stopped by a crash) gets its next frame
 //! index from its rows ([`frame_floor`]), so that a later append never reuses a flow id; the chunk
 //! rows of the interrupted run stay, so its files are never read twice.
 
+use std::collections::BTreeMap;
+
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::Result;
-use crate::finalize::MARKER_KEY;
+use crate::finalize::{Finalizer, MARKER_KEY, finalizers_done};
 use crate::query::get_meta;
 use crate::records::{CHUNK_COLUMNS, ChunkRow, ChunkStatus};
 
 /// `meta` key of the global index of the next frame (frames already numbered in the session).
 /// Written at the end of every import and append; absent while an append runs.
 pub const NEXT_FRAME_KEY: &str = "import.next_frame";
+/// `meta` key of the bytes of extracted objects charged to the budget of the session
+/// (`IngestOptions::max_blob_bytes` of the engine), cumulated over its import and appends (P6.7):
+/// an append only stores what the session left.
+pub const BLOB_BYTES_KEY: &str = "import.blob_bytes";
 /// `meta` key counting the appends started on the session.
 pub const APPENDS_KEY: &str = "import.appends";
 /// `meta` key present while an append writes the session (set by [`begin`], removed by [`end`]):
@@ -80,6 +94,9 @@ pub struct Tail {
     pub totals: Totals,
     /// Appends started before this one.
     pub appends: u64,
+    /// Bytes of objects already charged to the budget of the session ([`BLOB_BYTES_KEY`]);
+    /// `None` for a session imported before the key.
+    pub blob_bytes: Option<u64>,
 }
 
 fn meta_u64(conn: &Connection, key: &str) -> Result<Option<u64>> {
@@ -161,6 +178,7 @@ pub fn read_tail(conn: &Connection) -> Result<Tail> {
         group_kind: get_meta(conn, "import.group_kind")?,
         totals,
         appends,
+        blob_bytes: meta_u64(conn, BLOB_BYTES_KEY)?,
     })
 }
 
@@ -214,14 +232,33 @@ pub fn frame_floor(conn: &Connection) -> Result<u64> {
 }
 
 /// Starts an append, in one transaction, before the writer opens: forgets the end-of-import steps
-/// done (they run again over the whole session) and the next frame index (rewritten at the end of
+/// done (they run again after the last record) and the next frame index (rewritten at the end of
 /// the run: its absence marks an interrupted append), counts the append and marks it running
-/// ([`RUNNING_KEY`], until [`end`]: openings meanwhile leave the steps to the writer). When the new chunks
+/// ([`RUNNING_KEY`], until [`end`]: openings meanwhile leave the steps to the writer). The steps
+/// done get the base of this append ([`AppendBase`], first frame `first_frame` and first chunk
+/// `first_chunk`): their incremental form derives only what comes after it. When the new chunks
 /// hold a readable capture, the empty or unreadable chunks reported as the last ones of the session
 /// are no longer the last (`"last": false`, as a single import of every chunk would report them).
-pub fn begin(conn: &Connection, readable_follow: bool) -> Result<()> {
+pub fn begin(
+    conn: &Connection,
+    readable_follow: bool,
+    first_frame: u64,
+    first_chunk: u32,
+) -> Result<()> {
     conn.execute_batch("BEGIN IMMEDIATE")?;
     let result = (|| -> Result<()> {
+        let done = finalizers_done(conn)?;
+        // Steps still owed by an interrupted run (no next frame index: a crash) run in full: the
+        // chunk rows of that run lack their statistics. The steps done since have a new base.
+        let mut bases = if get_meta(conn, NEXT_FRAME_KEY)?.is_some() {
+            Bases::read(conn)?
+        } else {
+            Bases::default()
+        };
+        if !done.is_empty() {
+            bases.push(AppendBase::capture(conn, first_frame, first_chunk)?, done);
+        }
+        bases.write(conn)?;
         conn.execute(
             "DELETE FROM meta WHERE key IN (?1, ?2)",
             params![MARKER_KEY, NEXT_FRAME_KEY],
@@ -256,6 +293,214 @@ pub fn begin(conn: &Connection, readable_follow: bool) -> Result<()> {
             Err(e)
         }
     }
+}
+
+// --- Incremental steps (P6.7) -----------------------------------------------------------------
+
+/// `meta` key of the bases of the steps owed by appends (JSON: `bases`, the [`AppendBase`]s, and
+/// `steps`, the index of the base of each step marker `id:version`). Written by [`begin`]; an entry
+/// leaves when its step runs ([`forget_step`]), the key when no entry is left.
+pub const BASES_KEY: &str = "import.append_bases";
+
+/// What a session held when an append started: every row above these bounds was written by the
+/// append (or by a later one). Rows are only added during an append (upserts keep the rowid of the
+/// row they update), so the largest rowid of a table at the start splits it in two.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppendBase {
+    /// Global index of the first frame of the append: flows from this id on are new.
+    pub frame: u64,
+    /// Session id of the first chunk of the append.
+    pub chunk: u32,
+    /// Largest rowid of every table with rowids (0 when empty), by table name.
+    rowids: BTreeMap<String, i64>,
+}
+
+impl AppendBase {
+    /// The base of a session about to take new rows: its current largest rowids.
+    pub fn capture(conn: &Connection, frame: u64, chunk: u32) -> Result<Self> {
+        let tables: Vec<(String, String)> = conn
+            .prepare(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'table' \
+                 AND name NOT LIKE 'sqlite_%' AND sql NOT LIKE 'CREATE VIRTUAL%' ORDER BY name",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut rowids = BTreeMap::new();
+        for (table, sql) in tables {
+            if sql.to_ascii_uppercase().contains("WITHOUT ROWID") {
+                continue;
+            }
+            let max: i64 = conn.query_row(
+                &format!(
+                    "SELECT coalesce(max(rowid), 0) FROM {}",
+                    quote_ident(&table)
+                ),
+                [],
+                |r| r.get(0),
+            )?;
+            rowids.insert(table, max);
+        }
+        Ok(Self {
+            frame,
+            chunk,
+            rowids,
+        })
+    }
+
+    /// A base with the given largest rowids (tests of the incremental steps).
+    pub fn with_rowids<'a>(
+        frame: u64,
+        chunk: u32,
+        rowids: impl IntoIterator<Item = (&'a str, i64)>,
+    ) -> Self {
+        Self {
+            frame,
+            chunk,
+            rowids: rowids.into_iter().map(|(t, n)| (t.to_owned(), n)).collect(),
+        }
+    }
+
+    /// Largest rowid of `table` when the append started: its rows above it are new. `None` for a
+    /// table not recorded (without rowid, or absent then): the caller derives the whole table.
+    pub fn rowid(&self, table: &str) -> Option<i64> {
+        self.rowids.get(table).copied()
+    }
+
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "frame": self.frame,
+            "chunk": self.chunk,
+            "rowids": self.rowids,
+        })
+    }
+
+    fn from_json(v: &serde_json::Value) -> Option<Self> {
+        Some(Self {
+            frame: v.get("frame")?.as_u64()?,
+            chunk: u32::try_from(v.get("chunk")?.as_u64()?).ok()?,
+            rowids: v
+                .get("rowids")?
+                .as_object()?
+                .iter()
+                .map(|(t, n)| Some((t.clone(), n.as_i64()?)))
+                .collect::<Option<_>>()?,
+        })
+    }
+}
+
+/// Content of [`BASES_KEY`].
+#[derive(Debug, Default)]
+struct Bases {
+    bases: Vec<AppendBase>,
+    /// Step marker (`id:version`) -> index in `bases`.
+    steps: BTreeMap<String, usize>,
+}
+
+impl Bases {
+    /// The recorded bases; none when the key is absent or unreadable (the steps then run in full,
+    /// which is always right).
+    fn read(conn: &Connection) -> Result<Self> {
+        let Some(raw) = get_meta(conn, BASES_KEY)? else {
+            return Ok(Self::default());
+        };
+        let parsed = serde_json::from_str::<serde_json::Value>(&raw)
+            .ok()
+            .and_then(|v| {
+                let bases = v
+                    .get("bases")?
+                    .as_array()?
+                    .iter()
+                    .map(AppendBase::from_json)
+                    .collect::<Option<Vec<_>>>()?;
+                let steps = v
+                    .get("steps")?
+                    .as_object()?
+                    .iter()
+                    .map(|(m, i)| {
+                        let i = usize::try_from(i.as_u64()?)
+                            .ok()
+                            .filter(|i| *i < bases.len())?;
+                        Some((m.clone(), i))
+                    })
+                    .collect::<Option<_>>()?;
+                Some(Self { bases, steps })
+            });
+        Ok(parsed.unwrap_or_else(|| {
+            tracing::warn!("unreadable bases of the incremental steps: they run in full");
+            Self::default()
+        }))
+    }
+
+    /// Gives `base` to the steps of `markers` (done before the append); the other entries keep
+    /// theirs (steps still owed by an earlier append).
+    fn push(&mut self, base: AppendBase, markers: Vec<String>) {
+        self.bases.push(base);
+        let index = self.bases.len() - 1;
+        for marker in markers {
+            self.steps.insert(marker, index);
+        }
+    }
+
+    /// Writes the entries left (bases no step refers to are dropped), or removes the key.
+    fn write(mut self, conn: &Connection) -> Result<()> {
+        if self.steps.is_empty() {
+            conn.execute("DELETE FROM meta WHERE key = ?1", [BASES_KEY])?;
+            return Ok(());
+        }
+        let mut kept: Vec<AppendBase> = Vec::new();
+        let mut moved: BTreeMap<usize, usize> = BTreeMap::new();
+        for index in self.steps.values_mut() {
+            let new = match moved.get(index) {
+                Some(n) => *n,
+                None => {
+                    let Some(base) = self.bases.get(*index) else {
+                        continue;
+                    };
+                    kept.push(base.clone());
+                    moved.insert(*index, kept.len() - 1);
+                    kept.len() - 1
+                }
+            };
+            *index = new;
+        }
+        let value = serde_json::json!({
+            "bases": kept.iter().map(AppendBase::to_json).collect::<Vec<_>>(),
+            "steps": self.steps,
+        });
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![BASES_KEY, value.to_string()],
+        )?;
+        Ok(())
+    }
+}
+
+/// Base from which `step` may run incrementally: the step has an incremental form and its current
+/// version was done when an append it still owes started. `None`: the step runs in full.
+pub fn base_of(conn: &Connection, step: &Finalizer) -> Result<Option<AppendBase>> {
+    if step.incremental.is_none() {
+        return Ok(None);
+    }
+    let mut bases = Bases::read(conn)?;
+    Ok(bases
+        .steps
+        .get(&step.marker())
+        .and_then(|i| bases.bases.get_mut(*i))
+        .map(std::mem::take))
+}
+
+/// Removes the entries of every version of step `id` (it ran), in the transaction of the step.
+pub fn forget_step(conn: &Connection, id: &str) -> Result<()> {
+    let mut bases = Bases::read(conn)?;
+    let before = bases.steps.len();
+    bases
+        .steps
+        .retain(|marker, _| marker.split(':').next() != Some(id));
+    if bases.steps.len() != before {
+        bases.write(conn)?;
+    }
+    Ok(())
 }
 
 fn quote_ident(name: &str) -> String {

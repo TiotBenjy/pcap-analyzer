@@ -12,7 +12,7 @@ pub mod servers;
 pub mod traffic;
 
 // The modules of the core, under the paths the modules of this crate use.
-use netsift_store_core::{finalize, query, range, records, session};
+use netsift_store_core::{append, finalize, query, range, records, session};
 #[cfg(test)]
 use netsift_store_core::{migrate, schema};
 
@@ -63,6 +63,7 @@ mod testing {
             fills: &[],
             reads: &[],
             run: |_| Ok(()),
+            incremental: None,
         },
         crate::servers::FINALIZER,
         crate::network::FINALIZER,

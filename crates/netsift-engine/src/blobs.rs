@@ -3,7 +3,8 @@
 //! travel through the writer channel, only their [`BlobRef`].
 //!
 //! Every shard draws from one budget of bytes per session ([`BlobBudget`],
-//! `IngestOptions::max_blob_bytes`) for the objects (`RecordSink::put_object`, HTTP bodies):
+//! `IngestOptions::max_blob_bytes`, of which an append gets what the session left, recorded under
+//! `import.blob_bytes`) for the objects (`RecordSink::put_object`, HTTP bodies):
 //! only new files are charged (a content already stored costs nothing). Blobs already bounded
 //! by their analyzer (`put_blob`: TLS certificates) are not charged. Once it is spent, `put` returns `None` and the analyzers keep the metadata without
 //! content. Which objects are stored then depends on the shard timing: the import is only
@@ -34,6 +35,11 @@ impl BlobBudget {
         Self {
             remaining: AtomicU64::new(bytes),
         }
+    }
+
+    /// Bytes not taken yet.
+    pub(crate) fn remaining(&self) -> u64 {
+        self.remaining.load(Ordering::Acquire)
     }
 
     /// Takes `n` bytes, false (nothing taken) when fewer remain.

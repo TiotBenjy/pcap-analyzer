@@ -130,6 +130,9 @@ pub struct AppendReport {
     pub first_frame: u64,
     /// True when the next frame index was rebuilt from the rows (interrupted earlier run).
     pub recovered: bool,
+    /// True when the writer dropped the secondary indexes for the run and created them again at
+    /// the end (a large append, [`defers_indexes`]); false when it maintained them.
+    pub indexes_deferred: bool,
 }
 
 /// What an append knows of the session it extends, and the continuity findings it computes at the
@@ -143,9 +146,31 @@ pub(crate) struct Extension {
     /// Findings known before reading (session ids): link type and snaplen change, sequence hole
     /// or reuse between the last chunk of the session and the first new one.
     static_findings: Vec<Anomaly>,
+    /// The writer drops the secondary indexes for the run ([`defers_indexes`]).
+    pub(crate) defer_indexes: bool,
+    /// Bytes of objects the session already charged to its budget.
+    blob_bytes: u64,
+}
+
+/// An append defers the secondary indexes of the session (drops them, then creates each one with
+/// one sort over the whole table at the end, ADR-023) only when its chunks weigh at least
+/// 1 / `DEFER_INDEXES_RATIO` of those already read; a smaller one keeps them and maintains them
+/// row by row, which costs in proportion to the new rows only (P6.7).
+const DEFER_INDEXES_RATIO: u64 = 8;
+
+/// True when an append of `new_bytes` (file sizes) to a session read from `session_bytes` defers
+/// its secondary indexes ([`DEFER_INDEXES_RATIO`]).
+pub(crate) fn defers_indexes(session_bytes: u64, new_bytes: u64) -> bool {
+    new_bytes.saturating_mul(DEFER_INDEXES_RATIO) >= session_bytes
 }
 
 impl Extension {
+    /// Bytes of objects the session already charged to its budget (`IngestOptions::max_blob_bytes`,
+    /// one budget per session, P6.7).
+    pub(crate) fn blob_bytes(&self) -> u64 {
+        self.blob_bytes
+    }
+
     pub(crate) fn was_incomplete(&self) -> bool {
         self.previous == SessionState::Incomplete
     }
@@ -575,7 +600,14 @@ fn append_with(
     }
     let before = info;
     let recovered = tail.recovered;
+    let indexes_deferred = defers_indexes(before.source_bytes, group.total_bytes());
     let extension = Extension {
+        defer_indexes: indexes_deferred,
+        // Recorded since P6.7; before, the stored objects (TLS certificates too: a few kilobytes
+        // each, never charged) bound what was charged.
+        blob_bytes: tail.blob_bytes.unwrap_or_else(|| {
+            crate::ingest::dir_size(&dir.join(netsift_store::session::BLOBS_DIR))
+        }),
         static_findings: static_findings(&tail, &group, base.chunk),
         tail,
         previous: before.state,
@@ -606,6 +638,7 @@ fn append_with(
             first_chunk: base.chunk,
             first_frame: base.frame,
             recovered,
+            indexes_deferred,
         }
     })
 }
@@ -680,6 +713,7 @@ impl RunCtx<'_> {
         stats: &[ChunkStats],
         state: SessionState,
         junction: usize,
+        blob_bytes: u64,
     ) -> Vec<MetaRow> {
         let t = &ext.tail.totals;
         let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
@@ -736,6 +770,10 @@ impl RunCtx<'_> {
                 netsift_store::append::NEXT_FRAME_KEY,
                 self.base.frame.saturating_add(reader.packets).to_string(),
             ),
+            (
+                netsift_store::append::BLOB_BYTES_KEY,
+                ext.blob_bytes.saturating_add(blob_bytes).to_string(),
+            ),
         ])
     }
 }
@@ -780,6 +818,7 @@ mod tests {
             group_kind: Some(kind_name(kind).to_owned()),
             totals: Totals::default(),
             appends: 0,
+            blob_bytes: None,
         }
     }
 

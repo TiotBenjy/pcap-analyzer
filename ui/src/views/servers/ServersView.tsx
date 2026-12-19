@@ -515,7 +515,42 @@ function ServerCards({ role, labels, byAddress, signaled }: ServerListProps) {
   );
 }
 
-/** Signals of the servers (rogue DHCP servers), each explained, strongest first. */
+/**
+ * A signal as listed: `dhcp_competing` is stored once per server of a pair (each one is marked "To
+ * check"), shown once per pair of servers.
+ */
+interface SignalLine {
+  signal: ServerSignal;
+  /** Both servers of a `dhcp_competing` pair (the listed one first), null for another kind. */
+  pair: readonly [ServerSignal['endpoint'], ServerSignal['endpoint']] | null;
+}
+
+/**
+ * Lines of `signals` in their order: the two `dhcp_competing` rows of a pair (A with B, B with A)
+ * fold into the first one. A pair whose second row is not listed (filtered or past the limit) is
+ * still one line naming both servers.
+ */
+function signalLines(signals: readonly ServerSignal[]): SignalLine[] {
+  const seen = new Set<string>();
+  const lines: SignalLine[] = [];
+  for (const s of signals) {
+    if (s.kind !== 'dhcp_competing' || s.other === null) {
+      lines.push({ signal: s, pair: null });
+      continue;
+    }
+    const [a, b] = [s.endpoint.ip, s.other.ip].sort();
+    const key = `${s.role} ${a ?? ''} ${b ?? ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    lines.push({ signal: s, pair: [s.endpoint, s.other] });
+  }
+  return lines;
+}
+
+/**
+ * Signals of the servers (rogue DHCP servers), each explained, strongest first, counted per
+ * incident (a pair of competing servers is one).
+ */
 function SignalsCard({
   signals,
   total,
@@ -526,18 +561,22 @@ function SignalsCard({
   labels: Record<ServerRole, string>;
 }) {
   const { t } = useTranslation();
+  const lines = useMemo(() => signalLines(signals), [signals]);
+  // Rows folded into a listed line; rows past the limit are counted as they come (a pair with
+  // neither row listed counts twice, past 100 signals only).
+  const incidents = Math.max(lines.length, total - (signals.length - lines.length));
   const counter = (
     <span className="flex flex-wrap items-center gap-2 text-meta text-muted">
-      {signals.length < total && (
-        <span>{t('views.servers.signals.shown', { shown: formatCount(signals.length), total: formatCount(total) })}</span>
+      {lines.length < incidents && (
+        <span>{t('views.servers.signals.shown', { shown: formatCount(lines.length), total: formatCount(incidents) })}</span>
       )}
-      <Badge tone="warning">{formatCount(total)}</Badge>
+      <Badge tone="warning">{formatCount(incidents)}</Badge>
     </span>
   );
   return (
     <Card title={t('views.servers.signals.title')} actions={counter}>
       <ul aria-label={t('views.servers.signals.label')} className="flex min-w-0 flex-col divide-y divide-line">
-        {signals.map((s) => (
+        {lines.map(({ signal: s, pair }) => (
           <li
             key={`${s.role}-${s.kind}-${s.endpoint.ip}-${s.other?.ip ?? ''}`}
             data-testid="server-signal"
@@ -555,19 +594,32 @@ function SignalsCard({
               </span>
             </div>
             <dl className="flex min-w-0 flex-wrap gap-x-6 gap-y-1 text-meta">
-              <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                <dt className="text-muted">{t(`views.servers.signals.server.${s.kind}`)}</dt>
-                <dd className="min-w-0">
-                  <Endpoint endpoint={s.endpoint} show="both" copy />
-                </dd>
-              </div>
-              {s.other !== null && (
+              {pair !== null ? (
                 <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                  <dt className="text-muted">{t(`views.servers.signals.other.${s.kind}`)}</dt>
-                  <dd className="min-w-0">
-                    <Endpoint endpoint={s.other} show="both" copy />
+                  <dt className="text-muted">{t('views.servers.signals.pair')}</dt>
+                  <dd className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                    <Endpoint endpoint={pair[0]} show="both" copy />
+                    <span className="text-muted">{t('views.servers.signals.and')}</span>
+                    <Endpoint endpoint={pair[1]} show="both" copy />
                   </dd>
                 </div>
+              ) : (
+                <>
+                  <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                    <dt className="text-muted">{t(`views.servers.signals.server.${s.kind}`)}</dt>
+                    <dd className="min-w-0">
+                      <Endpoint endpoint={s.endpoint} show="both" copy />
+                    </dd>
+                  </div>
+                  {s.other !== null && (
+                    <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                      <dt className="text-muted">{t(`views.servers.signals.other.${s.kind}`)}</dt>
+                      <dd className="min-w-0">
+                        <Endpoint endpoint={s.other} show="both" copy />
+                      </dd>
+                    </div>
+                  )}
+                </>
               )}
             </dl>
             <p className="text-meta text-muted">{t(`views.servers.signals.text.${s.kind}`)}</p>

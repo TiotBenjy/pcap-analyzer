@@ -216,6 +216,16 @@ it('explains the signals of rogue DHCP servers and marks the servers to check', 
             last_ts_us: T0,
             other: endpoint('192.168.1.1'),
           },
+          // The same pair seen from the router: one incident with the row above.
+          {
+            role: 'dhcp',
+            endpoint: endpoint('192.168.1.1'),
+            kind: 'dhcp_competing',
+            count: 1,
+            first_ts_us: T0,
+            last_ts_us: T0,
+            other: endpoint('192.168.1.66'),
+          },
         ],
         signals_total: 3,
       },
@@ -233,8 +243,38 @@ it('explains the signals of rogue DHCP servers and marks the servers to check', 
   expect(within(first).getByText('rogue.lan')).toBeInTheDocument();
   expect(within(second).getByText('Several DHCP servers answer the same clients')).toBeInTheDocument();
   expect(within(second).getByText('1 shared transaction')).toBeInTheDocument();
-  expect(screen.getByText('2 of 3 shown')).toBeInTheDocument();
+  expect(within(second).getByText('Servers')).toBeInTheDocument();
+  expect(within(second).getByText('192.168.1.66')).toBeInTheDocument();
+  expect(within(second).getByText('192.168.1.1')).toBeInTheDocument();
+  // Two incidents, all listed: no "shown" line, the counter says 2.
+  expect(screen.queryByText(/ shown$/)).toBeNull();
+  const card = list.closest('section');
+  if (card === null) throw new Error('Signals card expected');
+  expect(within(card).getByText('2')).toBeInTheDocument();
   // Both DHCP servers have signals: both marked in their card.
   const dhcp = screen.getByRole('table', { name: 'DHCP servers' });
   expect(within(dhcp).getAllByText('To check')).toHaveLength(2);
+});
+
+it('counts a competing pair once when the signals are cut by the limit', async () => {
+  const competing = (ip: string, other: string, count: number) => ({
+    role: 'dhcp' as const,
+    endpoint: endpoint(ip),
+    kind: 'dhcp_competing' as const,
+    count,
+    first_ts_us: T0,
+    last_ts_us: T0,
+    other: endpoint(other),
+  });
+  vi.mocked(serversApi.getServers).mockResolvedValue(
+    overview({
+      // Two rows of one pair listed, two rows past the limit.
+      signals: [competing('192.168.1.66', '192.168.1.1', 4), competing('192.168.1.1', '192.168.1.66', 4)],
+      signals_total: 4,
+    }),
+  );
+  renderApp(`/sessions/${ID}/servers`);
+  const list = await screen.findByRole('list', { name: 'Signals of the servers' });
+  expect(within(list).getAllByTestId('server-signal')).toHaveLength(1);
+  expect(screen.getByText('1 of 3 shown')).toBeInTheDocument();
 });

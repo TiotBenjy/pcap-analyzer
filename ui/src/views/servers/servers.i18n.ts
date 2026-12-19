@@ -64,6 +64,8 @@ export const serversEn = {
     label: 'Signals of the servers',
     badge: 'To check',
     shown: '{{shown}} of {{total}} shown',
+    pair: 'Servers',
+    and: 'and',
     kinds: {
       dhcp_id_mismatch: 'Server identifier differs from the sender',
       dhcp_competing: 'Several DHCP servers answer the same clients',
@@ -86,7 +88,7 @@ export const serversEn = {
       dhcp_id_mismatch:
         'Replies carry the identifier of this server but come from another address. A rogue server can claim the identifier of the legitimate one; a relay agent or a server with several addresses does the same.',
       dhcp_competing:
-        'Two servers answered the same request of a client. A rogue server on the segment does this; so does a redundant pair (split scope, failover).',
+        'These two servers answer the same clients: both replied to one request of a client. A rogue server on the segment does this; so does a redundant pair (split scope, failover).',
     },
   },
 };
@@ -151,6 +153,8 @@ export const serversFr: typeof serversEn = {
     label: 'Signalements des serveurs',
     badge: 'À vérifier',
     shown: '{{shown}} affichés sur {{total}}',
+    pair: 'Serveurs',
+    and: 'et',
     kinds: {
       dhcp_id_mismatch: "Identifiant de serveur différent de l'émetteur",
       dhcp_competing: 'Plusieurs serveurs DHCP répondent aux mêmes clients',
@@ -173,7 +177,7 @@ export const serversFr: typeof serversEn = {
       dhcp_id_mismatch:
         "Des réponses portent l'identifiant de ce serveur mais viennent d'une autre adresse. Un serveur pirate peut reprendre l'identifiant du serveur légitime ; un agent relais ou un serveur à plusieurs adresses fait de même.",
       dhcp_competing:
-        "Deux serveurs ont répondu à la même demande d'un client. Un serveur pirate sur le segment fait cela ; une paire redondante aussi (étendue partagée, basculement).",
+        "Ces deux serveurs répondent aux mêmes clients : tous deux ont répondu à une même demande d'un client. Un serveur pirate sur le segment fait cela ; une paire redondante aussi (étendue partagée, basculement).",
     },
   },
 };

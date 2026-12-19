@@ -38,7 +38,7 @@ open_file: string | null,
  */
 appending: boolean, 
 /**
- * The watch was asked to finish (`POST .../watch/finish`, ADR-055): it appends the last
+ * The watch was asked to finish (`POST .../watch/finish`, ADR-054): it appends the last
  * files, the one the capture tool wrote last included once unchanged, then ends. With
  * `active` false and no `error`: finished.
  */

@@ -228,7 +228,7 @@ jusqu'à un réimport (ADR-013).
   (index de trame et chunks qui reprennent où la session s'arrêtait, étapes de fin d'import rejouées, ADR-040).
   Surveillance d'un dossier en cours d'écriture : `POST /sessions/{id}/watch { path, interval_s? }` /
   `DELETE`, ou `watch` dans la requête d'import, et `POST /sessions/{id}/watch/finish` pour ajouter les derniers
-  chunks puis arrêter (ADR-055) ; un thread par surveillance liste le dossier toutes les 5 s
+  chunks puis arrêter (ADR-054) ; un thread par surveillance liste le dossier toutes les 5 s
   (métadonnées seulement), ne lit jamais les fichiers que l'outil de capture peut écrire (le plus récent par
   date et le dernier par nom) ni un fichier qui vient de changer, et ajoute
   les nouveaux chunks fermés ensemble, au plus une fois par intervalle ; état dans `SessionSummary.watch`,

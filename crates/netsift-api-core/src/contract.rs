@@ -21,7 +21,7 @@
 //! | POST | `/sessions/{id}/cancel` | | 202 |
 //! | POST | `/sessions/{id}/watch` | `WatchRequest` | `WatchInfo` (202, ADR-041) |
 //! | DELETE | `/sessions/{id}/watch` | | 204 |
-//! | POST | `/sessions/{id}/watch/finish` | | `WatchInfo` (202, ADR-055) |
+//! | POST | `/sessions/{id}/watch/finish` | | `WatchInfo` (202, ADR-054) |
 //! | GET | `/sessions/{id}/events` | | SSE stream of `ImportEvent` (event name = variant tag) |
 //! | GET | `/sessions/{id}/chunks` | | `Page<ChunkInfo>` |
 //! | GET | `/sessions/{id}/anomalies` | | `Page<AnomalyInfo>` |
@@ -266,7 +266,7 @@ pub struct WatchInfo {
     pub open_file: Option<String>,
     /// An append of the watch is running (the session is `importing`).
     pub appending: bool,
-    /// The watch was asked to finish (`POST .../watch/finish`, ADR-055): it appends the last
+    /// The watch was asked to finish (`POST .../watch/finish`, ADR-054): it appends the last
     /// files, the one the capture tool wrote last included once unchanged, then ends. With
     /// `active` false and no `error`: finished.
     pub finishing: bool,

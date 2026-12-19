@@ -116,7 +116,7 @@ export function useStopWatch() {
   });
 }
 
-/** Finishes the folder watch of a session: adds its last chunks, then ends it (ADR-055). */
+/** Finishes the folder watch of a session: adds its last chunks, then ends it (ADR-054). */
 export function useFinishWatch() {
   const qc = useQueryClient();
   return useMutation({

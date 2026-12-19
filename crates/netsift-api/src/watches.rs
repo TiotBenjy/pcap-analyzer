@@ -5,7 +5,7 @@
 //! appends count as imports (`max_imports`, `ServerMonitor::running_imports`, shutdown) and
 //! publish their progress through the event stream of the session, like `POST .../append`.
 //! `POST .../watch/finish` finishes the watch: the last files are appended, the one the capture
-//! tool wrote last included once unchanged (ADR-055), then the watch ends and keeps its state.
+//! tool wrote last included once unchanged (ADR-054), then the watch ends and keeps its state.
 //! `DELETE` stops the watch after the append that runs, if any; `POST .../cancel` cancels that
 //! append (the session keeps what it read, `incomplete`) and ends the watch. A watch that stops on
 //! an error keeps its state, error included, until it is restarted or removed by `DELETE`.
@@ -189,7 +189,7 @@ impl Registry {
         Some(handle)
     }
 
-    /// Asks the watch of a session to finish (ADR-055) and returns its state; 409 when the
+    /// Asks the watch of a session to finish (ADR-054) and returns its state; 409 when the
     /// session has no watch running (none, stopped, or removed while its thread ends).
     pub(crate) fn finish(&self, id: &SessionId) -> Result<WatchInfo, ApiError> {
         let watches = lock(&self.watches);
@@ -517,7 +517,7 @@ async fn start(
     Ok((StatusCode::ACCEPTED, Json(info)))
 }
 
-/// `POST /sessions/{id}/watch/finish`: finishes the watch (ADR-055): its new files, the one the
+/// `POST /sessions/{id}/watch/finish`: finishes the watch (ADR-054): its new files, the one the
 /// capture tool wrote last included, are appended once unchanged, then it ends without error and
 /// keeps its state (`finishing`) until removed. 202 with the state; 409 without a watch running.
 async fn finish(

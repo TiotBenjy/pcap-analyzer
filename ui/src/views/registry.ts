@@ -26,3 +26,4 @@ export * as sources from './sessions/sources.view';
 export * as ssdp from './ssdp/ssdp.view';
 export * as telnet from './telnet/telnet.view';
 export * as tls from './tls/tls.view';
+export * as wifi from './wifi/wifi.view';

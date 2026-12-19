@@ -24,7 +24,7 @@ use std::fmt;
 
 use netsift_analyze_core::classify::{AppProto, flow_app_proto};
 use netsift_analyze_core::detect::starttls::Starttls;
-use netsift_analyze_core::detect::{self, SniffTable, Sniffed, Verdict};
+use netsift_analyze_core::detect::{self, SniffTable, Sniffed, UdpTries, Verdict};
 use netsift_dissect::Decoded;
 use netsift_flow::{Direction, FlowCtx, FlowId, FlowKey, PacketCtx, StreamCtx};
 
@@ -75,6 +75,8 @@ pub struct CredentialsAnalyzer {
     snmp: HashMap<FlowId, usize>,
     /// TCP flows whose ports identify nothing, recognized by content.
     sniffers: SniffTable,
+    /// UDP flows whose ports identify nothing, tried as SNMP.
+    udp: UdpTries,
 }
 
 impl fmt::Debug for CredentialsAnalyzer {
@@ -83,6 +85,7 @@ impl fmt::Debug for CredentialsAnalyzer {
             .field("tcp_flows", &self.flows.len())
             .field("snmp_flows", &self.snmp.len())
             .field("sniffers", &self.sniffers)
+            .field("udp", &self.udp)
             .finish()
     }
 }
@@ -95,6 +98,7 @@ impl CredentialsAnalyzer {
             flows: HashMap::new(),
             snmp: HashMap::new(),
             sniffers: SniffTable::replaying(),
+            udp: UdpTries::new(),
         }
     }
 
@@ -230,8 +234,14 @@ impl Analyzer<TrafficRecord> for CredentialsAnalyzer {
         let (community, client, server) = match snmp::orient(src, dst) {
             Some((client, server)) => (snmp::parse(pkt.payload), client, server),
             // No SNMP port: recognized by content when no other port identifies the flow.
+            // The first datagrams of the flow only, unless one was SNMP (`UdpTries`).
             None if flow_app_proto(&packet_flow.key).is_none() => {
-                let Some(c) = snmp::parse_strict(pkt.payload) else {
+                let payload = pkt.payload;
+                let Some(c) = self.udp.check(flow, || {
+                    (payload.first() == Some(&0x30))
+                        .then(|| snmp::parse_strict(payload))
+                        .flatten()
+                }) else {
                     return;
                 };
                 let (client, server) = snmp::orient_by_pdu(c.pdu, src, dst);
@@ -277,8 +287,8 @@ impl Analyzer<TrafficRecord> for CredentialsAnalyzer {
                     self.flows.insert(ctx.id, None);
                     return;
                 };
-                for seg in replay {
-                    Self::feed(&mut flow, &seg.ctx, seg.dir, &seg.data, out);
+                for (seg_ctx, seg_dir, seg_data) in replay.segments() {
+                    Self::feed(&mut flow, &seg_ctx, seg_dir, seg_data, out);
                 }
                 self.flows.insert(ctx.id, Some(flow));
             }
@@ -290,6 +300,7 @@ impl Analyzer<TrafficRecord> for CredentialsAnalyzer {
 
     fn on_flow_end(&mut self, ctx: &FlowCtx, out: &mut dyn RecordSink<TrafficRecord>) {
         self.snmp.remove(&ctx.id);
+        self.udp.remove(ctx.id);
         self.sniffers.remove(ctx.id);
         if let Some(Some(flow)) = self.flows.remove(&ctx.id) {
             end(flow, out);
@@ -298,6 +309,7 @@ impl Analyzer<TrafficRecord> for CredentialsAnalyzer {
 
     fn finish(&mut self, out: &mut dyn RecordSink<TrafficRecord>) {
         self.snmp.clear();
+        self.udp.clear();
         self.sniffers.clear();
         let mut left: Vec<(FlowId, Option<TcpFlow>)> = self.flows.drain().collect();
         left.sort_unstable_by_key(|(id, _)| *id);

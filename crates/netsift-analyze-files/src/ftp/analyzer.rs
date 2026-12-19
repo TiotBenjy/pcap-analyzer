@@ -406,8 +406,8 @@ impl FtpAnalyzer {
             ctx.id,
             Control::oriented(ctx.id, &ctx.key, verdict.swapped()),
         );
-        for seg in replay {
-            self.control_stream(&seg.ctx, seg.dir, &seg.data, out);
+        for (seg_ctx, seg_dir, seg_data) in replay.segments() {
+            self.control_stream(&seg_ctx, seg_dir, seg_data, out);
         }
         self.control_stream(ctx, dir, data, out);
     }

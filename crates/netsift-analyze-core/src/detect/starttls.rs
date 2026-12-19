@@ -8,6 +8,7 @@
 //! command, ends it for good. The client side of the flow key must be the client of the
 //! protocol (the caller orients the flow, see [`super::Verdict`]).
 
+use std::collections::VecDeque;
 use std::fmt;
 
 use crate::classify::AppProto;
@@ -16,6 +17,9 @@ use super::text::{MAX_LINE, reply_code};
 
 /// Client bytes read in clear before giving up on an upgrade.
 pub const MAX_CLEAR: usize = 64 * 1024;
+
+/// POP3 commands awaiting their reply at most (pipelining, RFC 2449 6.8); more ends tracking.
+const MAX_QUEUED: usize = 16;
 
 /// What the bytes of one call are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +99,27 @@ impl Line {
     }
 }
 
+/// A POP3 command awaiting its reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pop3Command {
+    /// One-line reply.
+    Plain,
+    /// A positive reply is followed by lines up to a lone `.` (`CAPA`, `LIST`, `RETR`...).
+    Multi,
+    /// `STLS`.
+    Upgrade,
+}
+
+/// POP3 replies are matched to commands by order (no tags): the reply to `STLS` is the one
+/// after the replies to the commands sent before it, and a multi-line reply ends at a lone `.`.
+#[derive(Debug, Default)]
+struct Pop3 {
+    queue: VecDeque<Pop3Command>,
+    in_body: bool,
+    /// The server sent a SASL challenge (`+ ...`): the next client line is data.
+    challenge: bool,
+}
+
 /// Follows one connection of FTP, SMTP, POP3 or IMAP until it switches to TLS.
 #[derive(Debug)]
 pub struct Starttls {
@@ -102,6 +127,7 @@ pub struct Starttls {
     client: Line,
     server: Line,
     waiting: Option<Waiting>,
+    pop3: Pop3,
     client_bytes: usize,
     state: State,
 }
@@ -126,6 +152,7 @@ impl Starttls {
             client: Line::default(),
             server: Line::default(),
             waiting: None,
+            pop3: Pop3::default(),
             client_bytes: 0,
             state: State::Clear,
         })
@@ -156,12 +183,31 @@ impl Starttls {
         self.client_bytes = self.client_bytes.saturating_add(data.len());
         let proto = self.proto;
         let mut command = None;
+        let pop3 = &mut self.pop3;
+        let mut overflow = false;
         self.client.push(data, |line, _| {
-            if let Some(tag) = upgrade_command(proto, line) {
+            let upgrade = upgrade_command(proto, line);
+            if proto == AppProto::Pop3 {
+                if std::mem::take(&mut pop3.challenge) || line.is_empty() {
+                    return true;
+                }
+                pop3.queue.push_back(if upgrade.is_some() {
+                    Pop3Command::Upgrade
+                } else if pop3_multi_line(line) {
+                    Pop3Command::Multi
+                } else {
+                    Pop3Command::Plain
+                });
+                overflow |= pop3.queue.len() > MAX_QUEUED;
+            }
+            if let Some(tag) = upgrade {
                 command = Some(Waiting { tag });
             }
-            true
+            !overflow
         });
+        if overflow {
+            return self.off();
+        }
         if command.is_some() {
             self.waiting = command;
         }
@@ -175,7 +221,21 @@ impl Starttls {
         let (proto, waiting) = (self.proto, self.waiting.clone());
         let mut outcome = None;
         let mut refused = false;
-        if let Some(waiting) = waiting {
+        if proto == AppProto::Pop3 {
+            let pop3 = &mut self.pop3;
+            self.server
+                .push(data, |line, end| match pop3_reply(pop3, line) {
+                    Reply::Accept => {
+                        outcome = Some(end);
+                        false
+                    }
+                    Reply::Refuse => {
+                        refused = true;
+                        true
+                    }
+                    Reply::Other => true,
+                });
+        } else if let Some(waiting) = waiting {
             self.server
                 .push(data, |line, end| match reply(proto, &waiting, line) {
                     Reply::Accept => {
@@ -200,6 +260,7 @@ impl Starttls {
                 self.state = State::Tls;
                 self.client = Line::default();
                 self.server = Line::default();
+                self.pop3 = Pop3::default();
                 Step::Tls(data.get(end..).unwrap_or_default())
             }
             None => Step::Clear,
@@ -211,6 +272,7 @@ impl Starttls {
         self.client = Line::default();
         self.server = Line::default();
         self.waiting = None;
+        self.pop3 = Pop3::default();
         Step::Off
     }
 }
@@ -233,6 +295,45 @@ fn upgrade_command(proto: AppProto, line: &[u8]) -> Option<Option<Vec<u8>>> {
     }
 }
 
+/// True when an `+OK` reply to the POP3 command `line` has a multi-line body (RFC 1939, RFC 2449,
+/// RFC 5034: `CAPA`, `LIST` and `UIDL` without argument, `RETR`, `TOP`, `AUTH` without argument).
+fn pop3_multi_line(line: &[u8]) -> bool {
+    let mut words = line.split(|&b| b == b' ').filter(|w| !w.is_empty());
+    let verb = words.next().unwrap_or_default();
+    let has_arg = words.next().is_some();
+    let is = |v: &[u8]| verb.eq_ignore_ascii_case(v);
+    is(b"CAPA")
+        || is(b"RETR")
+        || is(b"TOP")
+        || ((is(b"LIST") || is(b"UIDL") || is(b"AUTH")) && !has_arg)
+}
+
+/// Matches a POP3 server line to the oldest command awaiting its reply.
+fn pop3_reply(pop3: &mut Pop3, line: &[u8]) -> Reply {
+    if pop3.in_body {
+        pop3.in_body = line != b".";
+        return Reply::Other;
+    }
+    if line == b"+" || line.starts_with(b"+ ") {
+        pop3.challenge = true;
+        return Reply::Other;
+    }
+    let ok = line.starts_with(b"+OK");
+    if !ok && !line.starts_with(b"-ERR") {
+        return Reply::Other;
+    }
+    // A reply with no command waiting is the greeting (or unsolicited).
+    match pop3.queue.pop_front() {
+        Some(Pop3Command::Upgrade) if ok => Reply::Accept,
+        Some(Pop3Command::Upgrade) => Reply::Refuse,
+        Some(Pop3Command::Multi) => {
+            pop3.in_body = ok;
+            Reply::Other
+        }
+        Some(Pop3Command::Plain) | None => Reply::Other,
+    }
+}
+
 /// Classifies a server line while the upgrade command waits for its reply.
 fn reply(proto: AppProto, waiting: &Waiting, line: &[u8]) -> Reply {
     let final_code =
@@ -247,15 +348,6 @@ fn reply(proto: AppProto, waiting: &Waiting, line: &[u8]) -> Reply {
             if final_code(accept) {
                 Reply::Accept
             } else if reply_code(line, b'3'..=b'5') && matches!(line.get(3), None | Some(b' ')) {
-                Reply::Refuse
-            } else {
-                Reply::Other
-            }
-        }
-        AppProto::Pop3 => {
-            if line.starts_with(b"+OK") {
-                Reply::Accept
-            } else if line.starts_with(b"-ERR") {
                 Reply::Refuse
             } else {
                 Reply::Other
@@ -352,6 +444,58 @@ mod tests {
             let (c, s) = run(proto, &all);
             assert_eq!((c.as_slice(), s.as_slice()), (HELLO, HELLO), "{proto}");
         }
+    }
+
+    /// POP3 has no tags: the `+OK` of a `CAPA` sent with `STLS` (and its list) is not the
+    /// answer to `STLS`; neither is the reply to a SASL exchange.
+    #[test]
+    fn pop3_replies_are_matched_by_order() {
+        let (c, s) = run(
+            AppProto::Pop3,
+            &[
+                (true, b"+OK ready\r\n"),
+                (false, b"CAPA\r\nSTLS\r\n"),
+                (true, b"+OK Capability list follows\r\nSTLS\r\n.\r\n"),
+                (false, HELLO),
+                (true, b"+OK Begin TLS\r\n"),
+                (false, HELLO),
+                (true, HELLO),
+            ],
+        );
+        assert_eq!((c.as_slice(), s.as_slice()), (HELLO, HELLO));
+        // Everything in one segment: the list, then the accepted upgrade.
+        let mut t = Starttls::new(AppProto::Pop3).unwrap();
+        t.feed(true, b"+OK ready\r\n", false);
+        t.feed(false, b"CAPA\r\nSTLS\r\n", false);
+        let reply = b"+OK Capability list follows\r\nSTLS\r\n.\r\n+OK Begin TLS\r\nHELLO";
+        assert_eq!(t.feed(true, reply, false), Step::Tls(b"HELLO"));
+        // A SASL exchange before: its continuation and data lines are not commands.
+        let (c, _) = run(
+            AppProto::Pop3,
+            &[
+                (true, b"+OK ready\r\n"),
+                (false, b"AUTH PLAIN\r\n"),
+                (true, b"+ \r\n"),
+                (false, b"AGFsaWNlAHB3\r\n"),
+                (true, b"-ERR no\r\n"),
+                (false, b"STLS\r\n"),
+                (true, b"+OK go\r\n"),
+                (false, HELLO),
+            ],
+        );
+        assert_eq!(c, HELLO);
+        // Refused, then retried.
+        let (c, _) = run(
+            AppProto::Pop3,
+            &[
+                (false, b"STLS\r\n"),
+                (true, b"-ERR not now\r\n"),
+                (false, b"STLS\r\n"),
+                (true, b"+OK go\r\n"),
+                (false, HELLO),
+            ],
+        );
+        assert_eq!(c, HELLO);
     }
 
     #[test]

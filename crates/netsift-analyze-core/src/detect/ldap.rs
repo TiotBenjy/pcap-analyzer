@@ -1,12 +1,17 @@
 //! LDAP recognized by content (RFC 4511 4.1.1): the client's first `LDAPMessage` is a request
-//! whose BER lengths add up exactly, and the server's first one is a response of the matching
-//! type with the same message id.
+//! whose BER lengths add up exactly, and the server's first one starts like a response of the
+//! matching type with the same message id (its envelope, id and operation header: a response
+//! can be large, a search result entry of a directory root several KiB).
 
 use super::Decision;
 use crate::classify::AppProto;
 
-/// Largest message examined: a bind or a search request is far smaller.
+/// Largest request examined: a bind or a search request is far smaller.
 const MAX_MESSAGE: usize = 4096;
+/// Largest response envelope accepted (a response is checked from its first bytes only).
+const MAX_RESPONSE: usize = 16 * 1024 * 1024;
+/// Bytes of a response's operation content checked ([`op_shape`]).
+const SHAPE: usize = 3;
 
 /// Header of a BER element at the start of `buf`: (tag, header length, content length).
 /// `Ok(None)` when more bytes are needed; `Err` for a multi-byte tag, an indefinite length (both
@@ -81,6 +86,49 @@ fn message(buf: &[u8]) -> Result<Option<Message>, ()> {
     Ok(Some(Message { id, op }))
 }
 
+/// The start of the response at the start of `buf`: its envelope, message id, operation tag
+/// and the first bytes of the operation (`Ok(None)` when more bytes are needed).
+fn response_start(buf: &[u8]) -> Result<Option<Message>, ()> {
+    let Some((tag, hl, len)) = header(buf)? else {
+        return Ok(None);
+    };
+    if tag != 0x30 || len > MAX_RESPONSE {
+        return Err(());
+    }
+    let body = buf.get(hl..).unwrap_or_default();
+    let Some((tag, id_hl, id_len)) = header(body)? else {
+        return Ok(None);
+    };
+    let id_end = id_hl + id_len;
+    if tag != 0x02 || id_len == 0 || id_len > 4 || id_end > len {
+        return Err(());
+    }
+    let Some(id) = body.get(id_hl..id_end) else {
+        return Ok(None);
+    };
+    if id.first().is_some_and(|b| b & 0x80 != 0) {
+        return Err(());
+    }
+    let id = id.iter().fold(0u32, |acc, &b| (acc << 8) | u32::from(b));
+    let rest = body.get(id_end..).unwrap_or_default();
+    let Some((op, op_hl, op_len)) = header(rest)? else {
+        return Ok(None);
+    };
+    if id_end + op_hl + op_len > len {
+        return Err(());
+    }
+    let want = op_len.min(SHAPE);
+    let Some(content) = rest.get(op_hl..op_hl + want) else {
+        return Ok(None);
+    };
+    // The shape of a response is judged on its first bytes only (`op_shape` of the responses
+    // looks at no more).
+    if !op_shape(op, content) {
+        return Err(());
+    }
+    Ok(Some(Message { id, op }))
+}
+
 /// True when `content` starts like the operation `op` (its first element).
 fn op_shape(op: u8, content: &[u8]) -> bool {
     let first = content.first().copied();
@@ -133,7 +181,7 @@ pub(super) fn client_first(client: &[u8], server: &[u8]) -> Decision {
     if ![0x60, 0x63, 0x66, 0x68, 0x4a, 0x6c, 0x6e, 0x77].contains(&request.op) {
         return Decision::No;
     }
-    match message(server) {
+    match response_start(server) {
         Ok(None) => Decision::Pending,
         Ok(Some(r)) if r.id == request.id && answers(request.op, r.op) => {
             Decision::Yes(AppProto::Ldap, false)
@@ -185,6 +233,45 @@ mod tests {
         let search_done = msg(1, &tlv(0x65, &[0x0a, 0x01, 0x00, 0x04, 0x00, 0x04, 0x00]));
         assert_eq!(client_first(&bind(1), &search_done), Decision::No);
         assert_eq!(client_first(&msg(1, &[0x42, 0x00]), b""), Decision::No);
+    }
+
+    /// A search of the directory root answered by an entry larger than any request.
+    #[test]
+    fn large_responses_are_judged_on_their_start() {
+        let search = msg(
+            2,
+            &tlv(0x63, &[&tlv(0x04, b"")[..], &tlv(0x0a, &[0])].concat()),
+        );
+        let attrs = vec![b'a'; 6000];
+        let mut entry_body = tlv(0x04, b"");
+        entry_body.extend_from_slice(&[0x30, 0x82]);
+        entry_body.extend_from_slice(&u16::try_from(attrs.len()).unwrap().to_be_bytes());
+        entry_body.extend_from_slice(&attrs);
+        let mut op = vec![0x64, 0x82];
+        op.extend_from_slice(&u16::try_from(entry_body.len()).unwrap().to_be_bytes());
+        op.extend_from_slice(&entry_body);
+        let mut body = tlv(0x02, &[2]);
+        body.extend_from_slice(&op);
+        let mut entry = vec![0x30, 0x82];
+        entry.extend_from_slice(&u16::try_from(body.len()).unwrap().to_be_bytes());
+        entry.extend_from_slice(&body);
+        assert!(entry.len() > MAX_MESSAGE);
+        // Its first bytes are enough, the rest may not even have arrived.
+        for cut in [16, 64, entry.len()] {
+            assert_eq!(
+                client_first(&search, &entry[..cut]),
+                Decision::Yes(AppProto::Ldap, false),
+                "{cut}"
+            );
+        }
+        assert_eq!(client_first(&search, &entry[..8]), Decision::Pending);
+        // Another id, or an operation longer than its envelope.
+        let mut other = entry.clone();
+        other[6] = 3;
+        assert_eq!(client_first(&search, &other), Decision::No);
+        let mut long = entry.clone();
+        long[8] = 0xff;
+        assert_eq!(client_first(&search, &long), Decision::No);
     }
 
     #[test]

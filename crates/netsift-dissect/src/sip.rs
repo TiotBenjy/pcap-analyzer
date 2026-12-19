@@ -197,6 +197,12 @@ pub enum FrameError {
 /// are needed. Leading keep-alive line ends (RFC 5626) are not part of a message: skip them with
 /// [`keepalive_len`] first.
 pub fn message_len(data: &[u8]) -> Result<Option<usize>, FrameError> {
+    Ok(framed_len(data)?.filter(|total| data.len() >= *total))
+}
+
+/// Length announced by the SIP message at the start of `data`, once its head is complete (the
+/// body may still be missing): `Ok(None)` while the head is incomplete.
+pub fn framed_len(data: &[u8]) -> Result<Option<usize>, FrameError> {
     let window = data.get(..data.len().min(MAX_PARSE)).unwrap_or(data);
     // Judge the first line as soon as it is complete (or long enough to be judged).
     match window.iter().position(|b| *b == b'\n') {
@@ -240,7 +246,7 @@ pub fn message_len(data: &[u8]) -> Result<Option<usize>, FrameError> {
         .checked_add(length)
         .filter(|t| *t <= MAX_MESSAGE)
         .ok_or(FrameError::TooLarge)?;
-    Ok((data.len() >= total).then_some(total))
+    Ok(Some(total))
 }
 
 /// Number of keep-alive line end bytes (`CR` / `LF`) at the start of a stream.

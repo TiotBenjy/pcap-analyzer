@@ -42,7 +42,7 @@ fn sniff(exchange: &Exchange<'_>) -> (Sniff, usize) {
     for (dir, data) in exchange {
         state = s.push(&ctx(0), *dir, data);
     }
-    (state, s.take_segments().len())
+    (state, s.take_replay(&ctx(0)).segments().count())
 }
 
 fn detected(proto: AppProto, server_dir: Direction) -> Sniff {
@@ -195,7 +195,7 @@ fn gaps_bounds_and_finality() {
     let mut s = TcpSniffer::replaying();
     assert_eq!(s.push(&ctx(0), S, b"220 "), Sniff::Pending);
     assert_eq!(s.push(&ctx(0), S, &[b'a'; 600]), Sniff::Rejected);
-    assert!(s.take_segments().is_empty());
+    assert_eq!(s.take_replay(&ctx(0)).segments().count(), 0);
     // Too much data while pending (a SIP head without its end).
     let mut s = TcpSniffer::new();
     let mut head = b"OPTIONS sip:x SIP/2.0\r\n".to_vec();
@@ -246,7 +246,7 @@ fn hostile_bytes_never_panic() {
                 s.push(&ctx(0), S, &a[..split]);
                 s.push(&ctx(0), C, b);
                 s.push(&ctx(0), S, &a[split..]);
-                let _ = s.take_segments();
+                let _ = s.take_replay(&ctx(0)).segments().count();
             }
         }
     }
@@ -260,8 +260,9 @@ fn table_replays_and_remembers() {
     match t.push(&ctx(0), S, b"331 x\r\n") {
         Sniffed::Decided { verdict, replay } => {
             assert_eq!(verdict.proto, AppProto::Ftp);
-            let data: Vec<&[u8]> = replay.iter().map(|s| s.data.as_slice()).collect();
+            let data: Vec<&[u8]> = replay.segments().map(|(_, _, d)| d).collect();
             assert_eq!(data, [&b"220 hi\r\n"[..], b"USER a\r\n"]);
+            assert_eq!(replay.stream(S), b"220 hi\r\n331 x\r\n");
         }
         other => panic!("{other:?}"),
     }
@@ -283,4 +284,148 @@ fn table_replays_and_remembers() {
     web.key = key(50_000, 80);
     assert!(matches!(t.push(&web, S, b"220 hi\r\n"), Sniffed::Skip));
     assert_eq!(t.flows.len(), 1);
+}
+
+fn ctx_of(id: i64) -> StreamCtx {
+    StreamCtx {
+        id: FlowId(id),
+        ..ctx(0)
+    }
+}
+
+/// A greeting of 15 continuation lines of 500 bytes, waiting for its last line (7 755 bytes).
+fn long_greeting() -> Vec<u8> {
+    let mut g = Vec::new();
+    for _ in 0..15 {
+        g.extend_from_slice(b"220-");
+        g.extend_from_slice(&[b'a'; 500]);
+        g.extend_from_slice(b"\r\n");
+    }
+    g
+}
+
+/// A hostile connection cut into one-byte segments: a long pending greeting, then a client that
+/// sends without ending its line. The segments kept, the bytes buffered and the time spent are
+/// bounded (the rules run on line ends only, the segments of one direction are merged).
+#[test]
+fn one_byte_segments_are_bounded_in_memory_and_time() {
+    let started = std::time::Instant::now();
+    let mut s = TcpSniffer::replaying();
+    let mut peak = 0;
+    for b in long_greeting() {
+        assert_eq!(s.push(&ctx(0), S, &[b]), Sniff::Pending);
+        peak = peak.max(s.heap_size());
+    }
+    let mut state = Sniff::Pending;
+    for _ in 0..MAX_SNIFF {
+        state = s.push(&ctx(0), C, b"x");
+        peak = peak.max(s.heap_size());
+        if state != Sniff::Pending {
+            break;
+        }
+    }
+    // The client line is longer than any command: rejected once its length shows it.
+    assert_eq!(state, Sniff::Rejected);
+    assert!(peak <= 2 * MAX_SNIFF + MAX_SEGMENTS * 64 + 256, "{peak}");
+    // Alternating one-byte segments: rejected once the segments run out.
+    let mut s = TcpSniffer::replaying();
+    let mut state = Sniff::Pending;
+    for i in 0..10 * MAX_SEGMENTS {
+        state = s.push(&ctx(0), if i % 2 == 0 { S } else { C }, b"2");
+        if state != Sniff::Pending {
+            break;
+        }
+    }
+    assert_eq!(state, Sniff::Rejected);
+    let elapsed = started.elapsed();
+    eprintln!(
+        "pending sniffer peak heap: {peak} bytes, time: {elapsed:?}; sizes: sniffer {}, \
+         segment position {}, table entry {}, starttls {}",
+        size_of::<TcpSniffer>(),
+        size_of::<Kept>(),
+        size_of::<(FlowId, Entry)>(),
+        size_of::<starttls::Starttls>(),
+    );
+    assert!(elapsed < std::time::Duration::from_secs(2), "{elapsed:?}");
+}
+
+/// The segments merged beyond [`MAX_SEGMENTS`] still replay every byte in order (a SIP
+/// request sent one byte at a time).
+#[test]
+fn merged_segments_replay_every_byte() {
+    let message: &[u8] = b"OPTIONS sip:a@example.test SIP/2.0\r\n\
+        Via: SIP/2.0/TCP 10.0.0.1:5060;branch=z9hG4bK1\r\n\
+        From: <sip:b@example.test>;tag=1\r\n\
+        To: <sip:a@example.test>\r\n\
+        Call-ID: x1\r\n\
+        CSeq: 1 OPTIONS\r\n\
+        Content-Length: 0\r\n\r\n";
+    let (head, last) = message.split_at(message.len() - 1);
+    let mut s = TcpSniffer::replaying();
+    for b in head {
+        assert_eq!(s.push(&ctx(0), C, &[*b]), Sniff::Pending);
+    }
+    assert_eq!(s.push(&ctx(0), C, last), detected(AppProto::Sip, S));
+    let replay = s.take_replay(&ctx(0));
+    assert_eq!(replay.segments().count(), MAX_SEGMENTS);
+    let client: Vec<u8> = replay
+        .segments()
+        .flat_map(|(_, _, d)| d.iter().copied())
+        .collect();
+    assert_eq!(client, head);
+    assert_eq!(replay.stream(C), message);
+}
+
+/// A table never holds more than [`MAX_PENDING`] sniffers nor [`MAX_TABLE_BYTES`] bytes: the
+/// flows beyond are not recognized, the others still are.
+#[test]
+fn table_bounds_flows_and_bytes() {
+    let mut t = SniffTable::replaying();
+    for id in 0..i64::try_from(MAX_PENDING).unwrap() + 10 {
+        let _ = t.push(&ctx_of(id), S, b"220 ");
+    }
+    assert_eq!(t.load().0, MAX_PENDING);
+    assert!(!t.is_pending(FlowId(i64::try_from(MAX_PENDING).unwrap() + 5)));
+    t.clear();
+    let greeting = long_greeting();
+    let flows = 2 * MAX_TABLE_BYTES / greeting.len();
+    let mut kept = 0;
+    for id in 0..i64::try_from(flows).unwrap() {
+        let _ = t.push(&ctx_of(id), S, &greeting);
+        kept += usize::from(t.is_pending(FlowId(id)));
+        assert!(t.load().1 <= MAX_TABLE_BYTES);
+    }
+    assert!(
+        kept < flows && kept >= MAX_TABLE_BYTES / greeting.len() - 1,
+        "{kept}"
+    );
+    // Ending flows frees their bytes.
+    for id in 0..i64::try_from(flows).unwrap() {
+        t.remove(FlowId(id));
+    }
+    assert_eq!(t.load(), (0, 0));
+}
+
+#[test]
+fn udp_flows_are_tried_a_few_times() {
+    let mut u = UdpTries::new();
+    let mut calls = 0;
+    for _ in 0..10 {
+        let _ = u.check(FlowId(1), || {
+            calls += 1;
+            None::<()>
+        });
+    }
+    assert_eq!(calls, usize::from(UDP_TRIES));
+    // Once recognized, every datagram is examined.
+    let mut calls = 0;
+    for i in 0..10 {
+        let _ = u.check(FlowId(2), || {
+            calls += 1;
+            (i == 0).then_some(())
+        });
+    }
+    assert_eq!(calls, 10);
+    u.remove(FlowId(1));
+    assert!(u.check(FlowId(1), || Some(())).is_some());
 }

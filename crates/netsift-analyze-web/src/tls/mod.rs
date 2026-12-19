@@ -196,6 +196,10 @@ struct Tracked {
     starttls: Option<AppProto>,
 }
 
+/// Most connections followed in clear until their upgrade (STARTTLS) per shard, about 1 KiB
+/// each at most (two partial lines): more are not followed (`docs/PERFORMANCE.md`).
+pub const MAX_CLEAR_FLOWS: usize = 4096;
+
 #[derive(Debug)]
 enum FlowState {
     /// Not TLS (or over the flow bound): ignored until the flow ends.
@@ -272,7 +276,7 @@ impl TlsAnalyzer {
     /// A text protocol followed until its upgrade, when its server is the server of the flow key
     /// (a connection picked up the other way round is not followed).
     fn clear(&mut self, verdict: Verdict) -> FlowState {
-        if verdict.swapped() || self.clear >= self.config.max_flows {
+        if verdict.swapped() || self.clear >= MAX_CLEAR_FLOWS {
             return FlowState::Ignored;
         }
         match Starttls::new(verdict.proto) {
@@ -606,8 +610,8 @@ impl Analyzer<WebRecord> for TlsAnalyzer {
                     Sniffed::Decided { verdict, replay } => {
                         let state = self.clear(verdict);
                         self.flows.insert(ctx.id, state);
-                        for seg in replay {
-                            self.clear_data(&seg.ctx, seg.dir, &seg.data, out);
+                        for (seg_ctx, seg_dir, seg_data) in replay.segments() {
+                            self.clear_data(&seg_ctx, seg_dir, seg_data, out);
                         }
                         self.clear_data(ctx, dir, data, out);
                     }

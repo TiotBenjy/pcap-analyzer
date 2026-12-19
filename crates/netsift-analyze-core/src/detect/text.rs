@@ -120,8 +120,7 @@ fn greeting(family: Family, lines: &mut Lines<'_>) -> Option<Option<Hint>> {
         let Some(line) = lines.next()? else {
             return Some(None);
         };
-        let upper = line.to_ascii_uppercase();
-        let has = |w: &[u8]| upper.windows(w.len()).any(|x| x == w);
+        let has = |w: &[u8]| line.windows(w.len()).any(|x| x.eq_ignore_ascii_case(w));
         // "SMTP" does not contain "FTP": the two words never overlap.
         for (word, h) in [(&b"SMTP"[..], Hint::Smtp), (&b"FTP"[..], Hint::Ftp)] {
             if has(word) {
@@ -150,14 +149,14 @@ fn command_of(family: Family, hint: Hint, line: &[u8]) -> Option<(AppProto, Opti
         Some((w, a)) => (w, a.trim()),
         None => (text.trim_end(), ""),
     };
-    let verb = word.to_ascii_uppercase();
-    let is = |list: &[&str]| list.contains(&verb.as_str());
+    let in_list = |list: &[&str], w: &str| list.iter().any(|c| c.eq_ignore_ascii_case(w));
+    let is = |list: &[&str]| in_list(list, word);
+    let verb_is = |v: &str| word.eq_ignore_ascii_case(v);
     match family {
         Family::Code220 => {
-            let ftp = (is(FTP_OPENING)
-                && (matches!(verb.as_str(), "FEAT" | "SYST") == arg.is_empty()))
-                || (verb == "AUTH" && FTP_AUTH.contains(&arg.to_ascii_uppercase().as_str()));
-            let smtp = matches!(verb.as_str(), "EHLO" | "HELO") && !arg.is_empty();
+            let ftp = (is(FTP_OPENING) && ((verb_is("FEAT") || verb_is("SYST")) == arg.is_empty()))
+                || (verb_is("AUTH") && in_list(FTP_AUTH, arg));
+            let smtp = (verb_is("EHLO") || verb_is("HELO")) && !arg.is_empty();
             match (ftp, smtp, hint) {
                 (true, _, Hint::None | Hint::Ftp) => Some((AppProto::Ftp, None)),
                 (_, true, Hint::None | Hint::Smtp) => Some((AppProto::Smtp, None)),
@@ -165,18 +164,18 @@ fn command_of(family: Family, hint: Hint, line: &[u8]) -> Option<(AppProto, Opti
             }
         }
         Family::Pop3 => {
-            let fits = match verb.as_str() {
-                "USER" | "APOP" => !arg.is_empty(),
-                "CAPA" | "STLS" => arg.is_empty(),
-                "AUTH" => true,
-                _ => false,
+            let fits = if verb_is("USER") || verb_is("APOP") {
+                !arg.is_empty()
+            } else if verb_is("CAPA") || verb_is("STLS") {
+                arg.is_empty()
+            } else {
+                verb_is("AUTH")
             };
             (is(POP3_OPENING) && fits).then_some((AppProto::Pop3, None))
         }
         Family::Imap => {
             let (command, _) = arg.split_once(' ').unwrap_or((arg, ""));
-            let command = command.to_ascii_uppercase();
-            (imap_tag(word.as_bytes()) && IMAP_OPENING.contains(&command.as_str()))
+            (imap_tag(word.as_bytes()) && in_list(IMAP_OPENING, command))
                 .then_some((AppProto::Imap, Some(word.as_bytes())))
         }
     }
@@ -208,10 +207,11 @@ fn reply_fits(proto: AppProto, tag: Option<&[u8]>, line: &[u8]) -> bool {
             let Some(rest) = rest.strip_prefix(b" ") else {
                 return false;
             };
-            let upper = rest.to_ascii_uppercase();
-            ["OK", "NO", "BAD"]
-                .iter()
-                .any(|s| word_is(&upper, s.as_bytes()))
+            ["OK", "NO", "BAD"].iter().any(|s| {
+                rest.get(..s.len())
+                    .is_some_and(|w| w.eq_ignore_ascii_case(s.as_bytes()))
+                    && matches!(rest.get(s.len()), None | Some(b' '))
+            })
         }
         _ => false,
     }

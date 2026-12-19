@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use netsift_analyze_core::classify::{AppProto, flow_app_proto};
-use netsift_analyze_core::detect::{SniffTable, Sniffed};
+use netsift_analyze_core::detect::{SniffTable, Sniffed, UdpTries};
 use netsift_dissect::Decoded;
 use netsift_dissect::sip::{self, SipMessage};
 use netsift_flow::{Direction, Endpoint, FlowCtx, FlowId, PacketCtx, StreamCtx};
@@ -138,6 +138,8 @@ pub struct SipAnalyzer {
     flows: HashMap<FlowId, FlowState>,
     /// TCP connections whose ports identify nothing, recognized by content.
     sniffers: SniffTable,
+    /// UDP flows whose ports identify nothing: their first datagrams are tried as SIP.
+    udp: UdpTries,
     /// Most messages held before being emitted (tests: bounded by [`FRAME_BATCH`]).
     #[cfg(test)]
     pub(super) peak_pending: usize,
@@ -298,10 +300,21 @@ impl Analyzer<MessagingRecord> for SipAnalyzer {
             return;
         }
         let Some(ip) = pkt.ip() else { return };
-        let parsed = if on_port {
-            sip::parse(pkt.payload)
-        } else {
-            sip::parse_strict(pkt.payload)
+        let parsed = match (on_port, ctx.flow) {
+            (true, _) => sip::parse(pkt.payload),
+            // A SIP message starts with a method or `SIP/2.0`: other datagrams (RTP...) are
+            // dismissed on their first byte, and a flow on its first few datagrams.
+            (false, Some(flow)) => {
+                let payload = pkt.payload;
+                self.udp.check(flow.id, || {
+                    payload
+                        .first()
+                        .is_some_and(u8::is_ascii_uppercase)
+                        .then(|| sip::parse_strict(payload))
+                        .flatten()
+                })
+            }
+            (false, None) => None,
         };
         let Some(message) = parsed else {
             return;
@@ -338,8 +351,8 @@ impl Analyzer<MessagingRecord> for SipAnalyzer {
         }
         match self.sniffers.push(ctx, dir, data) {
             Sniffed::Decided { verdict, replay } if verdict.proto == AppProto::Sip => {
-                for seg in replay {
-                    self.stream(&seg.ctx, seg.dir, &seg.data, out);
+                for (seg_ctx, seg_dir, seg_data) in replay.segments() {
+                    self.stream(&seg_ctx, seg_dir, seg_data, out);
                 }
                 self.stream(ctx, dir, data, out);
             }
@@ -352,10 +365,12 @@ impl Analyzer<MessagingRecord> for SipAnalyzer {
 
     fn on_flow_end(&mut self, ctx: &FlowCtx, _out: &mut dyn RecordSink<MessagingRecord>) {
         self.flows.remove(&ctx.id);
+        self.udp.remove(ctx.id);
         self.sniffers.remove(ctx.id);
     }
 
     fn finish(&mut self, _out: &mut dyn RecordSink<MessagingRecord>) {
         self.sniffers.clear();
+        self.udp.clear();
     }
 }

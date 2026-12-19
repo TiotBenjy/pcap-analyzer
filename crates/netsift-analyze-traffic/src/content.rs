@@ -6,9 +6,6 @@
 use crate::classify::AppProto;
 use crate::credentials::snmp;
 
-/// Datagrams of a UDP flow examined before giving up on recognizing it.
-pub const UDP_TRIES: u8 = 4;
-
 /// Service of one UDP datagram recognized by content alone.
 pub fn udp_service(payload: &[u8]) -> Option<AppProto> {
     match payload.first()? {

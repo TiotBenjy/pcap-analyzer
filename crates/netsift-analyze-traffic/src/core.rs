@@ -24,14 +24,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::IpAddr;
 use std::sync::Arc;
 
-use netsift_analyze_core::detect::{SniffTable, Sniffed};
+use netsift_analyze_core::detect::{SniffTable, Sniffed, UdpTries};
 use netsift_dissect::{Decoded, MacAddr, Network};
 use netsift_flow::{Direction, FlowCtx, FlowId, PacketCtx, StreamCtx};
 
 use crate::TrafficConfig;
 use crate::analyzer::{Analyzer, AnalyzerId, RecordSink};
 use crate::classify::{AppProto, classify_packet, flow_app_proto, ip_proto};
-use crate::content::{UDP_TRIES, udp_service};
+use crate::content::udp_service;
 use crate::geo::{AddressCategory, GeoDb};
 use crate::record::{FlowSummary, HostSeen, TrafficRecord, TrafficSample};
 
@@ -88,7 +88,7 @@ pub struct CoreAnalyzer {
     /// TCP flows recognized by content.
     sniffers: SniffTable,
     /// UDP flows without a well-known port: datagrams examined so far.
-    udp_tries: HashMap<FlowId, u8>,
+    udp_tries: UdpTries,
     /// Flows recognized by content (TCP and UDP), until their end.
     found: HashMap<FlowId, AppProto>,
 }
@@ -106,7 +106,7 @@ impl CoreAnalyzer {
             hosts_since: None,
             geo: None,
             sniffers: SniffTable::new(),
-            udp_tries: HashMap::new(),
+            udp_tries: UdpTries::new(),
             found: HashMap::new(),
         }
     }
@@ -121,12 +121,7 @@ impl CoreAnalyzer {
         {
             return;
         }
-        let tries = self.udp_tries.entry(flow.id).or_insert(0);
-        if *tries >= UDP_TRIES {
-            return;
-        }
-        *tries += 1;
-        if let Some(proto) = udp_service(pkt.payload) {
+        if let Some(proto) = self.udp_tries.check(flow.id, || udp_service(pkt.payload)) {
             self.found.insert(flow.id, proto);
         }
     }
@@ -261,7 +256,7 @@ impl Analyzer<TrafficRecord> for CoreAnalyzer {
 
     fn on_flow_end(&mut self, ctx: &FlowCtx, out: &mut dyn RecordSink<TrafficRecord>) {
         self.sniffers.remove(ctx.id);
-        self.udp_tries.remove(&ctx.id);
+        self.udp_tries.remove(ctx.id);
         let found = self.found.remove(&ctx.id);
         out.emit(TrafficRecord::Flow(FlowSummary {
             flow: *ctx,

@@ -431,7 +431,9 @@ pub fn probe_requests_page(
         from: "wifi_probe_requests",
         select: PROBE_SELECT,
         sort,
-        tiebreak: "id",
+        // The station and SSID, not the row id: the order does not depend on the arrival of
+        // the rows (nor on the number of flow shards).
+        tiebreak: "pair_key",
         descending,
         filter: where_sql.as_deref(),
     };
@@ -616,7 +618,8 @@ pub fn client_links_page(
         from: "wifi_client_links",
         select: LINK_SELECT,
         sort,
-        tiebreak: "id",
+        // The two addresses, not the row id (see `probe_requests_page`).
+        tiebreak: "pair_key",
         descending,
         filter: where_sql.as_deref(),
     };

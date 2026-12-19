@@ -34,11 +34,15 @@ CREATE TABLE wifi_probe_requests (
     count    INTEGER NOT NULL DEFAULT 0,
     first_ts INTEGER NOT NULL,
     last_ts  INTEGER NOT NULL,
+    -- Unique text key of (station, ssid), tie-breaker of the pages: it does not depend on the
+    -- insertion order (row ids do, and so on the number of flow shards).
+    pair_key TEXT GENERATED ALWAYS AS (station || '>' || hex(ssid)) VIRTUAL,
     UNIQUE (station, ssid)
 );
-CREATE INDEX wifi_probe_requests_count ON wifi_probe_requests (count);
-CREATE INDEX wifi_probe_requests_first_ts ON wifi_probe_requests (first_ts, last_ts);
-CREATE INDEX wifi_probe_requests_last_ts ON wifi_probe_requests (last_ts);
+-- Sort keys of the probe request list (keyset: sort value, then pair_key).
+CREATE INDEX wifi_probe_requests_count ON wifi_probe_requests (count, pair_key);
+CREATE INDEX wifi_probe_requests_first_ts ON wifi_probe_requests (first_ts, pair_key);
+CREATE INDEX wifi_probe_requests_last_ts ON wifi_probe_requests (last_ts, pair_key);
 CREATE INDEX wifi_probe_requests_station ON wifi_probe_requests (station);
 
 -- Senders of frames addressed to a broadcast or multicast receiver, by source MAC.
@@ -63,9 +67,12 @@ CREATE TABLE wifi_client_links (
     frames     INTEGER NOT NULL DEFAULT 0,
     first_ts   INTEGER NOT NULL,
     last_ts    INTEGER NOT NULL,
+    -- Unique text key of (src_mac, dst_mac), tie-breaker of the pages (see wifi_probe_requests).
+    pair_key   TEXT GENERATED ALWAYS AS (src_mac || '>' || dst_mac) VIRTUAL,
     UNIQUE (src_mac, dst_mac)
 );
-CREATE INDEX wifi_client_links_frames ON wifi_client_links (frames);
-CREATE INDEX wifi_client_links_first_ts ON wifi_client_links (first_ts, last_ts);
-CREATE INDEX wifi_client_links_last_ts ON wifi_client_links (last_ts);
+-- Sort keys of the client link list (keyset: sort value, then pair_key).
+CREATE INDEX wifi_client_links_frames ON wifi_client_links (frames, pair_key);
+CREATE INDEX wifi_client_links_first_ts ON wifi_client_links (first_ts, pair_key);
+CREATE INDEX wifi_client_links_last_ts ON wifi_client_links (last_ts, pair_key);
 CREATE INDEX wifi_client_links_dst_mac ON wifi_client_links (dst_mac);

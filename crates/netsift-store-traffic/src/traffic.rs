@@ -242,14 +242,15 @@ fn fold_from(conn: &Connection, from: Option<i64>) -> Result<()> {
     m.flush(&mut minute)?;
     h.flush(&mut hour)?;
     if from.is_some() {
-        // The hours before `from` are unchanged: their sums plus those just folded.
-        let (bytes, packets): (Option<i64>, Option<i64>) = conn.query_row(
-            "SELECT sum(bytes), sum(packets) FROM timeseries_hour WHERE bucket_s < ?1",
-            [from_s],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        total_bytes = total_bytes.saturating_add(unsigned(bytes.unwrap_or(0)));
-        total_packets = total_packets.saturating_add(unsigned(packets.unwrap_or(0)));
+        // The hours before `from` are unchanged: their sums plus those just folded (a few rows
+        // per hour of capture, summed like the seconds).
+        let mut stmt =
+            conn.prepare("SELECT bytes, packets FROM timeseries_hour WHERE bucket_s < ?1")?;
+        let mut rows = stmt.query([from_s])?;
+        while let Some(row) = rows.next()? {
+            total_bytes = total_bytes.saturating_add(unsigned(row.get(0)?));
+            total_packets = total_packets.saturating_add(unsigned(row.get(1)?));
+        }
     }
     for (key, value) in [
         (TOTAL_BYTES_META, total_bytes),

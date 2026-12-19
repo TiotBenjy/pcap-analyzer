@@ -396,6 +396,7 @@ fn bench_ingest(args: &IngestArgs, out: &mut dyn Write) -> Result<()> {
 
 // --- append -------------------------------------------------------------------------------
 
+#[allow(clippy::cast_precision_loss, clippy::too_many_lines)]
 fn bench_append(args: &AppendArgs, out: &mut dyn Write) -> Result<()> {
     let dir = session_dir(&args.data_dir, args.session.as_deref())?;
     let id: netsift_store::SessionId = dir

@@ -155,8 +155,11 @@ pub(crate) struct Extension {
 /// An append defers the secondary indexes of the session (drops them, then creates each one with
 /// one sort over the whole table at the end, ADR-023) only when its chunks weigh at least
 /// 1 / `DEFER_INDEXES_RATIO` of those already read; a smaller one keeps them and maintains them
-/// row by row, which costs in proportion to the new rows only (P6.7).
-const DEFER_INDEXES_RATIO: u64 = 8;
+/// row by row, which costs in proportion to the new rows only (P6.7). On the bench session
+/// (5.3 GB), appending 530 MB took 57 s keeping them (about 33 s of index upkeep while writing and
+/// at the last checkpoint) and 100 s deferring them (57 s of rebuild, slower steps after it): the
+/// two ways meet around a quarter of the session.
+const DEFER_INDEXES_RATIO: u64 = 4;
 
 /// True when an append of `new_bytes` (file sizes) to a session read from `session_bytes` defers
 /// its secondary indexes ([`DEFER_INDEXES_RATIO`]).

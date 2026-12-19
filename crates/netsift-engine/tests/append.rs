@@ -243,6 +243,7 @@ fn importing_a_then_appending_b_equals_importing_both() {
         assert_eq!(added.first_chunk, 2);
         assert_eq!(added.first_frame, n as u64);
         assert!(!added.recovered);
+        assert!(added.indexes_deferred, "as large as the session");
         assert_eq!(added.report.state, SessionState::Ready);
         assert_eq!(added.report.packets, b.len() as u64);
         assert_eq!(added.report.chunks_read, 2);
@@ -373,7 +374,7 @@ fn replayed_in_full(catalog: &Catalog, id: &SessionId) -> BTreeMap<String, Vec<S
         .unwrap();
     let report = netsift_store::finalize::run_finalizers(session.conn()).unwrap();
     assert!(report.is_complete(), "{report:?}");
-    assert!(report.incremental.is_empty());
+    assert_eq!(report.incremental, Vec::<&str>::new());
     drop(session);
     dump(catalog, id)
 }

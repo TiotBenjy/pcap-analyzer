@@ -252,15 +252,12 @@ fn run_one(conn: &Connection, step: &Finalizer, unless_appending: bool) -> Resul
             return Ok(Outcome::AlreadyDone { markers: done });
         }
         let base = crate::append::base_of(conn, step)?;
-        let incremental = match (step.incremental, &base) {
-            (Some(run), Some(base)) => {
-                run(conn, base)?;
-                true
-            }
-            _ => {
-                (step.run)(conn)?;
-                false
-            }
+        let incremental = if let (Some(run), Some(base)) = (step.incremental, &base) {
+            run(conn, base)?;
+            true
+        } else {
+            (step.run)(conn)?;
+            false
         };
         crate::append::forget_step(conn, step.id)?;
         unlist_filled(conn, step)?;
@@ -531,7 +528,7 @@ mod tests {
         crate::append::begin(conn, false, 200, 2).unwrap();
         let report = run_steps(conn, &steps, &mut |_| {}).unwrap();
         assert_eq!(report.ran, ["step", "plain"]);
-        assert!(report.incremental.is_empty());
+        assert_eq!(report.incremental, Vec::<&str>::new());
         assert_eq!(meta(conn, "full").as_deref(), Some("5"));
     }
 
@@ -585,13 +582,11 @@ mod tests {
         crate::append::begin(conn, false, 250, 4).unwrap();
         assert_eq!(meta(conn, crate::append::BASES_KEY), None);
         let report = run_steps(conn, &steps, &mut |_| {}).unwrap();
-        assert!(report.incremental.is_empty());
+        assert_eq!(report.incremental, Vec::<&str>::new());
     }
 
     #[test]
     fn an_opening_stops_its_steps_once_an_append_started() {
-        let (_dir, session) = session();
-        let conn = session.conn();
         // The first step ends just as an append begins (it takes the write lock once the step
         // commits): the next steps are left to its writer.
         fn starts_an_append(conn: &Connection) -> Result<()> {
@@ -601,6 +596,8 @@ mod tests {
             )?;
             Ok(())
         }
+        let (_dir, session) = session();
+        let conn = session.conn();
         let steps = [
             Finalizer {
                 id: "first",

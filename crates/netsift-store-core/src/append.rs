@@ -443,25 +443,22 @@ impl Bases {
 
     /// Writes the entries left (bases no step refers to are dropped), or removes the key.
     fn write(mut self, conn: &Connection) -> Result<()> {
+        let mut kept: Vec<AppendBase> = Vec::new();
+        let mut moved: BTreeMap<usize, usize> = BTreeMap::new();
+        let bases = &self.bases;
+        self.steps.retain(|_, index| {
+            let Some(base) = bases.get(*index) else {
+                return false;
+            };
+            *index = *moved.entry(*index).or_insert_with(|| {
+                kept.push(base.clone());
+                kept.len() - 1
+            });
+            true
+        });
         if self.steps.is_empty() {
             conn.execute("DELETE FROM meta WHERE key = ?1", [BASES_KEY])?;
             return Ok(());
-        }
-        let mut kept: Vec<AppendBase> = Vec::new();
-        let mut moved: BTreeMap<usize, usize> = BTreeMap::new();
-        for index in self.steps.values_mut() {
-            let new = match moved.get(index) {
-                Some(n) => *n,
-                None => {
-                    let Some(base) = self.bases.get(*index) else {
-                        continue;
-                    };
-                    kept.push(base.clone());
-                    moved.insert(*index, kept.len() - 1);
-                    kept.len() - 1
-                }
-            };
-            *index = new;
         }
         let value = serde_json::json!({
             "bases": kept.iter().map(AppendBase::to_json).collect::<Vec<_>>(),

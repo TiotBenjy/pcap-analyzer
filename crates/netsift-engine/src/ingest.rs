@@ -260,6 +260,7 @@ fn join_rest(
     decoder: Option<thread::ScopedJoinHandle<'_, bool>>,
     shard_handles: Vec<thread::ScopedJoinHandle<'_, Result<ShardOutcome, StoreError>>>,
     mut failure: Option<String>,
+    parts: &Parts,
 ) -> Result<Threads, String> {
     // Shards first: their errors are more precise than the decoder's.
     let mut routed = 0u64;
@@ -299,7 +300,9 @@ fn join_rest(
         reader,
         failure,
         panicked,
-        blob_bytes: 0,
+        blob_bytes: parts
+            .blob_allowance
+            .saturating_sub(parts.blob_budget.remaining()),
     })
 }
 
@@ -417,18 +420,12 @@ impl RunCtx<'_> {
         } else {
             state
         };
-        let meta = match self.append {
-            Some(ext) => self.append_meta(
-                ext,
-                &reader,
-                &stats,
-                recorded_state,
-                junction.len(),
-                blob_bytes,
-            ),
-            None => self.meta(&reader, &stats, shards, recorded_state, blob_bytes),
-        };
-        tail.extend(meta.into_iter().map(StoreRecord::Meta));
+        let meta = (&reader, stats.as_slice(), recorded_state, blob_bytes);
+        tail.extend(
+            self.run_meta(meta, shards, junction.len())
+                .into_iter()
+                .map(StoreRecord::Meta),
+        );
         // A send error is reported by `finish` below.
         let _ = sender.send_batch(tail);
         drop(sender);
@@ -848,11 +845,21 @@ impl RunCtx<'_> {
             };
             progress(&self.progress_snapshot(&shared, total, Phase::Finishing));
 
-            join_rest(reader, decoder, shard_handles, failure).map(|mut t| {
-                t.blob_bytes = parts.blob_allowance - parts.blob_budget.remaining();
-                t
-            })
+            join_rest(reader, decoder, shard_handles, failure, &parts)
         })
+    }
+
+    /// `meta` rows of the run: those of an import, or of an append.
+    fn run_meta(
+        &self,
+        (reader, stats, state, blob_bytes): (&ReaderOutcome, &[ChunkStats], SessionState, u64),
+        shards: usize,
+        junction: usize,
+    ) -> Vec<MetaRow> {
+        match self.append {
+            Some(ext) => self.append_meta(ext, reader, stats, state, junction, blob_bytes),
+            None => self.meta(reader, stats, shards, state, blob_bytes),
+        }
     }
 
     fn meta(

@@ -51,7 +51,19 @@ dans cette session ». Clic sur une IP -> fiche hôte.
 
 Carte « Signalements » sous la carte des rôles, seulement s'il y en a : par signalement, type (ton
 d'avertissement), rôle, nombre, dernière occurrence, serveur et autre adresse (`Endpoint`), explication courte.
-Un serveur signalé porte un badge « À vérifier » dans la carte de son rôle.
+`dhcp_competing` est stocké une fois par serveur de la paire (A avec B, B avec A) : la carte n'affiche qu'une
+ligne par paire (« Serveurs : A et B ») et son compteur compte des incidents, pas des lignes (au-delà de 100
+signalements, une paire dont aucune des deux lignes n'est listée compte encore deux fois).
+Un serveur signalé porte un badge « À vérifier » dans la carte de son rôle (les deux serveurs d'une paire).
+
+## Limites
+
+- Un serveur DHCP pirate qui reprend l'identifiant (option 54) du serveur légitime est rangé sous ce dernier :
+  le serveur d'une réponse est `coalesce(server_id, src_ip)`. Ses réponses comptent dans la preuve DHCP du
+  serveur légitime ; son adresse n'apparaît que dans « Envoyé par » du signalement `dhcp_id_mismatch` (et comme
+  serveur DHCP s'il émet aussi des réponses sous son propre identifiant).
+- Deux serveurs DHCP de segments différents (trunk, relais) qui ne répondent jamais à une même transaction ne
+  sont pas signalés.
 
 ## Critères d'acceptation
 

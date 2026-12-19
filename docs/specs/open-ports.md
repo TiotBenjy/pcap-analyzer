@@ -16,6 +16,11 @@ initiales du gestionnaire, `mqtt` sur un CONNACK répondant au CONNECT du client
 bannière éventuelle (SSH, FTP, SMTP, ≤ 256 octets).
 API : `/ports/stats` (top ports par nb d'hôtes), `/ports` (groupé par hôte, filtres catégorie/port/service/texte).
 
+Limite de la détection `mqtt` : le CONNECT doit être complet dans le premier envoi du client (pour un CONNECT
+plus long que le préfixe lu, ses champs jusqu'au nom d'utilisateur), et le CONNACK en tête du premier envoi du
+serveur. Un CONNECT découpé en plusieurs segments n'est pas reconnu (faux négatif : le port garde son service
+IANA).
+
 ## Mise en page
 
 1. Bascules : Privé, Public, afficher les noms DNS (comme la référence) + recherche hôte ou port.

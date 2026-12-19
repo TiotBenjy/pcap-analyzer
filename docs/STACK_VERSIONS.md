@@ -43,7 +43,7 @@ release : un binaire publié ne dépend jamais d'un cache. Les bundles sont cons
 ```
 react            19.2.0
 react-dom        19.2.0
-vite              7.3.7         # 2026-11-08 : avis GHSA (serveur de dev, launch-editor) ; reste en 7.x
+vite              7.3.8         # 2026-12-19 : GHSA-p4f5-76q4-ffq7 (RCE du serveur de dev exposé) ; reste en 7.x
 @vitejs/plugin-react 5.1.0
 typescript        5.9.3
 tailwindcss       4.1.16        # Tailwind 4 : config via @tailwindcss/vite + @theme dans le CSS

@@ -290,6 +290,14 @@ describe('SIP view', () => {
     expect(await screen.findByText('No SIP message')).toBeInTheDocument();
   });
 
+  it('shows the error of the statistics with a retry, not a card loading forever', async () => {
+    vi.mocked(sipApi.getSipStats).mockRejectedValue(new Error('boom'));
+    renderApp(`/sessions/${ID}/sip`);
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'SIP dialogs' })).toBeNull();
+    expect(screen.queryByText('Calls and dialogs')).toBeNull();
+  });
+
   it('says that the calls are pending while their step has not run', async () => {
     vi.mocked(sipApi.getSipStats).mockResolvedValue(
       stats({ dialogs: 0, dialogs_pending: true, calls: 0, call_states: [], registrations: 0, call_duration_us: 0 }),
@@ -298,7 +306,8 @@ describe('SIP view', () => {
     expect(await screen.findByText('Calls and dialogs not built yet')).toBeInTheDocument();
     const summary = screen.getByTestId('sip-summary');
     expect(within(summary).getAllByText('Pending')).toHaveLength(3);
-    expect(within(summary).getByText('Calls not built yet')).toBeInTheDocument();
+    // The three pending figures say the same thing.
+    expect(within(summary).getAllByText('Built at the end of the import')).toHaveLength(3);
     // The messages are still listed; the dialogs are never requested.
     expect(await screen.findByRole('list', { name: 'SIP messages' })).toBeInTheDocument();
     expect(sipApi.listSipDialogs).not.toHaveBeenCalled();

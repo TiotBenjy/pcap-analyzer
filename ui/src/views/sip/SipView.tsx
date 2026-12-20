@@ -136,7 +136,8 @@ export default function SipView() {
         />
         <DialogsCard
           sessionId={sessionId}
-          // Asked once the statistics say whether the dialogs are built (`dialogs_pending`).
+          // Asked once the statistics say whether the dialogs are built (`dialogs_pending`); when
+          // they fail, the view shows their error with a retry instead of this card.
           enabled={viewable && s !== undefined}
           pending={s?.dialogs_pending === true}
           oneDay={oneDay}
@@ -284,13 +285,13 @@ function StatBand({ stats }: { stats: SipStats | undefined }) {
         icon={Clock}
         label={t('views.sip.stat.duration')}
         value={stats === undefined ? null : pending ? t('views.sip.stat.pending') : formatDuration(stats.call_duration_us / 1e6)}
-        hint={t('views.sip.stat.durationHint')}
+        hint={pending ? t('views.sip.stat.pendingHint') : t('views.sip.stat.durationHint')}
       />
       <StatCard
         icon={UserCheck}
         label={t('views.sip.stat.registrations')}
         value={pending ? t('views.sip.stat.pending') : v(stats?.registrations)}
-        hint=" "
+        hint={pending ? t('views.sip.stat.pendingHint') : ''}
       />
       <StatCard icon={Users} label={t('views.sip.stat.agents')} value={v(stats?.user_agents)} hint=" " />
       <StatCard

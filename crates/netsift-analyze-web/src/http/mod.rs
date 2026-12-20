@@ -57,8 +57,8 @@ use message::{MAX_HEAD, ResponseNext};
 
 pub use inspect::{MessageView, Role};
 pub use types::{
-    BodyState, HttpBody, HttpConfig, HttpHeader, HttpMessage, HttpRequest, HttpResponse,
-    HttpTransaction, RATIO_CHECK_MIN, media_type,
+    BASE_PREVIEW_BYTES, BodyState, HttpBody, HttpConfig, HttpHeader, HttpMessage, HttpRequest,
+    HttpResponse, HttpTransaction, MAX_PREVIEW_RATIO, RATIO_CHECK_MIN, media_type,
 };
 
 /// Segments looked at (per connection) before deciding that a connection is not HTTP.

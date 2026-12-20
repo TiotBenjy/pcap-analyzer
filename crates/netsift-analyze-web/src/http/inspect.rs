@@ -4,7 +4,9 @@
 
 use netsift_flow::{FlowId, FlowKey};
 
-use super::types::{BodyState, HttpBody, HttpConfig, HttpHeader, media_type};
+use super::types::{
+    BASE_PREVIEW_BYTES, BodyState, HttpBody, HttpConfig, HttpHeader, MAX_PREVIEW_RATIO, media_type,
+};
 use crate::analyzer::RecordSink;
 use crate::record::WebRecord;
 pub use netsift_analyze_core::sniff::sniff_mime;
@@ -71,14 +73,37 @@ pub fn inspect_message(
             view.header("content-type"),
             body.mime_magic,
             view.body,
-            config.preview_bytes,
-        );
+            preview_limit(config, body.wire_len),
+        )
+        .map(|p| within_budget(p, config));
     }
     // Objects (P3.6, ADR-039): only the bodies selected by `objects::selected` reach the disk
     // (images and documents by content, in responses); request bodies may hold passwords.
     if super::objects::selected(view, body.mime_magic, config) {
         body.blob = out.put_object(view.body);
     }
+}
+
+/// Largest preview of a body of `wire_len` bytes on the wire: [`HttpConfig::preview_bytes`], at
+/// most [`MAX_PREVIEW_RATIO`] times the wire size, never below [`BASE_PREVIEW_BYTES`].
+fn preview_limit(config: &HttpConfig, wire_len: u64) -> usize {
+    let by_ratio =
+        usize::try_from(wire_len.saturating_mul(MAX_PREVIEW_RATIO)).unwrap_or(usize::MAX);
+    config.preview_bytes.min(by_ratio.max(BASE_PREVIEW_BYTES))
+}
+
+/// `preview`, its bytes beyond [`BASE_PREVIEW_BYTES`] taken from the import budget, cut there
+/// (on a character boundary) when the budget is spent.
+fn within_budget(mut preview: String, config: &HttpConfig) -> String {
+    let extra = preview.len().saturating_sub(BASE_PREVIEW_BYTES);
+    if extra > 0 && !config.preview_budget.take(extra as u64) {
+        let cut = (0..=BASE_PREVIEW_BYTES)
+            .rev()
+            .find(|i| preview.is_char_boundary(*i))
+            .unwrap_or(0);
+        preview.truncate(cut);
+    }
+    preview
 }
 
 /// True for media types whose content is text.

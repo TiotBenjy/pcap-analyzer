@@ -745,6 +745,41 @@ fn tcpdump_time_rotation_names_without_extension() {
 }
 
 #[test]
+fn tcpdump_time_and_size_rotation_reads_like_the_single_file() {
+    // tcpdump -G 60 -C 1 -w 'cap-%H%M.pcap' (-z zstd on the last one): every period numbers its
+    // own -C files from the bare name; the last period has a single file.
+    let packets = traffic();
+    let tmp = TempDir::new().unwrap();
+    let bounds = [8, 16, 24, 32, 40];
+    let files = [
+        "cap-1200.pcap",
+        "cap-1200.pcap1",
+        "cap-1200.pcap2",
+        "cap-1201.pcap",
+        "cap-1201.pcap1",
+        "cap-1202.pcap.zst",
+    ];
+    let mut cuts = vec![0];
+    cuts.extend(bounds);
+    cuts.push(packets.len());
+    for (w, name) in cuts.windows(2).zip(files) {
+        let encoding = if name.ends_with(".zst") {
+            Encoding::pcap().zst()
+        } else {
+            Encoding::pcap()
+        };
+        write_file(&tmp.path().join(name), &packets[w[0]..w[1]], &encoding).unwrap();
+    }
+    let group = only_group(tmp.path());
+    assert_eq!(group.kind, GroupKind::CommonPrefix);
+    assert_eq!(group.label, "cap");
+    assert_eq!(names(&group), files.to_vec());
+    let (seen, source) = read(&group);
+    assert_eq!(seen, expected(&packets));
+    assert_eq!(source.anomalies(), &[]);
+}
+
+#[test]
 fn compressed_chunk_sets_read_like_the_single_file() {
     let packets = traffic();
     let tmp = TempDir::new().unwrap();

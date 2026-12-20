@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::checks::{self, Anomaly, AnomalyKind, ContinuityConfig};
 use super::inventory::{Fingerprint, Inventory, InventoryEntry};
@@ -316,6 +316,11 @@ pub fn group_entries(entries: Vec<InventoryEntry>) -> Grouping {
                 .push((i, Some(num.unwrap_or(0))));
         }
     }
+    // tcpdump -G with -C: one -C run per period, its numbers restarting at each one. Left to the
+    // common-prefix fallback below, which keeps them together in the order of their packets.
+    for key in timed_rotations(&pool, &rotations) {
+        rotations.remove(&key);
+    }
     for ((_, label), members) in rotations {
         take_group(
             &mut pool,
@@ -371,6 +376,50 @@ pub fn group_entries(entries: Vec<InventoryEntry>) -> Grouping {
         groups,
         ungrouped: pool.into_iter().flatten().collect(),
     }
+}
+
+/// Bases of tcpdump `-C` runs that are the periods of one tcpdump `-G -C` capture: in a directory, at
+/// least two bases of the same [`naming::digit_shape`] whose files follow one another in time (every
+/// first packet of a base before every first packet of the next one). Runs that interleave are
+/// separate captures of the same moment (one per interface, `eth0.pcap*` and `eth1.pcap*`) and stay
+/// separate sets; a base without any packet keeps its own set too.
+fn timed_rotations(
+    pool: &[Option<InventoryEntry>],
+    rotations: &BTreeMap<(PathBuf, String), Vec<Numbered>>,
+) -> Vec<(PathBuf, String)> {
+    type Span<'a> = (&'a (PathBuf, String), i64, i64);
+    let mut shapes: BTreeMap<(&Path, String), Vec<Span<'_>>> = BTreeMap::new();
+    for (key, members) in rotations {
+        let Some(shape) = naming::digit_shape(&key.1) else {
+            continue;
+        };
+        let firsts = members
+            .iter()
+            .filter_map(|&(i, _)| pool.get(i)?.as_ref()?.first_ts());
+        let (min, max) = firsts.fold((None, None), |(lo, hi): (Option<i64>, Option<i64>), t| {
+            (Some(lo.map_or(t, |lo| lo.min(t))), Some(hi.map_or(t, |hi| hi.max(t))))
+        });
+        if let (Some(min), Some(max)) = (min, max) {
+            shapes
+                .entry((key.0.as_path(), shape))
+                .or_default()
+                .push((key, min, max));
+        }
+    }
+    let mut timed = Vec::new();
+    for mut spans in shapes.into_values() {
+        if spans.len() < 2 {
+            continue;
+        }
+        spans.sort_by_key(|&(key, min, max)| (min, max, key));
+        if spans.windows(2).all(|w| match w {
+            [a, b] => a.2 < b.1,
+            _ => true,
+        }) {
+            timed.extend(spans.into_iter().map(|(key, _, _)| key.clone()));
+        }
+    }
+    timed
 }
 
 /// Moves `members` out of the pool into a new group when the group qualifies (at least one
@@ -627,6 +676,97 @@ mod tests {
                 ),
                 (GroupKind::CommonPrefix, "cap".into(), vec!["cap.pcap"]),
             ]
+        );
+    }
+
+    #[test]
+    fn tcpdump_time_and_size_rotation_is_one_set() {
+        // tcpdump -G 60 -C 1 -w 'cap-%H%M.pcap': each period numbers its own -C files; a period
+        // short enough has a single file.
+        let entries = vec![
+            capture("cap-1201.pcap1", 70),
+            capture("cap-1200.pcap", 10),
+            capture("cap-1202.pcap", 130),
+            capture("cap-1200.pcap2", 30),
+            capture("cap-1201.pcap", 60),
+            capture("cap-1200.pcap1", 20),
+            capture("cap-1200.pcap10", 40),
+        ];
+        let grouping = group_entries(entries);
+        assert_eq!(
+            summary(&grouping),
+            vec![(
+                GroupKind::CommonPrefix,
+                "cap".into(),
+                vec![
+                    "cap-1200.pcap",
+                    "cap-1200.pcap1",
+                    "cap-1200.pcap2",
+                    "cap-1200.pcap10",
+                    "cap-1201.pcap",
+                    "cap-1201.pcap1",
+                    "cap-1202.pcap",
+                ]
+            )]
+        );
+        assert!(grouping.groups[0].members.iter().all(|m| m.seq.is_none()));
+        assert_eq!(grouping.ungrouped, []);
+    }
+
+    #[test]
+    fn tcpdump_runs_of_the_same_moment_stay_separate_sets() {
+        // Two interfaces, one -C run each: their files interleave in time.
+        let entries = vec![
+            capture("eth0.pcap", 10),
+            capture("eth0.pcap1", 30),
+            capture("eth1.pcap", 11),
+            capture("eth1.pcap1", 31),
+            // Same shape in another directory: never joined across directories.
+            capture_at("/e/cap-1200.pcap", 1),
+            capture_at("/e/cap-1200.pcap1", 2),
+            capture_at("/f/cap-1201.pcap", 3),
+            capture_at("/f/cap-1201.pcap1", 4),
+        ];
+        let grouping = group_entries(entries);
+        assert_eq!(
+            summary(&grouping),
+            vec![
+                (
+                    GroupKind::TcpdumpRotation,
+                    "cap-1200.pcap".into(),
+                    vec!["cap-1200.pcap", "cap-1200.pcap1"]
+                ),
+                (
+                    GroupKind::TcpdumpRotation,
+                    "cap-1201.pcap".into(),
+                    vec!["cap-1201.pcap", "cap-1201.pcap1"]
+                ),
+                (
+                    GroupKind::TcpdumpRotation,
+                    "eth0.pcap".into(),
+                    vec!["eth0.pcap", "eth0.pcap1"]
+                ),
+                (
+                    GroupKind::TcpdumpRotation,
+                    "eth1.pcap".into(),
+                    vec!["eth1.pcap", "eth1.pcap1"]
+                ),
+            ]
+        );
+        // A period whose first packet equals the last one of the previous period: not ordered,
+        // kept apart.
+        let grouping = group_entries(vec![
+            capture("cap-1200.pcap", 1),
+            capture("cap-1200.pcap1", 5),
+            capture("cap-1201.pcap", 5),
+            capture("cap-1201.pcap1", 6),
+        ]);
+        assert_eq!(grouping.groups.len(), 2);
+        assert!(
+            grouping
+                .groups
+                .iter()
+                .all(|g| g.kind == GroupKind::TcpdumpRotation)
         );
     }
 

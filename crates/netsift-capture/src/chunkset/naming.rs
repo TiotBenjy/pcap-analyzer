@@ -3,7 +3,8 @@
 //! Patterns, by priority (see `docs/CHUNKED_CAPTURES.md`):
 //! 1. dumpcap default: `prefix_NNNNN_YYYYmmddHHMMSS.ext[.gz]`;
 //! 2. dumpcap `-b nametimenum:2`: `prefix_YYYYmmddHHMMSS_NNNNN.ext[.gz]`;
-//! 3. tcpdump `-C`: `name`, `name1`, `name2`, ... (optionally `.gz`);
+//! 3. tcpdump `-C`: `name`, `name1`, `name2`, ... (optionally `.gz`); with `-G` too, one such run
+//!    per period (`cap-1200.pcap`, `cap-1200.pcap1`, `cap-1201.pcap`...), see [`digit_shape`];
 //! 4. fallback: common prefix, i.e. the name up to its first digit.
 //!
 //! `.gz` stands for any compression suffix of [`COMPRESSION_SUFFIXES`] (`.gz`, `.zst`, `.lz4`).
@@ -119,6 +120,27 @@ pub(crate) fn split_rotation(name: &str) -> Option<(&str, Option<u64>)> {
     Some((base, Some(parse_seq(digits)?)))
 }
 
+/// Shape of a tcpdump `-C` base name: its runs of digits replaced by `#` (`cap-20240101-1200.pcap`
+/// -> `cap-#-#.pcap`); `None` without digits. With `-G` and `-C` together, tcpdump expands the
+/// `strftime` name of each period and numbers its `-C` files from there: the bases of one capture
+/// share a shape.
+pub(crate) fn digit_shape(base: &str) -> Option<String> {
+    let mut shape = String::with_capacity(base.len());
+    let mut digits = false;
+    for c in base.chars() {
+        if c.is_ascii_digit() {
+            if !shape.ends_with('#') || !digits {
+                shape.push('#');
+            }
+            digits = true;
+        } else {
+            shape.push(c);
+            digits = false;
+        }
+    }
+    shape.contains('#').then_some(shape)
+}
+
 /// Fallback grouping key: the name without extension, cut at its first digit, trailing
 /// separators trimmed (`cap-20240101-1200.pcap` -> `cap`, `trace7.pcapng.gz` -> `trace`).
 pub(crate) fn common_prefix_key(name: &str) -> &str {
@@ -222,6 +244,21 @@ mod tests {
         assert_eq!(split_rotation("cap.1.gz"), None);
         assert_eq!(common_prefix_key("cap-20240101-120000"), "cap");
         assert_eq!(common_prefix_key("cap-1704110400"), "cap");
+    }
+
+    #[test]
+    fn digit_shapes() {
+        assert_eq!(
+            digit_shape("cap-20240101-1200.pcap").as_deref(),
+            Some("cap-#-#.pcap")
+        );
+        assert_eq!(digit_shape("cap-1201.pcap").as_deref(), Some("cap-#.pcap"));
+        assert_eq!(digit_shape("eth0.pcap").as_deref(), Some("eth#.pcap"));
+        // A literal `#` stays apart from a digit run.
+        assert_eq!(digit_shape("a#1").as_deref(), Some("a##"));
+        assert_eq!(digit_shape("12").as_deref(), Some("#"));
+        assert_eq!(digit_shape("cap.pcap"), None);
+        assert_eq!(digit_shape(""), None);
     }
 
     #[test]

@@ -13,6 +13,7 @@ les ordonne, vérifie la continuité et les analyse comme **une seule capture co
 | editcap | `-c N` / `-i N` | `prefix_NNNNN_YYYYmmddHHMMSS.ext` |
 | tcpdump | `-C N` (taille) | `name`, `name1`, `name2`, ... (ou zéro-paddé avec `-W`) |
 | tcpdump | `-G N` (rotation temporelle) | nom libre avec motif `strftime`, ex. `cap-%Y%m%d-%H%M%S.pcap` |
+| tcpdump | `-G N -C M` (temps et taille) | par période, le nom `strftime` puis sa numérotation `-C` : `cap-1200.pcap`, `cap-1200.pcap1`, `cap-1201.pcap`... |
 | tout outil | compression (gzip, zstd, LZ4 frame) | même nom suffixé `.gz`, `.zst` ou `.lz4` |
 
 Extensions acceptées : `.pcap`, `.pcapng`, `.cap`, `.dmp`, sans extension (tcpdump `-C`),
@@ -52,6 +53,13 @@ petit fichier coupé avant son premier bloc complet est signalé illisible (`unr
    - `^(?P<prefix>.+)_(?P<ts>\d{14})_(?P<num>\d{5,})\.(?P<ext>[^.]+)(\.(gz|zst|lz4))?$`
    - tcpdump `-C` : même nom de base + suffixe numérique final (`cap.pcap`, `cap.pcap1`, ...), avant
      un éventuel suffixe de compression (`cap.pcap1.zst`, tcpdump `-z zstd`)
+   - tcpdump `-G` avec `-C` (P7.9) : chaque période recommence sa numérotation `-C` à partir du nom
+     `strftime`. Dans un dossier, des noms de base de même forme (chiffres masqués : `cap-#.pcap`) dont les
+     fichiers se suivent dans le temps (tous les premiers paquets d'une base avant tous ceux de la suivante)
+     sont les périodes d'une même capture : ils ne forment pas un jeu `-C` chacun mais rejoignent le préfixe
+     commun (comme `-G` seul), ordonnés par premier paquet. Des bases qui s'entrelacent dans le temps
+     (`eth0.pcap*` et `eth1.pcap*`, deux interfaces) restent des jeux `-C` séparés. Limite : deux captures
+     `-C` successives aux noms de même forme (`run1.pcap*` lundi, `run2.pcap*` mardi) sont aussi réunies
    - sinon : un groupe par préfixe commun ; à défaut, tout le dossier = un groupe.
    Plusieurs groupes détectés -> l'UI propose de choisir (un groupe = une session) ou de tout fusionner.
 3. **Ordonnancement** dans un groupe : par numéro de séquence s'il existe, sinon par `first_ts`,
@@ -107,7 +115,8 @@ petit fichier coupé avant son premier bloc complet est signalé illisible (`unr
 ## Tests obligatoires (pcaps synthétiques via `netsift-fixtures`)
 
 Le crate de fixtures sait découper un scénario en chunks par taille **ou** par durée, avec les
-conventions de nommage dumpcap (les deux ordres), editcap, tcpdump `-C`, tcpdump `-C -W` (anneau) et `-G` (motif `strftime`). Cas à couvrir :
+conventions de nommage dumpcap (les deux ordres), editcap, tcpdump `-C`, tcpdump `-C -W` (anneau) et `-G` (motif `strftime`) ;
+`-G` avec `-C` est écrit par les tests (`netsift-capture/tests/chunkset.rs`). Cas à couvrir :
 
 - flux TCP HTTP coupé au milieu d'une requête entre deux chunks -> une seule transaction ;
 - requête DNS dans le chunk N, réponse dans le chunk N+1 -> une transaction appariée ;

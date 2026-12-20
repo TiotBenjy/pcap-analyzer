@@ -2647,13 +2647,18 @@ acceptée : la remplacer par une nouvelle qui la référence.
   - **bornes** : 8 Kio lus par sens au plus (`MAX_SNIFF`), 1 024 flux en attente de verdict et 1 Mio de données
     par analyseur et par shard (`MAX_PENDING`, `MAX_TABLE_BYTES` ; au-delà un flux n'est pas reconnu) ; les octets
     vus avant le verdict ne sont gardés qu'une fois, dans le tampon de leur sens, avec la position de chaque
-    segment (64 au plus, `MAX_SEGMENTS` : au-delà les données d'un même sens prolongent le dernier, un changement
-    de sens rejette), et rejoués aux analyseurs qui les traitent (identifiants, FTP, SIP, TLS) ; les règles ne
-    sont réappliquées que quand de nouvelles données peuvent changer le résultat (fin de ligne, longueur
-    annoncée atteinte...), d'où un coût linéaire même en segments d'un octet (`docs/perf/protocol-detection.md`) ;
+    segment (64 au plus, `MAX_SEGMENTS`, comptés aussi sans rejeu pour que toutes les tables rendent le même
+    verdict : au-delà les données d'un même sens prolongent le dernier, avec le contexte de son dernier morceau,
+    un changement de sens rejette), et rejoués aux analyseurs qui les traitent (identifiants, FTP, SIP, TLS) ;
+    les règles disent ce qu'elles attendent (fin de ligne du côté qui doit parler, ligne vide d'une tête SIP,
+    longueur annoncée, début d'une enveloppe BER) et ne sont réappliquées que sur ces données, la première
+    donnée d'un sens, chaque tranche de 512 octets d'un sens ou un tampon plein : quelques dizaines
+    d'applications par flux au plus, quel que soit le découpage (`docs/perf/protocol-detection.md`) ;
   - **UDP** : un flux sans port connu n'est examiné que sur ses 4 premiers datagrammes, puis sur tous s'il a été
     reconnu (`detect::UdpTries`, partagé par `core`, `ports`, `credentials` et `sip`), SIP seulement sur un
-    datagramme qui commence par une majuscule, SNMP sur `0x30` ;
+    datagramme qui commence par une majuscule, SNMP sur `0x30`. Limite : un flux SIP ou SNMP hors de ses ports
+    dont les 4 premiers datagrammes ne sont pas reconnus (autre trafic d'abord, messages tronqués) ne l'est
+    jamais ;
   - **sens du serveur** : le verdict indique quel côté parle en serveur ; une connexion vue à l'envers est
     analysée dans le bon sens par les identifiants, FTP et SIP ;
   - **STARTTLS** : `detect::starttls` suit une connexion FTP, SMTP, POP3 ou IMAP (port connu ou reconnue par

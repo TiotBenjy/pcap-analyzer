@@ -239,7 +239,9 @@ acceptée : la remplacer par une nouvelle qui la référence.
     des ajouts, texte de l'état. Un dossier dont la base est illisible est laissé tel quel et journalisé.
     Ensuite seulement, le catalogue endommagé et ses `-wal` / `-shm` (ceux-ci d'abord) sont renommés en
     `catalog.db.damaged-<secondes>` (jamais supprimés) et le neuf prend sa place : une reconstruction qui échoue
-    laisse le catalogue endommagé en place, jamais un catalogue partiel pris pour sain. Une
+    laisse le catalogue endommagé en place, jamais un catalogue partiel pris pour sain ; une reconstruction
+    arrêtée entre les deux renommages est terminée à l'ouverture suivante du catalogue (`Catalog::open` met en
+    place `catalog.rebuild/catalog.db` s'il est sain et que `catalog.db` manque). Une
     erreur d'E/S (droits, disque plein) n'est pas proposée à la reconstruction ;
   - GeoIP : la copie de `<données>/geoip/` est prioritaire (mise à jour sans réinstaller), sinon la base du
     bundle (`bundle.resources` -> `geoip/`). `release.yml` la télécharge (`scripts/ci/geoip.sh`, mois
@@ -2817,15 +2819,20 @@ acceptée : la remplacer par une nouvelle qui la référence.
     taille de contenu déclarée d'une trame zstd est comparée aux octets décodés même sans somme de contrôle ;
   - **chemins Windows** (P7.4, `netsift_capture::path`) : partages UNC (`\\serveur\partage\...`) et chemins
     verbatim (`\\?\C:\...`, `\\?\UNC\...`) acceptés pour l'import, l'ajout, la surveillance et la destination
-    d'une mise à jour ; un chemin de périphérique (`\\.\`, `//./`, `\??\`, `\\?\GLOBALROOT\`) est refusé
-    (400) par l'API avant toute ouverture (un tube ou un port peut bloquer). La forme canonique gardée et
+    d'une mise à jour ; un chemin de périphérique (`\\.\`, `//./`, `\??\`, tout chemin verbatim autre qu'un
+    lecteur, un partage ou un volume, comme `\\?\NUL` ou `\\?\GLOBALROOT\`, ou un chemin simple dont un
+    composant est un nom réservé, comme `C:\caps\COM1.pcap`) est refusé (400) par l'API avant toute ouverture
+    (un tube ou un port peut bloquer). Sous Windows, l'inventaire et la surveillance d'un dossier ignorent de
+    même une entrée au nom réservé (créée sur un partage depuis un autre système), avec une erreur de parcours
+    pour l'inventaire. La forme canonique gardée et
     affichée (sources du catalogue, chemins des chunks, dossier surveillé) perd le préfixe verbatim que
     `std::fs::canonicalize` ajoute sous Windows quand la forme simple désigne le même fichier (ni `.` ou `..`,
     ni nom réservé comme `CON` ou `NUL.txt`, ni point ou espace final, ni caractère interdit, au plus 259
     octets) ; sinon elle reste verbatim. Le confinement des liens au dossier compare les formes verbatim des
-    deux côtés, composant par composant et sans casse ASCII : une forme simple et une forme verbatim d'un même
-    dossier sont égales. Règles appliquées au texte, testées sur toutes les plateformes ; la cible Windows
-    n'est pas installée dans l'image de développement (vérification de compilation laissée à la CI Windows).
+    deux côtés, composant par composant : une forme simple et une forme verbatim d'un même
+    dossier sont égales ; la casse compte, sauf pour le lecteur, le serveur et le partage. Règles appliquées au texte, testées sur toutes les plateformes ; la cible Windows
+    n'est pas installée dans l'image de développement : le job `windows-check` de `ci.yml` compile et passe
+    clippy sous Windows (les tests ne tournent que sous Linux).
 - Conséquences : rupture de l'API HTTP, le champ `ChunkInfo.compressed` (booléen) disparaît au profit de
   `ChunkInfo.codec` (`"none" | "gzip" | "zstd" | "lz4" | null`) ; un client qui lisait `compressed` lit
   `codec !== null && codec !== "none"`. Le schéma gagne une colonne ;

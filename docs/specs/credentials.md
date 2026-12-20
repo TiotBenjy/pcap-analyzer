@@ -16,10 +16,13 @@ Chaque protocole concerné émet un `Credential` (variante `Credential` de l'enu
 | Source | Type | Contenu enregistré |
 |---|---|---|
 | HTTP Basic / Proxy-Auth | `http-basic` | identifiant et secret décodés (base64) |
-| Formulaires HTTP | `http-form` | champs ressemblant à un couple identifiant/secret |
+| HTTP Digest (Authorization / Proxy-Authorization) | `http-digest` | identifiant, realm (domaine), algorithme, qop, nonce, URI (paramètres sensibles masqués) ; secret = `response` (`recoverable`, masqué), sans ligne de récupération (P7.5) |
+| Formulaires HTTP | `http-form` | champs ressemblant à un couple identifiant/secret : corps `x-www-form-urlencoded` (déclaré, ou reconnu à sa forme sans `Content-Type`), JSON (clés imbriquées comprises, `source=json`), chaîne de requête |
+| Réponse de jeton OAuth 2.0 (HTTP 2xx) | `oauth-token` | un identifiant par `access_token`, `refresh_token`, `id_token` (JSON au premier niveau ou formulaire) : secret = jeton, `token_type`, `scope`, statut (P7.5) |
 | FTP | `ftp` | USER / PASS |
-| SMTP AUTH, POP3, IMAP | `mail` | mécanisme et éléments transmis |
-| SNMP v1/v2c | `snmp` | community string et version |
+| SMTP AUTH, POP3, IMAP | `mail` | mécanisme et éléments transmis ; IMAP `LOGIN` avec arguments littéraux `{n}` / `{n+}` (1 Kio au plus) ; POP3 `APOP` : utilisateur et empreinte (secret `recoverable`, masqué), sans ligne de récupération |
+| SASL `NTLM`, `GSSAPI`, `GSS-SPNEGO` (SMTP, POP3, IMAP, LDAP) | `ntlm` / `kerberos` | métadonnées seules : compte, domaine et station d'un NTLMSSP AUTHENTICATE ; realm et principal de service du ticket Kerberos (le nom du client est chiffré) ; mécanisme (P7.5) |
+| SNMP v1/v2c | `snmp` | community string, version, message, accès (`read`, `write` pour un SetRequest, `notify` pour traps et informs ; une réponse prend celui de la dernière requête du flux) |
 | LDAP simple bind | `ldap` | DN et secret |
 | SIP Digest (Authorization / Proxy-Authorization) | `sip-digest` | identifiant, domaine et URI, sans matériel de récupération (`docs/specs/sip.md`) |
 | Telnet | `telnet` | reconstitution de la saisie (phase 5) |
@@ -63,7 +66,16 @@ NetSift ne réalise aucune récupération.
   filtres ; hashcat : un mode par fichier).
 
 Les observations identiques (même protocole, type, client, serveur, identité et secret) sont repliées en une
-entrée avec un nombre d'observations.
+entrée avec un nombre d'observations. Une community SNMP est repliée par accès : un SetRequest donne une entrée
+« (écriture) » distincte de la lecture de la même community (P7.5).
+
+Pas de nouveau format de cassage (P7.5) : les identifiants défi-réponse ajoutés (HTTP Digest, APOP, SASL NTLM
+des protocoles mail et de LDAP) sont affichés comme données de la capture, masqués par défaut, sans ligne
+hashcat ni john ; seuls NTLM sur SMB et HTTP (5500 / 5600) et CRAM-MD5 (16400) en ont une, comme avant.
+La carte « Récupérables hors ligne » compte les entrées `recoverable`, avec ou sans ligne de récupération.
+
+Limites : un bind LDAP de plus de 16 Kio (ticket Kerberos avec de grosses données d'autorisation) n'est pas lu ;
+seuls les mécanismes SASL ci-dessus donnent une entrée (`sicily` de Microsoft et les autres sont ignorés).
 
 ## Critères d'acceptation
 

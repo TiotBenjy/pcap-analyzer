@@ -128,6 +128,44 @@ it('lists collapsed cards with masked secrets and the summary figures', async ()
   expect(document.body.textContent ?? '').not.toContain(SECRET);
 });
 
+it('tells a write community from a read one and labels the challenge-response details', async () => {
+  const write = cred({
+    id: 'd'.repeat(64),
+    protocol: 'snmp',
+    kind: 'snmp',
+    username: null,
+    details: [
+      { key: 'pdu', value: 'set-request' },
+      { key: 'access', value: 'write' },
+    ],
+  });
+  const digest = cred({
+    id: 'e'.repeat(64),
+    protocol: 'http',
+    kind: 'http-digest',
+    secret_state: 'recoverable',
+    domain: 'intranet@example.test',
+    username: 'webadmin',
+    details: [
+      { key: 'algorithm', value: 'MD5' },
+      { key: 'nonce', value: 'dcd98b7102dd2f0e' },
+    ],
+  });
+  vi.mocked(credApi.listCredentials).mockResolvedValue(page([write, digest]));
+  vi.mocked(credApi.getCredential).mockResolvedValue({ info: digest, secret: 'd1e5f0a0', hashcat_line: null });
+  const user = setupUser();
+  renderApp(`/sessions/${ID}/credentials`);
+  const list = await screen.findByRole('list', { name: 'Credentials' });
+  expect(within(list).getByText('Community string (write)')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Show details of HTTP Digest authentication' }));
+  await screen.findByText('Server nonce');
+  expect(screen.getByText('Algorithm')).toBeInTheDocument();
+  expect(screen.getByText('dcd98b7102dd2f0e')).toHaveClass('font-mono');
+  // A challenge-response is masked like any secret, and has no export line.
+  expect(document.body.textContent ?? '').not.toContain('d1e5f0a0');
+  expect(screen.queryByRole('button', { name: 'Export hashcat line' })).toBeNull();
+});
+
 it('fetches the secret on expansion and keeps it masked until revealed', async () => {
   const user = setupUser();
   renderApp(`/sessions/${ID}/credentials`);

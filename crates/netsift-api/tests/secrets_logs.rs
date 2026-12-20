@@ -83,9 +83,10 @@ fn scenario() -> Scenario {
 
 /// Secrets of the fixtures that must never be stored nor logged in clear.
 fn fixture_secrets() -> Vec<String> {
-    use netsift_fixtures::{http_mix, mqtt, mqtt_ws, sip};
+    use netsift_fixtures::{credentials, http_mix, mqtt, mqtt_ws, sip};
     let mut out: Vec<String> = http_mix::QUERY_SECRETS
         .iter()
+        .chain(credentials::CHALLENGE_SECRETS)
         .chain(sip::MALFORMED_SECRETS)
         .chain(mqtt_ws::AUTHORIZER_SECRETS)
         .map(|s| (*s).to_owned())
@@ -334,6 +335,7 @@ fn assert_not_stored_in_clear(catalog: &Catalog, id: &str) {
         ("http_transactions", "uri"),
         ("http_transactions", "referer"),
         ("http_transactions", "req_preview"),
+        ("http_transactions", "resp_preview"),
         ("http_headers", "value"),
         ("mqtt_connections", "username"),
         ("mqtt_connections", "ws_path"),

@@ -1,4 +1,5 @@
 import { getRouteApi } from '@tanstack/react-router';
+import type { TFunction } from 'i18next';
 import { ArrowRight, ChevronDown, Download, KeyRound, ShieldAlert, X } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -38,12 +39,25 @@ import { visibleText } from '../../lib/visibleText';
 const route = getRouteApi('/sessions/$sessionId');
 
 type Creds = (typeof en)['views']['credentials'];
-type Group = 'state' | 'kind' | 'detailKey' | 'result';
+type Group = 'state' | 'kind' | 'detailKey' | 'result' | 'access';
 type TokenKey<G extends Group> = `views.credentials.${G}.${keyof Creds[G] & string}`;
 
-/** Key of a stable backend token (state, kind, detail key, result) under `views.credentials`. */
+/** Key of a stable backend token (state, kind, detail key, result, access) under `views.credentials`. */
 function tokenKey<G extends Group>(group: G, value: string): TokenKey<G> {
   return `views.credentials.${group}.${value}` as TokenKey<G>;
+}
+
+/** Details shown in a monospace font (hexadecimal values). */
+const MONO_DETAILS = new Set(['server_challenge', 'nonce']);
+/** Details whose value is a backend token with a label. */
+const TRANSLATED_DETAILS = new Set(['result', 'access']);
+
+/** Label of a credential type, with the access of an SNMP community (read, write, notification). */
+function kindLabel(t: TFunction, c: CredentialInfo): string {
+  const kind = t(tokenKey('kind', c.kind), { defaultValue: c.kind });
+  const access = c.details.find((d) => d.key === 'access')?.value;
+  if (access === undefined) return kind;
+  return t('views.credentials.withAccess', { kind, access: t(tokenKey('access', access), { defaultValue: access }) });
 }
 
 const SELECT_CLASS = 'h-8 w-full min-w-0 rounded-md border border-line bg-surface px-2 text-body sm:w-auto sm:max-w-64';
@@ -595,7 +609,7 @@ function CredentialCard({
   const panelId = useId();
   // Identical observations are folded: under a range the count stays that of the session.
   const ranged = useViewRange() !== null;
-  const kind = t(tokenKey('kind', c.kind), { defaultValue: c.kind });
+  const kind = kindLabel(t, c);
   const label = `${protocolLabel(c.protocol)} ${kind}`;
   const login = [c.domain, c.username].filter((v) => v !== null && v !== '').join('\\');
   return (
@@ -681,7 +695,7 @@ function CredentialDetailPanel({
     <div className="flex flex-col gap-3">
       <dl className="flex flex-col gap-1.5">
         <Row label={t('views.credentials.detail.protocol')}>{protocolLabel(c.protocol)}</Row>
-        <Row label={t('views.credentials.detail.kind')}>{t(tokenKey('kind', c.kind), { defaultValue: c.kind })}</Row>
+        <Row label={t('views.credentials.detail.kind')}>{kindLabel(t, c)}</Row>
         <Row label={t('views.credentials.detail.client')}>
           <End end={c.client} />
         </Row>
@@ -705,7 +719,7 @@ function CredentialDetailPanel({
         )}
         {c.details.map((d) => (
           <Row key={d.key} label={t(tokenKey('detailKey', d.key), { defaultValue: d.key })}>
-            <span className={cn(d.key === 'server_challenge' && 'font-mono')}>{d.key === 'result' ? t(tokenKey('result', d.value), { defaultValue: d.value }) : d.value}</span>
+            <span className={cn(MONO_DETAILS.has(d.key) && 'font-mono')}>{TRANSLATED_DETAILS.has(d.key) ? t(tokenKey(d.key as 'result' | 'access', d.value), { defaultValue: d.value }) : d.value}</span>
           </Row>
         ))}
         <Row label={t('views.credentials.detail.firstSeen')}>

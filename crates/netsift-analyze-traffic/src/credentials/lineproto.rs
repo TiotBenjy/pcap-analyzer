@@ -2,9 +2,14 @@
 //! (RFC 1939, RFC 5034) and IMAP (RFC 9051).
 //!
 //! Recognized authentications:
-//! - FTP `USER` / `PASS`; POP3 `USER` / `PASS` and `APOP`; IMAP `LOGIN`;
+//! - FTP `USER` / `PASS`; POP3 `USER` / `PASS` and `APOP` (user and digest, the digest as the
+//!   secret, without any offline-recovery line); IMAP `LOGIN`, its arguments quoted, atoms or
+//!   literals (`{n}` and `{n+}`, at most [`MAX_LITERAL`] bytes, read over the following lines);
 //! - SASL in SMTP `AUTH`, POP3 `AUTH` and IMAP `AUTHENTICATE`: `PLAIN` (RFC 4616), `LOGIN`
-//!   and `CRAM-MD5` (RFC 2195, offline-recoverable: hashcat mode 16400).
+//!   and `CRAM-MD5` (RFC 2195, offline-recoverable: hashcat mode 16400), and the identities of
+//!   `NTLM` (NTLMSSP AUTHENTICATE: account, domain, workstation) and `GSSAPI` / `GSS-SPNEGO`
+//!   (NTLMSSP, or the realm and service of a Kerberos ticket), metadata only
+//!   ([`netsift_analyze_core::gss`]).
 //!
 //! A credential waits for the server's reply to the command that completed it, which gives
 //! its `result` (`accepted` / `rejected`); it is emitted without result at the end of the flow
@@ -14,6 +19,9 @@ use std::fmt;
 
 use netsift_flow::{FlowId, FlowKey};
 
+use netsift_analyze_core::gss::{self, GssToken};
+use netsift_analyze_core::ntlmssp::NtlmMessage;
+
 use super::text::{MAX_IDENTITY, MAX_SECRET, base64, bounded, clip, split_word};
 use super::{MAX_PER_FLOW, base_credential};
 use crate::analyzer::RecordSink;
@@ -21,6 +29,10 @@ use crate::record::{Credential, SecretState, TrafficRecord};
 
 /// hashcat mode of a CRAM-MD5 challenge/response.
 pub const HASHCAT_CRAM_MD5: u32 = 16400;
+/// Longest IMAP literal read as a `LOGIN` argument.
+pub const MAX_LITERAL: usize = 1024;
+/// Most `LOGIN` arguments read.
+const MAX_ARGS: usize = 4;
 
 /// A line-based protocol, chosen by the server port.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,6 +79,9 @@ enum Mech {
     Plain,
     Login,
     CramMd5,
+    Ntlm,
+    /// `GSSAPI` (Kerberos) or `GSS-SPNEGO` (Kerberos or NTLM).
+    Gss(&'static str),
 }
 
 impl Mech {
@@ -75,6 +90,9 @@ impl Mech {
             "PLAIN" => Some(Self::Plain),
             "LOGIN" => Some(Self::Login),
             "CRAM-MD5" => Some(Self::CramMd5),
+            "NTLM" => Some(Self::Ntlm),
+            "GSSAPI" => Some(Self::Gss("GSSAPI")),
+            "GSS-SPNEGO" => Some(Self::Gss("GSS-SPNEGO")),
             _ => None,
         }
     }
@@ -84,6 +102,8 @@ impl Mech {
             Self::Plain => "PLAIN",
             Self::Login => "LOGIN",
             Self::CramMd5 => "CRAM-MD5",
+            Self::Ntlm => "NTLM",
+            Self::Gss(name) => name,
         }
     }
 }
@@ -107,9 +127,31 @@ pub(crate) struct LineFlow {
     /// FTP / POP3 `USER` argument.
     user: Option<String>,
     sasl: Option<Sasl>,
+    /// IMAP `LOGIN` waiting for the bytes of a literal.
+    literal: Option<Literal>,
     /// Credential waiting for the server's reply, and the IMAP tag of its command.
     pending: Option<(Credential, Option<String>)>,
     emitted: usize,
+}
+
+/// An IMAP `LOGIN` whose next argument is a literal. `Debug` shows lengths only.
+struct Literal {
+    tag: String,
+    /// Arguments read so far.
+    args: Vec<String>,
+    /// Bytes of the literal.
+    want: usize,
+    buf: Vec<u8>,
+}
+
+impl fmt::Debug for Literal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Literal")
+            .field("args", &self.args.len())
+            .field("want", &self.want)
+            .field("have", &self.buf.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl fmt::Debug for Sasl {
@@ -126,6 +168,7 @@ impl fmt::Debug for LineFlow {
             .field("proto", &self.proto)
             .field("id", &self.id)
             .field("sasl", &self.sasl)
+            .field("literal", &self.literal)
             .field("pending", &self.pending.is_some())
             .field("emitted", &self.emitted)
             .finish_non_exhaustive()
@@ -140,6 +183,7 @@ impl LineFlow {
             key,
             user: None,
             sasl: None,
+            literal: None,
             pending: None,
             emitted: 0,
         }
@@ -152,6 +196,10 @@ impl LineFlow {
         ts: i64,
         out: &mut dyn RecordSink<TrafficRecord>,
     ) {
+        if let Some(literal) = self.literal.take() {
+            self.literal_line(literal, line, ts, out);
+            return;
+        }
         let text = bounded(line, super::text::MAX_LINE);
         let text = text.trim();
         if let Some(sasl) = self.sasl.take() {
@@ -283,11 +331,13 @@ impl LineFlow {
             let cred = self.plaintext(ts, self.user.clone(), arg, "USER/PASS");
             self.hold(cred, None, out);
         } else if verb.eq_ignore_ascii_case("APOP") {
-            // `APOP name digest`: MD5 of the server timestamp and the password.
+            // `APOP name digest`: MD5 of the server timestamp and the password. The digest is
+            // the secret (masked like the others); no recovery line is formatted.
             let (name, digest) = split_word(arg);
             if !name.is_empty() && !digest.is_empty() {
                 let mut cred = self.credential(ts, SecretState::Recoverable);
                 cred.username = Some(clip(name, MAX_IDENTITY));
+                cred.secret = Some(clip(digest.trim(), 64));
                 cred.details
                     .push(("mechanism".to_owned(), "APOP".to_owned()));
                 self.hold(cred, None, out);
@@ -304,14 +354,65 @@ impl LineFlow {
             return;
         }
         if verb.eq_ignore_ascii_case("LOGIN") {
-            let mut args = imap_strings(arg);
-            if let (Some(user), Some(pass)) = (args.next(), args.next()) {
-                let cred = self.plaintext(ts, Some(clip(&user, MAX_IDENTITY)), &pass, "LOGIN");
-                self.hold(cred, Some(clip(tag, 64)), out);
-            }
+            let (args, literal) = imap_args(arg);
+            self.imap_login(clip(tag, 64), args, literal, ts, out);
         } else if verb.eq_ignore_ascii_case("AUTHENTICATE") {
             self.start_sasl(arg, Some(clip(tag, 64)), ts, out);
         }
+    }
+
+    /// `LOGIN` arguments read so far: a credential once there are two, else wait for a literal.
+    fn imap_login(
+        &mut self,
+        tag: String,
+        args: Vec<String>,
+        literal: Option<usize>,
+        ts: i64,
+        out: &mut dyn RecordSink<TrafficRecord>,
+    ) {
+        if let [user, pass, ..] = args.as_slice() {
+            let cred = self.plaintext(ts, Some(clip(user, MAX_IDENTITY)), pass, "LOGIN");
+            self.hold(cred, Some(tag), out);
+        } else if let Some(want) = literal.filter(|n| (1..=MAX_LITERAL).contains(n)) {
+            self.literal = Some(Literal {
+                tag,
+                args,
+                want,
+                buf: Vec::new(),
+            });
+        }
+    }
+
+    /// A client line while a literal of `LOGIN` is expected: its first bytes are the literal (a
+    /// literal holding a line break spans several lines), the rest continues the command.
+    fn literal_line(
+        &mut self,
+        mut lit: Literal,
+        line: &[u8],
+        ts: i64,
+        out: &mut dyn RecordSink<TrafficRecord>,
+    ) {
+        let need = lit.want.saturating_sub(lit.buf.len());
+        if line.len() < need {
+            lit.buf.extend_from_slice(line);
+            lit.buf.extend_from_slice(b"\r\n");
+            lit.buf.truncate(lit.want);
+            if lit.buf.len() < lit.want {
+                self.literal = Some(lit);
+                return;
+            }
+        } else {
+            lit.buf
+                .extend_from_slice(line.get(..need).unwrap_or_default());
+        }
+        let rest = line.get(need..).unwrap_or_default();
+        let mut args = lit.args;
+        args.push(bounded(&lit.buf, MAX_SECRET));
+        let rest = bounded(rest, super::text::MAX_LINE);
+        let (more, literal) = imap_args(&rest);
+        args.extend(more);
+        args.truncate(MAX_ARGS);
+        self.imap_login(lit.tag, args, literal, ts, out);
     }
 
     /// `AUTH <mechanism> [initial-response]`.
@@ -386,6 +487,7 @@ impl LineFlow {
                     self.hold(cred, sasl.tag, out);
                 }
             }
+            Mech::Ntlm | Mech::Gss(_) => self.gss_response(sasl, &decoded, ts, out),
             Mech::CramMd5 => {
                 // `user SP hex-digest`, keyed with the password over the challenge.
                 // Without the separator the response is malformed: no user name is taken from it
@@ -404,6 +506,56 @@ impl LineFlow {
                 }
                 self.hold(cred, sasl.tag, out);
             }
+        }
+    }
+
+    /// A client token of an `NTLM`, `GSSAPI` or `GSS-SPNEGO` exchange: the identity of an NTLMSSP
+    /// AUTHENTICATE, or the Kerberos service of an `AP-REQ`, as metadata (no secret, no recovery
+    /// line). An NTLMSSP NEGOTIATE keeps the exchange going.
+    fn gss_response(
+        &mut self,
+        sasl: Sasl,
+        token: &[u8],
+        ts: i64,
+        out: &mut dyn RecordSink<TrafficRecord>,
+    ) {
+        match gss::parse(token) {
+            Some(GssToken::Ntlm(NtlmMessage::Negotiate)) => self.sasl = Some(sasl),
+            Some(GssToken::Ntlm(NtlmMessage::Authenticate(auth))) if !auth.anonymous => {
+                let mut cred = base_credential(
+                    self.proto.name(),
+                    "ntlm",
+                    self.id,
+                    &self.key,
+                    ts,
+                    SecretState::MetadataOnly,
+                );
+                cred.username = auth.user.as_deref().map(|u| clip(u, MAX_IDENTITY));
+                cred.domain = auth.domain.as_deref().map(|d| clip(d, MAX_IDENTITY));
+                cred.workstation = auth.workstation.as_deref().map(|w| clip(w, MAX_IDENTITY));
+                cred.details
+                    .push(("mechanism".to_owned(), sasl.mech.label().to_owned()));
+                self.hold(cred, sasl.tag, out);
+            }
+            Some(GssToken::Kerberos(svc)) => {
+                let mut cred = base_credential(
+                    self.proto.name(),
+                    "kerberos",
+                    self.id,
+                    &self.key,
+                    ts,
+                    SecretState::MetadataOnly,
+                );
+                cred.domain = Some(svc.realm).filter(|r| !r.is_empty());
+                cred.details
+                    .push(("mechanism".to_owned(), sasl.mech.label().to_owned()));
+                if !svc.service.is_empty() {
+                    cred.details.push(("service".to_owned(), svc.service));
+                }
+                self.hold(cred, sasl.tag, out);
+            }
+            // Later rounds (security layer), challenges, anonymous logons: nothing more.
+            _ => {}
         }
     }
 
@@ -463,13 +615,21 @@ impl LineFlow {
     }
 }
 
-/// IMAP `astring` arguments: atoms or quoted strings (`\` escapes). Literals (`{n}`) are not
-/// followed: they end the iteration.
-fn imap_strings(text: &str) -> impl Iterator<Item = String> + '_ {
+/// IMAP `astring` arguments (at most [`MAX_ARGS`]): atoms or quoted strings (`\\` escapes), and
+/// the length of the literal that follows them (`{n}` or `{n+}` closing the text), if any.
+fn imap_args(text: &str) -> (Vec<String>, Option<usize>) {
+    let mut args = Vec::new();
     let mut rest = text.trim_start();
-    std::iter::from_fn(move || {
-        if rest.is_empty() || rest.starts_with('{') {
-            return None;
+    while !rest.is_empty() && args.len() < MAX_ARGS {
+        if let Some(spec) = rest.strip_prefix('{') {
+            let spec = spec.trim_end();
+            let digits = spec
+                .strip_suffix("+}")
+                .or_else(|| spec.strip_suffix('}'))
+                .filter(|d| {
+                    !d.is_empty() && d.len() <= 10 && d.bytes().all(|b| b.is_ascii_digit())
+                });
+            return (args, digits.and_then(|d| d.parse().ok()));
         }
         let mut value = String::new();
         if let Some(quoted) = rest.strip_prefix('"') {
@@ -489,14 +649,18 @@ fn imap_strings(text: &str) -> impl Iterator<Item = String> + '_ {
                     c => value.push(c),
                 }
             }
-            rest = quoted.get(end?..).unwrap_or_default().trim_start();
+            let Some(end) = end else {
+                break;
+            };
+            rest = quoted.get(end..).unwrap_or_default().trim_start();
         } else {
             let (word, tail) = split_word(rest);
             value.push_str(word);
             rest = tail;
         }
-        Some(value)
-    })
+        args.push(value);
+    }
+    (args, None)
 }
 
 #[cfg(test)]
@@ -505,11 +669,16 @@ mod tests {
 
     #[test]
     fn imap_arguments() {
-        let v: Vec<String> = imap_strings(r#""al ice" "p\"w\\d" extra"#).collect();
-        assert_eq!(v, vec!["al ice", "p\"w\\d", "extra"]);
-        let v: Vec<String> = imap_strings("bob secret").collect();
-        assert_eq!(v, vec!["bob", "secret"]);
-        assert_eq!(imap_strings("{5}").count(), 0);
-        assert_eq!(imap_strings(r#""unterminated"#).count(), 0);
+        let strings = |t: &str| imap_args(t).0;
+        assert_eq!(
+            strings(r#""al ice" "p\"w\\d" extra"#),
+            vec!["al ice", "p\"w\\d", "extra"]
+        );
+        assert_eq!(strings("bob secret"), vec!["bob", "secret"]);
+        assert_eq!(imap_args("{5}"), (Vec::new(), Some(5)));
+        assert_eq!(imap_args("bob {12+}"), (vec!["bob".to_owned()], Some(12)));
+        assert_eq!(imap_args("bob {x}"), (vec!["bob".to_owned()], None));
+        assert_eq!(imap_args("{99999999999}"), (Vec::new(), None));
+        assert_eq!(strings(r#""unterminated"#), Vec::<String>::new());
     }
 }

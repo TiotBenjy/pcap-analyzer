@@ -5,9 +5,15 @@ use netsift_analyze::Credential;
 use netsift_store::credentials::CredentialRow;
 use sha2::{Digest, Sha256};
 
+/// Details that tell apart credentials otherwise identical, folded separately: the `access` of
+/// an SNMP community (`read`, `write`, `notify`), so that a `SetRequest` is not hidden behind the
+/// `GetRequest` entry of the same community (P7.5).
+const FOLD_DETAILS: &[&str] = &["access"];
+
 /// SHA-256 over the identifying fields, each length-prefixed (no separator ambiguity): protocol,
-/// kind, client IP, server IP and port, user, domain, secret, hashcat line. The client port, the
-/// flow and the time are left out, so repeated observations fold into one row.
+/// kind, client IP, server IP and port, user, domain, secret, hashcat line, then the values of
+/// the [`FOLD_DETAILS`] present (none for most credentials, whose fingerprint is unchanged). The
+/// client port, the flow and the time are left out, so repeated observations fold into one row.
 fn fingerprint(c: &Credential) -> String {
     let mut h = Sha256::new();
     let mut field = |bytes: &[u8]| {
@@ -34,6 +40,14 @@ fn fingerprint(c: &Credential) -> String {
     field(opt(&c.domain).as_bytes());
     field(opt(&c.secret).as_bytes());
     field(opt(&c.hashcat_line).as_bytes());
+    for (key, value) in c
+        .details
+        .iter()
+        .filter(|(k, _)| FOLD_DETAILS.contains(&k.as_str()))
+    {
+        field(key.as_bytes());
+        field(value.as_bytes());
+    }
     super::to_hex(&h.finalize())
 }
 

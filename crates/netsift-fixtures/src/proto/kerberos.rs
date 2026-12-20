@@ -129,3 +129,61 @@ pub fn tcp_record(message: &[u8]) -> Vec<u8> {
     out.extend_from_slice(message);
     out
 }
+
+/// `KRB_AP_REQ` application tag number.
+pub const AP_REQ: u8 = 14;
+/// Kerberos V5 GSS-API mechanism (1.2.840.113554.1.2.2).
+pub const KRB5_OID: &[u32] = &[1, 2, 840, 113_554, 1, 2, 2];
+/// SPNEGO mechanism (1.3.6.1.5.5.2).
+pub const SPNEGO_OID: &[u32] = &[1, 3, 6, 1, 5, 5, 2];
+/// NTLMSSP mechanism (1.3.6.1.4.1.311.2.2.10).
+pub const NTLMSSP_OID: &[u32] = &[1, 3, 6, 1, 4, 1, 311, 2, 2, 10];
+
+/// AP-REQ carrying a ticket for the service `service` (name components, `["ldap", "dc01..."]`)
+/// of `realm`, with dummy encrypted parts.
+pub fn ap_req(realm: &str, service: &[&str]) -> Vec<u8> {
+    let ticket = application(
+        1,
+        &sequence(&[
+            &explicit(0, &integer_i64(5)),
+            &explicit(1, &string(realm)),
+            &explicit(2, &principal(2, service)),
+            &explicit(3, &encrypted(18, 320)),
+        ]),
+    );
+    application(
+        AP_REQ,
+        &sequence(&[
+            &explicit(0, &integer_i64(5)),
+            &explicit(1, &integer_i64(i64::from(AP_REQ))),
+            &explicit(2, &der::bit_string(&[0x20, 0x00, 0x00, 0x00])),
+            &explicit(3, &ticket),
+            &explicit(4, &encrypted(18, 120)),
+        ]),
+    )
+}
+
+/// Kerberos GSS-API initial context token (RFC 4121 4.1): `[APPLICATION 0] { OID, 01 00,
+/// AP-REQ }`.
+pub fn gss_krb5(ap_req: &[u8]) -> Vec<u8> {
+    let mut inner = der::oid(KRB5_OID);
+    inner.extend_from_slice(&[0x01, 0x00]);
+    inner.extend_from_slice(ap_req);
+    tlv(0x60, &inner)
+}
+
+/// SPNEGO `NegTokenInit` (RFC 4178) offering `mech` with its first token.
+pub fn spnego_init(mech: &[u32], token: &[u8]) -> Vec<u8> {
+    let init = sequence(&[
+        &explicit(0, &sequence(&[&der::oid(mech)])),
+        &explicit(2, &octet_string(token)),
+    ]);
+    let mut inner = der::oid(SPNEGO_OID);
+    inner.extend_from_slice(&explicit(0, &init));
+    tlv(0x60, &inner)
+}
+
+/// SPNEGO `NegTokenResp` carrying a token (`responseToken [2]`).
+pub fn spnego_resp(token: &[u8]) -> Vec<u8> {
+    explicit(1, &sequence(&[&explicit(2, &octet_string(token))]))
+}

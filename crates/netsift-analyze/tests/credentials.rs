@@ -128,3 +128,108 @@ fn showcase_records() {
         }
     }
 }
+
+#[test]
+fn http_digest_json_logins_and_oauth_tokens() {
+    // Digest (challenge-response, no recovery line), a JSON login, OAuth tokens in JSON and in a
+    // form-encoded response, and a login form sent without Content-Type.
+    let mut sc = Scenario::new();
+    let (ws, server) = (hosts::workstation(), hosts::web_server());
+    fx::http_digest(&mut sc, ws, server, "webadmin", fx::DIGEST_RESPONSE);
+    fx::http_json_login(&mut sc, ws, server, "dave", "json-pw", ("at-1", "rt-1"));
+    let mut s = sc.tcp_open(ws, server, &TcpOptions::new(80));
+    let body = b"grant_type=password&username=erin&password=untyped-pw";
+    s.client_send(
+        format!(
+            "POST /oauth/token HTTP/1.1\r\nHost: auth.example.test\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .as_bytes(),
+    );
+    s.client_send(body);
+    let reply = b"access_token=at-form&token_type=bearer&expires_in=60";
+    s.server_send(
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n",
+            reply.len()
+        )
+        .as_bytes(),
+    );
+    s.server_send(reply);
+    // A JSON body without any credential, and an error carrying a token field: nothing.
+    let body = br#"{"query":"password reset","page":2}"#;
+    s.client_send(
+        format!(
+            "POST /search HTTP/1.1\r\nHost: auth.example.test\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .as_bytes(),
+    );
+    s.client_send(body);
+    let reply = br#"{"error":"invalid_grant","access_token":"at-error"}"#;
+    s.server_send(
+        format!(
+            "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            reply.len()
+        )
+        .as_bytes(),
+    );
+    s.server_send(reply);
+    s.close();
+
+    let all = creds_of("http", &sc);
+    insta::assert_snapshot!(render(&all));
+    assert!(
+        all.iter()
+            .all(|c| c.hashcat_line.is_none() && c.hashcat_mode.is_none())
+    );
+}
+
+#[test]
+fn mail_literals_apop_and_sasl_identities() {
+    let mut sc = Scenario::new();
+    let (ws, mail) = (hosts::workstation(), fx::credential_hosts::mail_server());
+    // LITERAL+ (no continuation), the literal followed by a quoted password on the same line.
+    let mut s = sc.tcp_open(ws, mail, &TcpOptions::new(143));
+    s.server_send(b"* OK [CAPABILITY IMAP4rev1 LITERAL+] ready\r\n");
+    s.client_send(b"a1 LOGIN {5+}\r\nalice \"pw one\"\r\n");
+    s.server_send(b"a1 NO [AUTHENTICATIONFAILED] Invalid credentials\r\n");
+    // A password literal spanning a line break, then accepted.
+    s.client_send(b"a2 LOGIN alice {8}\r\n");
+    s.server_send(b"+ go\r\n");
+    s.client_send(b"pw\r\n two\r\n");
+    s.server_send(b"a2 OK LOGIN completed\r\n");
+    // A literal over the bound: ignored, and the session goes on.
+    s.client_send(b"a3 LOGIN alice {999999}\r\n");
+    s.server_send(b"a3 BAD too long\r\n");
+    s.client_send(b"a4 LOGOUT\r\n");
+    s.server_send(b"* BYE\r\na4 OK LOGOUT completed\r\n");
+    s.close();
+    fx::pop3_apop(
+        &mut sc,
+        ws,
+        mail,
+        "frank",
+        "c4c9334bac560ecc979e58001b3e22fb",
+    );
+    fx::smtp_auth_ntlm(&mut sc, ws, mail, &SmbNtlm::v2("gmartin", "CONTOSO"));
+    fx::smtp_auth_gssapi(&mut sc, ws, mail, "CORP.EXAMPLE", "mail.example.test");
+    fx::ldap_sasl_ntlm(
+        &mut sc,
+        ws,
+        fx::credential_hosts::directory(),
+        &SmbNtlm::v1("hlopez", "CONTOSO"),
+    );
+    fx::ldap_sasl_kerberos(
+        &mut sc,
+        ws,
+        fx::credential_hosts::directory(),
+        "CORP.EXAMPLE",
+        "dc01.corp.example",
+    );
+
+    let all = creds_of("credentials", &sc);
+    insta::assert_snapshot!(render(&all).replace("\r\n", "<CRLF>"));
+    // SASL NTLM and Kerberos are identities only; APOP shows its digest without a recovery line.
+    assert!(all.iter().all(|c| c.hashcat_line.is_none()));
+}

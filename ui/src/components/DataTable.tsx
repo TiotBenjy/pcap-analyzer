@@ -10,7 +10,7 @@ import {
 } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, ChevronsRight, type LucideIcon } from 'lucide-react';
-import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/cn';
 import { MD_QUERY, useMediaQuery } from '../lib/useMediaQuery';
@@ -29,6 +29,11 @@ declare module '@tanstack/react-table' {
      * `hidden` left out; by default a short "label value" pair, pairs flowing on shared lines.
      */
     card?: 'title' | 'action' | 'block' | 'hidden';
+    /**
+     * True when a row has nothing to show in this column: its card leaves the pair (or the block)
+     * out. By default, a column whose value (`accessorFn`) is null, empty text or an empty list.
+     */
+    empty?: (row: TData) => boolean;
   }
 }
 
@@ -37,6 +42,8 @@ export const VIRTUALIZE_THRESHOLD = 200;
 const ROW_HEIGHT = 32;
 /** First guess of a card height, measured once drawn. */
 const CARD_HEIGHT = 96;
+/** Overflow hidden by no more than this is the padding of the last cell: no scroll hint for it. */
+const SCROLL_HINT_SLACK = 12;
 
 interface DataTableProps<T> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- TanStack column value types are heterogeneous
@@ -48,6 +55,11 @@ interface DataTableProps<T> {
    * a short list of cards flows in the page instead of scrolling inside it.
    */
   maxHeight?: number;
+  /**
+   * The table grows with its rows, in the page, until it is virtualized: for a list paginated by
+   * the server (« Load more » under it), which would otherwise scroll inside a box above its button.
+   */
+  flow?: boolean;
   emptyText?: string;
   /** Icon of the empty state. */
   emptyIcon?: LucideIcon;
@@ -73,6 +85,7 @@ export function DataTable<T>({
   data,
   getRowId,
   maxHeight = 560,
+  flow = false,
   emptyText,
   emptyIcon,
   onRowClick,
@@ -84,6 +97,13 @@ export function DataTable<T>({
   const asCards = cards && !wide;
   const [sorting, setSorting] = useState<SortingState>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // The scroll container is also kept in state: it is remounted when the table switches between
+  // modes or gains a wrapper, and the overflow observer must follow it.
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  const attachScroll = useCallback((el: HTMLDivElement | null) => {
+    scrollRef.current = el;
+    setScrollEl(el);
+  }, []);
 
   // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Table is not memo-safe by design
   const table = useReactTable({
@@ -100,7 +120,7 @@ export function DataTable<T>({
   });
 
   const rows = table.getRowModel().rows;
-  const overflowing = useHorizontalOverflow(scrollRef, !asCards && data.length > 0);
+  const overflowing = useHorizontalOverflow(scrollEl, !asCards && data.length > 0);
   const virtual = rows.length > VIRTUALIZE_THRESHOLD;
   const virtualizer = useVirtualizer({
     count: virtual ? rows.length : 0,
@@ -149,7 +169,7 @@ export function DataTable<T>({
     const headers = new Map(table.getFlatHeaders().map((h) => [h.column.id, h]));
     return wrap(
       <div
-        ref={scrollRef}
+        ref={attachScroll}
         className={cn('relative w-full min-w-0', virtual && 'overflow-auto')}
         {...(virtual ? { style: { maxHeight } } : {})}
         data-testid="datatable"
@@ -161,7 +181,7 @@ export function DataTable<T>({
             const place = (c: (typeof cells)[number]) => c.column.columnDef.meta?.card;
             const title = cells.filter((c) => place(c) === 'title');
             const actions = cells.filter((c) => place(c) === 'action');
-            const lines = cells.filter((c) => place(c) === undefined || place(c) === 'block');
+            const lines = cells.filter((c) => (place(c) === undefined || place(c) === 'block') && !isEmptyCell(c));
             return (
               <li
                 key={row.id}
@@ -219,7 +239,12 @@ export function DataTable<T>({
 
   return wrap(
     <div className="flex w-full min-w-0 flex-col">
-      <div ref={scrollRef} className="relative w-full min-w-0 overflow-auto" style={{ maxHeight }} data-testid="datatable">
+      <div
+        ref={attachScroll}
+        className="relative w-full min-w-0 overflow-auto"
+        {...(flow && !virtual ? {} : { style: { maxHeight } })}
+        data-testid="datatable"
+      >
         <table
           aria-label={ariaLabel}
           aria-rowcount={rows.length + 1}
@@ -325,13 +350,12 @@ export function DataTable<T>({
 const NO_SORTING: SortingState = [];
 
 /** True while the content of the element is wider than the element (columns out of sight). */
-function useHorizontalOverflow(ref: RefObject<HTMLElement | null>, enabled: boolean): boolean {
+function useHorizontalOverflow(el: HTMLElement | null, enabled: boolean): boolean {
   const [overflowing, setOverflowing] = useState(false);
   useEffect(() => {
-    const el = ref.current;
     if (!enabled || el === null) return undefined;
     const check = () => {
-      setOverflowing(el.scrollWidth > el.clientWidth + 1);
+      setOverflowing(el.scrollWidth > el.clientWidth + SCROLL_HINT_SLACK);
     };
     check();
     const ro = new ResizeObserver(check);
@@ -341,8 +365,17 @@ function useHorizontalOverflow(ref: RefObject<HTMLElement | null>, enabled: bool
     return () => {
       ro.disconnect();
     };
-  }, [ref, enabled]);
+  }, [el, enabled]);
   return enabled && overflowing;
+}
+
+/** A cell with nothing to show (`meta.empty`, or an empty value): its card leaves it out. */
+function isEmptyCell<T>(cell: Cell<T, unknown>): boolean {
+  const empty = cell.column.columnDef.meta?.empty;
+  if (empty !== undefined) return empty(cell.row.original);
+  if (cell.column.accessorFn === undefined) return false;
+  const value = cell.getValue();
+  return value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0);
 }
 
 /**

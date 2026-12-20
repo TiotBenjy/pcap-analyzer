@@ -141,6 +141,68 @@ describe('DataTable', () => {
     }
   });
 
+  it('leaves out of a card the pairs and blocks with nothing to show', () => {
+    setViewportWide(false);
+    const sparse: ColumnDef<Row, unknown>[] = [
+      ...columns,
+      // An empty value (accessor), and an emptiness the column declares.
+      { id: 'comment', header: 'Comment', accessorFn: (r) => (r.id === '1' ? '' : 'note') },
+      {
+        id: 'banner',
+        header: 'Banner',
+        meta: { card: 'block', empty: (r) => r.id === '1' },
+        cell: ({ row }) => <span>{row.original.id === '1' ? 'None' : 'SSH-2.0'}</span>,
+      },
+    ];
+    render(<DataTable columns={sparse} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" cards />);
+    const [first, second] = within(screen.getByRole('list', { name: 'Flows' })).getAllByRole('listitem') as HTMLElement[];
+    expect(within(first as HTMLElement).getAllByRole('term').map((t) => t.textContent)).toEqual(['Bytes']);
+    expect(within(first as HTMLElement).queryByText('None')).toBeNull();
+    expect(within(second as HTMLElement).getAllByRole('term').map((t) => t.textContent)).toEqual(['Bytes', 'Comment', 'Banner']);
+  });
+
+  it('shows no scroll hint for an overflow that only hides the padding of the last cell', () => {
+    setViewportWide(true);
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(410);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
+    try {
+      render(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" />);
+      expect(screen.queryByTestId('datatable-scroll-hint')).toBeNull();
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
+  it('follows its scroll container when the table is remounted under a wrapper', () => {
+    setViewportWide(true);
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(400);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
+    try {
+      const { rerender } = render(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" />);
+      expect(screen.queryByTestId('datatable-scroll-hint')).toBeNull();
+      const before = screen.getByTestId('datatable');
+      // Clickable rows wrap the table: a new scroll container, now too narrow, is measured.
+      scroll.mockReturnValue(900);
+      rerender(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" onRowClick={() => undefined} />);
+      expect(screen.getByTestId('datatable')).not.toBe(before);
+      expect(screen.getByTestId('datatable-scroll-hint')).toBeInTheDocument();
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
+  it('grows in the page with `flow` until it is virtualized', () => {
+    setViewportWide(true);
+    const { unmount } = render(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" maxHeight={300} flow />);
+    expect(screen.getByTestId('datatable').style.maxHeight).toBe('');
+    unmount();
+    const many = Array.from({ length: 201 }, (_, i) => ({ id: String(i), host: `h${i}.test`, bytes: i, secret: '' }));
+    render(<DataTable columns={columns} data={many} getRowId={(r) => r.id} ariaLabel="Flows" maxHeight={300} flow />);
+    expect(screen.getByTestId('datatable').style.maxHeight).toBe('300px');
+  });
+
   it('keeps the table below 768 px without cards (scrolling inside its container)', () => {
     setViewportWide(false);
     render(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" />);

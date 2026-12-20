@@ -236,9 +236,9 @@ function hostColumns(t: TFunction, showNames: boolean, wide: boolean): ColumnDef
       header: t('views.openPorts.table.banner'),
       size: 180,
       enableSorting: false,
-      meta: { card: 'block' },
       // A card leaves the line out without a banner; the table says so.
-      cell: ({ row }) => (wide || row.original.ports.some((p) => p.banner !== null) ? <Banners host={row.original} /> : null),
+      meta: { card: 'block', empty: (h) => h.ports.every((p) => p.banner === null) },
+      cell: ({ row }) => <Banners host={row.original} />,
     },
   ];
 }
@@ -255,7 +255,10 @@ function HostList({ hosts, showNames, filtered }: { hosts: HostOpenPorts[]; show
       ariaLabel={t('views.openPorts.table.label')}
       emptyText={filtered ? t('views.openPorts.table.noMatch') : t('views.openPorts.table.empty')}
       emptyIcon={DoorOpen}
+      // Paginated by the server: the list grows in the page above « Load more », as the other lists
+      // of the view, and only a virtualized list (over 200 hosts) scrolls in its box.
       maxHeight={720}
+      flow
       cards
     />
   );

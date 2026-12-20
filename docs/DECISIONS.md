@@ -1153,9 +1153,10 @@ acceptée : la remplacer par une nouvelle qui la référence.
   routes de données par session, des tables d'enregistrements horodatés et des tables repliées ou
   précalculées en fin d'import (ADR-014, ADR-023). Mesures du banc de 8,9 M paquets : `docs/specs/time-filter.md`.
 - Décision :
-  - **paramètres** `from_us` / `to_us` (microsecondes, bornes incluses, chacun facultatif), lus et
+  - **paramètres** `from_us` / `to_us` (microsecondes, bornes incluses, ensemble ou pas du tout : une
+    borne seule est refusée depuis P7.2, comme dans l'UI), lus et
     validés par un extracteur unique de l'API, convertis en `[F, T)` en nanosecondes (`TimeRange` du
-    store) ; 400 problem+json pour une plage inversée ou hors bornes ; une plage disjointe donne des
+    store) ; 400 problem+json pour une plage inversée, hors bornes ou d'une seule borne ; une plage disjointe donne des
     résultats vides ; une plage qui couvre la session est abandonnée (tables précalculées) ;
   - **sémantique** : enregistrement ponctuel dans `[F, T)` par sa colonne horodatée ; élément replié
     (flux, conversation, identifiant, annonce, port ouvert) retenu s'il chevauche la plage, compté en

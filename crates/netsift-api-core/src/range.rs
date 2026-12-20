@@ -1,8 +1,8 @@
 //! Global time filter (P5.2, ADR-030, `docs/specs/time-filter.md`): the `from_us` / `to_us`
 //! parameters of every filtered route, read, validated and normalized here only.
 //!
-//! Both bounds are microseconds since the Unix epoch, inclusive, each optional (a missing bound
-//! is the start or the end of the session). The store receives the half-open range
+//! Both bounds are microseconds since the Unix epoch, inclusive, sent together or not at all (a
+//! lone bound is refused, as the UI never sends one: `docs/specs/time-filter.md`). The store receives the half-open range
 //! `[from_us * 1000, (to_us + 1) * 1000)` in nanoseconds. A range that covers the whole session
 //! is dropped, so that the route answers from its precomputed tables exactly as without filter.
 //!
@@ -156,6 +156,11 @@ pub const RANGES_DIR: &str = "ranges";
 
 impl RangeParams {
     pub fn validate(self) -> Result<(), ApiError> {
+        if self.from_us.is_some() != self.to_us.is_some() {
+            return Err(ApiError::BadRequest(
+                "range: from_us and to_us go together".to_owned(),
+            ));
+        }
         for v in [self.from_us, self.to_us].into_iter().flatten() {
             if v.checked_abs().is_none_or(|a| a > MAX_ABS_US) {
                 return Err(ApiError::BadRequest("range: out of bounds".to_owned()));

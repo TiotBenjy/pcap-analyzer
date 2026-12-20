@@ -20,8 +20,11 @@ statistiques, reste visible hors de l'Overview, se partage par l'URL et s'efface
 
 - Toute route de données d'une session filtrée (lot a ou b dans « Sémantique par route ») accepte `from_us` et `to_us` : entiers
   signés, microsecondes depuis l'époque Unix (UTC), **bornes incluses** à la microseconde, comme
-  `timeseries` et la plage de Save PCAP (`export-pcap.md`). Chacun est facultatif : borne absente = début
-  (ou fin) de la session.
+  `timeseries` et la plage de Save PCAP (`export-pcap.md`). Les deux vont ensemble : sans l'un ni l'autre,
+  la route répond sur toute la session ; une borne seule est refusée (400 `bad-request`, détail
+  « range: from_us and to_us go together », P7.2), comme l'UI, qui ne l'envoie jamais et l'ignore dans
+  l'URL. Une plage qui déborde de la session reste acceptée (bornée à la période capturée). `timeseries`
+  garde sa propre lecture de ces paramètres (période du graphique, chaque borne facultative).
 - En interne (stockage en `i64` ns, `ARCHITECTURE.md`) la plage devient l'intervalle semi-ouvert
   `R = [F, T)` avec `F = from_us * 1000` et `T = (to_us + 1) * 1000` : un horodatage `t` en ns est dans la
   plage si `F <= t < T`. Aucun arrondi à la seconde, sauf pour les volumes lus dans `timeseries`
@@ -327,8 +330,8 @@ Aucune référence : proposition.
 ### État et URL
 
 - La plage vit dans l'URL de la session : search params `from_us` et `to_us` de la route
-  `/sessions/$sessionId` (`validateSearch` : deux entiers, les deux requis côté UI, alors que l'API accepte
-  une borne seule ; valeur invalide, borne seule ou plage inversée -> ignorée, jamais d'écran d'erreur ; les
+  `/sessions/$sessionId` (`validateSearch` : deux entiers, les deux requis, comme l'API, qui refuse une borne
+  seule depuis P7.2 ; valeur invalide, borne seule ou plage inversée -> ignorée, jamais d'écran d'erreur ; les
   autres paramètres passent tels quels). Elle est conservée en changeant d'onglet par le middleware
   `retainSearchParams(['from_us', 'to_us'])` de TanStack Router (sidebar, cartes de modules, liens internes),
   et suit le retour arrière (chaque plage validée est une entrée d'historique).

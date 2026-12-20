@@ -192,10 +192,12 @@ async fn invalid_ranges_are_problem_documents() {
     let env = Env::new();
     for query in [
         "from_us=20&to_us=10",
+        "from_us=0",
+        "to_us=4000000000000000",
         "from_us=abc",
         "to_us=1.5",
-        "from_us=9223372036854775807",
-        "to_us=-9223372036854775807",
+        "from_us=9223372036854775807&to_us=0",
+        "from_us=0&to_us=-9223372036854775807",
     ] {
         for route in ["/summary", "/dns/messages", "/tls/stats"] {
             let (status, body) = env.raw(&format!("{route}?{query}")).await;
@@ -212,6 +214,14 @@ async fn invalid_ranges_are_problem_documents() {
             .as_str()
             .unwrap()
             .contains("end is before the start"),
+        "{doc}"
+    );
+    // A lone bound: the UI never sends one, the API refuses it rather than reading it as open.
+    let (status, body) = env.raw("/dns/messages?from_us=0").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let doc: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        doc["detail"], "range: from_us and to_us go together",
         "{doc}"
     );
 }
@@ -233,14 +243,6 @@ async fn a_range_covering_the_session_changes_nothing() {
                 "{route}"
             );
         }
-        // One bound alone covers the session too.
-        let (_, ranged) = env
-            .raw(&format!(
-                "{route}{}from_us=0",
-                if route.contains('?') { '&' } else { '?' }
-            ))
-            .await;
-        assert_eq!(plain, ranged, "{route}");
     }
 }
 

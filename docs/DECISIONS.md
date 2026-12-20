@@ -1070,8 +1070,12 @@ acceptée : la remplacer par une nouvelle qui la référence.
     publiée »).
 - Conséquences :
   - le bandeau ne revient ni chaque mois après une mise à jour ni après un téléchargement sans nouveauté ;
-  - une base du bundle générée la veille du mois de sa publication est vue comme du mois précédent tant
-    qu'elle n'a pas été téléchargée par l'application (un téléchargement l'enregistre) ;
+  - une base du bundle générée la veille du mois de sa publication était vue comme du mois précédent tant
+    qu'elle n'avait pas été téléchargée par l'application. Complément P7.9 : `scripts/ci/geoip.sh` (et
+    `./x.sh geoip` en dev, copié par `./x.sh desktop`) écrit le même enregistrement à côté de la base du
+    bundle (`resources/geoip/dbip-country-lite.month`, mois DB-IP et `build_epoch` lu dans les métadonnées
+    mmdb par `scripts/lib/geoip.sh`) ; la fraîcheur lit l'enregistrement de la base utilisée, celui du bundle
+    pour la base du bundle, avec la même règle (même `build_epoch`, jamais un mois antérieur à sa génération) ;
   - les tests utilisent un serveur HTTP local ; la réponse réelle de DB-IP au `HEAD` reste vérifiée à la main
     (un refus du `HEAD` compterait comme un échec, donc silencieux).
 

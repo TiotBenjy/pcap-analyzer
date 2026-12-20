@@ -206,7 +206,11 @@ Ordre des blocs (une colonne sous 768 px) :
    « tronqué à 4 096 octets » le cas échéant.
 
 États : chargement (squelettes), erreur (réessayer), session en import ou en échec (`SessionGate`),
-aucune donnée SIP (« Aucun message SIP »), plage vide (« Rien dans la plage » avec « Effacer la plage »).
+aucune donnée SIP (« Aucun message SIP »), plage vide (« Rien dans la plage » avec « Effacer la plage »),
+dialogues en attente (P7.7) : tant que l'étape `sip` n'a pas tourné (session servie en lecture seule avant ses
+étapes, étape en échec), `/sip/stats` renvoie `dialogs_pending: true`, les chiffres Appels, Durée et
+Enregistrements affichent « En attente » et la carte « Appels et dialogues » l'explique au lieu d'une liste vide ;
+les messages restent listés.
 
 ## Améliorations par rapport à la référence
 

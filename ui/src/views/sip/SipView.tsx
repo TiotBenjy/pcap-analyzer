@@ -1,6 +1,6 @@
 import { getRouteApi } from '@tanstack/react-router';
 import type { TFunction } from 'i18next';
-import { ArrowRight, Clock, MessageSquare, Phone, PhoneCall, ShieldAlert, UserCheck, Users } from 'lucide-react';
+import { ArrowRight, Clock, Hourglass, MessageSquare, Phone, PhoneCall, ShieldAlert, UserCheck, Users } from 'lucide-react';
 import { type ReactNode, useCallback, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { SIP_DIALOG_TYPES, SIP_MESSAGE_KINDS, type SipDialogParams, type SipMessageParams } from '../../api/sip';
@@ -136,7 +136,9 @@ export default function SipView() {
         />
         <DialogsCard
           sessionId={sessionId}
-          enabled={viewable}
+          // Asked once the statistics say whether the dialogs are built (`dialogs_pending`).
+          enabled={viewable && s !== undefined}
+          pending={s?.dialogs_pending === true}
           oneDay={oneDay}
           onShowMessages={(callId) => {
             showMessages({ callId });
@@ -249,6 +251,8 @@ function KindControl({ value, onChange }: { value: KindFilter; onChange: (v: Kin
 function StatBand({ stats }: { stats: SipStats | undefined }) {
   const { t } = useTranslation();
   const v = (n: number | undefined) => (n === undefined ? null : formatCount(n));
+  // Dialog counters before the step that builds them: pending, not 0.
+  const pending = stats?.dialogs_pending === true;
   const answered = (stats?.call_states ?? [])
     .filter((x) => x.state === 'completed' || x.state === 'answered')
     .reduce((sum, x) => sum + x.count, 0);
@@ -267,20 +271,27 @@ function StatBand({ stats }: { stats: SipStats | undefined }) {
       <StatCard
         icon={PhoneCall}
         label={t('views.sip.stat.calls')}
-        value={v(stats?.calls)}
+        value={pending ? t('views.sip.stat.pending') : v(stats?.calls)}
         hint={
           stats === undefined
             ? ' '
-            : t('views.sip.stat.callsHint', { answered: formatCount(answered), failed: formatCount(stats.calls - answered) })
+            : pending
+              ? t('views.sip.stat.pendingHint')
+              : t('views.sip.stat.callsHint', { answered: formatCount(answered), failed: formatCount(stats.calls - answered) })
         }
       />
       <StatCard
         icon={Clock}
         label={t('views.sip.stat.duration')}
-        value={stats === undefined ? null : formatDuration(stats.call_duration_us / 1e6)}
+        value={stats === undefined ? null : pending ? t('views.sip.stat.pending') : formatDuration(stats.call_duration_us / 1e6)}
         hint={t('views.sip.stat.durationHint')}
       />
-      <StatCard icon={UserCheck} label={t('views.sip.stat.registrations')} value={v(stats?.registrations)} hint=" " />
+      <StatCard
+        icon={UserCheck}
+        label={t('views.sip.stat.registrations')}
+        value={pending ? t('views.sip.stat.pending') : v(stats?.registrations)}
+        hint=" "
+      />
       <StatCard icon={Users} label={t('views.sip.stat.agents')} value={v(stats?.user_agents)} hint=" " />
       <StatCard
         icon={ShieldAlert}
@@ -447,17 +458,19 @@ function ScannerRow({ scanner: s, oneDay, onShowMessages }: { scanner: SipScanne
 interface DialogsCardProps {
   sessionId: string;
   enabled: boolean;
+  /** The step that builds the dialogs has not run: a pending state, not an empty list. */
+  pending: boolean;
   oneDay: boolean;
   onShowMessages: (callId: string) => void;
 }
 
-function DialogsCard({ sessionId, enabled, oneDay, onShowMessages }: DialogsCardProps) {
+function DialogsCard({ sessionId, enabled, pending, oneDay, onShowMessages }: DialogsCardProps) {
   const { t } = useTranslation();
   const [type, setType] = useState<SipDialogType>('call');
   const [search, setSearch] = useState('');
   const q = useDebounced(search.trim());
   const params = useMemo<SipDialogParams>(() => (q === '' ? { type } : { type, q }), [type, q]);
-  const query = useSipDialogs(sessionId, params, enabled);
+  const query = useSipDialogs(sessionId, params, enabled && !pending);
   const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
   const total = query.data?.pages[0]?.total_estimate ?? null;
   const loadMore = useCallback(() => {
@@ -468,7 +481,9 @@ function DialogsCard({ sessionId, enabled, oneDay, onShowMessages }: DialogsCard
   const options = SIP_DIALOG_TYPES.map((v) => ({ value: v, label: t(`views.sip.dialogs.types.${v}`) }));
 
   let body: ReactNode;
-  if (query.isPending) body = <ListLoading />;
+  if (pending)
+    body = <EmptyState icon={Hourglass} title={t('views.sip.dialogs.pendingTitle')} description={t('views.sip.dialogs.pendingText')} />;
+  else if (query.isPending) body = <ListLoading />;
   else if (query.isError)
     body = (
       <ErrorState

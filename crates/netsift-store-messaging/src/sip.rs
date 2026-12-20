@@ -1255,6 +1255,9 @@ pub struct SipStatsRows {
     pub agents: u64,
     /// Dialogs overlapping the range (all without range).
     pub dialogs: u64,
+    /// True while the step `sip` has never run (a session served read-only before its steps, a
+    /// failed step): the dialogs are not built yet, their counters are 0 without meaning "none".
+    pub dialogs_pending: bool,
     pub calls: u64,
     /// Calls by state: `(state, dialogs)`, sorted by state.
     pub call_states: Vec<(String, u64)>,
@@ -1274,7 +1277,11 @@ pub struct SipStatsRows {
 /// from the covering indexes ending with `ts` (migration 1300); the senders from the index
 /// `(src_ip, ts)`; the dialog ones from the overlap index.
 pub fn stats(conn: &Connection, limit: u32, range: Option<TimeRange>) -> Result<SipStatsRows> {
-    let mut out = SipStatsRows::default();
+    let mut out = SipStatsRows {
+        // `sip_dialogs` is filled since the first version of the step.
+        dialogs_pending: !crate::finalize::step_done_since(conn, "sip", 1)?,
+        ..SipStatsRows::default()
+    };
     if FINALIZER.done(conn)? {
         buckets::message_stats(conn, limit, range, &mut out)?;
     } else {

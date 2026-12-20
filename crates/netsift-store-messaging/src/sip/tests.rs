@@ -520,6 +520,24 @@ fn finalized(conn: &Connection) {
     assert!(FINALIZER.done(conn).unwrap());
 }
 
+/// Before the step `sip` is recorded, the statistics say that the dialogs are not built yet (the
+/// view shows them as pending, not as none); once it is, they are counted.
+#[test]
+fn dialogs_are_pending_until_the_step_is_recorded() {
+    let conn = db();
+    for r in rows() {
+        r.insert(&conn).unwrap();
+    }
+    flows(&conn);
+    let before = stats(&conn, 10, None).unwrap();
+    assert!(before.dialogs_pending);
+    assert_eq!((before.messages, before.dialogs), (21, 0));
+    finalized(&conn);
+    let after = stats(&conn, 10, None).unwrap();
+    assert!(!after.dialogs_pending);
+    assert_eq!((after.messages, after.dialogs), (21, 6));
+}
+
 const M: i64 = 60 * S;
 const H: i64 = 3_600 * S;
 const D: i64 = 86_400 * S;

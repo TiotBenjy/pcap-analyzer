@@ -15,6 +15,8 @@ export const sipEn = {
     callsHint: '{{answered}} answered, {{failed}} not answered',
     duration: 'Call time',
     durationHint: 'Completed calls',
+    pending: 'Pending',
+    pendingHint: 'Calls not built yet',
     registrations: 'Registrations',
     agents: 'User agents',
     scanners: 'Scanners',
@@ -54,6 +56,9 @@ export const sipEn = {
   dialogs: {
     title: 'Calls and dialogs',
     label: 'SIP dialogs',
+    pendingTitle: 'Calls and dialogs not built yet',
+    pendingText:
+      'The end-of-import step that groups the messages into calls has not run. It runs when the session is opened by a server that can write to it.',
     search: 'Search Call-ID, number, agent',
     typeLabel: 'Dialog type',
     types: {
@@ -159,6 +164,8 @@ export const sipFr: typeof sipEn = {
     callsHint: '{{answered}} aboutis, {{failed}} non aboutis',
     duration: "Temps d'appel",
     durationHint: 'Appels terminés',
+    pending: 'En attente',
+    pendingHint: 'Appels pas encore reconstitués',
     registrations: 'Enregistrements',
     agents: 'User-agents',
     scanners: 'Scanners',
@@ -198,6 +205,9 @@ export const sipFr: typeof sipEn = {
   dialogs: {
     title: 'Appels et dialogues',
     label: 'Dialogues SIP',
+    pendingTitle: 'Appels et dialogues pas encore reconstitués',
+    pendingText:
+      "L'étape de fin d'import qui regroupe les messages en appels n'a pas tourné. Elle s'exécute quand la session est ouverte par un serveur qui peut l'écrire.",
     search: 'Chercher Call-ID, numéro, agent',
     typeLabel: 'Type de dialogue',
     types: {

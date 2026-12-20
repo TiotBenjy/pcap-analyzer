@@ -272,6 +272,24 @@ pub enum RecoverError {
     Engine(#[from] netsift_engine::EngineError),
 }
 
+impl RecoverError {
+    /// The catalog file is damaged (not a usable catalog): [`rebuild_catalog`] can replace it.
+    pub fn is_damaged_catalog(&self) -> bool {
+        matches!(self, Self::Catalog { source, .. } if netsift_store::catalog_repair::is_damaged(source))
+    }
+}
+
+/// What [`rebuild_catalog`] did.
+pub use netsift_store::catalog_repair::Rebuilt as RebuiltCatalog;
+
+/// Moves the damaged catalog of `data_dir` aside (`catalog.db.damaged-<seconds>`, never deleted)
+/// and builds a new one from the session folders, which are only read (desktop startup, offered
+/// when [`RecoverError::is_damaged_catalog`]). Call [`recover_interrupted`] afterwards: a session
+/// whose import did not record its end comes back `importing`.
+pub fn rebuild_catalog(data_dir: &Path) -> Result<RebuiltCatalog, StoreError> {
+    netsift_store::catalog_repair::rebuild(data_dir)
+}
+
 /// Marks the sessions left `importing` by a previous run (crash, kill, import that did not stop
 /// within [`IMPORT_GRACE`]) as `incomplete`, and returns their ids. Call it once at startup,
 /// before serving, and not in read-only mode.

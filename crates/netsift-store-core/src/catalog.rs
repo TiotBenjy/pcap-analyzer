@@ -334,6 +334,29 @@ impl Catalog {
         Session::open(dir, mode)
     }
 
+    /// Registers an existing session directory again, under its own id (rebuild of a damaged
+    /// catalog, [`crate::catalog_repair`]). Nothing is done when the id is already listed.
+    pub(crate) fn insert_existing(&self, info: &SessionInfo) -> Result<bool> {
+        let name = validate_name(&info.name)?;
+        let inserted = self.conn.execute(
+            "INSERT INTO sessions (id, name, sources, state, state_detail, created_ns, updated_ns, \
+             source_bytes, session_bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+             ON CONFLICT (id) DO NOTHING",
+            params![
+                info.id.as_str(),
+                name,
+                serde_json::to_string(&info.sources)?,
+                info.state.as_str(),
+                info.state_detail,
+                info.created_ns,
+                info.updated_ns,
+                sat(info.source_bytes),
+                sat(info.session_bytes)
+            ],
+        )?;
+        Ok(inserted == 1)
+    }
+
     fn update(&self, id: &SessionId, sql: &str, params: &[&dyn rusqlite::ToSql]) -> Result<()> {
         match self.conn.execute(sql, params)? {
             0 => Err(StoreError::SessionNotFound(id.to_string())),

@@ -56,13 +56,15 @@ trié, dans `fuzz/Cargo.toml`).
 |---|---|---|
 | `analyzers` | protocole + ports + conversation | tous les analyseurs derrière une table de flux, trames IPv4 forgées (handshake, numéros de séquence cohérents, pertes), puis traduction en lignes du store |
 | `capture` | fichier de capture | lecteurs pcap / pcapng et décompression gzip / zstd / LZ4 frame (`netsift_capture::reader`) |
+| `credential_text` | texte | masquage des secrets avant stockage (`netsift_analyze_core::credential` : clés et champs JSON, noms XML / GraphQL, paires libres, formulaires, URI) |
 | `dissect` | linktype + trame | Ethernet, VLAN, SLL/SLL2, raw IP, loopback, radiotap + 802.11, IPv4/IPv6 et extensions, TCP/UDP/ICMP |
 | `dns` | message | DNS / mDNS / LLMNR et NBNS (`netsift_dissect::dns`) |
 | `documents` | type détecté + nom + octets | classement des objets extraits (`netsift_analyze::dissect::documents`, ADR-039, ADR-049) : ZIP (répertoire central, en-têtes locaux), OLE, PE, texte, nom quelconque ; blob lu d'un bloc ou creux (tête, trou de zéros, queue : décalages loin dans un gros fichier) ; lectures bornées et dans le blob, résultat déterministe |
 | `flow_table` | linktype + trames horodatées | défragmentation IP, table de flux (expiration, LRU), réassemblage TCP, bornes réduites |
 | `ftp` | réglages + opérations sur plusieurs connexions | analyseur `ftp` derrière une table de flux : appariement contrôle / données (`PASV`, `EPSV`, `PORT`, `EPRT`, données avant la commande, hôte tiers, expiration des attentes), bornes réduites (rétention, taille d'objet, sessions, connexions de données) ; budget de rétention rendu en entier, enregistrements cohérents (une session par contrôle, ses transferts avant elle, objets des seuls transferts complets) |
+| `gss` | jeton | jetons GSS-API (`netsift_analyze_core::gss` : SPNEGO, AP-REQ Kerberos, NTLMSSP) |
 | `http` | conversation, port 80 | analyseur HTTP : têtes, corps (longueur, chunked, fermeture), gzip / deflate / brotli, objets, identifiants |
-| `http_auth` | cible + en-têtes + corps | `http::auth` : Basic, NTLM / Negotiate, formulaires et chaînes de requête (`url_decode`) |
+| `http_auth` | cible + en-têtes + corps | `http::auth` : Basic, Digest, NTLM / Negotiate, formulaires (urlencoded, JSON) et chaînes de requête (`url_decode`) en requête, réponses `200` (jetons OAuth), masquage de l'aperçu du corps |
 | `ibm_mq` | sélecteur + conversation | parseur pur IBM MQ (`netsift_dissect::ibm_mq`) : détection stricte des données initiales, en-têtes `TSH ` / `TSHM` dans les deux ordres d'octets, corps des segments (données initiales, `UID`, appels MQI avec MQOD / MQMD / MQPMO / MQGMO / MQCSP, en-têtes MQXQH) si le bit 7 du sélecteur est à 1 ; bit 6 : nom de canal d'un SNI TLS (`channel_from_sni`) ; bits 7 et 6 à 0 : `on_stream` de l'analyseur `ibm_mq` (bit 0 : port 1414 ou 1415) |
 | `ldap` | conversation, port 389 | `BerStream` + `ldap-parser` (simple bind) via l'analyseur credentials |
 | `lineproto` | port + conversation | `LineFlow` : FTP, SMTP AUTH, POP3, IMAP via l'analyseur credentials, analyseur `tls` (passage STARTTLS) et `detect::starttls` seul ; sur le port 21, analyseur `ftp` et parseurs `netsift_dissect::ftp` ; sur un port non connu (2121), reconnaissance par contenu (`detect`, ADR-056) par les analyseurs core, ports, credentials, ftp, sip et tls |

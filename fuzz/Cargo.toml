@@ -50,6 +50,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "credential_text"
+path = "fuzz_targets/credential_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "dissect"
 path = "fuzz_targets/dissect.rs"
 test = false
@@ -80,6 +87,13 @@ bench = false
 [[bin]]
 name = "ftp"
 path = "fuzz_targets/ftp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gss"
+path = "fuzz_targets/gss.rs"
 test = false
 doc = false
 bench = false

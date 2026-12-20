@@ -62,10 +62,12 @@ macro_rules! protocols {
 // REGISTRATION POINT: one line per protocol or target module, sorted.
 protocols! {
     capture,
+    credential_text,
     credentials,
     dns,
     documents,
     ftp,
+    gss,
     http,
     ibm_mq,
     ldap,

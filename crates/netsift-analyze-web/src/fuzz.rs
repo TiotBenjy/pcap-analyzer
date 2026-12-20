@@ -12,13 +12,14 @@ use crate::record::WebRecord;
 /// Most header lines taken from one input.
 const MAX_HEADERS: usize = 64;
 
-/// HTTP credentials (`http::auth`): Basic and NTLM / Negotiate headers, login forms and query
-/// strings, `application/x-www-form-urlencoded` decoding.
+/// HTTP credentials (`http::auth`): Basic, Digest and NTLM / Negotiate headers, login forms
+/// (urlencoded or JSON) and query strings, OAuth token responses, and the masking of a body
+/// preview (`http::redact::mask_preview`).
 ///
 /// Input: a request target on the first line, then `Name: value` header lines, an empty line
 /// and the body. The headers are first seen in a response (a `WWW-Authenticate` NTLM challenge
-/// is remembered), then in a request, as on a real connection. Returns the number of
-/// credentials emitted.
+/// is remembered), then in a request, as on a real connection, then in a `200` response (a
+/// token response). Returns the number of credentials emitted.
 pub fn http_auth(data: &[u8]) -> usize {
     let (head, body) = split_head(data);
     let text = String::from_utf8_lossy(head);
@@ -48,6 +49,7 @@ pub fn http_auth(data: &[u8]) -> usize {
     for (role, method, status) in [
         (Role::Response, None, Some(401)),
         (Role::Request, Some("POST"), None),
+        (Role::Response, None, Some(200)),
     ] {
         let view = MessageView {
             flow: FlowId(1),
@@ -65,6 +67,11 @@ pub fn http_auth(data: &[u8]) -> usize {
         };
         crate::http::auth::inspect(&view, &mut state, &mut out);
     }
+    let content_type = headers
+        .iter()
+        .find(|h| h.name.eq_ignore_ascii_case("content-type"))
+        .map(|h| h.value.as_str());
+    let _ = crate::http::redact::mask_preview(content_type, &String::from_utf8_lossy(body));
     for record in &out {
         // Formatting must not panic either (secrets are redacted by `Debug`).
         let _ = format!("{record:?}");

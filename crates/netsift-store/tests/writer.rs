@@ -220,7 +220,7 @@ fn host_upsert_merges() {
     second.names = vec!["c.local".into(), "a.local".into(), String::new()];
     second.macs = vec![[0xff; 6], [0x02, 0, 0, 0, 0, 1]];
     second.country = Some("FR".into());
-    second.category = Some("link-local".into());
+    second.category = Some("link_local".into());
     w.send(StoreRecord::Host(second)).unwrap();
 
     let mut third = host("fe80::1", 700, 900);
@@ -269,7 +269,7 @@ fn host_upsert_merges() {
     let names: Vec<String> = serde_json::from_str(&names).unwrap();
     assert_eq!(names, ["a.local", "b.local", "c.local"]);
     assert_eq!(country.as_deref(), Some("FR"));
-    assert_eq!(category.as_deref(), Some("link-local"));
+    assert_eq!(category.as_deref(), Some("link_local"));
     assert_eq!((first, last), (100, 900));
 
     let names: Vec<String> = serde_json::from_str(&row("10.0.0.2").1).unwrap();

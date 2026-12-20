@@ -1,4 +1,12 @@
 //! Byte-for-byte determinism: SHA-256 of generated files, pinned by an insta snapshot.
+//!
+//! The compressed files (`.gz`, `.zst`, `.lz4` chunks of the mixed set) are pinned with the
+//! output of the encoders as they are today: `flate2` (and its zlib backend), `ruzstd` and
+//! `lz4_flex`, versions locked in `Cargo.lock`. Upgrading one of them may change its
+//! compressed bytes without changing what they decode to; the snapshot then changes for the
+//! compressed lines only, which is expected: review that only those lines moved, then accept
+//! it. Every other line (uncompressed captures, scenarios, PNG, certificate) depends on this
+//! crate alone and must not move with a dependency upgrade.
 
 use std::fmt::Write as _;
 
@@ -72,6 +80,7 @@ fn two_generations_are_identical() {
     assert_eq!(fingerprint(), fingerprint());
 }
 
+/// Pinned: see the module documentation for the compressed lines and encoder upgrades.
 #[test]
 fn generated_bytes_are_pinned() {
     insta::assert_snapshot!(fingerprint());

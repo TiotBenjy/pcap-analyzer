@@ -564,3 +564,49 @@ Authorization: Digest username=\"alice\", response=\"pw3secret\", uri=\"sip:alic
         }
     }
 }
+
+#[test]
+fn uri_passwords_holding_separators_are_masked_whole() {
+    assert_eq!(
+        mask_uri_passwords("<sip:alice:se,cret@pbx>"),
+        "<sip:alice:<masked>@pbx>"
+    );
+    assert_eq!(
+        mask_uri_passwords("sip:alice:se;cr?et@pbx;transport=udp"),
+        "sip:alice:<masked>@pbx;transport=udp"
+    );
+    // Two URIs on one line: a blank or a bracket ends the first.
+    assert_eq!(
+        mask_uri_passwords("<sip:a@h>,<sip:b:p,w@h2> sip:c:x@h3"),
+        "<sip:a@h>,<sip:b:<masked>@h2> sip:c:<masked>@h3"
+    );
+    // Without `@` before the end, `,` and `;` still end a user part that is not one.
+    assert_eq!(
+        mask_uri_passwords("<sip:pbx:5060;lr>, <sip:x:1>"),
+        "<sip:pbx:5060;lr>, <sip:x:1>"
+    );
+    // Cut after a separator of the password.
+    assert_eq!(
+        mask_cut_uri_passwords("sip:alice:se,cr"),
+        "sip:alice:<masked>"
+    );
+    assert_eq!(
+        mask_cut_uri_passwords("<sip:alice:se;c"),
+        "<sip:alice:<masked>"
+    );
+
+    let text = "REGISTER sip:pbx.test SIP/2.0\r\n\
+        From: <sip:alice:se,cret@pbx.test>;tag=1\r\n\
+        To: sip:alice:se;cret@pbx.test;tag=2\r\n\
+        Contact: <sip:alice:co,nt;act@10.0.0.5>, <sip:other@h>\r\n\
+        Call-ID: c1\r\nCSeq: 1 REGISTER\r\n\r\n";
+    let m = parse(text.as_bytes()).unwrap();
+    for leak in ["se,", "cret", "co,nt", "act@"] {
+        assert!(!m.raw.contains(leak), "{leak} in {}", m.raw);
+    }
+    assert_eq!(m.from.uri.as_deref(), Some("sip:alice:<masked>@pbx.test"));
+    assert_eq!(m.from.tag.as_deref(), Some("1"));
+    assert_eq!(m.to.uri.as_deref(), Some("sip:alice:<masked>@pbx.test"));
+    assert_eq!(m.to.tag.as_deref(), Some("2"));
+    assert_eq!(m.contact.as_deref(), Some("sip:alice:<masked>@10.0.0.5"));
+}

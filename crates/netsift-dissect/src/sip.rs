@@ -644,23 +644,34 @@ fn name_addr(value: &[u8], cut: bool) -> NameAddr {
     } else {
         (None, text)
     };
+    // The password of the URI is masked before the URI is split from its parameters: a `;` or `,`
+    // of a password is not one of their separators. Only a URI that runs to the end of the value
+    // (no closing `>`) can have been cut.
     let (name, uri, params) = match (rest.find('<'), rest.find('>')) {
         (Some(open), Some(close)) if open < close => {
             let display = rest.get(..open).unwrap_or_default().trim();
             let name = name.or_else(|| (!display.is_empty()).then(|| display.to_owned()));
+            let uri = rest.get(open.saturating_add(1)..close).unwrap_or_default();
             (
                 name,
-                rest.get(open.saturating_add(1)..close).unwrap_or_default(),
-                rest.get(close.saturating_add(1)..).unwrap_or_default(),
+                mask_uri_passwords(uri),
+                rest.get(close.saturating_add(1)..)
+                    .unwrap_or_default()
+                    .to_owned(),
             )
         }
         _ => {
             let rest = rest.trim();
-            let cut = rest.find(';').unwrap_or(rest.len());
+            let rest = if cut {
+                mask_cut_uri_passwords(rest)
+            } else {
+                mask_uri_passwords(rest)
+            };
+            let at = rest.find(';').unwrap_or(rest.len());
             (
                 name,
-                rest.get(..cut).unwrap_or_default(),
-                rest.get(cut..).unwrap_or_default(),
+                rest.get(..at).unwrap_or_default().to_owned(),
+                rest.get(at..).unwrap_or_default().to_owned(),
             )
         }
     };
@@ -668,16 +679,9 @@ fn name_addr(value: &[u8], cut: bool) -> NameAddr {
         let (k, v) = p.split_once('=')?;
         k.trim().eq_ignore_ascii_case("tag").then(|| v.trim())
     });
-    let uri = uri.trim();
-    // Only a URI that runs to the end of the value can have been cut.
-    let uri = if cut && text.ends_with(uri) {
-        mask_cut_uri_passwords(uri)
-    } else {
-        mask_uri_passwords(uri)
-    };
     NameAddr {
         name: name.and_then(|n| field(n.as_bytes(), MAX_FIELD)),
-        uri: field(uri.as_bytes(), MAX_FIELD),
+        uri: field(uri.trim().as_bytes(), MAX_FIELD),
         tag: tag.and_then(|t| field(t.as_bytes(), MAX_FIELD)),
     }
 }
@@ -903,8 +907,9 @@ pub fn raw_text(data: &[u8], max: usize) -> (String, bool) {
 }
 
 /// `text` with the password of every `sip:` / `sips:` URI masked: `sip:alice:secret@host`
-/// becomes `sip:alice:<masked>@host`. The user part ends at `@`; a URI without `@` before its
-/// end (`;`, `?`, `>`, `,`, a quote or a blank) has no user part.
+/// becomes `sip:alice:<masked>@host`. A blank, `<`, `>` or `"` ends a URI; the user part ends at
+/// the last `@` before that end, so a password holding `;`, `?` or `,` (RFC 3261 section 25.1)
+/// is masked whole. A URI without `@` before its end has no user part.
 pub fn mask_uri_passwords(text: &str) -> String {
     mask_uris(text, false)
 }
@@ -935,14 +940,20 @@ fn mask_uris(text: &str, cut: bool) -> String {
         };
         let user_start = at.saturating_add(scheme);
         let rest = text.get(user_start..).unwrap_or_default();
-        let end = rest
-            .find(|c: char| {
-                matches!(c, '@' | ';' | '?' | '>' | ',' | '"' | '<') || c.is_whitespace()
-            })
+        // Blanks, `<`, `>` and `"` always end a URI; `;`, `?` and `,` may be in a password
+        // (RFC 3261 section 25.1), so they end the user part only without a later `@`.
+        let strong = rest
+            .find(|c: char| matches!(c, '>' | '"' | '<') || c.is_whitespace())
             .unwrap_or(rest.len());
+        let window = rest.get(..strong).unwrap_or_default();
+        let (end, mask) = match window.rfind('@') {
+            Some(at_sign) => (at_sign, true),
+            // A cut text without `@`: the password may run to its end.
+            None if cut && strong == rest.len() => (strong, true),
+            None => (window.find([';', '?', ',']).unwrap_or(strong), false),
+        };
         search = user_start.saturating_add(end);
-        let at_sign = rest.get(end..).unwrap_or_default().starts_with('@');
-        if !(at_sign || (cut && end == rest.len())) {
+        if !mask {
             continue;
         }
         let Some(colon) = rest.get(..end).and_then(|u| u.find(':')) else {

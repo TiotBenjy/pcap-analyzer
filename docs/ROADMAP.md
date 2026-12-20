@@ -666,7 +666,7 @@ de sa taille. Ordre : P6.5 et P6.6b en parallèle, puis P6.6a, puis P6.7.
       construites à la première requête Network sous plage (environ 2,4 s) et index des conversations à la demande
       (P5.2b, 2026-11-22) ; serveur à 200 000 transactions HTTP au-delà de 300 ms dans la fiche hôte (P5.12,
       2026-12-06).
-- [~] **P6.7** `perf/incremental-append` — Un ajout de chunks (ADR-040) ne rejoue plus toutes les étapes de fin
+- [x] **P6.7** `perf/incremental-append` — Un ajout de chunks (ADR-040) ne rejoue plus toutes les étapes de fin
       d'import sur toute la session : étapes incrémentales quand c'est possible, budget des objets qui ne repart plus
       de zéro ; équivalence « A puis B » / « A+B » conservée table par table. Après P6.5, P6.6a et P6.6b. Aussi : très courte
       fenêtre entre le dernier contrôle du drapeau `import.append_running` dans `upgrade` et le lancement des étapes ;
@@ -674,6 +674,9 @@ de sa taille. Ordre : P6.5 et P6.6b en parallèle, puis P6.6a, puis P6.7.
       (`netsift-store-core/src/deferred.rs`) garde la définition déjà notée pour un nom d'index ; une session interrompue
       par un ancien build avant son étape `indexes` puis complétée par un ajout recréerait l'ancienne définition (revue
       P6.6a, 2026-12-19, performance seulement).
+      Fusionnée le 2026-12-20 (ADR-055) : ajout de 27,5 Mo à la session du banc (8,9 M paquets) de 109 s à 8,6 s.
+      Suivis : étapes restées globales (servers, network, connections, ports, objects, sip, mqtt...), environ 5 s sur
+      la session du banc, `network` surtout ; ids des paires DNS créées par un ajout dans l'ordre d'arrivée.
 
 ### Vague 6.C — Compléments fonctionnels (parallèle, après 6.A)
 
@@ -693,10 +696,13 @@ de sa taille. Ordre : P6.5 et P6.6b en parallèle, puis P6.6a, puis P6.7.
       déjà et ne grossit pas) ; fichier copié daté dans le futur et nommé après la capture (`z-old.pcap`) ; fausses
       anomalies `MissingSequence` d'un `-G` sans séparateur (`cap%M`, vu comme `-C`, cosmétique) ; import simple (sans
       surveillance) d'un dossier en anneau qui a déjà rebouclé, ordonné par numéro.
-- [~] **P6.11** `feat/protocol-detection` — Détection hors port connu de FTP et SIP (heuristique stricte, comme MQTT) ;
+- [x] **P6.11** `feat/protocol-detection` — Détection hors port connu de FTP et SIP (heuristique stricte, comme MQTT) ;
       STARTTLS (SMTP, IMAP, POP3, FTP) vu comme passage en TLS dans la session et l'onglet TLS. Aussi : les émetteurs
       d'identifiants (FTP, POP3, IMAP, SMTP, LDAP, SNMP) ne reconnaissent leur protocole que par port connu (P3.7,
       2026-11-14).
+      Fusionnée le 2026-12-20 (ADR-056, migration 3100, trois tours de revue sur les bornes mémoire et CPU des flux en
+      attente). Suivis : connexion prise en cours non reconnue hors port ; StartTLS de LDAP non suivi ; pas de rôle
+      FTP, SIP ou messagerie dans Servers ; aucune session STARTTLS dans la démo (champ hors des shots).
 
 ### Vague 6.D — Finition de l'UI (après 6.A, relue par `ui-reviewer`)
 

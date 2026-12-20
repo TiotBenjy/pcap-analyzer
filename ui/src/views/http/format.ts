@@ -1,17 +1,12 @@
 import type { BadgeTone } from '../../components/Badge';
+import { isSecretHeaderName } from '../../lib/secretNames';
 
-/** Header names whose values are masked by default (credentials, session cookies, tokens). */
-const SENSITIVE_HEADERS = new Set([
-  'authorization',
-  'proxy-authorization',
-  'cookie',
-  'set-cookie',
-  'x-api-key',
-  'x-auth-token',
-]);
+/** Header names whose values are masked by default (credentials, session cookies). */
+const SENSITIVE_HEADERS = new Set(['authorization', 'proxy-authorization', 'cookie', 'set-cookie']);
 
+/** True for a header whose value is masked by default: credentials, cookies, and any header named like a secret (tokens, keys, signatures). */
 export function isSensitiveHeader(name: string): boolean {
-  return SENSITIVE_HEADERS.has(name.trim().toLowerCase());
+  return SENSITIVE_HEADERS.has(name.trim().toLowerCase()) || isSecretHeaderName(name);
 }
 
 /** Status class of a status code (`2xx`...), `none` without response. */

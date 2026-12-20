@@ -19,8 +19,9 @@ API : `/http/headers/stats` (méthodes avec compteurs), `/http/headers?method=&q
    (porte sur noms et valeurs d'en-têtes), filtre « nom d'en-tête » avec autocomplétion.
 3. Liste : badge méthode + chemin (mono) + host + statut ; ligne dépliée = deux colonnes Requête / Réponse
    (une seule colonne sous 1024 px), table nom/valeur en mono, valeurs longues repliées avec « afficher tout »,
-   en-têtes sensibles (`Authorization`, `Cookie`, `Set-Cookie`, `Proxy-Authorization`) masqués par défaut
-   avec `SecretValue`.
+   en-têtes sensibles (`Authorization`, `Cookie`, `Set-Cookie`, `Proxy-Authorization`, et tout en-tête nommé
+   comme un secret : `X-Api-Key`, `Private-Token`, `X-Amz-Security-Token`, `Ocp-Apim-Subscription-Key`...,
+   règle de `ui/src/lib/secretNames.ts`, P7.1) masqués par défaut avec `SecretValue`.
 4. Pagination serveur (« Page n », précédent / suivant) ou défilement infini virtualisé — au choix, identique
    à la vue HTTP.
 

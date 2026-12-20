@@ -15,6 +15,26 @@ describe('HTTP formatting', () => {
     expect(isSensitiveHeader('Host')).toBe(false);
   });
 
+  it('flags headers named like a secret', () => {
+    for (const name of [
+      'X-Api-Key',
+      'X-Auth-Token',
+      'Private-Token',
+      'X-Goog-Api-Key',
+      'Ocp-Apim-Subscription-Key',
+      'X-Amz-Security-Token',
+      'X-Access-Token',
+      'Api-Key',
+      'X-Session-Id',
+      'X-Client-Secret',
+    ]) {
+      expect(isSensitiveHeader(name), name).toBe(true);
+    }
+    for (const name of ['Host', 'User-Agent', 'Content-Type', 'Accept', 'Sec-WebSocket-Key', 'Keep-Alive', 'Referer']) {
+      expect(isSensitiveHeader(name), name).toBe(false);
+    }
+  });
+
   it('splits highlighted occurrences, case-insensitively', () => {
     expect(highlightParts('session=AbC; abc', 'abc')).toEqual([
       { text: 'session=', match: false },

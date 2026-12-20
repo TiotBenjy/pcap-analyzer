@@ -270,6 +270,16 @@ fn table_replays_and_remembers() {
         t.push(&ctx(0), C, b"PASS b\r\n"),
         Sniffed::Known(_)
     ));
+    // A deciding delivery larger than the table budget still decides.
+    let mut t = SniffTable::replaying();
+    let _ = t.push(&ctx(0), S, b"220 hi\r\n");
+    let _ = t.push(&ctx(0), C, b"USER a\r\n");
+    let mut reply = b"331 x\r\n".to_vec();
+    reply.resize(2 * MAX_TABLE_BYTES, b'z');
+    assert!(matches!(
+        t.push(&ctx(0), S, &reply),
+        Sniffed::Decided { .. }
+    ));
     assert_eq!(t.verdict(FlowId(1)).map(|v| v.proto), Some(AppProto::Ftp));
     t.remove(FlowId(1));
     assert_eq!(t.verdict(FlowId(1)), None);
@@ -304,12 +314,68 @@ fn long_greeting() -> Vec<u8> {
     g
 }
 
+/// Applications of the rules (`evaluations`) stay bounded whatever the cut into segments: data
+/// of the side the decision does not wait for, and line ends of keep-alives, do not apply them
+/// again. Before, each segment holding a line end did (8 191 for the first case).
+#[test]
+fn hostile_segments_apply_the_rules_a_bounded_number_of_times() {
+    // A pending greeting (one segment, then one byte at a time), then 8 191 client line ends,
+    // one per segment, which cannot move the decision on.
+    for one_byte in [false, true] {
+        let mut s = TcpSniffer::new();
+        if one_byte {
+            for b in long_greeting() {
+                assert_eq!(s.push(&ctx(0), S, &[b]), Sniff::Pending);
+            }
+        } else {
+            assert_eq!(s.push(&ctx(0), S, &long_greeting()), Sniff::Pending);
+        }
+        let greeting = s.evaluations;
+        let mut state = Sniff::Pending;
+        for _ in 0..MAX_SNIFF - 1 {
+            state = s.push(&ctx(0), C, b"\n");
+            if state != Sniff::Pending {
+                break;
+            }
+        }
+        eprintln!(
+            "greeting one byte at a time: {one_byte}, evaluations: {greeting} then {}",
+            s.evaluations
+        );
+        // One per byte of the greeting's prefix (`220-`), then one per server line end and per
+        // 512 bytes, at most.
+        let bound = 4 + 15 + long_greeting().len() / text::MAX_LINE;
+        assert!(greeting <= bound, "{greeting} > {bound}");
+        assert!(s.evaluations - greeting <= 20, "{}", s.evaluations);
+        // A segment-merging replaying sniffer rejects as soon as the client speaks.
+        assert!(matches!(state, Sniff::Pending | Sniff::Rejected));
+    }
+    // SIP keep-alives: 8 192 line ends, one per segment.
+    let mut s = TcpSniffer::new();
+    let mut state = Sniff::Pending;
+    for _ in 0..MAX_SNIFF {
+        state = s.push(&ctx(0), C, b"\n");
+        if state != Sniff::Pending {
+            break;
+        }
+    }
+    eprintln!("keep-alives: evaluations {}", s.evaluations);
+    assert_eq!(state, Sniff::Rejected);
+    assert!(s.evaluations <= 4, "{}", s.evaluations);
+    // A SIP head of many short header lines: applied on its first line and its blank line.
+    let mut s = TcpSniffer::new();
+    s.push(&ctx(0), C, b"OPTIONS sip:a@example.test SIP/2.0\r\n");
+    for _ in 0..1000 {
+        assert_eq!(s.push(&ctx(0), C, b"X: y\r\n"), Sniff::Pending);
+    }
+    assert!(s.evaluations <= 2 + 5000 / 512 + 1, "{}", s.evaluations);
+}
+
 /// A hostile connection cut into one-byte segments: a long pending greeting, then a client that
 /// sends without ending its line. The segments kept, the bytes buffered and the time spent are
-/// bounded (the rules run on line ends only, the segments of one direction are merged).
+/// bounded.
 #[test]
-fn one_byte_segments_are_bounded_in_memory_and_time() {
-    let started = std::time::Instant::now();
+fn one_byte_segments_are_bounded_in_memory() {
     let mut s = TcpSniffer::replaying();
     let mut peak = 0;
     for b in long_greeting() {
@@ -324,7 +390,6 @@ fn one_byte_segments_are_bounded_in_memory_and_time() {
             break;
         }
     }
-    // The client line is longer than any command: rejected once its length shows it.
     assert_eq!(state, Sniff::Rejected);
     assert!(peak <= 2 * MAX_SNIFF + MAX_SEGMENTS * 64 + 256, "{peak}");
     // Alternating one-byte segments: rejected once the segments run out.
@@ -337,16 +402,37 @@ fn one_byte_segments_are_bounded_in_memory_and_time() {
         }
     }
     assert_eq!(state, Sniff::Rejected);
-    let elapsed = started.elapsed();
     eprintln!(
-        "pending sniffer peak heap: {peak} bytes, time: {elapsed:?}; sizes: sniffer {}, \
-         segment position {}, table entry {}, starttls {}",
+        "pending sniffer peak heap: {peak} bytes; sizes: sniffer {}, segment position {}, \
+         table entry {}, starttls {}",
         size_of::<TcpSniffer>(),
         size_of::<Kept>(),
         size_of::<(FlowId, Entry)>(),
         size_of::<starttls::Starttls>(),
     );
-    assert!(elapsed < std::time::Duration::from_secs(2), "{elapsed:?}");
+}
+
+/// A sniffer that replays and one that does not reach the same verdict, also past
+/// [`MAX_SEGMENTS`]: a greeting of 16 lines in 96 segments, then a command and its reply.
+#[test]
+fn replaying_or_not_gives_the_same_verdict() {
+    let mut greeting = Vec::new();
+    for _ in 0..15 {
+        greeting.extend_from_slice(b"220-hello\r\n");
+    }
+    greeting.extend_from_slice(b"220 ready\r\n");
+    let pieces: Vec<&[u8]> = greeting.chunks(2).collect();
+    assert!(pieces.len() > MAX_SEGMENTS);
+    let mut states = Vec::new();
+    for mut s in [TcpSniffer::new(), TcpSniffer::replaying()] {
+        for piece in &pieces {
+            s.push(&ctx(0), S, piece);
+        }
+        s.push(&ctx(0), C, b"USER bob\r\n");
+        states.push(s.push(&ctx(0), S, b"331 ok\r\n"));
+    }
+    assert_eq!(states[0], states[1]);
+    assert_eq!(states[0], Sniff::Rejected);
 }
 
 /// The segments merged beyond [`MAX_SEGMENTS`] still replay every byte in order (a SIP
@@ -362,12 +448,17 @@ fn merged_segments_replay_every_byte() {
         Content-Length: 0\r\n\r\n";
     let (head, last) = message.split_at(message.len() - 1);
     let mut s = TcpSniffer::replaying();
-    for b in head {
-        assert_eq!(s.push(&ctx(0), C, &[*b]), Sniff::Pending);
+    for (frame, b) in (0u64..).zip(head) {
+        let at = StreamCtx { frame, ..ctx(0) };
+        assert_eq!(s.push(&at, C, &[*b]), Sniff::Pending);
     }
     assert_eq!(s.push(&ctx(0), C, last), detected(AppProto::Sip, S));
     let replay = s.take_replay(&ctx(0));
     assert_eq!(replay.segments().count(), MAX_SEGMENTS);
+    // A merged segment carries the context of its last piece, as a reassembled one.
+    let frames: Vec<u64> = replay.segments().map(|(c, _, _)| c.frame).collect();
+    assert_eq!(frames.first(), Some(&0));
+    assert_eq!(frames.last(), Some(&(head.len() as u64 - 1)));
     let client: Vec<u8> = replay
         .segments()
         .flat_map(|(_, _, d)| d.iter().copied())

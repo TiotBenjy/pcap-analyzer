@@ -2,7 +2,7 @@
 //! IMAP (RFC 9051). The server speaks first; its greeting, the first client command and the
 //! server's reply to that command must all fit the same protocol.
 
-use super::Decision;
+use super::{Decision, Side, Wake};
 use crate::classify::AppProto;
 
 /// Longest line accepted while recognizing (greeting, command, reply).
@@ -49,7 +49,8 @@ enum Hint {
 /// `None` lets the client-first protocols be tried.
 pub(super) fn server_first(speaker: &[u8], other: &[u8]) -> Option<Decision> {
     let Ok(family) = family(speaker)? else {
-        return Some(Decision::Pending);
+        // A prefix of a greeting: its first bytes tell.
+        return Some(Decision::Pending(Wake::Prefix(Side::Speaker, 16)));
     };
     Some(decide(family, speaker, other))
 }
@@ -84,7 +85,7 @@ fn family(data: &[u8]) -> Option<Result<Family, ()>> {
 fn decide(family: Family, server: &[u8], client: &[u8]) -> Decision {
     let mut server_lines = Lines::new(server);
     let Some(greeting) = greeting(family, &mut server_lines) else {
-        return server_lines.pending_or_no();
+        return Decision::Pending(Wake::Line(Side::Speaker));
     };
     let Some(hint) = greeting else {
         return Decision::No;
@@ -93,7 +94,7 @@ fn decide(family: Family, server: &[u8], client: &[u8]) -> Decision {
     let command = match client_lines.next() {
         Some(Some(line)) => line,
         Some(None) => return Decision::No,
-        None => return client_lines.pending_or_no(),
+        None => return Decision::Pending(Wake::Line(Side::Other)),
     };
     let Some((proto, tag)) = command_of(family, hint, command) else {
         return Decision::No;
@@ -101,7 +102,7 @@ fn decide(family: Family, server: &[u8], client: &[u8]) -> Decision {
     let reply = match server_lines.next() {
         Some(Some(line)) => line,
         Some(None) => return Decision::No,
-        None => return server_lines.pending_or_no(),
+        None => return Decision::Pending(Wake::Line(Side::Speaker)),
     };
     if reply_fits(proto, tag, reply) {
         Decision::Yes(proto, true)
@@ -262,11 +263,5 @@ impl<'a> Lines<'a> {
         self.rest = self.rest.get(end + 1..).unwrap_or_default();
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         Some((line.len() <= MAX_LINE && is_text(line)).then_some(line))
-    }
-
-    /// After [`Self::next`] returned `None`: the line is still short enough to wait for its end.
-    #[allow(clippy::unused_self)] // Reads as a step of the line reader.
-    fn pending_or_no(&self) -> Decision {
-        Decision::Pending
     }
 }

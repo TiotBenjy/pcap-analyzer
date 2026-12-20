@@ -295,17 +295,16 @@ fn upgrade_command(proto: AppProto, line: &[u8]) -> Option<Option<Vec<u8>>> {
     }
 }
 
-/// True when an `+OK` reply to the POP3 command `line` has a multi-line body (RFC 1939, RFC 2449,
-/// RFC 5034: `CAPA`, `LIST` and `UIDL` without argument, `RETR`, `TOP`, `AUTH` without argument).
+/// True when an `+OK` reply to the POP3 command `line` has a multi-line body (RFC 1939, RFC 2449:
+/// `CAPA`, `LIST` and `UIDL` without argument, `RETR`, `TOP`). `AUTH` without argument is left
+/// out: servers answer it with a list or a single line, and the lines of a list (mechanism
+/// names) are never taken for a reply.
 fn pop3_multi_line(line: &[u8]) -> bool {
     let mut words = line.split(|&b| b == b' ').filter(|w| !w.is_empty());
     let verb = words.next().unwrap_or_default();
     let has_arg = words.next().is_some();
     let is = |v: &[u8]| verb.eq_ignore_ascii_case(v);
-    is(b"CAPA")
-        || is(b"RETR")
-        || is(b"TOP")
-        || ((is(b"LIST") || is(b"UIDL") || is(b"AUTH")) && !has_arg)
+    is(b"CAPA") || is(b"RETR") || is(b"TOP") || ((is(b"LIST") || is(b"UIDL")) && !has_arg)
 }
 
 /// Matches a POP3 server line to the oldest command awaiting its reply.
@@ -484,6 +483,21 @@ mod tests {
             ],
         );
         assert_eq!(c, HELLO);
+        // `AUTH` without argument, answered by one line or by a list.
+        for reply in [&b"+OK\r\n"[..], b"+OK\r\nPLAIN\r\nLOGIN\r\n.\r\n"] {
+            let (c, _) = run(
+                AppProto::Pop3,
+                &[
+                    (true, b"+OK ready\r\n"),
+                    (false, b"AUTH\r\n"),
+                    (true, reply),
+                    (false, b"STLS\r\n"),
+                    (true, b"+OK go\r\n"),
+                    (false, HELLO),
+                ],
+            );
+            assert_eq!(c, HELLO);
+        }
         // Refused, then retried.
         let (c, _) = run(
             AppProto::Pop3,

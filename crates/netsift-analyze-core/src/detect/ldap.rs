@@ -3,7 +3,7 @@
 //! matching type with the same message id (its envelope, id and operation header: a response
 //! can be large, a search result entry of a directory root several KiB).
 
-use super::Decision;
+use super::{Decision, Side, Wake};
 use crate::classify::AppProto;
 
 /// Largest request examined: a bind or a search request is far smaller.
@@ -12,6 +12,9 @@ const MAX_MESSAGE: usize = 4096;
 const MAX_RESPONSE: usize = 16 * 1024 * 1024;
 /// Bytes of a response's operation content checked ([`op_shape`]).
 const SHAPE: usize = 3;
+/// Bytes enough to judge the start of a response: envelope, message id and operation headers
+/// (6 bytes each at most), and [`SHAPE`].
+const RESPONSE_START: usize = 3 * 6 + 4 + SHAPE;
 
 /// Header of a BER element at the start of `buf`: (tag, header length, content length).
 /// `Ok(None)` when more bytes are needed; `Err` for a multi-byte tag, an indefinite length (both
@@ -99,7 +102,7 @@ fn response_start(buf: &[u8]) -> Result<Option<Message>, ()> {
     let Some((tag, id_hl, id_len)) = header(body)? else {
         return Ok(None);
     };
-    let id_end = id_hl + id_len;
+    let id_end = id_hl.checked_add(id_len).ok_or(())?;
     if tag != 0x02 || id_len == 0 || id_len > 4 || id_end > len {
         return Err(());
     }
@@ -114,7 +117,11 @@ fn response_start(buf: &[u8]) -> Result<Option<Message>, ()> {
     let Some((op, op_hl, op_len)) = header(rest)? else {
         return Ok(None);
     };
-    if id_end + op_hl + op_len > len {
+    let op_end = id_end
+        .checked_add(op_hl)
+        .and_then(|n| n.checked_add(op_len))
+        .ok_or(())?;
+    if op_end > len {
         return Err(());
     }
     let want = op_len.min(SHAPE);
@@ -174,7 +181,13 @@ fn answers(request: u8, response: u8) -> bool {
 pub(super) fn client_first(client: &[u8], server: &[u8]) -> Decision {
     let request = match message(client) {
         Err(()) => return Decision::No,
-        Ok(None) => return Decision::Pending,
+        // The rest of the request, as long as its envelope announced.
+        Ok(None) => {
+            return Decision::Pending(match header(client) {
+                Ok(Some((_, hl, len))) => Wake::Len(hl.saturating_add(len)),
+                _ => Wake::Prefix(Side::Speaker, 8),
+            });
+        }
         Ok(Some(m)) => m,
     };
     // Requests that get a response (Unbind and Abandon never do).
@@ -182,7 +195,8 @@ pub(super) fn client_first(client: &[u8], server: &[u8]) -> Decision {
         return Decision::No;
     }
     match response_start(server) {
-        Ok(None) => Decision::Pending,
+        // A response is judged on its first bytes ([`RESPONSE_START`]).
+        Ok(None) => Decision::Pending(Wake::Prefix(Side::Other, RESPONSE_START)),
         Ok(Some(r)) if r.id == request.id && answers(request.op, r.op) => {
             Decision::Yes(AppProto::Ldap, false)
         }
@@ -225,9 +239,12 @@ mod tests {
             client_first(&bind(1), &bind_response(1)),
             Decision::Yes(AppProto::Ldap, false)
         );
-        assert_eq!(client_first(&bind(1), b""), Decision::Pending);
+        assert!(matches!(client_first(&bind(1), b""), Decision::Pending(_)));
         let b = bind(1);
-        assert_eq!(client_first(&b[..b.len() - 1], b""), Decision::Pending);
+        assert!(matches!(
+            client_first(&b[..b.len() - 1], b""),
+            Decision::Pending(_)
+        ));
         // Wrong id, wrong response type, unanswered request.
         assert_eq!(client_first(&bind(1), &bind_response(2)), Decision::No);
         let search_done = msg(1, &tlv(0x65, &[0x0a, 0x01, 0x00, 0x04, 0x00, 0x04, 0x00]));
@@ -264,7 +281,10 @@ mod tests {
                 "{cut}"
             );
         }
-        assert_eq!(client_first(&search, &entry[..8]), Decision::Pending);
+        assert!(matches!(
+            client_first(&search, &entry[..8]),
+            Decision::Pending(_)
+        ));
         // Another id, or an operation longer than its envelope.
         let mut other = entry.clone();
         other[6] = 3;

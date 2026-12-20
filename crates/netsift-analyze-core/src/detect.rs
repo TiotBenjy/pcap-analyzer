@@ -199,10 +199,18 @@ pub struct TcpSniffer {
     first: Option<Direction>,
     to_server: Vec<u8>,
     to_client: Vec<u8>,
+    /// Positions of the segments to replay (replaying sniffers only).
     kept: Option<Vec<Kept>>,
-    /// Length of the first speaker's data at which a pending message is complete.
-    wake: usize,
+    /// Segments counted against [`MAX_SEGMENTS`] and direction of the last one, the same for a
+    /// sniffer that replays and one that does not, so that both reach the same verdict.
+    segments: usize,
+    last_dir: Option<Direction>,
+    /// What can change a pending outcome.
+    wake: Wake,
     state: Sniff,
+    /// Times the rules were applied (bounds of the tests).
+    #[cfg(test)]
+    pub(crate) evaluations: usize,
 }
 
 impl fmt::Debug for TcpSniffer {
@@ -212,9 +220,9 @@ impl fmt::Debug for TcpSniffer {
             .field("first", &self.first)
             .field("to_server", &self.to_server.len())
             .field("to_client", &self.to_client.len())
-            .field("segments", &self.kept.as_ref().map(Vec::len))
+            .field("segments", &self.segments)
             .field("wake", &self.wake)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -232,8 +240,12 @@ impl TcpSniffer {
             to_server: Vec::new(),
             to_client: Vec::new(),
             kept: None,
-            wake: usize::MAX,
+            segments: 0,
+            last_dir: None,
+            wake: Wake::Line(Side::Speaker),
             state: Sniff::Pending,
+            #[cfg(test)]
+            evaluations: 0,
         }
     }
 
@@ -250,15 +262,11 @@ impl TcpSniffer {
         self.state
     }
 
-    /// Bytes held: data of both directions and segment positions (counted against
-    /// [`MAX_TABLE_BYTES`]).
+    /// Bytes of data held, both directions (counted against [`MAX_TABLE_BYTES`]; the segment
+    /// positions of a replaying sniffer, at most [`MAX_SEGMENTS`], are not, so that every table
+    /// rejects the same flows).
     pub fn footprint(&self) -> usize {
-        self.to_server.len()
-            + self.to_client.len()
-            + self
-                .kept
-                .as_ref()
-                .map_or(0, |k| k.len() * size_of::<Kept>())
+        self.to_server.len() + self.to_client.len()
     }
 
     /// Approximate heap size of the sniffer: its box, buffers and segment positions.
@@ -304,22 +312,41 @@ impl TcpSniffer {
             Direction::ToServer => (&self.to_server, &self.to_client),
             Direction::ToClient => (&self.to_client, &self.to_server),
         };
-        // Only new data that can change the outcome applies the rules again: the first data of
-        // a direction, a line end, a line growing past another `MAX_LINE` bytes (a line too long
-        // rejects), the announced length of a message reached, or a BER envelope (checked on its
-        // headers only).
-        let after = before + data.len().min(room);
+        // Only new data that can change the outcome applies the rules again (each application
+        // reads the buffers whole): the first data of a direction, a line of this direction
+        // growing past another `MAX_LINE` bytes (a line too long rejects), the buffer full, or
+        // what the pending outcome waits for (`Wake`). Data of the side that cannot move the
+        // decision on never does, so a flow costs a bounded number of applications.
+        let after = before + taken.len();
+        let side = if dir == first {
+            Side::Speaker
+        } else {
+            Side::Other
+        };
+        let new = speaker_or_other(speaker, other, side)
+            .get(before.saturating_sub(2)..)
+            .unwrap_or_default();
         let useful = full
             || before == 0
             || before / text::MAX_LINE != after / text::MAX_LINE
-            || data.contains(&b'\n')
-            || speaker.first() == Some(&0x30)
-            || (dir == first && speaker.len() >= self.wake);
+            || match self.wake {
+                Wake::Line(s) => s == side && taken.contains(&b'\n'),
+                Wake::Blank => side == Side::Speaker && has_blank_line(new),
+                Wake::Content => {
+                    side == Side::Speaker && taken.iter().any(|b| !matches!(b, b'\r' | b'\n'))
+                }
+                Wake::Len(n) => side == Side::Speaker && after >= n,
+                Wake::Prefix(s, n) => s == side && before < n,
+            };
         let decision = if useful {
             decide(speaker, other)
         } else {
-            Decision::Pending
+            Decision::Pending(self.wake)
         };
+        #[cfg(test)]
+        {
+            self.evaluations += usize::from(useful);
+        }
         let state = match decision {
             Decision::Yes(proto, speaker_is_server) => Sniff::Detected(Verdict {
                 proto,
@@ -330,38 +357,46 @@ impl TcpSniffer {
                 },
             }),
             Decision::No => Sniff::Rejected,
-            Decision::Pending | Decision::Need(_) if full => Sniff::Rejected,
-            Decision::Need(len) => {
-                self.wake = len;
-                self.keep(ctx, dir, data.len())
+            Decision::Pending(_) if full => Sniff::Rejected,
+            Decision::Pending(wake) => {
+                self.wake = wake;
+                self.keep(ctx, dir, taken.len())
             }
-            Decision::Pending => self.keep(ctx, dir, data.len()),
         };
         self.settle(state)
     }
 
-    /// Remembers a segment of a pending flow for the replay.
+    /// Counts a segment of a pending flow, and remembers its position for the replay. Beyond
+    /// [`MAX_SEGMENTS`], data of the direction of the last segment extends it (with the context
+    /// of its last piece, as a reassembled segment), data of the other direction rejects.
     fn keep(&mut self, ctx: &StreamCtx, dir: Direction, len: usize) -> Sniff {
+        if self.segments >= MAX_SEGMENTS && self.last_dir != Some(dir) {
+            return Sniff::Rejected;
+        }
+        let merge = self.segments >= MAX_SEGMENTS;
+        if !merge {
+            self.segments += 1;
+        }
+        self.last_dir = Some(dir);
         let Some(kept) = &mut self.kept else {
             return Sniff::Pending;
         };
-        if kept.len() < MAX_SEGMENTS {
-            kept.push(Kept {
+        match kept.last_mut() {
+            Some(last) if merge => {
+                last.len += len;
+                last.ts_ns = ctx.ts_ns;
+                last.frame = ctx.frame;
+                last.chunk_id = ctx.chunk_id;
+            }
+            _ => kept.push(Kept {
                 ts_ns: ctx.ts_ns,
                 frame: ctx.frame,
                 chunk_id: ctx.chunk_id,
                 dir,
                 len,
-            });
-            return Sniff::Pending;
+            }),
         }
-        match kept.last_mut() {
-            Some(last) if last.dir == dir => {
-                last.len += len;
-                Sniff::Pending
-            }
-            _ => Sniff::Rejected,
-        }
+        Sniff::Pending
     }
 
     /// The data seen before the decision of a recognized connection (`ctx`: any context of the
@@ -434,7 +469,7 @@ impl SniffTable {
 
     /// Feeds stream data of a flow (see [`Sniffed`]).
     pub fn push(&mut self, ctx: &StreamCtx, dir: Direction, data: &[u8]) -> Sniffed {
-        let over = self.bytes.saturating_add(data.len()) > MAX_TABLE_BYTES;
+        let over = self.bytes.saturating_add(data.len().min(MAX_SNIFF)) > MAX_TABLE_BYTES;
         if let Some(entry) = self.flows.get_mut(&ctx.id) {
             let sniffer = match entry {
                 Entry::Done(Some(v)) => return Sniffed::Known(*v),
@@ -575,11 +610,32 @@ fn opposite(dir: Direction) -> Direction {
 }
 
 /// Outcome of the rules on the bytes seen so far.
+/// A side of the connection, from the rules' point of view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    /// The side that spoke first.
+    Speaker,
+    Other,
+}
+
+/// What a pending outcome waits for: other data does not apply the rules again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wake {
+    /// A line end from this side.
+    Line(Side),
+    /// A blank line from the speaker (end of a SIP head).
+    Blank,
+    /// A byte other than a line end from the speaker (after SIP keep-alives).
+    Content,
+    /// The speaker's data reaching this length (a message of announced length).
+    Len(usize),
+    /// Data of this side within its first bytes (the start of a BER envelope).
+    Prefix(Side, usize),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Decision {
-    Pending,
-    /// Pending until the first speaker sent this many bytes (a message of announced length).
-    Need(usize),
+    Pending(Wake),
     No,
     /// Protocol, and whether the first speaker is its server.
     Yes(AppProto, bool),
@@ -599,21 +655,26 @@ fn decide(speaker: &[u8], other: &[u8]) -> Decision {
 /// One complete SIP message, recognized strictly, from the first speaker.
 fn sip_client_first(speaker: &[u8]) -> Decision {
     use netsift_dissect::sip;
-    let data = speaker
-        .get(sip::keepalive_len(speaker)..)
-        .unwrap_or_default();
+    let skipped = sip::keepalive_len(speaker);
+    // Keep-alive line ends (RFC 5626) are short: a longer run of them is not SIP.
+    if skipped > text::MAX_LINE {
+        return Decision::No;
+    }
+    let data = speaker.get(skipped..).unwrap_or_default();
     if data.is_empty() {
-        return Decision::Pending;
+        return Decision::Pending(Wake::Content);
     }
     match sip::framed_len(data) {
         Err(_) => Decision::No,
-        Ok(None) => Decision::Pending,
+        // The first line is judged once complete, then the head once its blank line came.
+        Ok(None) if data.contains(&b'\n') => Decision::Pending(Wake::Blank),
+        Ok(None) => Decision::Pending(Wake::Line(Side::Speaker)),
         Ok(Some(n)) if data.len() < n => {
-            let need = speaker.len() - data.len() + n;
+            let need = skipped + n;
             if need > MAX_SNIFF {
                 Decision::No
             } else {
-                Decision::Need(need)
+                Decision::Pending(Wake::Len(need))
             }
         }
         Ok(Some(n)) => match data.get(..n).and_then(sip::parse_strict) {
@@ -621,6 +682,19 @@ fn sip_client_first(speaker: &[u8]) -> Decision {
             None => Decision::No,
         },
     }
+}
+
+/// The buffer of `side`.
+fn speaker_or_other<'a>(speaker: &'a [u8], other: &'a [u8], side: Side) -> &'a [u8] {
+    match side {
+        Side::Speaker => speaker,
+        Side::Other => other,
+    }
+}
+
+/// True when `data` holds a blank line (`\n\n` or `\n\r\n`).
+fn has_blank_line(data: &[u8]) -> bool {
+    data.windows(2).any(|w| w == b"\n\n") || data.windows(3).any(|w| w == b"\n\r\n")
 }
 
 #[cfg(test)]

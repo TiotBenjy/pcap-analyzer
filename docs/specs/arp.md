@@ -74,20 +74,20 @@ correspondances est tenue par le writer.
 | Méthode | Route | Réponse |
 |---|---|---|
 | GET | `/sessions/{id}/arp/stats` | `ArpStats` : compteurs par type, réponses non sollicitées, correspondances, adresses IP distinctes, conflits, premier et dernier message, 10 émetteurs les plus actifs |
-| GET | `/sessions/{id}/arp/messages` | `Page<ArpMessageInfo>` ; filtres `kind` (liste séparée par des virgules), `ip` (émettrice ou cible, adresse exacte), `mac` (émettrice, adresse exacte), `unsolicited=true` ; tri par heure puis `id` |
+| GET | `/sessions/{id}/arp/messages` | `Page<ArpMessageInfo>` ; filtres `kind` (liste séparée par des virgules), `ip` (émettrice ou cible, adresse exacte ; P7.8 : chaque côté lu dans l'ordre de son index `(sender_ip, ts)` / `(target_ip, ts)` depuis le curseur, une page au plus chacun, puis fusionnés, au lieu de trier tous les messages d'une IP très présente), `mac` (émettrice, adresse exacte), `unsolicited=true` ; tri par heure puis `id` |
 | GET | `/sessions/{id}/arp/bindings` | `Page<ArpBindingInfo>` ; filtres `q` (sous-chaîne de l'IP ou de la MAC), `conflicts=true` ; tri par première activité puis `rowid`, indicateur `conflict` par ligne |
 | GET | `/sessions/{id}/arp/conflicts` | `ArpConflicts` : 100 IP au plus revendiquées par plusieurs MAC (16 MAC au plus chacune) avec leurs signes, et le total |
 
 `total_estimate` des listes : calculé sur la première page (sans curseur), absent ensuite (`fetchAll` ne le
 lit pas ; on évite un comptage par page).
 
-Signes d'un conflit (calculés à la lecture sur les correspondances de l'IP, limités aux 16 premières
-MAC par première activité, celles que la réponse liste) :
+Signes d'un conflit (calculés à la lecture sur les correspondances de l'IP, ses 4 096 premières MAC par
+première activité, au-delà des 16 que la réponse liste ; P7.8) :
 
 | Signe | Règle | Texte (résumé) |
 |---|---|---|
-| `simultaneous` | deux MAC actives sur des périodes qui se chevauchent | deux cartes répondent en même temps : doublon d'adresse, paire de secours (VRRP, HSRP) ou usurpation |
-| `successive` | aucune période ne se chevauche | l'adresse a changé de carte : bail DHCP réattribué, carte remplacée ou usurpation qui a pris le relais |
+| `simultaneous` | des messages de deux MAC à 30 s au plus l'un de l'autre (P7.8 : lus dans l'ordre de `(sender_ip, ts)` sur les seuls instants couverts par deux périodes d'activité, 200 000 au plus ; au-delà, des périodes d'activité qui se chevauchent) | deux cartes répondent en même temps : doublon d'adresse, paire de secours (VRRP, HSRP) ou usurpation |
+| `successive` | pas de messages de deux MAC à moins de 30 s : périodes disjointes, ou une MAC vue aux deux bouts de la capture et une autre au milieu, loin des deux | l'adresse a changé de carte : bail DHCP réattribué, carte remplacée ou usurpation qui a pris le relais |
 | `gratuitous` | une des MAC a envoyé un ARP gratuit pour cette IP | une annonce force la mise à jour des caches voisins ; normale au démarrage ou lors d'une bascule |
 | `unsolicited` | une des MAC a envoyé des réponses non sollicitées pour cette IP | réponses sans requête : méthode habituelle d'empoisonnement de cache |
 | `multiple_ips` | une des MAC revendique aussi d'autres adresses | une même carte qui répond pour plusieurs IP (dont la passerelle) : routeur en proxy ARP ou intermédiaire |

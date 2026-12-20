@@ -930,9 +930,11 @@ mod tests {
     use super::*;
 
     /// Bodies offered as objects (`store_bodies`, the default since P3.6).
+    /// With a 4 KiB preview, so that the retention figures stay small.
     fn storing() -> HttpConfig {
         HttpConfig {
             store_bodies: true,
+            preview_bytes: 4096,
             ..HttpConfig::default()
         }
     }
@@ -1176,7 +1178,7 @@ mod tests {
     fn decoder_slots_are_bounded() {
         let mut sh = Shared::new(HttpConfig {
             max_decoders: 1,
-            ..HttpConfig::default()
+            ..storing()
         });
         let a = open(Framing::Length(8), Some("gzip"), &mut sh);
         let b = open(Framing::Length(8), Some("gzip"), &mut sh);
@@ -1290,7 +1292,7 @@ mod tests {
         let mut sh = Shared::new(HttpConfig {
             max_decoders: 2,
             max_brotli_decoders: 1,
-            ..HttpConfig::default()
+            ..storing()
         });
         let a = open(Framing::Length(8), Some("gzip, br"), &mut sh);
         assert_eq!((sh.decoders, sh.brotli), (2, 1));
@@ -1309,7 +1311,7 @@ mod tests {
         // get a decoder, the others are kept encoded.
         let mut sh = Shared::new(HttpConfig {
             max_brotli_decoders: 2,
-            ..HttpConfig::default()
+            ..storing()
         });
         let mut stream = Vec::new();
         {
@@ -1431,7 +1433,7 @@ mod tests {
     fn without_storage_only_the_start_of_a_body_is_kept() {
         let mut sh = Shared::new(HttpConfig {
             store_bodies: false,
-            ..HttpConfig::default()
+            ..storing()
         });
         let body = vec![b'a'; 100_000];
         let mut r = open(Framing::Length(body.len() as u64), None, &mut sh);

@@ -300,7 +300,23 @@ fn chunked_gzip_response_is_decoded() {
     assert_eq!(b.wire_len, body.len() as u64);
     // A page is never an object (only images are, P3.6).
     assert!(b.blob.is_none());
-    assert_eq!(b.preview.as_ref().unwrap().len(), 4096);
+    // The whole page fits in the preview (64 KiB).
+    assert_eq!(b.preview.as_deref(), Some(page.as_str()));
+}
+
+#[test]
+fn previews_keep_the_first_64_kib() {
+    let page = "<p>".to_owned() + &"0123456789abcdef".repeat(8 * 1024);
+    let mut sc = Scenario::new();
+    let mut s = sc.tcp_open(hosts::workstation(), hosts::web_server(), &opts(80));
+    s.client_send(&request("GET", "/big", "", b""));
+    s.server_send(&response("200 OK", "Content-Type: text/html\r\n", page.as_bytes()));
+    s.close();
+    let txs = run(sc.packets());
+    let b = &txs[0].response.as_ref().unwrap().message.body;
+    assert_eq!(b.decoded_len, page.len() as u64);
+    assert_eq!(b.preview.as_ref().unwrap().len(), 64 * 1024);
+    assert!(page.starts_with(b.preview.as_deref().unwrap()));
 }
 
 #[test]

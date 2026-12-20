@@ -53,7 +53,9 @@ pub struct HttpConfig {
     /// header is read, before any output, so the ratio check cannot protect against many idle
     /// streams.
     pub max_brotli_decoders: usize,
-    /// Size of the text preview kept for textual bodies, in bytes.
+    /// Size of the text preview kept for textual bodies, in bytes (64 KiB: the body tab of the
+    /// HTTP view, `docs/specs/http.md`). Kept in memory within [`Self::max_retained_bytes`] while
+    /// the body is read, stored with the transaction.
     pub preview_bytes: usize,
 }
 
@@ -72,7 +74,7 @@ impl Default for HttpConfig {
             max_pending: 64,
             max_decoders: 256,
             max_brotli_decoders: 8,
-            preview_bytes: 4096,
+            preview_bytes: 64 * 1024,
         }
     }
 }

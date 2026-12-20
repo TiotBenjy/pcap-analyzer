@@ -845,3 +845,52 @@ fn both_sides_in_one_pass_match_each_side() {
     );
     assert!(sent.len() >= 3 && received.len() >= 3);
 }
+
+#[test]
+fn end_names_are_searched_folded_beyond_ascii() {
+    let conn = db();
+    insert(
+        &conn,
+        StoreRecord::Conversation(conv("10.0.0.1", "10.0.0.2", 100, 10, &["tls"])),
+    );
+    insert(
+        &conn,
+        StoreRecord::Conversation(conv("10.0.0.3", "10.0.0.2", 50, 5, &["tls"])),
+    );
+    insert(
+        &conn,
+        StoreRecord::Host(host("10.0.0.1", "private", None, &["Bureau-Équipe", "pc1"])),
+    );
+    insert(
+        &conn,
+        StoreRecord::Host(host("10.0.0.2", "private", None, &["Serveur-Données"])),
+    );
+    let sources = |f: ConversationFilter| -> Vec<String> {
+        all(&conn, &f, 100)
+            .into_iter()
+            .map(|e| e.row.src_ip.to_string())
+            .collect()
+    };
+    assert_eq!(
+        sources(ConversationFilter {
+            from: Some("ÉQUIPE".into()),
+            ..ConversationFilter::default()
+        }),
+        ["10.0.0.1"]
+    );
+    assert_eq!(
+        sources(ConversationFilter {
+            to: Some("données".into()),
+            ..ConversationFilter::default()
+        }),
+        ["10.0.0.1", "10.0.0.3"]
+    );
+    // One name at a time, never the JSON syntax between two of them.
+    assert_eq!(
+        sources(ConversationFilter {
+            from: Some("Équipe\",\"pc1".into()),
+            ..ConversationFilter::default()
+        }),
+        Vec::<String>::new()
+    );
+}

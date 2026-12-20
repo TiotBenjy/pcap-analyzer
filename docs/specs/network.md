@@ -39,7 +39,9 @@ Exporter (PNG/SVG, **reporté** : pas encore livré) ; recherche IP ou nom. Sous
 ## Panneau de détail (clic sur un nœud)
 
 IP, MAC(s), noms (DNS/NBNS/DHCP), catégorie, pays, rôles serveur (vue Servers, ADR-017), ports ouverts, protocoles, octets entrants/sortants,
-nb de pairs, premier/dernier vu ; liens vers les autres onglets filtrés sur cet hôte.
+nb de pairs, premier/dernier vu ; liens vers les autres onglets filtrés sur cet hôte. `GET /network/node/{ip}` renvoie
+`roles_analyzed` (P7.7) : faux pour une session importée avant la vue Servers (ADR-013), le panneau affiche alors
+« Rôles serveur non analysés » au lieu de laisser croire que l'hôte n'en a aucun.
 
 ## Critères d'acceptation
 

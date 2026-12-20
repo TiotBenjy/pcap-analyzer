@@ -688,32 +688,7 @@ async fn an_import_without_its_steps_reads_the_same_data_read_only() {
     env.same_answers_except(
         &finished,
         &interrupted,
-        &[
-            "summary",
-            "timeseries?points=500",
-            "tls/stats",
-            "tls/sessions?limit=100",
-            "servers?role=dhcp",
-            "servers?role=dns",
-            "servers?role=http&limit=1",
-            "servers?role=ntp",
-            "servers?role=smb&category=private",
-            "network/node/192.168.1.1",
-            "http/stats",
-            "http/transactions?limit=100&q=example",
-            "http/headers?limit=100&q=nginx",
-            "dns/messages?limit=100&q=example",
-            "ethernet/stats",
-            "ethernet/macs?limit=100",
-            "ethernet/pairs?limit=100&sort=bytes",
-            "connections?limit=100&category=private",
-            "connections?limit=3&category=public",
-            "connections?limit=3&category=multicast,broadcast&sort=first_ts",
-            "connections?limit=100&category=private&protocol=dns",
-            "open-ports?limit=100",
-            "open-ports?limit=2&category=private",
-            "open-ports?limit=100&category=public,multicast",
-        ],
+        READ_BEFORE_STEPS,
         &["id", "modules", "names", "pair_id"],
     )
     .await;
@@ -721,7 +696,52 @@ async fn an_import_without_its_steps_reads_the_same_data_read_only() {
     let session =
         Session::open(env.catalog().session_dir(&interrupted), OpenMode::ReadOnly).unwrap();
     assert!(!netsift_store::finalize::finalizers_complete(session.conn()).unwrap());
+    drop(session);
+
+    // Once a writable opening has run the steps, every answer is the one of the finished import,
+    // derived data included: modules, host names, pairs, roles and graph.
+    drop(
+        Session::open_finished(
+            env.catalog().session_dir(&interrupted),
+            netsift_store::Upgrade::Apply,
+            netsift_store::finalize::SESSION_FINALIZERS,
+        )
+        .unwrap(),
+    );
+    assert_eq!(modules(&finished).await, modules(&interrupted).await);
+    let mut paths = READ_BEFORE_STEPS.to_vec();
+    paths.extend(["servers", "servers?category=private", "network/graph"]);
+    env.same_answers_except(&finished, &interrupted, &paths, &["id"])
+        .await;
 }
+
+/// Answers compared between a finished import and the same import before its steps, read-only.
+const READ_BEFORE_STEPS: &[&str] = &[
+    "summary",
+    "timeseries?points=500",
+    "tls/stats",
+    "tls/sessions?limit=100",
+    "servers?role=dhcp",
+    "servers?role=dns",
+    "servers?role=http&limit=1",
+    "servers?role=ntp",
+    "servers?role=smb&category=private",
+    "network/node/192.168.1.1",
+    "http/stats",
+    "http/transactions?limit=100&q=example",
+    "http/headers?limit=100&q=nginx",
+    "dns/messages?limit=100&q=example",
+    "ethernet/stats",
+    "ethernet/macs?limit=100",
+    "ethernet/pairs?limit=100&sort=bytes",
+    "connections?limit=100&category=private",
+    "connections?limit=3&category=public",
+    "connections?limit=3&category=multicast,broadcast&sort=first_ts",
+    "connections?limit=100&category=private&protocol=dns",
+    "open-ports?limit=100",
+    "open-ports?limit=2&category=private",
+    "open-ports?limit=100&category=public,multicast",
+];
 
 /// What `main` before P4.8 leaves: no migrations 0402 and 0802, the roles of the step `servers`
 /// in version 2, and no steps `connections` nor `ports`.

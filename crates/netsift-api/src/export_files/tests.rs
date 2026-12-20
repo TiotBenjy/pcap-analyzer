@@ -22,6 +22,13 @@ const HTML: &str = "netsift-01jabcde-summary-en-q6r7s8t9.html";
 const PDF: &str = "netsift-01jabcde-technical-fr-v1w2x3y4.pdf";
 
 struct Env {
+    #[cfg_attr(
+        not(unix),
+        expect(
+            dead_code,
+            reason = "read by the tests of links (Unix only); keeps the folder alive"
+        )
+    )]
     tmp: tempfile::TempDir,
     data: PathBuf,
     app: Router,

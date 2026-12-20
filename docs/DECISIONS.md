@@ -216,8 +216,27 @@ acceptée : la remplacer par une nouvelle qui la référence.
     commande `set_ui_language`. Le dialogue est natif et non dans l'UI, pour qu'une webview figée
     n'empêche jamais de quitter ;
   - arrêt à `RunEvent::Exit` : signal d'arrêt de l'API, puis attente bornée par `STOP_LIMIT`
-    (`SHUTDOWN_GRACE` + `IMPORT_GRACE` + 2 s). Les imports annulés passent `incomplete`. Au-delà du délai,
-    le processus quitte et la session restée `importing` est récupérée au démarrage suivant ;
+    (`SHUTDOWN_GRACE` + `IMPORT_GRACE` + `RANGE_GRACE` + 2 s). Les imports annulés passent `incomplete`. Au-delà
+    du délai, le processus quitte et la session restée `importing` est récupérée au démarrage suivant (vérifié
+    en P7.4 et gardé : la marquer `incomplete` à la sortie écrirait dans le catalogue pendant que le writer de
+    l'import écrit encore la session, et la fin d'un ajout interrompu, `append::end`, demande la session
+    fermée ; `recover_interrupted` fait les deux avant que l'API serve, au lancement suivant). Les
+    constructions de bases de plages en cours ou en file sont interrompues par le même signal (ADR-030) ;
+  - lancement pendant l'arrêt (P7.4) : pendant l'arrêt de l'API, l'instance écrit `<données>/desktop-stopping`
+    (PID) et le supprime une fois l'API arrêtée. Un lancement qui trouve ce fichier attend sa disparition
+    (au plus `STOP_LIMIT` + 5 s, puis 0,5 s pour la fin du processus) avant le plugin d'instance unique, qui
+    sinon passerait la main à une instance sans fenêtre et quitterait sans rien montrer ; un fichier plus
+    vieux que `STOP_LIMIT` + 30 s (instance tuée pendant l'arrêt) est ignoré et supprimé ;
+  - catalogue endommagé (P7.4) : si `recover_interrupted` échoue parce que `catalog.db` n'est pas un
+    catalogue lisible (`SQLITE_CORRUPT`, `SQLITE_NOTADB`, autre base : `catalog_repair::is_damaged`), un dialogue
+    natif propose « Reconstruire la liste » ou « Quitter ». La reconstruction (`netsift_api::rebuild_catalog`)
+    renomme le catalogue et ses `-wal` / `-shm` en `catalog.db.damaged-<secondes>` (jamais supprimés), crée un
+    catalogue neuf et y inscrit chaque dossier `sessions/<id>/` sous son identifiant, d'après le `meta` de sa
+    base, lue seulement : nom par défaut de l'import (étiquette du groupe, sinon nom de la source), source,
+    état ; une session sans fin d'import enregistrée ou avec un ajout en cours revient `importing` et
+    `recover_interrupted` la marque `incomplete` juste après. Perdus : noms donnés par l'utilisateur, sources
+    des ajouts, texte de l'état. Un dossier dont la base est illisible est laissé tel quel et journalisé. Une
+    erreur d'E/S (droits, disque plein) n'est pas proposée à la reconstruction ;
   - GeoIP : la copie de `<données>/geoip/` est prioritaire (mise à jour sans réinstaller), sinon la base du
     bundle (`bundle.resources` -> `geoip/`). `release.yml` la télécharge (`scripts/ci/geoip.sh`, mois
     courant ou précédent) et échoue sans base valide : une release ne part jamais sans base. L'état est exposé par `GET /server-info` (`geoip.status`
@@ -2791,7 +2810,18 @@ acceptée : la remplacer par une nouvelle qui la référence.
     progression reproduit à l'identique. `full_scan` de l'inventaire les prévoit avant l'import ;
   - **lecture compressée** : seul le mot `0` termine une trame LZ4 (`0x80000000` est un bloc vide stocké,
     comme dans `lz4frame.c`) ; après une trame ignorable, seule une trame zstd ou LZ4 est acceptée ; la
-    taille de contenu déclarée d'une trame zstd est comparée aux octets décodés même sans somme de contrôle.
+    taille de contenu déclarée d'une trame zstd est comparée aux octets décodés même sans somme de contrôle ;
+  - **chemins Windows** (P7.4, `netsift_capture::path`) : partages UNC (`\\serveur\partage\...`) et chemins
+    verbatim (`\\?\C:\...`, `\\?\UNC\...`) acceptés pour l'import, l'ajout, la surveillance et la destination
+    d'une mise à jour ; un chemin de périphérique (`\\.\`, `//./`, `\??\`, `\\?\GLOBALROOT\`) est refusé
+    (400) par l'API avant toute ouverture (un tube ou un port peut bloquer). La forme canonique gardée et
+    affichée (sources du catalogue, chemins des chunks, dossier surveillé) perd le préfixe verbatim que
+    `std::fs::canonicalize` ajoute sous Windows quand la forme simple désigne le même fichier (ni `.` ou `..`,
+    ni nom réservé comme `CON` ou `NUL.txt`, ni point ou espace final, ni caractère interdit, au plus 259
+    octets) ; sinon elle reste verbatim. Le confinement des liens au dossier compare les formes verbatim des
+    deux côtés, composant par composant et sans casse ASCII : une forme simple et une forme verbatim d'un même
+    dossier sont égales. Règles appliquées au texte, testées sur toutes les plateformes ; la cible Windows
+    n'est pas installée dans l'image de développement (vérification de compilation laissée à la CI Windows).
 - Conséquences : rupture de l'API HTTP, le champ `ChunkInfo.compressed` (booléen) disparaît au profit de
   `ChunkInfo.codec` (`"none" | "gzip" | "zstd" | "lz4" | null`) ; un client qui lisait `compressed` lit
   `codec !== null && codec !== "none"`. Le schéma gagne une colonne ;

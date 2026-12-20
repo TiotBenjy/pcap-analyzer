@@ -259,7 +259,10 @@ jusqu'à un réimport (ADR-013).
   `recover_interrupted`, base GeoIP, API dans le runtime tokio de Tauri, **puis** la fenêtre
   (`create: false`) sur `ui/dist`. Si une étape échoue, un dialogue natif l'explique, car une release
   Windows n'a pas de console (ADR-012).
-- Instance unique : un second lancement ramène la fenêtre existante au premier plan et quitte.
+- Instance unique : un second lancement ramène la fenêtre existante au premier plan et quitte ; lancé pendant
+  l'arrêt de l'instance précédente (`<données>/desktop-stopping`), il attend d'abord sa fin (ADR-012).
+- Catalogue endommagé : le dialogue natif de démarrage propose de le mettre de côté (`catalog.db.damaged-*`) et
+  de le reconstruire à partir des dossiers `sessions/`, lus seulement (`netsift_api::rebuild_catalog`, ADR-012).
 - Fermeture (fenêtre ou Cmd+Q sous macOS) : si un import, une surveillance de dossier, un export PCAP ou un
   rapport tourne, un dialogue natif demande confirmation (ADR-047).
   À la sortie, l'API arrête les surveillances de dossiers, annule les imports, les exports et les rapports, et

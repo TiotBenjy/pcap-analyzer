@@ -1988,10 +1988,11 @@ CREATE TABLE sip_bucket_statuses (
     status   INTEGER NOT NULL,
     reason   TEXT,
     messages INTEGER NOT NULL
-);
+, reason_ts INTEGER);
 
 -- index sip_bucket_statuses_bucket
-CREATE INDEX sip_bucket_statuses_bucket ON sip_bucket_statuses (width, bucket, status, reason, messages);
+CREATE INDEX sip_bucket_statuses_bucket
+    ON sip_bucket_statuses (width, bucket, status, reason, messages, reason_ts);
 
 -- table sip_dialogs
 CREATE TABLE sip_dialogs (

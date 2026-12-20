@@ -920,3 +920,49 @@ fn timings() {
         );
     }
 }
+
+/// A status keeps the reason phrase of its latest response with one, whatever their counts, in
+/// the counters by bucket (minute, hour, day) as in the messages.
+#[test]
+fn a_status_shows_the_reason_of_its_latest_response() {
+    let conn = db();
+    let at = |ts: i64, reason: Option<&str>| {
+        let mut r = response(ts, 2, 3, 486, "INVITE", &format!("c{ts}"));
+        r.reason = reason.map(str::to_owned);
+        r.insert(&conn).unwrap();
+    };
+    // Many "Busy" on the first day, then one "Busy Here", then a response without phrase.
+    for i in 0..5 {
+        at(H + i * S, Some("Busy"));
+    }
+    at(D + 2 * H, Some("Busy Here"));
+    at(D + 3 * H, None);
+    // Same time: the greatest phrase.
+    let mut r = response(2 * D, 2, 3, 404, "INVITE", "x1");
+    r.reason = Some("Not Found".to_owned());
+    r.insert(&conn).unwrap();
+    r.call_id = Some("x2".to_owned());
+    r.reason = Some("Nobody".to_owned());
+    r.insert(&conn).unwrap();
+    finalized(&conn);
+    for range in [None, TimeRange::new(0, 3 * D), TimeRange::new(H + 1, 2 * D + 1)] {
+        let mut by_bucket = SipStatsRows::default();
+        buckets::message_stats(&conn, 10, range, &mut by_bucket).unwrap();
+        let mut scanned = SipStatsRows::default();
+        scanned_message_stats(&conn, 10, range, &mut scanned).unwrap();
+        assert_eq!(by_bucket, scanned, "{range:?}");
+        let reason = |status: u16| {
+            by_bucket
+                .statuses
+                .iter()
+                .find(|s| s.0 == status)
+                .map(|s| s.1.clone())
+        };
+        assert_eq!(reason(486).as_deref(), Some("Busy Here"), "{range:?}");
+        assert_eq!(reason(404).as_deref(), Some("Not Found"), "{range:?}");
+    }
+    // Before the second day: the phrase of the first.
+    let mut first = SipStatsRows::default();
+    buckets::message_stats(&conn, 10, TimeRange::new(0, D), &mut first).unwrap();
+    assert_eq!(first.statuses, vec![(486, "Busy".to_owned(), 5)]);
+}

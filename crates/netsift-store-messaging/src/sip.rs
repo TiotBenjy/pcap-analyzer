@@ -547,8 +547,9 @@ impl Dialog {
 /// `netsift_store::finalize::SESSION_FINALIZERS` (ADR-014, ADR-036).
 pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
     id: "sip",
-    // 2: message counters by time bucket (`sip_bucket_*`, P6.5).
-    version: 2,
+    // 2: message counters by time bucket (`sip_bucket_*`, P6.5). 3: reason phrase of the latest
+    // response of a status (`sip_bucket_statuses.reason_ts`, 3903).
+    version: 3,
     // Reads the messages by `sip_messages_call` and the flows by their address indexes.
     after: &["indexes"],
     fills: &[
@@ -1347,13 +1348,21 @@ pub(crate) fn scanned_message_stats(
     )?;
     add_kinds(out, kinds, limit);
 
-    // Top statuses in SQL, each with one of its reason phrases (the smallest: reasons are the
-    // standard phrase in practice), in one pass over the covering index.
+    // Top statuses in SQL, each with the reason phrase of its latest response with one (ties: the
+    // greatest phrase, as the counters by bucket), in one pass over the covering index `(status,
+    // reason, ts)`, then over its groups.
     out.statuses = query_ranged(
         conn,
         &format!(
-            "SELECT status, min(reason), count(*) AS n FROM sip_messages \
-             WHERE status IS NOT NULL{and_ts} GROUP BY status ORDER BY n DESC, status LIMIT ?1"
+            "SELECT status, reason, total FROM ( \
+                 SELECT status, reason, sum(n) OVER w AS total, \
+                        row_number() OVER (w ORDER BY reason IS NULL, rts DESC, reason DESC) AS rn \
+                 FROM (SELECT status, reason, count(*) AS n, \
+                              iif(reason IS NULL, NULL, max(ts)) AS rts \
+                       FROM sip_messages WHERE status IS NOT NULL{and_ts} \
+                       GROUP BY status, reason) \
+                 WINDOW w AS (PARTITION BY status)) \
+             WHERE rn = 1 ORDER BY total DESC, status LIMIT ?1"
         ),
         &[&limit],
         range,

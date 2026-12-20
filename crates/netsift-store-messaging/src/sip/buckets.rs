@@ -25,13 +25,21 @@ const MINUTE: i64 = 60;
 
 const NS: i64 = 1_000_000_000;
 
+/// Order of the messages of one status that puts first the one whose reason phrase is kept: a
+/// phrase before none, the latest, then the greatest phrase (deterministic on equal times).
+const LATEST_REASON: &str = "reason IS NULL, ts DESC, reason DESC";
+/// [`LATEST_REASON`] over bucket rows (`rts`: time of the phrase of the row).
+const LATEST_BUCKET: &str = "reason IS NULL, rts DESC, reason DESC";
+
 /// End-of-import part of the step `sip`: the counters by bucket. Idempotent.
 ///
 /// The messages by method and by user agent are read once each in the order of their covering
 /// index (`(kind, method, ts)`, `(software, scanner, ts)`): within a group the buckets of every
 /// width follow each other, so they are counted on the fly, without sort and in constant memory.
-/// The statuses (one reason phrase each) and the scanner messages are grouped by minute in SQL,
-/// then by hour and day from the minutes.
+/// The statuses and the scanner messages are grouped by minute in SQL, then by hour and day from
+/// the minutes. A status keeps one reason phrase: the one of its latest response with a phrase
+/// ([`LATEST_REASON`]), with its time (`reason_ts`) so that coarser buckets and the reads pick the
+/// latest again.
 pub(crate) fn build(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "DELETE FROM sip_bucket_methods; DELETE FROM sip_bucket_statuses; \
@@ -51,9 +59,14 @@ pub(crate) fn build(conn: &Connection) -> Result<()> {
          VALUES (?1, ?2, ?3, ?4, ?5)",
     )?;
     conn.execute_batch(&format!(
-        "INSERT INTO sip_bucket_statuses (width, bucket, status, reason, messages) \
-         SELECT {MINUTE}, ts / {m}, status, min(reason), count(*) FROM sip_messages \
-         WHERE status IS NOT NULL AND +ts >= 0 GROUP BY 2, 3 ORDER BY 2, 3; \
+        "INSERT INTO sip_bucket_statuses (width, bucket, status, reason, messages, reason_ts) \
+         SELECT {MINUTE}, b, status, reason, n, rts FROM ( \
+             SELECT ts / {m} AS b, status, reason, \
+                    iif(reason IS NULL, NULL, ts) AS rts, count(*) OVER w AS n, \
+                    row_number() OVER (w ORDER BY {LATEST_REASON}) AS rn \
+             FROM sip_messages WHERE status IS NOT NULL AND +ts >= 0 \
+             WINDOW w AS (PARTITION BY ts / {m}, status)) \
+         WHERE rn = 1 ORDER BY 2, 3; \
          INSERT INTO sip_bucket_scanners (width, bucket, messages) \
          SELECT {MINUTE}, ts / {m}, count(*) FROM sip_messages \
          WHERE scanner IS NOT NULL AND +ts >= 0 GROUP BY 2 ORDER BY 2;",
@@ -63,9 +76,15 @@ pub(crate) fn build(conn: &Connection) -> Result<()> {
         let [coarse, fine] = *pair else { continue };
         let k = coarse / fine;
         conn.execute_batch(&format!(
-            "INSERT INTO sip_bucket_statuses (width, bucket, status, reason, messages) \
-             SELECT {coarse}, bucket / {k}, status, min(reason), sum(messages) \
-             FROM sip_bucket_statuses WHERE width = {fine} GROUP BY 2, 3 ORDER BY 2, 3; \
+            "INSERT INTO sip_bucket_statuses (width, bucket, status, reason, messages, reason_ts) \
+             SELECT {coarse}, b, status, reason, n, rts FROM ( \
+                 SELECT bucket / {k} AS b, status, reason, rts, \
+                        sum(messages) OVER w AS n, \
+                        row_number() OVER (w ORDER BY {LATEST_BUCKET}) AS rn \
+                 FROM (SELECT bucket, status, reason, messages, reason_ts AS rts \
+                       FROM sip_bucket_statuses WHERE width = {fine}) \
+                 WINDOW w AS (PARTITION BY bucket / {k}, status)) \
+             WHERE rn = 1 ORDER BY 2, 3; \
              INSERT INTO sip_bucket_scanners (width, bucket, messages) \
              SELECT {coarse}, bucket / {k}, sum(messages) FROM sip_bucket_scanners \
              WHERE width = {fine} GROUP BY 2 ORDER BY 2;"
@@ -237,15 +256,19 @@ pub(crate) fn message_stats(
 
     let (sql, mut values) = union(
         &p,
-        "SELECT status, reason, messages AS n FROM sip_bucket_statuses",
-        "SELECT status, min(reason) AS reason, count(*) AS n FROM sip_messages WHERE status IS NOT NULL AND",
-        " GROUP BY status",
+        "SELECT status, reason, messages AS n, reason_ts AS rts FROM sip_bucket_statuses",
+        "SELECT status, reason, count(*) AS n, iif(reason IS NULL, NULL, max(ts)) AS rts \
+         FROM sip_messages WHERE status IS NOT NULL AND",
+        " GROUP BY status, reason",
     );
     values.push(Value::Integer(i64::from(limit)));
     out.statuses = conn
         .prepare_cached(&format!(
-            "SELECT status, min(reason), sum(n) AS total FROM ({sql}) GROUP BY status \
-             ORDER BY total DESC, status LIMIT ?{}",
+            "SELECT status, reason, total FROM ( \
+                 SELECT status, reason, sum(n) OVER w AS total, \
+                        row_number() OVER (w ORDER BY {LATEST_BUCKET}) AS rn \
+                 FROM ({sql}) WINDOW w AS (PARTITION BY status)) \
+             WHERE rn = 1 ORDER BY total DESC, status LIMIT ?{}",
             values.len()
         ))?
         .query_map(params_from_iter(&values), |r| {

@@ -140,13 +140,19 @@ ports des flux RTP de la voix, sans qu'il soit besoin de lire l'audio.
 - `sip_bucket_methods`, `sip_bucket_statuses`, `sip_bucket_agents`, `sip_bucket_scanners` (même étape, version 2,
   P6.5, `2502_messaging_sip.sql`) : messages comptés par minute, heure et jour (`width` en secondes, `bucket`)
   pour `/sip/stats` : une plage est lue en jours entiers, puis en heures et minutes entières de ses côtés, et le
-  reste (moins d'une minute de chaque côté, messages d'avant 1970) dans `sip_messages`.
+  reste (moins d'une minute de chaque côté, messages d'avant 1970) dans `sip_messages`. Version 3 (P7.8,
+  `3903_protocol_followups_sip.sql`) : chaque ligne de `sip_bucket_statuses` garde la raison de la dernière
+  réponse du seau qui en a une et son temps (`reason_ts`) ; la raison d'un code est celle de la ligne la plus
+  récente. Choix de la dernière raison plutôt que la plus fréquente : elle se compose exactement sur les seaux
+  sans y garder un compte par raison (un serveur hostile peut envoyer autant de raisons que de réponses), et
+  dit ce que la capture a montré en dernier ; la plus petite (avant P7.8) affichait `Busy` pour un serveur qui
+  répond `Busy Here` dès qu'un autre répondait `Busy`.
 
 ### API (`crates/netsift-api-messaging/src/sip.rs`)
 
 | Méthode | Route | Réponse |
 |---|---|---|
-| GET | `/sessions/{id}/sip/stats` | `SipStats` : `messages`, `requests`, `responses`, `dialogs`, `calls` et leur répartition par état, `registrations`, `scanner_messages`, `senders`, top 10 des méthodes (requêtes), des codes de réponse (avec une de leurs raisons, la plus petite), des user-agents (avec `scanner`) |
+| GET | `/sessions/{id}/sip/stats` | `SipStats` : `messages`, `requests`, `responses`, `dialogs`, `calls` et leur répartition par état, `registrations`, `scanner_messages`, `senders`, top 10 des méthodes (requêtes), des codes de réponse (avec la raison de leur dernière réponse qui en a une, à égalité de temps la plus grande ; P7.8), des user-agents (avec `scanner`) |
 | GET | `/sessions/{id}/sip/dialogs?type=call\|register\|other&state=&q=&limit=&cursor=` | `Page<SipDialogInfo>` : dialogues par début croissant (keyset `(first_ts, id)`), avec leurs médias (au plus 8, une requête pour la page) ; `q` cherche dans le Call-ID, From, To, user-agent, identifiant |
 | GET | `/sessions/{id}/sip/messages?kind=&method=&call_id=&src=&scanner=&q=&limit=&cursor=` | `Page<SipMessageInfo>` : messages par horodatage croissant (keyset `(ts, id)`), message brut compris ; `q` cherche dans le Call-ID, From, To, URI de requête et user-agent |
 | GET | `/sessions/{id}/sip/scanners` | `Vec<SipScannerInfo>` : émetteurs marqués scanner (outil, adresse, messages, méthodes distinctes, cibles distinctes, première et dernière activité), au plus 50 |

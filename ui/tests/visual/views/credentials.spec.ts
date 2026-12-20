@@ -118,12 +118,13 @@ defineShots(
       },
     },
     'credentials-empty': {
-      // A session without any credential (P7.7): the empty states of the paths and of the list.
+      // A session without any credential (P7.7): one empty state, no filters nor export.
       path: sessionView('credentials'),
       mock: mockNoCredentials,
       check: async ({ page, D }) => {
         await expect(page.getByText(D.views.credentials.list.empty, { exact: true })).toBeVisible();
-        await expect(page.getByText(D.views.credentials.paths.empty, { exact: true })).toBeVisible();
+        await expect(page.getByText(D.views.credentials.paths.empty, { exact: true })).toHaveCount(0);
+        await expect(page.getByTestId('card-filters')).toHaveCount(0);
       },
     },
     'credentials-not-analyzed': {

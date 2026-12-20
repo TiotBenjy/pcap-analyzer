@@ -258,6 +258,21 @@ it('explains a session imported before the analysis', async () => {
   renderApp(`/sessions/${ID}/credentials`);
   expect(await screen.findByText('Not analyzed')).toBeInTheDocument();
   expect(credApi.listCredentials).not.toHaveBeenCalled();
+  // Not analyzed is not 0: no count beside the title.
+  expect(screen.getByRole('heading', { level: 1 }).parentElement).not.toHaveTextContent(/\b0\b/);
+});
+
+it('shows one empty state, without filters nor export, when there is no credential', async () => {
+  vi.mocked(credApi.getCredentialStats).mockResolvedValue(
+    stats({ total: 0, plaintext: 0, recoverable: 0, metadata_only: 0, handshakes: 0, hashcat_modes: [], protocols: [] }),
+  );
+  renderApp(`/sessions/${ID}/credentials`);
+  expect(await screen.findByText('No credential found in this capture')).toBeInTheDocument();
+  expect(screen.queryByText('No credential in this session')).toBeNull();
+  expect(screen.queryByRole('group', { name: 'Filters' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /CSV/ })).toBeNull();
+  expect(credApi.listCredentials).not.toHaveBeenCalled();
+  expect(credApi.getCredentialPaths).not.toHaveBeenCalled();
 });
 
 it('refuses an export above the server bound instead of truncating it', async () => {

@@ -120,12 +120,15 @@ export default function CredentialsView() {
   const viewable = isViewable(session.data);
   const stats = useCredentialStats(sessionId, viewable);
   const analyzed = stats.data?.analyzed !== false;
-  const paths = useCredentialPaths(sessionId, viewable && analyzed);
+  // No credential at all (in the range): one empty state, without paths, figures, filters nor export.
+  const empty = analyzed && stats.data?.total === 0;
+  const ranged = useViewRange() !== null;
+  const paths = useCredentialPaths(sessionId, viewable && analyzed && stats.data !== undefined && !empty);
 
   const [stateFilter, setStateFilter] = useState<StateFilter>('all');
   const [protocol, setProtocol] = useState('');
   const filters = { state: stateFilter === 'all' ? null : stateFilter, protocol: protocol === '' ? null : protocol };
-  const list = useCredentials(sessionId, filters, viewable && stats.data !== undefined && analyzed);
+  const list = useCredentials(sessionId, filters, viewable && stats.data !== undefined && analyzed && !empty);
   const items = list.data?.pages.flatMap((p) => p.items) ?? [];
   const filteredTotal = list.data?.pages[0]?.total_estimate ?? null;
 
@@ -137,7 +140,8 @@ export default function CredentialsView() {
       <PageHeader
         title={t('nav.items.credentials')}
         subtitle={session.data?.name ?? t('views.credentials.subtitle')}
-        {...(stats.data === undefined ? {} : { count: <Badge>{formatCount(stats.data.total)}</Badge> })}
+        // A session not analyzed has no count (not 0), as in Connections and Open Ports.
+        {...(stats.data === undefined || !analyzed ? {} : { count: <Badge>{formatCount(stats.data.total)}</Badge> })}
       />
       <SessionGate session={session}>
         {exported !== null && (
@@ -158,6 +162,14 @@ export default function CredentialsView() {
               icon={KeyRound}
               title={t('views.credentials.notAnalyzedTitle')}
               description={t('views.credentials.notAnalyzedText')}
+            />
+          </Card>
+        ) : empty ? (
+          <Card>
+            <EmptyState
+              icon={KeyRound}
+              title={ranged ? t('timeRange.emptyTitle') : t('views.credentials.list.empty')}
+              description={t('views.credentials.list.emptyText')}
             />
           </Card>
         ) : (

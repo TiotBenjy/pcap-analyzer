@@ -2,7 +2,11 @@
 //!
 //! - **Detection by content**, whatever the port: a connection is HTTP when its first data
 //!   (within the first few segments) starts a request (`METHOD target HTTP/1.x`) or a response
-//!   (`HTTP/1.x`). Other connections are ignored after that probe.
+//!   (`HTTP/1.x`). Other connections are ignored after that probe. A connection picked up in the
+//!   middle without its handshake is oriented by the flow table after its first packet, which
+//!   may come from the server: when the first data of the "client" is a response (or that of the
+//!   "server" a request), the connection is read with both ends swapped, so that the requests
+//!   always come from the client of the transactions.
 //! - **Pairing**: requests are queued per connection and responses are matched in order
 //!   (pipelining, keep-alive). Interim responses (`1xx`) are skipped; `101` and a `2xx` answer to
 //!   `CONNECT` end the HTTP part of the connection (tunnel). A request without response is
@@ -60,6 +64,14 @@ pub use types::{
 /// Segments looked at (per connection) before deciding that a connection is not HTTP.
 const PROBE_SEGMENTS: u8 = 4;
 
+/// The other direction.
+fn reverse(dir: Direction) -> Direction {
+    match dir {
+        Direction::ToServer => Direction::ToClient,
+        Direction::ToClient => Direction::ToServer,
+    }
+}
+
 /// The `http` analyzer (one instance per shard).
 #[derive(Debug)]
 pub struct HttpAnalyzer {
@@ -69,10 +81,12 @@ pub struct HttpAnalyzer {
 
 #[derive(Debug)]
 enum Conn {
-    /// Not decided yet: segments seen so far, FIN seen from the server.
+    /// Not decided yet: segments seen so far, FIN seen in each direction of the flow key (the
+    /// server is known once the first message tells which end sends the requests).
     Probing {
         seen: u8,
-        server_fin: bool,
+        fin_to_client: bool,
+        fin_to_server: bool,
     },
     NotHttp,
     Http(Box<FlowState>),
@@ -103,23 +117,40 @@ impl Analyzer<WebRecord> for HttpAnalyzer {
     ) {
         let conn = self.flows.entry(ctx.id).or_insert(Conn::Probing {
             seen: 0,
-            server_fin: false,
+            fin_to_client: false,
+            fin_to_server: false,
         });
-        if let Conn::Probing { seen, server_fin } = *conn {
-            let starts = match dir {
-                Direction::ToServer => message::starts_request(data),
-                Direction::ToClient => message::starts_response(data),
+        if let Conn::Probing {
+            seen,
+            fin_to_client,
+            fin_to_server,
+        } = *conn
+        {
+            let (as_keyed, swapped) = match dir {
+                Direction::ToServer => (
+                    message::starts_request(data),
+                    message::starts_response(data),
+                ),
+                Direction::ToClient => (
+                    message::starts_response(data),
+                    message::starts_request(data),
+                ),
             };
-            if starts {
-                let mut state = FlowState::new(ctx.key, ctx.id);
-                state.server_fin = server_fin;
+            if as_keyed || swapped {
+                let swapped = !as_keyed;
+                let mut state = FlowState::new(ctx.key, ctx.id, swapped);
+                state.server_fin = if swapped { fin_to_server } else { fin_to_client };
                 *conn = Conn::Http(Box::new(state));
             } else {
                 let seen = seen.saturating_add(1);
                 *conn = if seen >= PROBE_SEGMENTS {
                     Conn::NotHttp
                 } else {
-                    Conn::Probing { seen, server_fin }
+                    Conn::Probing {
+                        seen,
+                        fin_to_client,
+                        fin_to_server,
+                    }
                 };
                 return;
             }
@@ -128,6 +159,7 @@ impl Analyzer<WebRecord> for HttpAnalyzer {
             // A gap before the first message: nothing to resynchronize from.
             let gap = if state.started { ctx.gap_before } else { 0 };
             state.started = true;
+            let dir = if state.swapped { reverse(dir) } else { dir };
             state.feed(dir, ctx, gap, data, &mut self.shared, out);
         }
     }
@@ -142,17 +174,34 @@ impl Analyzer<WebRecord> for HttpAnalyzer {
         let (Some(flow), Some(Transport::Tcp(tcp))) = (ctx.flow, &pkt.transport) else {
             return;
         };
-        if flow.dir != Direction::ToClient || !tcp.flags.fin() {
+        if !tcp.flags.fin() {
             return;
         }
         // The FIN may come with (or before) the first data of the connection.
         let conn = self.flows.entry(flow.id).or_insert(Conn::Probing {
             seen: 0,
-            server_fin: false,
+            fin_to_client: false,
+            fin_to_server: false,
         });
         match conn {
-            Conn::Probing { server_fin, .. } => *server_fin = true,
-            Conn::Http(state) => state.server_fin = true,
+            Conn::Probing {
+                fin_to_client,
+                fin_to_server,
+                ..
+            } => match flow.dir {
+                Direction::ToClient => *fin_to_client = true,
+                Direction::ToServer => *fin_to_server = true,
+            },
+            Conn::Http(state) => {
+                let server_dir = if state.swapped {
+                    Direction::ToServer
+                } else {
+                    Direction::ToClient
+                };
+                if flow.dir == server_dir {
+                    state.server_fin = true;
+                }
+            }
             Conn::NotHttp => {}
         }
     }
@@ -239,8 +288,11 @@ struct Exchange {
 /// One HTTP connection.
 #[derive(Debug)]
 struct FlowState {
+    /// Client (sender of the requests) and server, swapped from the flow key when `swapped`.
     key: FlowKey,
     id: FlowId,
+    /// The flow key has the ends the other way round (connection picked up in the middle).
+    swapped: bool,
     started: bool,
     /// The server sent a FIN.
     server_fin: bool,
@@ -259,10 +311,20 @@ enum Finished {
 }
 
 impl FlowState {
-    fn new(key: FlowKey, id: FlowId) -> Self {
+    fn new(key: FlowKey, id: FlowId, swapped: bool) -> Self {
+        let key = if swapped {
+            FlowKey {
+                proto: key.proto,
+                client: key.server,
+                server: key.client,
+            }
+        } else {
+            key
+        };
         Self {
             key,
             id,
+            swapped,
             started: false,
             server_fin: false,
             last_ts: 0,

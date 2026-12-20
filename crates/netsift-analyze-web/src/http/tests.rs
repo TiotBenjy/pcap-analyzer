@@ -648,6 +648,34 @@ fn response_without_request_midstream() {
 }
 
 #[test]
+fn connection_picked_up_on_a_response_is_oriented_by_content() {
+    use netsift_fixtures::craft::{Side, TcpConv};
+    // No handshake on a port HTTP is not known on: the first packet seen is a response, so the
+    // flow table takes the server for the client. Requests and responses tell the ends apart.
+    let mut sc = Scenario::new();
+    let conv = TcpConv::new(hosts::workstation(), hosts::web_server(), 51_000, 8_888);
+    let first = response("200 OK", "Content-Length: 2\r\n", b"ok");
+    let next = request("GET", "/next", "", b"");
+    let second = response("404 Not Found", "Content-Length: 0\r\n", b"");
+    let (f, n) = (first.len() as u64, next.len() as u64);
+    sc.push_frame(conv.data(Side::Server, 0, 0, &first));
+    sc.push_frame(conv.data(Side::Client, 0, f, &next));
+    sc.push_frame(conv.data(Side::Server, f, n, &second));
+    sc.push_frame(conv.fin(Side::Server, f + second.len() as u64, n));
+    let txs = run(sc.packets());
+    assert_eq!(txs.len(), 2, "{}", render(&txs));
+    let client = hosts::workstation().ip;
+    for tx in &txs {
+        assert_eq!(tx.client.ip, client, "the requester is the client");
+        assert_eq!(tx.server.port, 8_888);
+    }
+    assert!(txs[0].request.is_none());
+    assert_eq!(txs[0].response.as_ref().unwrap().status, 200);
+    assert_eq!(txs[1].path().as_deref(), Some("/next"));
+    assert_eq!(txs[1].response.as_ref().unwrap().status, 404);
+}
+
+#[test]
 fn gap_inside_a_body_keeps_the_next_transaction() {
     let mut sc = Scenario::new();
     let mut s = sc.tcp_open(

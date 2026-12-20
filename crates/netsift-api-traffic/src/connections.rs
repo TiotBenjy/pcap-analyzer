@@ -21,7 +21,7 @@ use axum::{Json, Router};
 use netsift_api_core::contract::Page;
 use netsift_api_core::endpoint::{Endpoint, parse_categories};
 use netsift_api_core::extract::ApiQuery;
-use netsift_api_core::range::{AggregateRange, ApiRange, RangeParams, open_view};
+use netsift_api_core::range::{AggregateRange, RangeParams, open_view, range_view};
 use netsift_api_core::session::open_ready;
 use netsift_api_core::session::{DEFAULT_LIMIT, MAX_LIMIT, parse_id};
 use netsift_api_core::{ApiError, AppState, blocking, convert};
@@ -258,21 +258,32 @@ struct FlowsQuery {
 }
 
 /// `GET /sessions/{id}/connections/{conversation}/flows`: flows of one conversation, oldest
-/// first; under a time range, those active in it (no range database: the conversation index
-/// serves them). 404 when the conversation does not exist.
+/// first; under a time range, those active in it (the conversation index serves them). 404 when
+/// the conversation does not exist. A conversation absent from the session (negative id, import
+/// interrupted, `netsift_store_traffic::ranges::absent_id`) is only listed under a range: its ends
+/// are read from the range database.
 async fn conversation_flows(
     State(state): State<Arc<AppState>>,
     UrlPath((id, conversation)): UrlPath<(String, String)>,
     ApiQuery(query): ApiQuery<FlowsQuery>,
-    ApiRange(range): ApiRange,
+    range: AggregateRange,
 ) -> Result<Json<Page<FlowInfo>>, ApiError> {
     let id = parse_id(&id)?;
     let conversation: i64 = conversation.parse().map_err(|_| ApiError::NotFound)?;
+    let (params, cancel) = (range.params, range.flag());
     blocking(&state, move |s| {
         let (_, session) = open_ready(s, &id)?;
-        let range = range.resolve(&session)?;
+        let range = params.resolve(&session)?;
         let conn = session.conn();
-        let (src, dst) = store::conversation_ends(conn, conversation)?.ok_or(ApiError::NotFound)?;
+        let ends = match (store::conversation_ends(conn, conversation)?, range) {
+            (Some(ends), _) => Some(ends),
+            (None, Some(r)) if conversation < 0 => {
+                let view = range_view(s, &id, &session, r, &cancel)?;
+                store::conversation_ends(view.conn(), conversation)?
+            }
+            (None, _) => None,
+        };
+        let (src, dst) = ends.ok_or(ApiError::NotFound)?;
         let page = netsift_store_core::query::conversation_flows_page(
             conn,
             src,

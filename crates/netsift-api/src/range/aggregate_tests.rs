@@ -142,6 +142,52 @@ async fn connections_keep_the_flows_of_the_middle_burst() {
 }
 
 #[tokio::test]
+async fn a_conversation_absent_from_the_session_keeps_one_id_in_every_range() {
+    let env = Env::new();
+    let session = by_ends(&env.json("/connections?limit=100").await);
+    // The long connection, active in every burst.
+    let (key, long) = session
+        .iter()
+        .find(|(_, c)| {
+            c["flows"] == 4 && c["protocols"].as_array().unwrap().contains(&json!("tcp"))
+        })
+        .map(|(k, c)| (k.clone(), c.clone()))
+        .expect("the conversation of the long connection");
+    // An import interrupted after the flows of the pair were written, before its conversation.
+    let dir = env.tmp.path().join("data/sessions").join(&env.id);
+    let db = netsift_store::Session::open(dir, netsift_store::OpenMode::ReadWrite).unwrap();
+    db.conn()
+        .execute(
+            "DELETE FROM conversations WHERE id = ?1",
+            [long["id"].as_str().unwrap().parse::<i64>().unwrap()],
+        )
+        .unwrap();
+    drop(db);
+
+    let id_in = |path: String| {
+        let env = &env;
+        let key = key.clone();
+        async move { by_ends(&env.json(&path).await)[&key]["id"].clone() }
+    };
+    let one = id_in(env.burst("/connections?limit=100", 1)).await;
+    let wider = id_in(env.bursts("/connections?limit=100", 0, 2)).await;
+    let other = id_in(env.burst("/connections?limit=100", 2)).await;
+    // Negative (never a session id), a function of the ends: the same in every range.
+    let want = netsift_store::ranges::absent_id(&key.0, &key.1);
+    for id in [&one, &wider, &other] {
+        assert_eq!(id.as_str().unwrap(), want.to_string(), "{key:?}");
+    }
+    assert!(want < 0);
+    // Its flows under the range, through the range database; none without range (not listed).
+    let flows = env
+        .json(&env.burst(&format!("/connections/{want}/flows"), 1))
+        .await;
+    assert_eq!(items(&flows).len(), 2);
+    let (status, _) = env.raw(&format!("/connections/{want}/flows")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn between_two_bursts_only_the_long_connection_is_active() {
     let env = Env::new();
     let (_, last) = env.spread.bursts[1];

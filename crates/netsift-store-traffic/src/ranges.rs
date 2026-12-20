@@ -17,7 +17,7 @@
 mod build;
 mod fold;
 
-pub use fold::MAX_LABELS;
+pub use fold::{MAX_LABELS, absent_id};
 pub use netsift_store_core::ranges::*;
 
 /// Tables of a range database copied from the session schema (`meta` first): the same names and
@@ -29,7 +29,8 @@ pub const BUILDER: RangeBuilder = RangeBuilder {
     // Bumped when the build changes what it writes: older range databases are no longer used.
     // 2: MQTT and IBM MQ roles, DHCP signals (P6.9).
     // 3: first and last activity of the server evidence cut to the range (P6.13).
-    version: 3,
+    // 4: stable ids of the conversations absent from the session (P7.2).
+    version: 4,
     build: build::build,
 };
 

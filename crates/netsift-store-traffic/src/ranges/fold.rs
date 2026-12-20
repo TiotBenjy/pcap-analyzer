@@ -12,7 +12,7 @@
 //! counts of the passes add up (additive upserts at the end of each pass). Traffic per host is
 //! flushed by additive upserts past [`MAX_PENDING_HOSTS`] hosts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, params};
 
@@ -116,6 +116,21 @@ fn pass_of(src: &str, dst: &str, passes: u64) -> u64 {
     h % passes
 }
 
+/// Smallest id of a conversation absent from the session ([`absent_id`]).
+const ABSENT_MIN: i64 = -(1 << 62);
+
+/// Id of a conversation of a range absent from the session conversations (an import interrupted
+/// before the `connections` analyzer wrote it, while the flows were): negative, so that it never
+/// meets a session id, and a function of its ends alone, so that it is the same in every range and
+/// every build (a collision of two pairs takes the next free id below, in the order of their ends).
+/// The flows of such a conversation are found through the range database (`/connections/{id}/flows`
+/// with the range).
+pub fn absent_id(src: &str, dst: &str) -> i64 {
+    let h = fnv1a(format!("conversation\0{src}\0{dst}").as_bytes());
+    // 62 bits: in [ABSENT_MIN, -1].
+    -1 - i64::try_from(h >> 2).unwrap_or(0)
+}
+
 /// Open ports reached by the flows of one pass: flows and clients, added to the table at its end.
 #[derive(Default)]
 struct PassPorts {
@@ -161,8 +176,8 @@ struct Fold<'c> {
     pairs: HashMap<(u16, u16), i64>,
     labels: Labels,
     hosts: HashMap<Box<str>, Traffic>,
-    /// Last id given to a conversation absent from the session.
-    next_id: i64,
+    /// Ids given to the conversations absent from the session ([`absent_id`]), across passes.
+    absent: HashSet<i64>,
     passes: u64,
     seen: u32,
 }
@@ -185,11 +200,7 @@ pub(super) fn fold_flows(
         pairs: HashMap::new(),
         labels: Labels::default(),
         hosts: HashMap::new(),
-        next_id: conn.query_row(
-            &format!("SELECT coalesce(max(id), 0) FROM {ATTACHED}.conversations"),
-            [],
-            |r| r.get(0),
-        )?,
+        absent: HashSet::new(),
         passes: active.div_ceil(FLOWS_PER_PASS).max(1),
         seen: 0,
     };
@@ -359,11 +370,19 @@ impl Fold<'_> {
                 g.id = Some(r.get(0)?);
             }
         }
-        for g in groups.values_mut().flat_map(HashMap::values_mut) {
-            if g.id.is_none() {
-                self.next_id = self.next_id.saturating_add(1);
-                g.id = Some(self.next_id);
+        // In a fixed order, so that the rare hash collisions resolve the same way every time.
+        let mut missing: Vec<(&str, &str, &mut Group)> = groups
+            .iter_mut()
+            .flat_map(|(src, m)| m.iter_mut().map(move |(dst, g)| (&**src, &**dst, g)))
+            .filter(|(_, _, g)| g.id.is_none())
+            .collect();
+        missing.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        for (src, dst, g) in missing {
+            let mut id = absent_id(src, dst);
+            while !self.absent.insert(id) {
+                id = if id == ABSENT_MIN { -1 } else { id - 1 };
             }
+            g.id = Some(id);
         }
         Ok(())
     }

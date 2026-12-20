@@ -5,14 +5,21 @@
 //! - `Authorization` / `Proxy-Authorization: NTLM` or `Negotiate` with an NTLMSSP AUTHENTICATE,
 //!   paired with the CHALLENGE of the previous `WWW-Authenticate` / `Proxy-Authenticate` on the
 //!   same connection: hashcat 5500 / 5600 line, as for SMB;
-//! - login forms: `application/x-www-form-urlencoded` request bodies, and query strings, holding
-//!   a password-like field (and usually a user-like one).
+//! - `Authorization` / `Proxy-Authorization: Digest` (RFC 7616): user, realm, nonce and URI, the
+//!   response as the secret (`http-digest`, challenge-response material shown as captured, without
+//!   any offline-recovery line);
+//! - login forms: `application/x-www-form-urlencoded` request bodies (or bodies of that shape sent
+//!   without type or as `text/plain`), JSON request bodies, and query strings, holding a
+//!   password-like field (and usually a user-like one);
+//! - OAuth 2.0 token responses (RFC 6749, 5.1): the `access_token`, `refresh_token` and `id_token`
+//!   of a JSON or form-encoded response body (`oauth-token`).
 //!
 //! The secrets are never logged ([`crate::Credential`]'s `Debug` redacts them).
 
 use super::inspect::{MessageView, Role};
 use crate::analyzer::RecordSink;
 use crate::record::{Credential, SecretState, WebRecord};
+use netsift_analyze_core::credential::json;
 use netsift_analyze_core::credential::text::{
     MAX_IDENTITY, MAX_SECRET, base64, bounded, clip, split_word, to_hex,
 };
@@ -22,6 +29,12 @@ use netsift_analyze_core::ntlmssp::{self, NtlmMessage};
 const MAX_PER_CONN: usize = netsift_analyze_core::credential::MAX_PER_FLOW;
 /// Most form fields looked at.
 const MAX_FIELDS: usize = 64;
+/// Most values of a JSON body looked at.
+const MAX_JSON_FIELDS: usize = 256;
+/// Most parameters of a `Digest` header looked at.
+const MAX_DIGEST_PARAMS: usize = 32;
+/// Token fields of an OAuth 2.0 token response.
+const OAUTH_TOKENS: [&str; 3] = ["access_token", "refresh_token", "id_token"];
 
 /// Authentication state of one connection.
 #[derive(Debug, Default)]
@@ -48,6 +61,9 @@ pub(crate) fn inspect(
 ) {
     match view.role {
         Role::Response => {
+            for cred in oauth_tokens(view) {
+                state.emit(cred, out);
+            }
             for h in view.headers {
                 let name = h.name.as_str();
                 let challenge_header = name.eq_ignore_ascii_case("www-authenticate")
@@ -131,6 +147,9 @@ fn authorization(
     value: &str,
 ) -> Option<Credential> {
     let (scheme, token) = split_word(value.trim());
+    if scheme.eq_ignore_ascii_case("digest") {
+        return digest(view, header, token);
+    }
     if scheme.eq_ignore_ascii_case("basic") {
         let decoded = base64(token)?;
         let text = bounded(&decoded, MAX_IDENTITY + MAX_SECRET + 1);
@@ -174,20 +193,112 @@ fn authorization(
     Some(cred)
 }
 
-/// Login form credentials of a request: its urlencoded body, then its query string.
+/// `Digest` credentials (RFC 7616): `username`, `realm`, `nonce`, `uri` and `response`; the
+/// response is the secret (masked by the UI like the others), no recovery line is formatted.
+fn digest(view: &MessageView<'_>, header: &str, params: &str) -> Option<Credential> {
+    let params = digest_params(params);
+    let get = |name: &str| {
+        params
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+            .filter(|v| !v.is_empty())
+    };
+    let user = get("username");
+    let response = get("response");
+    if user.is_none() && response.is_none() {
+        return None;
+    }
+    let mut cred = base(view, "http-digest", SecretState::Recoverable);
+    cred.username = user.map(|u| clip(u, MAX_IDENTITY));
+    cred.domain = get("realm").map(|r| clip(r, MAX_IDENTITY));
+    cred.secret = response.map(|r| clip(r, MAX_SECRET));
+    cred.details.push(("header".to_owned(), header.to_owned()));
+    if let Some(alg) = get("algorithm") {
+        cred.details.push(("algorithm".to_owned(), clip(alg, 32)));
+    }
+    if let Some(qop) = get("qop") {
+        cred.details.push(("qop".to_owned(), clip(qop, 32)));
+    }
+    if let Some(nonce) = get("nonce") {
+        cred.details.push(("nonce".to_owned(), clip(nonce, 256)));
+    }
+    if let Some(uri) = get("uri") {
+        // The URI may hold the secrets of a query, masked like the request target.
+        let uri = clip(uri, 512);
+        cred.details
+            .push(("uri".to_owned(), super::redact::mask_uri(&uri).into_owned()));
+    }
+    cred.details.extend(request_details(view));
+    Some(cred)
+}
+
+/// `name=value` parameters of a `Digest` header, values unquoted (`\` escapes), bounded.
+fn digest_params(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = text.trim_start();
+    while !rest.is_empty() && out.len() < MAX_DIGEST_PARAMS {
+        let Some((name, after)) = rest.split_once('=') else {
+            break;
+        };
+        let name = name.trim().trim_start_matches(',').trim();
+        let after = after.trim_start();
+        let (value, tail) = if let Some(quoted) = after.strip_prefix('"') {
+            let mut value = String::new();
+            let mut end = quoted.len();
+            let mut chars = quoted.char_indices();
+            while let Some((i, c)) = chars.next() {
+                match c {
+                    '\\' => {
+                        if let Some((_, e)) = chars.next() {
+                            value.push(e);
+                        }
+                    }
+                    '"' => {
+                        end = i + 1;
+                        break;
+                    }
+                    c => value.push(c),
+                }
+            }
+            (value, quoted.get(end..).unwrap_or_default())
+        } else {
+            let end = after.find(',').unwrap_or(after.len());
+            let (v, t) = after.split_at_checked(end).unwrap_or((after, ""));
+            (v.trim().to_owned(), t)
+        };
+        if !name.is_empty() {
+            out.push((clip(name, 64), value));
+        }
+        rest = tail.trim_start().trim_start_matches(',').trim_start();
+    }
+    out
+}
+
+/// Media type of the message body, lower case.
+fn media(view: &MessageView<'_>) -> Option<String> {
+    view.header("content-type").and_then(super::media_type)
+}
+
+/// Login form credentials of a request: its urlencoded or JSON body, then its query string.
 fn forms(view: &MessageView<'_>) -> Vec<Credential> {
     let mut found = Vec::new();
-    let urlencoded = view.header("content-type").is_some_and(|ct| {
-        ct.split(';').next().is_some_and(|m| {
-            m.trim()
-                .eq_ignore_ascii_case("application/x-www-form-urlencoded")
-        })
-    });
-    if urlencoded && !view.body.is_empty() {
+    let media = media(view);
+    let untyped = media.as_deref().is_none_or(|m| m == "text/plain");
+    if !view.body.is_empty() {
         let body = String::from_utf8_lossy(view.body);
-        if let Some(c) = form_credential(view, &body, "body") {
-            found.push(c);
-        }
+        let urlencoded = super::redact::is_form(view.header("content-type"))
+            || (untyped && super::redact::looks_like_form(&body));
+        let json = media.as_deref().is_some_and(super::redact::is_json_media)
+            || (untyped && super::redact::looks_like_json(&body));
+        let cred = if urlencoded {
+            form_credential(view, &body, "body")
+        } else if json {
+            json_credential(view, &body)
+        } else {
+            None
+        };
+        found.extend(cred);
     }
     if let Some((_, query)) = view.target.and_then(|t| t.split_once('?')) {
         let query = query.split('#').next().unwrap_or_default();
@@ -207,6 +318,87 @@ fn form_credential(view: &MessageView<'_>, encoded: &str, source: &str) -> Optio
             Some((url_decode(k, 128), url_decode(v, MAX_SECRET)))
         })
         .collect();
+    login_credential(view, &fields, source)
+}
+
+/// A JSON login (`{"username": ..., "password": ...}`, at any depth): its string and number
+/// values by key.
+fn json_credential(view: &MessageView<'_>, body: &str) -> Option<Credential> {
+    let fields: Vec<(String, String)> = json::fields(body, MAX_JSON_FIELDS)
+        .into_iter()
+        .filter(|f| !matches!(f.value.as_str(), "true" | "false" | "null"))
+        .map(|f| (f.key, clip(&f.value, MAX_SECRET)))
+        .collect();
+    login_credential(view, &fields, "json")
+}
+
+/// The OAuth 2.0 tokens of a token response (JSON or form-encoded body): one credential per
+/// token, its field and type as details. Only a successful response (2xx) issues tokens
+/// (RFC 6749 5.1); the preview of any response masks them anyway.
+fn oauth_tokens(view: &MessageView<'_>) -> Vec<Credential> {
+    if view.body.is_empty() || !view.status.is_some_and(|s| (200..300).contains(&s)) {
+        return Vec::new();
+    }
+    let body = String::from_utf8_lossy(view.body);
+    let media = media(view);
+    let fields: Vec<(String, String)> = if super::redact::is_form(view.header("content-type"))
+        || (media.as_deref().is_none_or(|m| m == "text/plain")
+            && super::redact::looks_like_form(&body))
+    {
+        body.trim_end()
+            .split('&')
+            .take(MAX_FIELDS)
+            .filter_map(|pair| {
+                let (k, v) = pair.split_once('=')?;
+                Some((url_decode(k, 128), url_decode(v, MAX_SECRET)))
+            })
+            .collect()
+    } else if media.as_deref().is_some_and(super::redact::is_json_media)
+        || super::redact::looks_like_json(&body)
+    {
+        // Top-level members only: a token response is a flat object.
+        json::fields(&body, MAX_JSON_FIELDS)
+            .into_iter()
+            .filter(|f| f.depth == 1)
+            .map(|f| (f.key, clip(&f.value, MAX_SECRET)))
+            .collect()
+    } else {
+        return Vec::new();
+    };
+    let get = |name: &str| {
+        fields
+            .iter()
+            .find(|(k, v)| k == name && !v.is_empty())
+            .map(|(_, v)| v.as_str())
+    };
+    OAUTH_TOKENS
+        .iter()
+        .filter_map(|name| {
+            let token = get(name)?;
+            let mut cred = base(view, "oauth-token", SecretState::Plaintext);
+            cred.secret = Some(token.to_owned());
+            cred.details
+                .push(("token_field".to_owned(), (*name).to_owned()));
+            if let Some(kind) = get("token_type") {
+                cred.details.push(("token_type".to_owned(), clip(kind, 32)));
+            }
+            if let Some(scope) = get("scope") {
+                cred.details.push(("scope".to_owned(), clip(scope, 256)));
+            }
+            if let Some(status) = view.status {
+                cred.details.push(("status".to_owned(), status.to_string()));
+            }
+            Some(cred)
+        })
+        .collect()
+}
+
+/// A login among decoded `(name, value)` fields: a password-like field, and a user-like one.
+fn login_credential(
+    view: &MessageView<'_>,
+    fields: &[(String, String)],
+    source: &str,
+) -> Option<Credential> {
     // An explicit password field first (`password`, `pwd`), then any name of a password
     // (`pass_word`, `userPwd`, `adminPass`).
     let (secret_field, secret) = fields
@@ -222,7 +414,7 @@ fn form_credential(view: &MessageView<'_>, encoded: &str, source: &str) -> Optio
         .find(|(k, v)| !v.is_empty() && k != secret_field && is_user_field(k));
     let mut cred = base(view, "http-form", SecretState::Plaintext);
     cred.username = user.map(|(_, v)| clip(v, MAX_IDENTITY));
-    cred.secret = Some(secret.clone());
+    cred.secret = Some(clip(secret, MAX_SECRET));
     cred.details.push(("source".to_owned(), source.to_owned()));
     if let Some((k, _)) = user {
         cred.details.push(("user_field".to_owned(), k.clone()));

@@ -9,21 +9,33 @@ Voir les transactions HTTP en clair : qui parle à qui, quoi, résultat, contenu
 ## Données
 
 Analyseur `http` sur le flux TCP réassemblé (détection par contenu, pas seulement par port) :
-- HTTP/1.0 et 1.1, pipelining et keep-alive, `Transfer-Encoding: chunked`, `Content-Encoding` gzip/deflate/br
-  (corps décompressé borné à 64 Mio, ratio de décompression borné contre les bombes), requête sans réponse.
+- HTTP/1.0 et 1.1, pipelining et keep-alive, `Transfer-Encoding: chunked`, `Content-Encoding` gzip/deflate/br,
+  y compris empilés (`gzip, br` : défaits dans l'ordre inverse, 3 codages au plus, sinon corps non décodé ; un
+  emplacement de décodeur partagé par codage ; chaque étage intermédiaire borné à la taille de corps maximale),
+  corps décompressé borné à 64 Mio, ratio de décompression borné contre les bombes (sur la plus grande sortie
+  de la chaîne), requête sans réponse.
+- Aperçu des corps (`req_preview`, `resp_preview`) : 64 premiers Kio du corps décodé (4 Kio avant P7.5), pris
+  dans le budget global des corps retenus (ADR-023).
+- Connexion prise en cours de route (ni SYN ni SYN-ACK vus) : le flux est orienté par son premier paquet, puis
+  l'analyseur réoriente la connexion si le premier message lu est une réponse (`HTTP/1.x` envoyé par le côté
+  pris pour le client) ; client et serveur des transactions sont alors ceux du contenu.
 - `http_transactions` : ts requête/réponse, flux, client, serveur, méthode, host, chemin, query, version, statut,
   raison, content-type, tailles (en-têtes, corps sur le fil, corps décodé), user-agent, referer, sha256 objet.
 - `http_headers` : (transaction, direction, ordre, nom, valeur) + FTS sur nom/valeur.
 - Corps de réponse et de requête -> `objects` (blob SHA-256) si taille ≤ borne ; type MIME par **contenu**
   (magic) et par en-tête, les deux conservés.
-- Émet `WebRecord::Credential` pour Authorization Basic et formulaires (champs `pass`, `pwd`, `password`...),
-  utilisé par l'onglet Credentials.
+- Émet `WebRecord::Credential` pour Authorization Basic et Digest (secret = `response`, défi-réponse sans
+  ligne de récupération), formulaires (champs `pass`, `pwd`, `password`...) en `x-www-form-urlencoded`, en JSON
+  (clés imbriquées) ou reconnus à leur forme sans `Content-Type`, et jetons d'une réponse OAuth 2.0 2xx
+  (`access_token`, `refresh_token`, `id_token`), utilisés par l'onglet Credentials (`docs/specs/credentials.md`).
 - Secrets des URI masqués **avant stockage** (P7.1, ADR-057, `netsift_analyze_core::credential::uri`, appliqué
   par `http::redact`) : dans la cible de la requête (`uri`, `query` et leur index FTS), dans les valeurs des
   en-têtes `Referer`, `Location` et `Content-Location` et de tout autre en-tête dont la valeur contient `?`, `#`,
   `//` ou `sip:` (`Refresh`, `Link`, `X-Original-URL`, `X-Rewrite-URL`, `Destination`...), sauf
   `Authorization`, `Proxy-Authorization`, `Cookie` et `Set-Cookie` (`http_headers`, `referer`, et leur index
-  FTS), et dans l'aperçu d'un corps de requête `application/x-www-form-urlencoded`, sont masqués :
+  FTS), et dans l'aperçu d'un corps de requête ou de réponse en formulaire (`application/x-www-form-urlencoded`,
+  ou sans type, ou `text/plain`, reconnu à sa forme : une ligne de paires `nom=valeur` séparées par `&`), sont
+  masqués :
   - le mot de passe de **chaque** URI à autorité du texte (après chaque `://`, et un `//` en tête) : les
     informations d'utilisateur vont jusqu'au dernier `@` avant le prochain `?`, `#`, blanc, `<`, `>`, `"` ou
     `://` (au-delà d'un `?` ou `#`, jusqu'au premier `@` sans `/` avant lui : `http://u:<masked>@h/` pour
@@ -53,6 +65,13 @@ Analyseur `http` sur le flux TCP réassemblé (détection par contenu, pas seule
     `motdepasse`, `passcode`, `passord`, `passphrase`, `passwd`, `passwort`, `password`, `pincode`, `salasana`,
     `secret`, `senha`, `sessid`, `session`, `signature`, `sifre`, `şifre`, `token`, `wachtwoord` ou `пароль`
     (mêmes langues que les invites de Telnet).
+
+  Dans l'aperçu d'un corps JSON (type `application/json`, `+json`, ou corps sans type ou `text/plain` qui commence par `{` ou
+  `[`), la valeur de chaque clé sensible (même règle de noms, à toute profondeur) est remplacée par
+  `"<masked>"` ; une valeur composée (objet, tableau) d'une clé sensible est masquée en entier. Le parcours est
+  borné (64 niveaux, au-delà tout est masqué) et tolérant : un JSON tronqué par la borne de l'aperçu ou invalide
+  est masqué jusqu'où il peut être lu, une chaîne coupée d'une clé sensible est masquée jusqu'à la fin. Les jetons
+  d'une réponse OAuth (`access_token`, `refresh_token`, `id_token`) sont ainsi masqués dans l'aperçu.
 
   La même règle, sans les jetons ni les clés (`is_password_name`), désigne le champ de mot de passe d'un
   formulaire de connexion lu pour Credentials (`userPwd`, `adminPass`, `pswd`...). Les identifiants sont lus

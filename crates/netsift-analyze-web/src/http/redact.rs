@@ -6,8 +6,12 @@
 //! the fragment. Here it applies to the request target, to the URI headers (`Referer`,
 //! `Location`, `Content-Location`), to any other header whose value holds a URI or a query
 //! (`?`, `#`, `//` or `sip:`: `Refresh`, `Link`, `X-Original-URL`, `Destination`...), cookies and
-//! authorization headers excepted, and to the preview of an `application/x-www-form-urlencoded`
-//! request body.
+//! authorization headers excepted, and to the previews of the bodies (P7.5): a form (by its
+//! `application/x-www-form-urlencoded` type, or by its shape when sent without type or as
+//! `text/plain`) has the values of its sensitive parameters masked, a JSON text (by a JSON media
+//! type, or by its shape likewise) the values of its sensitive keys at any depth
+//! ([`netsift_analyze_core::credential::json`]), in requests and responses alike (an OAuth token
+//! response keeps its `access_token` name, not its value).
 //!
 //! Credentials are read from the message before this masking ([`super::auth::inspect`]): a
 //! password sent in a query or a form still reaches the Credentials tab, masked by default in
@@ -15,8 +19,9 @@
 
 use std::borrow::Cow;
 
+pub use netsift_analyze_core::credential::json::{looks_like_json, mask_json};
 pub use netsift_analyze_core::credential::uri::{
-    MASK, is_sensitive_param, mask_header_uri, mask_params, mask_uri,
+    MASK, is_sensitive_param, looks_like_form, mask_header_uri, mask_params, mask_uri,
 };
 
 use super::HttpHeader;
@@ -50,6 +55,25 @@ pub fn mask_headers(headers: &mut [HttpHeader]) {
             h.value = masked;
         }
     }
+}
+
+/// The preview of a body whose `Content-Type` is `content_type`, its secrets masked (see the
+/// module), borrowed when nothing changes.
+pub fn mask_preview<'a>(content_type: Option<&str>, preview: &'a str) -> Cow<'a, str> {
+    let media = content_type.and_then(super::media_type);
+    let untyped = media.as_deref().is_none_or(|m| m == "text/plain");
+    if is_form(content_type) || (untyped && looks_like_form(preview)) {
+        return mask_params(preview);
+    }
+    if media.as_deref().is_some_and(is_json_media) || (untyped && looks_like_json(preview)) {
+        return mask_json(preview);
+    }
+    Cow::Borrowed(preview)
+}
+
+/// True for a JSON media type (`application/json`, `application/problem+json`...).
+pub fn is_json_media(media: &str) -> bool {
+    media == "application/json" || media.ends_with("+json") || media == "text/json"
 }
 
 /// True for an `application/x-www-form-urlencoded` `Content-Type`.
@@ -103,6 +127,45 @@ mod tests {
                 "a=1; session=abc?def",
                 "Basic Ym9iOnB3",
             ]
+        );
+    }
+
+    #[test]
+    fn previews_are_masked_by_type_and_by_shape() {
+        let json = r#"{"username":"carol","password":"pw-1","nested":{"api_key":"k"}}"#;
+        let masked =
+            r#"{"username":"carol","password":"<masked>","nested":{"api_key":"<masked>"}}"#;
+        for ct in [
+            Some("application/json; charset=utf-8"),
+            Some("application/vnd.api+json"),
+            None,
+            Some("text/plain"),
+        ] {
+            assert_eq!(mask_preview(ct, json), masked, "{ct:?}");
+        }
+        // Declared as something else: left as it is (an HTML page quoting JSON).
+        assert_eq!(mask_preview(Some("text/html"), json), json);
+        let form = "user=carol&password=pw-1";
+        for ct in [
+            Some("application/x-www-form-urlencoded"),
+            None,
+            Some("text/plain"),
+        ] {
+            assert_eq!(
+                mask_preview(ct, form),
+                "user=carol&password=<masked>",
+                "{ct:?}"
+            );
+        }
+        assert_eq!(mask_preview(Some("text/csv"), form), form);
+        assert_eq!(
+            mask_preview(None, "plain text, password=x"),
+            "plain text, password=x"
+        );
+        let oauth = "access_token=gho_abc&scope=repo&token_type=bearer";
+        assert_eq!(
+            mask_preview(Some("application/x-www-form-urlencoded"), oauth),
+            "access_token=<masked>&scope=repo&token_type=<masked>"
         );
     }
 

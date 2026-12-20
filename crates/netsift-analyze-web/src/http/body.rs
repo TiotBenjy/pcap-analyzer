@@ -1219,7 +1219,10 @@ mod tests {
             codings(Some("deflate, gzip,br")),
             Codings::Decode(vec![Deflate, Gzip, Brotli])
         );
-        assert_eq!(codings(Some("gzip, gzip, gzip, gzip")), Codings::Unsupported);
+        assert_eq!(
+            codings(Some("gzip, gzip, gzip, gzip")),
+            Codings::Unsupported
+        );
     }
 
     #[test]
@@ -1268,21 +1271,33 @@ mod tests {
         let wire = gzip(&inner);
         assert!(wire.len() * 250 < inner.len());
         let mut sh = shared();
-        let mut r = open(Framing::Length(wire.len() as u64), Some("gzip, gzip"), &mut sh);
+        let mut r = open(
+            Framing::Length(wire.len() as u64),
+            Some("gzip, gzip"),
+            &mut sh,
+        );
         r.feed(&wire, &mut sh);
         let f = r.finish(true, &mut sh);
         assert_eq!(f.state, BodyState::Bomb);
         assert_eq!((sh.decoders, sh.retained), (0, 0));
         // Ratio check off: the intermediate stream is cut at the body limit.
         let mut sh = bomb_config(1024 * 1024, u64::MAX);
-        let mut r = open(Framing::Length(wire.len() as u64), Some("gzip, gzip"), &mut sh);
+        let mut r = open(
+            Framing::Length(wire.len() as u64),
+            Some("gzip, gzip"),
+            &mut sh,
+        );
         r.feed(&wire, &mut sh);
         let f = r.finish(true, &mut sh);
         assert_eq!(f.state, BodyState::Truncated);
         assert_eq!(f.decoded_len, 0);
         // The same stream decodes completely when allowed.
         let mut sh = bomb_config(64 * 1024 * 1024, u64::MAX);
-        let mut r = open(Framing::Length(wire.len() as u64), Some("gzip, gzip"), &mut sh);
+        let mut r = open(
+            Framing::Length(wire.len() as u64),
+            Some("gzip, gzip"),
+            &mut sh,
+        );
         r.feed(&wire, &mut sh);
         assert_eq!(r.finish(true, &mut sh).state, BodyState::Complete);
     }

@@ -33,8 +33,8 @@
 //! documents, by content, in responses), whose digest appears in `http_transactions` (P3.6,
 //! ADR-039). Credentials (`Authorization: Basic` / `NTLM`, login forms) are emitted by
 //! [`auth::inspect`] for the same view, as `WebRecord::Credential` (P3.7). The secrets of the
-//! request target, of the URI headers and of a form body preview are then masked ([`redact`],
-//! P7.1, ADR-057): the stored transaction never holds them.
+//! request target, of the URI headers and of the form and JSON body previews are then masked
+//! ([`redact`], P7.1, P7.5, ADR-057): the stored transaction never holds them.
 
 pub(crate) mod auth;
 mod body;
@@ -139,7 +139,11 @@ impl Analyzer<WebRecord> for HttpAnalyzer {
             if as_keyed || swapped {
                 let swapped = !as_keyed;
                 let mut state = FlowState::new(ctx.key, ctx.id, swapped);
-                state.server_fin = if swapped { fin_to_server } else { fin_to_client };
+                state.server_fin = if swapped {
+                    fin_to_server
+                } else {
+                    fin_to_client
+                };
                 *conn = Conn::Http(Box::new(state));
             } else {
                 let seen = seen.saturating_add(1);
@@ -673,15 +677,14 @@ impl FlowState {
         auth::inspect(&view, &mut self.auth, out);
         // Credentials are read: the secrets of the URIs and form bodies are masked before the
         // transaction is stored (P7.1, ADR-057).
-        let form = role == Role::Request && redact::is_form(view.header("content-type"));
-        let mut headers = msg.headers;
-        redact::mask_headers(&mut headers);
-        if form
-            && let Some(preview) = body.preview.as_mut()
-            && let std::borrow::Cow::Owned(masked) = redact::mask_params(preview)
+        if let Some(preview) = body.preview.as_mut()
+            && let std::borrow::Cow::Owned(masked) =
+                redact::mask_preview(view.header("content-type"), preview)
         {
             *preview = masked;
         }
+        let mut headers = msg.headers;
+        redact::mask_headers(&mut headers);
         let message = HttpMessage {
             ts_ns: msg.ts_ns,
             end_ts_ns: msg.end_ts_ns,

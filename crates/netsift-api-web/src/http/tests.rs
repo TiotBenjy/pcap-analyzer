@@ -302,7 +302,10 @@ async fn method_counters_follow_the_search() {
         serde_json::json!({ "transactions": 1, "methods": [{ "key": "POST", "count": 1 }] })
     );
     let (_, m) = env.get("/http/headers/methods?q=cdef98").await;
-    assert_eq!(m["methods"], serde_json::json!([{ "key": "GET", "count": 1 }]));
+    assert_eq!(
+        m["methods"],
+        serde_json::json!([{ "key": "GET", "count": 1 }])
+    );
     let (status, _) = env.get("/http/methods?status=2x").await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }

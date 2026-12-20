@@ -310,7 +310,11 @@ fn previews_keep_the_first_64_kib() {
     let mut sc = Scenario::new();
     let mut s = sc.tcp_open(hosts::workstation(), hosts::web_server(), &opts(80));
     s.client_send(&request("GET", "/big", "", b""));
-    s.server_send(&response("200 OK", "Content-Type: text/html\r\n", page.as_bytes()));
+    s.server_send(&response(
+        "200 OK",
+        "Content-Type: text/html\r\n",
+        page.as_bytes(),
+    ));
     s.close();
     let txs = run(sc.packets());
     let b = &txs[0].response.as_ref().unwrap().message.body;

@@ -19,6 +19,12 @@
 //! Ordinary names never match: words have long runs of one class (`LivingRoomSensor2024A`: 35 %
 //! of changes), e-mail addresses and paths hold characters outside the set (`@`, `/`, `?` and
 //! blanks), UUIDs and MAC-based names are split into pieces shorter than [`MIN_MIXED`].
+//!
+//! A hexadecimal string of [`MIN_LONG`] characters or more (an API key, but also an MD5 or SHA
+//! digest, or a serial number written in hexadecimal) is taken for a token. This false positive
+//! is kept on purpose (P7.5): the safe side. Such a value then goes where secrets go (masked by
+//! default, served by the detail routes only) instead of being shown in clear as a name; telling
+//! a random key from a digest by its shape alone is not possible.
 
 /// Prefixes of well-known token formats.
 pub const PREFIXES: &[&str] = &[

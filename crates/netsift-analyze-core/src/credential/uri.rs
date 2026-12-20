@@ -220,6 +220,30 @@ pub fn mask_params(text: &str) -> Cow<'_, str> {
     mask_pairs(text, &QUERY, false)
 }
 
+/// True when `text` has the shape of an `application/x-www-form-urlencoded` body sent without
+/// that type: one line (a final line break aside) of at least one `name=value` pair separated by
+/// `&`, names made of letters, digits and `_ - . [ ] % + * ~`, values without blank nor control
+/// character. Used to mask (and read) forms posted with another `Content-Type` or none.
+pub fn looks_like_form(text: &str) -> bool {
+    let text = text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(text);
+    if text.is_empty() || !text.contains('=') {
+        return false;
+    }
+    let name_char = |c: char| c.is_ascii_alphanumeric() || "_-.[]%+*~".contains(c);
+    text.split('&').all(|pair| match pair.split_once('=') {
+        Some((name, value)) => {
+            !name.is_empty()
+                && name.chars().all(name_char)
+                && !value.chars().any(|c| c.is_whitespace() || c.is_control())
+        }
+        // A flag without value (`&debug&`), but not free text.
+        None => !pair.is_empty() && pair.chars().all(name_char),
+    })
+}
+
 /// Where the pairs of a part of a URI start and where a sensitive value ends.
 struct Pairs {
     /// Characters before a pair.

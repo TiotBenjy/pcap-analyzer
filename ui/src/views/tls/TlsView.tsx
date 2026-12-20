@@ -16,6 +16,7 @@ import { type BarItem, BarList } from '../../components/BarList';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { Chart } from '../../components/Chart';
+import { DonutTotal } from '../../components/DonutTotal';
 import { DataTable } from '../../components/DataTable';
 import { EmptyState } from '../../components/EmptyState';
 import { Endpoint } from '../../components/Endpoint';
@@ -41,6 +42,8 @@ import {
   suiteRowLabel,
   type TlsChartFormat,
   versionOfPie,
+  VERSIONS_CENTER_Y,
+  versionsTotal,
 } from './tlsCharts';
 import { isWeakness, suiteLabel, versionLabel, versionTone } from './tlsFormat';
 import { Timestamp } from '../../components/Timestamp';
@@ -248,6 +251,7 @@ function SessionsPanel({ sessionId, stats, oneDay }: PanelProps) {
   const wideTable = useMediaQuery(WIDE_TABLE_QUERY);
 
   const versionsOption = useMemo(() => buildVersionsOption(stats, fmt), [stats, fmt]);
+  const versionCount = versionsTotal(stats);
   const suiteItems = useMemo<BarItem[]>(() => {
     const total = stats.suites.reduce((n, x) => n + x.count, 0);
     return stats.suites.map((x) => {
@@ -337,12 +341,21 @@ function SessionsPanel({ sessionId, stats, oneDay }: PanelProps) {
     <div className="flex flex-col gap-4">
       <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))]">
         <Card title={t('views.tls.charts.versions')}>
-          <Chart
-            option={versionsOption}
-            height={CHART_HEIGHT.donut}
-            ariaLabel={t('views.tls.charts.versionsLabel')}
-            onEvents={pieEvents}
-          />
+          <div className="relative">
+            <Chart
+              option={versionsOption}
+              height={CHART_HEIGHT.donut}
+              ariaLabel={t('views.tls.charts.versionsLabel')}
+              onEvents={pieEvents}
+            />
+            {versionCount > 0 && (
+              <DonutTotal
+                value={versionCount}
+                unit={t('views.tls.charts.sessionsUnit', { count: versionCount })}
+                top={`${VERSIONS_CENTER_Y}%`}
+              />
+            )}
+          </div>
         </Card>
         <Card title={t('views.tls.charts.suites')}>
           <div className="flex flex-col gap-2">
@@ -586,11 +599,13 @@ function useSessionColumns(oneDay: boolean, wide: boolean): ColumnDef<TlsSession
 const NARROW_SIZES: Readonly<Record<string, number>> = {
   server: 150,
   sni: 120,
-  version: 72,
+  // Room for a whole "TLS 1.2" badge.
+  version: 80,
   suite: 150,
-  ja3: 90,
-  ja4: 120,
-  certificate: 180,
+  // Hashes are truncated with a copy button anyway: they give their room to the certificate.
+  ja3: 80,
+  ja4: 112,
+  certificate: 190,
 };
 
 function CertificateCell({ item }: { item: TlsSessionItem }) {

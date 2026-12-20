@@ -9,9 +9,11 @@ import { Chart } from '../../components/Chart';
 import { Endpoint } from '../../components/Endpoint';
 import { endpointTitle } from '../../components/endpointText';
 import { formatCount } from '../../lib/format';
-import { type ChartFormat, countBars, DONUT_CENTER_Y, DONUT_MAX, donutOption, METHOD_COLORS, PART_HEIGHT } from './charts';
+import { HTTP_METHOD_COLORS } from '../../charts/palette';
+import { type ChartFormat, countBars, DONUT_CENTER_Y, DONUT_MAX, donutOption, PART_HEIGHT } from './charts';
 import { displayTarget, statusTone } from './format';
 import { CaptureText } from '../../components/CaptureText';
+import { DonutTotal } from '../../components/DonutTotal';
 import { visibleText } from '../../lib/visibleText';
 
 /** Methods chart: donut up to five groups, horizontal bars beyond; total in the donut. */
@@ -33,7 +35,7 @@ export function MethodsChart({
   );
   const list = useMemo(() => counts ?? [], [counts]);
   const donut = list.length <= DONUT_MAX;
-  const option = useMemo(() => donutOption(list, METHOD_COLORS, fmt), [list, fmt]);
+  const option = useMemo(() => donutOption(list, HTTP_METHOD_COLORS, fmt), [list, fmt]);
   const total = list.reduce((s, c) => s + c.count, 0);
   if (!donut) {
     return (
@@ -56,13 +58,7 @@ export function MethodsChart({
           emptyText={t('views.http.noTransactions')}
         />
         {!loading && !error && list.length > 0 && (
-          <div
-            className="pointer-events-none absolute left-1/2 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center"
-            style={{ top: DONUT_CENTER_Y }}
-          >
-            <span className="num text-card font-semibold">{formatCount(total)}</span>
-            <span className="text-meta text-muted">{t('views.http.requests', { count: total })}</span>
-          </div>
+          <DonutTotal value={total} unit={t('views.http.requests', { count: total })} top={`${DONUT_CENTER_Y}px`} />
         )}
       </div>
     </Card>

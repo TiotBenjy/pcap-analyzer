@@ -1,7 +1,7 @@
 import type { EChartsCoreOption } from 'echarts/core';
 import type { HttpCount } from '../../api/types/HttpCount';
 import type { BarItem } from '../../components/BarList';
-import { CATEGORICAL, NEUTRAL, OTHER_COLOR } from '../../charts/palette';
+import { distinctColors, HTTP_STATUS_COLORS, NEUTRAL, OTHER_COLOR } from '../../charts/palette';
 import { escapeHtml } from '../../charts/text';
 import { CHART_HEIGHT } from '../../charts/sizes';
 import { formatShare, labelled } from '../../lib/format';
@@ -9,29 +9,6 @@ import { statusClass } from './format';
 
 // Option builders of the HTTP charts (methods, status codes, content types). Labels come from
 // the capture (hostile input): tooltips are built from escaped text only.
-
-/** Fixed colors of the method groups, shared by both HTTP views. */
-export const METHOD_COLORS: Readonly<Record<string, string>> = {
-  GET: CATEGORICAL[0],
-  POST: CATEGORICAL[1],
-  HEAD: CATEGORICAL[2],
-  OPTIONS: CATEGORICAL[3],
-  PUT: CATEGORICAL[4],
-  PATCH: CATEGORICAL[5],
-  DELETE: CATEGORICAL[6],
-  CONNECT: CATEGORICAL[6],
-  other: OTHER_COLOR,
-};
-
-/** Fixed colors of the status classes. */
-export const STATUS_CLASS_COLORS: Readonly<Record<string, string>> = {
-  '1xx': CATEGORICAL[6],
-  '2xx': CATEGORICAL[1],
-  '3xx': CATEGORICAL[0],
-  '4xx': CATEGORICAL[2],
-  '5xx': CATEGORICAL[4],
-  other: OTHER_COLOR,
-};
 
 /** Color of the bar charts (one series, no category colors: rankings are neutral); `other` is grey. */
 export const BAR_COLOR = NEUTRAL;
@@ -70,6 +47,7 @@ function tooltipLine(marker: string, label: string, value: number, total: number
 export function donutOption(counts: readonly HttpCount[], colors: Readonly<Record<string, string>>, fmt: ChartFormat): EChartsCoreOption {
   const total = counts.reduce((s, c) => s + c.count, 0);
   const names = counts.map((c) => fmt.label(c.key));
+  const partColors = distinctColors(counts.map((c) => colors[c.key] ?? OTHER_COLOR));
   return {
     tooltip: {
       trigger: 'item',
@@ -90,7 +68,7 @@ export function donutOption(counts: readonly HttpCount[], colors: Readonly<Recor
         data: counts.map((c, i) => ({
           name: names[i] ?? c.key,
           value: c.count,
-          itemStyle: { color: colors[c.key] ?? OTHER_COLOR },
+          itemStyle: { color: partColors[i] ?? OTHER_COLOR },
         })),
       },
     ],
@@ -143,7 +121,7 @@ export function statusOption(statuses: readonly HttpCount[], fmt: ChartFormat): 
       type: 'bar',
       stack: 'status',
       barMaxWidth: 28,
-      itemStyle: { color: STATUS_CLASS_COLORS[cls] ?? OTHER_COLOR },
+      itemStyle: { color: HTTP_STATUS_COLORS[cls] ?? OTHER_COLOR },
       data: sorted.map((s) => (statusClass(Number(s.key)) === cls ? s.count : '-')),
     })),
   };

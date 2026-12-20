@@ -495,6 +495,29 @@ describe('traffic chart option', () => {
     expect(option.legend).toMatchObject({ orient: 'vertical', data: ['DNS', 'TLS'], selectedMode: false });
   });
 
+  it('draws the members of a color family as one series, so that no two series share a color', () => {
+    const data = traffic();
+    data.series.push(
+      { protocol: 'quic', bytes: [10, 20, 30], packets: [1, 1, 1], total_bytes: 60, total_packets: 3 },
+      { protocol: 'dhcp', bytes: [1, 0, 0], packets: [1, 0, 0], total_bytes: 1, total_packets: 1 },
+      { protocol: 'snmp', bytes: [0, 2, 0], packets: [0, 1, 0], total_bytes: 2, total_packets: 1 },
+    );
+    const option = buildTrafficOption({
+      data,
+      selected: new Set(['dns', 'tls', 'quic', 'dhcp', 'snmp']),
+      metric: 'bytes',
+      scale: 'linear',
+      legend: 'bottom',
+      compact: false,
+      format: FORMAT,
+    }) as { series: (SeriesProbe & { color: string })[]; legend: { data: string[] } };
+    expect(option.series.map((s) => s.name)).toEqual(['DNS', 'TLS, QUIC', 'DHCP, SNMP']);
+    expect(new Set(option.series.map((s) => s.color)).size).toBe(3);
+    expect(option.series[1]?.data.map((d) => d[1])).toEqual([5010, 5020, 5030]);
+    expect(option.series[2]?.data.map((d) => d[1])).toEqual([1, 2, 0]);
+    expect(option.legend.data).toEqual(['DNS', 'TLS, QUIC', 'DHCP, SNMP']);
+  });
+
   it('uses round byte ticks only for bytes, and fewer time ticks on narrow charts', () => {
     const base = { data: traffic(), selected: new Set(['dns', 'http', 'tls'] as const), legend: 'none', format: FORMAT } as const;
     interface Axes {

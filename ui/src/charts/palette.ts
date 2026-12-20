@@ -89,6 +89,73 @@ export function rankColor(index: number): string {
   return ASSIGNABLE[index] ?? OTHER_COLOR;
 }
 
+/**
+ * Colors of the parts of one chart, so that no two parts share a color (docs/UI_GUIDELINES.md):
+ * each part keeps its own color unless an earlier part already has it; such a part takes the first
+ * color of the palette that the chart does not use yet (the grey of "Other" included, kept for one
+ * part only). Only a chart with more parts than the palette has colors keeps a repeat.
+ */
+export function distinctColors(colors: readonly string[]): string[] {
+  const taken = new Set(colors);
+  const used = new Set<string>();
+  return colors.map((color) => {
+    if (!used.has(color)) {
+      used.add(color);
+      return color;
+    }
+    const free = ASSIGNABLE.find((c) => !taken.has(c) && !used.has(c));
+    if (free === undefined) return color;
+    used.add(free);
+    return free;
+  });
+}
+
+/** HTTP method groups (`method_group` of the API), shared by both HTTP views. */
+export const HTTP_METHOD_COLORS: Readonly<Record<string, string>> = {
+  GET: CATEGORICAL[0],
+  POST: CATEGORICAL[1],
+  HEAD: CATEGORICAL[2],
+  OPTIONS: CATEGORICAL[3],
+  PUT: CATEGORICAL[4],
+  PATCH: CATEGORICAL[5],
+  // CONNECT is rarely beside DELETE; when both are in a chart, `distinctColors` separates them.
+  DELETE: CATEGORICAL[6],
+  CONNECT: CATEGORICAL[6],
+  other: OTHER_COLOR,
+};
+
+/**
+ * HTTP status classes. Success is the green of the palette; the five classes stay at least 15
+ * apart (OKLab x 100, all pairs, light and dark: palette validator), 1xx and 2xx included.
+ */
+export const HTTP_STATUS_COLORS: Readonly<Record<string, string>> = {
+  '1xx': CATEGORICAL[6],
+  '2xx': CATEGORICAL[5],
+  '3xx': CATEGORICAL[0],
+  '4xx': CATEGORICAL[2],
+  '5xx': CATEGORICAL[4],
+  other: OTHER_COLOR,
+};
+
+/** One color per TLS version (`null`: no ServerHello, grey); TLS 1.3 takes the TLS hue. */
+export function tlsVersionColor(v: number | null): string {
+  switch (v) {
+    case 0x0304:
+      return CATEGORICAL[1];
+    case 0x0303:
+      return CATEGORICAL[0];
+    case 0x0302:
+      return CATEGORICAL[3];
+    case 0x0301:
+      return CATEGORICAL[2];
+    case 0x0300:
+    case 0x0002:
+      return CATEGORICAL[4];
+    default:
+      return OTHER_COLOR;
+  }
+}
+
 /** Sequential single-hue blue scale (5 steps), light to dark, for choropleths and heatmaps. */
 export const SEQUENTIAL = ['#dbeafe', '#93c5fd', '#3b82f6', '#1d4ed8', '#1e3a8a'] as const;
 

@@ -1,29 +1,10 @@
 import type { EChartsCoreOption } from 'echarts/core';
 import type { TlsStats } from '../../api/types/TlsStats';
-import { CATEGORICAL, OTHER_COLOR, SEQUENTIAL, SEQUENTIAL_DARK } from '../../charts/palette';
+import { distinctColors, OTHER_COLOR, SEQUENTIAL, SEQUENTIAL_DARK, tlsVersionColor } from '../../charts/palette';
 import { escapeHtml, truncateMiddle } from '../../charts/text';
 import { suiteLabel } from './tlsFormat';
 
 // ECharts options of the TLS view (pure functions, unit tested).
-
-/** One color per version, fixed everywhere (TLS 1.3 takes the TLS hue of the palette). */
-export function versionColor(v: number | null): string {
-  switch (v) {
-    case 0x0304:
-      return CATEGORICAL[1];
-    case 0x0303:
-      return CATEGORICAL[0];
-    case 0x0302:
-      return CATEGORICAL[3];
-    case 0x0301:
-      return CATEGORICAL[2];
-    case 0x0300:
-    case 0x0002:
-      return CATEGORICAL[4];
-    default:
-      return OTHER_COLOR;
-  }
-}
 
 export interface TlsChartFormat {
   /** Name of a version, `null` = no ServerHello. */
@@ -51,18 +32,28 @@ function versionOfName(name: string): number | null {
   return Number.isInteger(v) ? v : null;
 }
 
+/** Vertical center of the versions donut, in percent of the chart height (its total goes there). */
+export const VERSIONS_CENTER_Y = 42;
+
+/** Sessions counted by the versions donut: the shown versions and the other ones. */
+export function versionsTotal(stats: TlsStats): number {
+  return stats.versions.reduce((n, v) => n + v.count, 0) + stats.other_versions;
+}
+
 /** Donut of the negotiated versions (top 8, then the other versions summed). */
 export function buildVersionsOption(stats: TlsStats, fmt: TlsChartFormat): EChartsCoreOption {
-  const total = stats.versions.reduce((n, v) => n + v.count, 0) + stats.other_versions;
+  const total = versionsTotal(stats);
   const label = (name: string) => (name === OTHER_VERSIONS ? fmt.other : fmt.version(versionOfName(name)));
-  const data = stats.versions.map((v) => ({
+  const parts = stats.versions.map((v) => ({
     name: v.version === null ? NO_VERSION : String(v.version),
     value: v.count,
-    itemStyle: { color: versionColor(v.version) },
+    color: tlsVersionColor(v.version),
   }));
-  if (stats.other_versions > 0) {
-    data.push({ name: OTHER_VERSIONS, value: stats.other_versions, itemStyle: { color: OTHER_COLOR } });
-  }
+  if (stats.other_versions > 0) parts.push({ name: OTHER_VERSIONS, value: stats.other_versions, color: OTHER_COLOR });
+  // No two slices of one color: no ServerHello and the folded versions are both grey, the folded
+  // "other" keeps it (colors resolved from the last slice).
+  const colors = distinctColors(parts.map((p) => p.color).reverse()).reverse();
+  const data = parts.map((p, i) => ({ name: p.name, value: p.value, itemStyle: { color: colors[i] ?? p.color } }));
   return {
     tooltip: {
       trigger: 'item',
@@ -75,7 +66,7 @@ export function buildVersionsOption(stats: TlsStats, fmt: TlsChartFormat): EChar
       {
         type: 'pie',
         radius: ['50%', '72%'],
-        center: ['50%', '42%'],
+        center: ['50%', `${VERSIONS_CENTER_Y}%`],
         label: { show: false },
         labelLine: { show: false },
         data,

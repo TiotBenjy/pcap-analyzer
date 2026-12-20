@@ -1,6 +1,6 @@
 import type { EChartsCoreOption } from 'echarts/core';
 import type { BarItem } from '../../components/BarList';
-import { NEUTRAL, OTHER_COLOR, rankColor } from '../../charts/palette';
+import { distinctColors, NEUTRAL, OTHER_COLOR, rankColor } from '../../charts/palette';
 import { escapeHtml } from '../../charts/text';
 import { formatShare, labelled } from '../../lib/format';
 
@@ -40,6 +40,7 @@ export const DONUT_CENTER_Y = 42;
 export function donutOption(entries: readonly ChartEntry[], format: (n: number) => string): EChartsCoreOption {
   const total = entries.reduce((s, e) => s + e.value, 0);
   const byName = new Map(entries.map((e) => [e.label, e.value]));
+  const colors = distinctColors(entries.map((e, i) => e.color ?? rankColor(i)));
   return {
     tooltip: {
       trigger: 'item',
@@ -58,7 +59,7 @@ export function donutOption(entries: readonly ChartEntry[], format: (n: number) 
         data: entries.map((e, i) => ({
           name: e.label,
           value: e.value,
-          itemStyle: { color: e.color ?? rankColor(i) },
+          itemStyle: { color: colors[i] ?? OTHER_COLOR },
         })),
       },
     ],

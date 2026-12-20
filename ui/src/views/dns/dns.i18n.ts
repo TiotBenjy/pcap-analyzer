@@ -24,6 +24,8 @@ export const dnsEn = {
   charts: {
     protocols: 'Protocols',
     protocolsLabel: 'Share of DNS transactions by protocol',
+    transactions_one: 'transaction',
+    transactions_other: 'transactions',
     results: 'Results',
     resultsLabel: 'DNS transactions by result',
     qtypes: 'Query types',
@@ -113,6 +115,8 @@ export const dnsFr: typeof dnsEn = {
   charts: {
     protocols: 'Protocoles',
     protocolsLabel: 'Part des transactions DNS par protocole',
+    transactions_one: 'transaction',
+    transactions_other: 'transactions',
     results: 'Résultats',
     resultsLabel: 'Transactions DNS par résultat',
     qtypes: 'Types de requête',

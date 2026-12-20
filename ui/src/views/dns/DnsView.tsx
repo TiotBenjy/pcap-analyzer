@@ -11,6 +11,7 @@ import { Badge } from '../../components/Badge';
 import { BarList } from '../../components/BarList';
 import { Card } from '../../components/Card';
 import { Chart } from '../../components/Chart';
+import { DonutTotal } from '../../components/DonutTotal';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
 import { FilterBar, type FilterOption } from '../../components/FilterBar';
@@ -224,14 +225,7 @@ function ChartsRow({ stats, loading, error, onRetry }: ChartsRowProps) {
             ariaLabel={t('views.dns.charts.protocolsLabel')}
           />
           {stats !== null && !empty && !loading && !error && (
-            <span
-              aria-hidden
-              data-testid="donut-total"
-              className="num pointer-events-none absolute left-1/2 -translate-x-1/2 -translate-y-1/2 text-card font-semibold"
-              style={{ top: `${DONUT_CENTER_Y}%` }}
-            >
-              {formatCount(stats.total)}
-            </span>
+            <DonutTotal value={stats.total} unit={t('views.dns.charts.transactions', { count: stats.total })} top={`${DONUT_CENTER_Y}%`} />
           )}
         </div>
       </Card>

@@ -7,10 +7,12 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use common::{diff, dump};
+use netsift_capture::chunkset::Opener;
+use netsift_capture::{CaptureError, CaptureInfo, PacketSource, RawPacket, ReadWarning, reader};
 use netsift_engine::watch::{
     Watch, WatchClock, WatchError, WatchObserver, WatchOutcome, WatchSettings, WatchStatus,
     folder_files,
@@ -570,6 +572,44 @@ fn copies_and_other_files_are_skipped_without_error() {
     assert_eq!(state(&catalog, &session), SessionState::Ready);
 }
 
+/// Source that cancels `cancel` once it has given a packet: the reader stops before the next one.
+struct CancelAfterFirst {
+    inner: Box<dyn PacketSource>,
+    cancel: CancelToken,
+}
+
+impl PacketSource for CancelAfterFirst {
+    fn info(&self) -> &CaptureInfo {
+        self.inner.info()
+    }
+
+    fn next_packet(&mut self) -> Result<Option<RawPacket>, CaptureError> {
+        let packet = self.inner.next_packet()?;
+        if packet.is_some() {
+            self.cancel.cancel();
+        }
+        Ok(packet)
+    }
+
+    fn bytes_read(&self) -> u64 {
+        self.inner.bytes_read()
+    }
+
+    fn warnings(&self) -> &[ReadWarning] {
+        self.inner.warnings()
+    }
+}
+
+fn cancel_after_first_packet(cancel: &CancelToken) -> Arc<Opener> {
+    let cancel = cancel.clone();
+    Arc::new(move |path: &Path| {
+        Ok(Box::new(CancelAfterFirst {
+            inner: reader::open(path)?,
+            cancel: cancel.clone(),
+        }) as Box<dyn PacketSource>)
+    })
+}
+
 #[test]
 fn stop_ends_the_watch_and_cancel_cancels_the_append() {
     let tmp = TempDir::new().unwrap();
@@ -590,24 +630,29 @@ fn stop_ends_the_watch_and_cancel_cancels_the_append() {
     assert_eq!(outcome.error, None);
     assert_eq!(outcome.status.passes, 0);
 
-    // Cancelled during an append: the session keeps what was read, incomplete.
+    // Cancelled during an append, once its first packet is read (not at its first progress: the
+    // reader may already have read the whole chunk by then): the session keeps what was read,
+    // incomplete.
     let clock = FakeClock::default();
     let l = clone(&live);
     clock.at(5, move || l.rotate(1, 5));
     let cancel = CancelToken::new();
-    let mut recorder = Recorder::default();
-    let c = cancel.clone();
-    recorder.on_progress.push(Box::new(move || c.cancel()));
-    let outcome = run(
-        &catalog,
-        &session,
-        &live.dir,
-        settings(),
-        &clock,
-        &CancelToken::new(),
-        &cancel,
-        &mut recorder,
-    );
+    let options = IngestOptions {
+        opener: Some(cancel_after_first_packet(&cancel)),
+        ..options()
+    };
+    let outcome = Watch {
+        catalog: &catalog,
+        session: &session,
+        folder: &live.dir,
+        options: &options,
+        settings: settings(),
+        clock: &clock,
+        stop: &CancelToken::new(),
+        cancel: &cancel,
+        finish: &CancelToken::new(),
+    }
+    .run(&mut Recorder::default());
     assert_eq!(outcome.error, Some(WatchError::Cancelled));
     assert!(!outcome.status.appending);
     assert_eq!(state(&catalog, &session), SessionState::Incomplete);

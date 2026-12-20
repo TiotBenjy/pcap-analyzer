@@ -658,7 +658,8 @@ impl Analyzer<MessagingRecord> for TelnetAnalyzer {
         // split `IAC IAC`, only completes one), and a transcript never exceeds `MAX_BYTES`: what
         // this segment may need, if the other shards left it. What it did not use goes back at
         // once (two atomic operations per segment): an idle shard holds nothing.
-        self.pool.top_up(data.len().saturating_mul(2).min(MAX_BYTES));
+        self.pool
+            .top_up(data.len().saturating_mul(2).min(MAX_BYTES));
         let budget = self.pool.held_mut();
         decoder.feed(data, &mut |event| {
             session.event(side, event, ctx.ts_ns, budget, out);

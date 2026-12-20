@@ -205,9 +205,10 @@ fn head_ip<T>(head: Option<&(String, T)>) -> Option<&str> {
 }
 
 /// Step 1, first part: the ends of the conversations summed per address into `network_ends`, in
-/// memory by batches of at most [`ENDS_BATCH`] addresses, each batch written in address order
+/// memory by batches of at most `batch_size` addresses ([`ENDS_BATCH`] for an import), each batch
+/// written in address order
 /// (P7.6: one upsert per end of every conversation before).
-fn sum_ends(conn: &Connection) -> Result<()> {
+pub(super) fn sum_ends(conn: &Connection, batch_size: usize) -> Result<()> {
     conn.execute("DELETE FROM network_ends", [])?;
     let mut labels = Labels::default();
     let mut upsert = conn.prepare(
@@ -248,7 +249,7 @@ fn sum_ends(conn: &Connection) -> Result<()> {
                 batch.insert(ip.to_owned(), (bytes, mask));
             }
         }
-        if batch.len() >= ENDS_BATCH {
+        if batch.len() >= batch_size {
             flush(&mut batch)?;
         }
     }
@@ -260,7 +261,7 @@ fn sum_ends(conn: &Connection) -> Result<()> {
 /// in address order, one host in memory at a time, inserted in primary key order. `rank = 0`
 /// marks the hosts seen in a conversation until step 2.
 pub(super) fn fill_hosts(conn: &Connection) -> Result<()> {
-    sum_ends(conn)?;
+    sum_ends(conn, ENDS_BATCH)?;
     let [hosts_sql, ends_sql] = MERGE_SQL;
     let mut hosts_stmt = conn.prepare(hosts_sql)?;
     let mut ends_stmt = conn.prepare(ends_sql)?;

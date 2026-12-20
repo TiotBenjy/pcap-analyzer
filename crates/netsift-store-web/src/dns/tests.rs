@@ -1016,3 +1016,128 @@ fn stats_fold_many_outcomes_and_types_in_bounded_maps() {
     assert_eq!((tally.rcodes.len(), tally.qtypes.len()), (400, 1_000));
     assert_eq!(tally.protocols.len(), 2);
 }
+
+/// The pairs (address, name) of the answers before P7.6: two passes of `json_each`, reference of
+/// [`add_resolved`].
+const FORMER_RESOLVED: &str =
+    "INSERT OR IGNORE INTO temp.dns_resolved (ip, name) SELECT ip, name FROM (
+     SELECT json_extract(a.value, '$.v') AS ip, json_extract(a.value, '$.n') AS name
+     FROM dns_messages m, json_each(m.answers) a
+     WHERE json_extract(a.value, '$.t') IN ('A', 'AAAA', 'NB')
+     UNION
+     SELECT json_extract(a.value, '$.v'), m.qname
+     FROM dns_messages m, json_each(m.answers) a
+     WHERE m.qtype IN ('A', 'AAAA') AND json_extract(a.value, '$.t') IN ('A', 'AAAA'))";
+
+/// Pairs of `temp.dns_resolved` filled by `fill`, filtered as [`resolve`] does.
+fn resolved_pairs(conn: &Connection, fill: impl FnOnce(&Connection)) -> Vec<(String, String)> {
+    conn.execute_batch(
+        "DROP TABLE IF EXISTS temp.dns_resolved;
+         CREATE TEMP TABLE dns_resolved (ip TEXT NOT NULL, name TEXT NOT NULL,
+                                         PRIMARY KEY (ip, name)) WITHOUT ROWID;",
+    )
+    .unwrap();
+    fill(conn);
+    conn.execute_batch(
+        "DELETE FROM temp.dns_resolved
+         WHERE ip IS NULL OR name IS NULL OR name = '' OR length(CAST(name AS BLOB)) > 255
+            OR ip NOT IN (SELECT ip FROM hosts);",
+    )
+    .unwrap();
+    conn.prepare("SELECT ip, name FROM temp.dns_resolved ORDER BY ip, name")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+#[test]
+fn resolved_names_match_the_former_statement_whatever_the_bounds() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut records: Vec<StoreRecord> = ["10.0.0.1", "10.0.0.2", "10.0.0.3", "2001:db8::1"]
+        .into_iter()
+        .map(|ip| host(ip, None))
+        .collect();
+    let message = |i: i64, qname: &str, qtype: &str, answers: Vec<DnsAnswerRow>| {
+        let mut r = row(T0 + i * MS, "dns", "10.0.0.9", "10.0.0.53", qname);
+        r.txid = u16::try_from(i).unwrap();
+        r.qtype = qtype.to_owned();
+        r.answers = answers;
+        StoreRecord::Dns(Box::new(r))
+    };
+    records.extend([
+        // Owner and question names, one of them beyond ASCII.
+        message(
+            1,
+            "café.example",
+            "A",
+            vec![answer("café.example", "A", "10.0.0.1")],
+        ),
+        // A CNAME chain: the owner of the address record, and the question name.
+        message(
+            2,
+            "www.example",
+            "A",
+            vec![
+                answer("www.example", "CNAME", "edge.example"),
+                answer("edge.example", "A", "10.0.0.2"),
+                answer("Edge.Example", "A", "10.0.0.2"),
+            ],
+        ),
+        message(
+            3,
+            "v6.example",
+            "AAAA",
+            vec![answer("v6.example", "AAAA", "2001:db8::1")],
+        ),
+        // NetBIOS: the owner only, the question is not an address query.
+        message(4, "WPAD", "NB", vec![answer("WPAD", "NB", "10.0.0.3")]),
+        // An address answer to another question: its owner only.
+        message(
+            5,
+            "1.0.0.10.in-addr.arpa",
+            "PTR",
+            vec![answer("x.example", "A", "10.0.0.1")],
+        ),
+        // No answer, an address that is not a host, the same pair again.
+        message(6, "empty.example", "A", Vec::new()),
+        message(
+            7,
+            "far.example",
+            "A",
+            vec![answer("far.example", "A", "198.51.100.7")],
+        ),
+        message(
+            8,
+            "café.example",
+            "A",
+            vec![answer("café.example", "A", "10.0.0.1")],
+        ),
+    ]);
+    drop(import(dir.path(), records));
+    let session = Session::open(dir.path(), OpenMode::ReadWrite).unwrap();
+    let conn = session.conn();
+    let reference = resolved_pairs(conn, |c| {
+        c.execute(FORMER_RESOLVED, []).unwrap();
+    });
+    assert!(reference.contains(&("10.0.0.1".to_owned(), "café.example".to_owned())));
+    assert_eq!(reference.len(), 7, "{reference:?}");
+    for limits in [
+        ResolvedLimits::DEFAULT,
+        // Every pair written alone, every address looked up in `hosts`.
+        ResolvedLimits {
+            batch: 1,
+            max_loaded: 0,
+        },
+        ResolvedLimits {
+            batch: 2,
+            max_loaded: 3,
+        },
+    ] {
+        let pairs = resolved_pairs(conn, |c| {
+            add_resolved_with(c, "1", "hosts", limits).unwrap();
+        });
+        assert_eq!(pairs, reference, "{limits:?}");
+    }
+}

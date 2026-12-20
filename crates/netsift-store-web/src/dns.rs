@@ -509,13 +509,14 @@ enum Kept<'c> {
 }
 
 impl<'c> Kept<'c> {
-    fn of(conn: &'c Connection, table: &str) -> Result<Self> {
+    /// The addresses of `table`, loaded when there are at most `max_loaded` of them.
+    fn of(conn: &'c Connection, table: &str, max_loaded: i64) -> Result<Self> {
         let n: i64 = conn.query_row(
             &format!("SELECT count(*) FROM (SELECT 1 FROM {table} LIMIT ?1)"),
-            [MAX_LOADED_HOSTS + 1],
+            [max_loaded.saturating_add(1)],
             |r| r.get(0),
         )?;
-        if n > MAX_LOADED_HOSTS {
+        if n > max_loaded {
             return Ok(Self::LookedUp(conn.prepare(&format!(
                 "SELECT EXISTS (SELECT 1 FROM {table} WHERE ip = ?1)"
             ))?));
@@ -541,7 +542,34 @@ impl<'c> Kept<'c> {
 /// The answers are read in one pass and decoded here (P7.6: two passes of `json_each` before,
 /// whose `json_extract` calls were most of the step `dns` after the pairs).
 fn add_resolved(conn: &Connection, scope: &str, kept: &str) -> Result<()> {
-    let mut kept = Kept::of(conn, kept)?;
+    add_resolved_with(conn, scope, kept, ResolvedLimits::DEFAULT)
+}
+
+/// Bounds of [`add_resolved`]; smaller in the tests, to go through every branch.
+#[derive(Debug, Clone, Copy)]
+struct ResolvedLimits {
+    /// Pairs (address, name) kept in memory before they are written.
+    batch: usize,
+    /// Hosts loaded in memory to test the addresses of the answers; beyond, each address is
+    /// looked up in its table.
+    max_loaded: i64,
+}
+
+impl ResolvedLimits {
+    const DEFAULT: Self = Self {
+        batch: RESOLVED_BATCH,
+        max_loaded: MAX_LOADED_HOSTS,
+    };
+}
+
+/// [`add_resolved`] with explicit bounds.
+fn add_resolved_with(
+    conn: &Connection,
+    scope: &str,
+    kept: &str,
+    limits: ResolvedLimits,
+) -> Result<()> {
+    let mut kept = Kept::of(conn, kept, limits.max_loaded)?;
     let mut insert =
         conn.prepare("INSERT OR IGNORE INTO temp.dns_resolved (ip, name) VALUES (?1, ?2)")?;
     // Pairs deduplicated here and written in key order, a batch at a time (bounded memory).
@@ -581,7 +609,7 @@ fn add_resolved(conn: &Connection, scope: &str, kept: &str) -> Result<()> {
                 batch.insert((ip.to_owned(), qname.clone()));
             }
         }
-        if batch.len() >= RESOLVED_BATCH {
+        if batch.len() >= limits.batch {
             flush(&mut batch)?;
         }
     }

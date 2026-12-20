@@ -1,4 +1,6 @@
 import { getRouteApi } from '@tanstack/react-router';
+import type { ColumnDef } from '@tanstack/react-table';
+import type { TFunction } from 'i18next';
 import { DoorOpen } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -11,8 +13,8 @@ import { useViewRange } from '../../app/timeRange';
 import { Badge } from '../../components/Badge';
 import { BarList } from '../../components/BarList';
 import { Card } from '../../components/Card';
+import { DataTable } from '../../components/DataTable';
 import { Endpoint } from '../../components/Endpoint';
-import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
 import { FilterBar } from '../../components/FilterBar';
 import { PageHeader } from '../../components/PageHeader';
@@ -197,63 +199,64 @@ function Banners({ host }: { host: HostOpenPorts }) {
   );
 }
 
+function hostColumns(t: TFunction, showNames: boolean, wide: boolean): ColumnDef<HostOpenPorts, unknown>[] {
+  // Server order (most exposed first) over pages loaded on request: no client-side sorting.
+  return [
+    {
+      id: 'host',
+      header: t('views.openPorts.table.host'),
+      size: 180,
+      enableSorting: false,
+      meta: { card: 'title' },
+      cell: ({ row }) => <Endpoint endpoint={row.original.host} show={showNames ? 'name' : 'address'} />,
+    },
+    {
+      id: 'ports',
+      header: t('views.openPorts.table.ports'),
+      size: 290,
+      enableSorting: false,
+      meta: { card: 'block' },
+      cell: ({ row }) => <Ports host={row.original} />,
+    },
+    {
+      id: 'clients',
+      header: t('views.openPorts.table.clients'),
+      size: 80,
+      enableSorting: false,
+      meta: { align: 'right', card: 'action' },
+      cell: ({ row }) =>
+        wide ? (
+          formatCount(row.original.clients)
+        ) : (
+          <span className="num text-meta font-normal text-muted">{t('views.openPorts.table.clients', { count: row.original.clients })}</span>
+        ),
+    },
+    {
+      id: 'banner',
+      header: t('views.openPorts.table.banner'),
+      size: 180,
+      enableSorting: false,
+      meta: { card: 'block' },
+      // A card leaves the line out without a banner; the table says so.
+      cell: ({ row }) => (wide || row.original.ports.some((p) => p.banner !== null) ? <Banners host={row.original} /> : null),
+    },
+  ];
+}
+
 function HostList({ hosts, showNames, filtered }: { hosts: HostOpenPorts[]; showNames: boolean; filtered: boolean }) {
   const { t } = useTranslation();
   const wide = useMediaQuery(MD_QUERY);
-  if (hosts.length === 0) {
-    return (
-      <EmptyState
-        icon={DoorOpen}
-        title={filtered ? t('views.openPorts.table.noMatch') : t('views.openPorts.table.empty')}
-      />
-    );
-  }
-  if (!wide) {
-    return (
-      <ul aria-label={t('views.openPorts.table.label')} className="divide-y divide-line">
-        {hosts.map((h) => (
-          <li key={h.host.ip} className="flex min-w-0 flex-col gap-2 px-3 py-2.5">
-            <div className="flex min-w-0 items-center justify-between gap-2">
-              <Endpoint endpoint={h.host} show={showNames ? 'name' : 'address'} />
-              <span className="num shrink-0 text-meta text-muted">
-                {t('views.openPorts.table.clients', { count: h.clients })}
-              </span>
-            </div>
-            <Ports host={h} />
-            {h.ports.some((p) => p.banner !== null) && <Banners host={h} />}
-          </li>
-        ))}
-      </ul>
-    );
-  }
+  const columns = useMemo(() => hostColumns(t, showNames, wide), [t, showNames, wide]);
   return (
-    <div className="relative min-w-0 overflow-x-auto">
-      <table aria-label={t('views.openPorts.table.label')} className="w-full table-fixed border-collapse text-table">
-        <thead>
-          <tr className="border-b border-line text-left text-meta text-muted">
-            <th scope="col" className="w-[28%] px-3 py-2 font-medium sm:px-4">{t('views.openPorts.table.host')}</th>
-            <th scope="col" className="px-3 py-2 font-medium">{t('views.openPorts.table.ports')}</th>
-            <th scope="col" className="w-24 px-3 py-2 text-right font-medium">{t('views.openPorts.table.clients')}</th>
-            <th scope="col" className="w-[26%] px-3 py-2 font-medium sm:pr-4">{t('views.openPorts.table.banner')}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {hosts.map((h) => (
-            <tr key={h.host.ip} className="border-b border-line align-top last:border-b-0">
-              <td className="px-3 py-2 sm:px-4">
-                <Endpoint endpoint={h.host} show={showNames ? 'name' : 'address'} />
-              </td>
-              <td className="px-3 py-2">
-                <Ports host={h} />
-              </td>
-              <td className="num px-3 py-2 text-right">{formatCount(h.clients)}</td>
-              <td className="min-w-0 px-3 py-2 sm:pr-4">
-                <Banners host={h} />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <DataTable
+      columns={columns}
+      data={hosts}
+      getRowId={(h) => h.host.ip}
+      ariaLabel={t('views.openPorts.table.label')}
+      emptyText={filtered ? t('views.openPorts.table.noMatch') : t('views.openPorts.table.empty')}
+      emptyIcon={DoorOpen}
+      maxHeight={720}
+      cards
+    />
   );
 }

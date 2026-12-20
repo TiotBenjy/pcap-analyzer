@@ -115,6 +115,25 @@ it('switches to the authentications tab without exposing any secret', async () =
   expect(document.body.textContent ?? '').not.toMatch(/hashcat|NTLMSSP|[0-9a-f]{32}/i);
 });
 
+it('draws cards below 768 px: count on the first line, client to server, domain and account', async () => {
+  setViewportWide(false);
+  const user = setupUser();
+  renderApp(`/sessions/${ID}/smb`);
+  const announces = await screen.findByRole('list', { name: 'Host announcements' });
+  const card = within(within(announces).getAllByRole('listitem')[0] as HTMLElement);
+  expect(card.getByText('FILESRV01')).toBeInTheDocument();
+  expect(card.getByText('2 times')).toBeInTheDocument();
+  expect(card.getByText('Master browser')).toBeInTheDocument();
+  expect(screen.queryByRole('table')).toBeNull();
+
+  await user.click(screen.getByRole('radio', { name: /Authentications/ }));
+  const sessions = await screen.findByRole('list', { name: 'SMB authentications' });
+  const first = within(within(sessions).getAllByRole('listitem')[0] as HTMLElement);
+  expect(first.getByText('192.168.1.10')).toBeInTheDocument();
+  expect(first.getByText('192.168.1.20')).toBeInTheDocument();
+  expect(first.getByText('CORP / alice')).toBeInTheDocument();
+});
+
 it('summarizes the files and the encrypted sessions', async () => {
   vi.mocked(smbApi.getSmbStats).mockResolvedValue(
     stats({ file_count: 7, stored_file_count: 5, incomplete_file_count: 2, encrypted_session_count: 1 }),

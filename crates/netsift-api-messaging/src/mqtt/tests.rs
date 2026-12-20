@@ -587,3 +587,50 @@ async fn websocket_and_tls() {
     let creds = env.ok("/credentials?protocol=mqtt").await;
     assert_eq!(total(&creds), 2);
 }
+
+#[tokio::test]
+async fn a_token_user_name_is_served_by_the_detail_only() {
+    let mut sc = Scenario::new();
+    let start = sc.now();
+    mqtt::token_sessions(
+        &mut sc,
+        mqtt::mqtt_hosts::sensor(),
+        mqtt::mqtt_hosts::broker(),
+        "tk-pass-fixture",
+    );
+    let end = last_ts(&sc);
+    let env = Env::import(&sc, vec![(start, end)]);
+    for rel in [
+        "/mqtt/connections?limit=100",
+        "/mqtt/clients",
+        "/mqtt/brokers",
+        "/mqtt/signals",
+        "/mqtt/stats",
+        "/mqtt/connections?q=eyJ",
+        "/credentials?limit=100",
+    ] {
+        let (_, raw) = env.get(rel).await;
+        let text = raw.to_string();
+        assert!(
+            !text.contains(mqtt::USERNAME_JWT) && !text.contains(mqtt::USERNAME_TOKEN),
+            "{rel}: {text}"
+        );
+    }
+    let list = env.ok("/mqtt/connections?limit=100").await;
+    let items = list["items"].as_array().unwrap();
+    let jwt = items.iter().find(|c| c["client_id"] == "thermo-7").unwrap();
+    assert_eq!(jwt["username"], Value::Null);
+    assert_eq!(jwt["username_token"], true);
+    assert_eq!(jwt["signals"], serde_json::json!(["cleartext-credentials"]));
+    let plain = items.iter().find(|c| c["client_id"] == "thermo-8").unwrap();
+    assert_eq!(plain["username"], "thermo-8");
+    assert_eq!(plain["username_token"], false);
+    let flow = jwt["flow_id"].as_i64().unwrap();
+    let detail = env.ok(&format!("/mqtt/connections/{flow}")).await;
+    assert_eq!(detail["username_token"], mqtt::USERNAME_JWT);
+    assert_eq!(detail["password"], Value::Null);
+    let signal = env
+        .ok("/mqtt/connections?signal=cleartext-credentials")
+        .await;
+    assert_eq!(total(&signal), 3);
+}

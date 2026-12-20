@@ -47,6 +47,7 @@ fn connection_row(c: MqttConnection) -> MqttConnectionRow {
         server_keep_alive: c.server_keep_alive,
         session_expiry: c.session_expiry,
         username: c.username,
+        username_token: c.username_token,
         password: c.password,
         password_len: c.password_len,
         auth_method: c.auth_method,

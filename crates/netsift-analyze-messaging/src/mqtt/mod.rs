@@ -361,7 +361,11 @@ pub struct MqttConnection {
     pub keep_alive: Option<u16>,
     pub server_keep_alive: Option<u16>,
     pub session_expiry: Option<u32>,
+    /// User name, `None` when it has the shape of a token (then in [`Self::username_token`]).
     pub username: Option<String>,
+    /// User name that has the shape of a token (`netsift_analyze_core::credential::token`, P7.1,
+    /// ADR-057): a secret, kept apart from the user name. Sensitive.
+    pub username_token: Option<String>,
     /// Password (UTF-8 text, else `hex:` and its hexadecimal). Sensitive.
     pub password: Option<String>,
     pub password_len: Option<u32>,
@@ -414,6 +418,10 @@ impl fmt::Debug for MqttConnection {
             .field("version", &self.version)
             .field("client_id", &self.client_id)
             .field("username", &self.username)
+            .field(
+                "username_token",
+                &self.username_token.as_ref().map(|_| "<redacted>"),
+            )
             .field("password", &self.password.as_ref().map(|_| "<redacted>"))
             .field("login", &self.login)
             .field("end_kind", &self.end_kind)

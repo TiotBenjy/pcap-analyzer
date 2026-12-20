@@ -1,4 +1,5 @@
-//! MQTT view: every `QoS`, 5.0 aliases, public broker, rejected logins, then periodic rounds.
+//! MQTT view: every `QoS`, 5.0 aliases, public broker, rejected logins, tokens sent as the user
+//! name, then periodic rounds.
 
 use netsift_fixtures::Packet;
 use netsift_fixtures::scenario::Scenario;
@@ -19,11 +20,19 @@ pub(super) const SHOWCASE: Showcase = Showcase {
 
 /// MQTT connections of the MQTT view (`netsift_fixtures::mqtt`): the showcase once (every `QoS`,
 /// 5.0 aliases, anonymous public broker, `#` subscription, rejected logins, large message,
-/// connection picked up in the middle), then a round every `MQTT_EVERY_SECONDS` over the
+/// connection picked up in the middle), the token sessions, then a round every `MQTT_EVERY_SECONDS` over the
 /// `seconds` following `start`, merged into `packets`.
 fn add(packets: &mut Vec<Packet>, start: i64, seconds: i64) {
     let mut sc = Scenario::starting_at(start + 4 * NS_PER_SEC).with_seed(0x4d51_5454);
     netsift_fixtures::mqtt::mqtt_showcase(&mut sc);
+    // Access tokens sent as the user name (P7.1): badge and masked field of the detail.
+    sc.advance(NS_PER_SEC);
+    netsift_fixtures::mqtt::token_sessions(
+        &mut sc,
+        netsift_fixtures::mqtt::mqtt_hosts::sensor(),
+        netsift_fixtures::mqtt::mqtt_hosts::broker(),
+        "thermo-demo-pass",
+    );
     let mut round = 0;
     loop {
         sc.advance(MQTT_EVERY_SECONDS * NS_PER_SEC);
@@ -53,6 +62,7 @@ fn check(session: &netsift_store::Session) {
         .unwrap();
     assert!(connections > 20, "{connections}");
     assert_eq!(rejected, 6);
-    assert_eq!(creds, 11);
+    // 11 of the showcase and rounds, 3 of the token sessions.
+    assert_eq!(creds, 14);
     assert!(topics > 15, "{topics}");
 }

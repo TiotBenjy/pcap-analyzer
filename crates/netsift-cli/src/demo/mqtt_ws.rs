@@ -20,6 +20,13 @@ pub(super) const SHOWCASE: Showcase = Showcase {
 fn add(packets: &mut Vec<Packet>, start: i64, _seconds: i64) {
     let mut sc = Scenario::starting_at(start + 6 * NS_PER_SEC).with_seed(0x5753_4d51);
     netsift_fixtures::mqtt_ws::mqtt_ws_showcase(&mut sc);
+    // Signature and token in the WebSocket query and the user name (P7.1), masked.
+    sc.advance(NS_PER_SEC);
+    netsift_fixtures::mqtt_ws::authorizer_ws(
+        &mut sc,
+        netsift_fixtures::mqtt_ws::ws_hosts::device(),
+        netsift_fixtures::mqtt::mqtt_hosts::broker(),
+    );
     packets.extend(sc.into_packets());
     packets.sort_by_key(|p| p.ts_ns);
 }
@@ -39,6 +46,7 @@ fn check(session: &netsift_store::Session) {
         )
         .unwrap();
     let want = netsift_fixtures::mqtt_ws::WS_SHOWCASE;
-    assert_eq!(u64::try_from(ws).unwrap(), want.ws_connections);
+    // Plus the custom authorizer session.
+    assert_eq!(u64::try_from(ws).unwrap(), want.ws_connections + 1);
     assert_eq!(u64::try_from(tls).unwrap(), want.tls_sessions);
 }

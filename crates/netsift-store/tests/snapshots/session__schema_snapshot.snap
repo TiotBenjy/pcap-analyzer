@@ -1059,7 +1059,8 @@ CREATE TABLE mqtt_connections (
     protocol_errors    INTEGER NOT NULL DEFAULT 0,
     gaps               INTEGER NOT NULL DEFAULT 0,
     state_dropped      INTEGER NOT NULL DEFAULT 0   -- topics, aliases, subscriptions not kept (memory budget)
-);
+, username_token INTEGER NOT NULL DEFAULT 0
+    CHECK (username_token IN (0, 1)));
 
 -- index mqtt_connections_broker
 CREATE INDEX mqtt_connections_broker ON mqtt_connections (server_ip, server_port, transport);
@@ -1205,6 +1206,12 @@ CREATE INDEX mqtt_topics_parent ON mqtt_topics (parent, name);
 
 -- index mqtt_topics_seq
 CREATE INDEX mqtt_topics_seq ON mqtt_topics (parent, seq);
+
+-- table mqtt_username_tokens
+CREATE TABLE mqtt_username_tokens (
+    flow_id INTEGER PRIMARY KEY,                    -- mqtt_connections.flow_id
+    token   TEXT NOT NULL
+);
 
 -- table mqttsn_discovery
 CREATE TABLE mqttsn_discovery (

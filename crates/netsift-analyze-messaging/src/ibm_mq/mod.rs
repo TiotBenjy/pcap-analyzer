@@ -494,8 +494,8 @@ struct Run {
     end: usize,
 }
 
-/// Data of a flow not decided yet.
-#[derive(Debug, Default)]
+/// Data of a flow not decided yet. `Debug` gives the sizes of the data, never its bytes.
+#[derive(Default)]
 struct Probe {
     /// `ToServer`, then `ToClient`.
     data: [Vec<u8>; 2],
@@ -503,6 +503,21 @@ struct Probe {
     segments: usize,
     /// Bytes charged to the probe budget of the shard: data and [`RUN_COST`] per run.
     charged: usize,
+}
+
+impl fmt::Debug for Probe {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [to_server, to_client] = &self.data;
+        f.debug_struct("Probe")
+            .field(
+                "data",
+                &format_args!("<{} + {} bytes>", to_server.len(), to_client.len()),
+            )
+            .field("runs", &self.runs)
+            .field("segments", &self.segments)
+            .field("charged", &self.charged)
+            .finish()
+    }
 }
 
 /// Bytes charged for one run of a probe besides its data.

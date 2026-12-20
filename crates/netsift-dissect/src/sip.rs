@@ -24,6 +24,9 @@ pub const MAX_MESSAGE: usize = 64 * 1024;
 pub const MAX_HEADERS: usize = 64;
 /// Longest extracted field value, in bytes (cut on a character boundary).
 pub const MAX_FIELD: usize = 512;
+/// Longest header value read, in bytes (a little more than a field, for the trimming); a value
+/// of this length may have been cut.
+const MAX_VALUE: usize = MAX_FIELD + 4;
 /// Longest Call-ID kept, in bytes.
 pub const MAX_CALL_ID: usize = 256;
 /// Bytes of the message kept as raw text for display.
@@ -267,13 +270,14 @@ pub fn parse(data: &[u8]) -> Option<SipMessage> {
     let start = start_line(trim_cr(window.get(..first_end)?))?;
     let (raw, raw_truncated) = raw_text(data, MAX_RAW);
     let raw = redact_auth(&raw);
-    // URI passwords of the head (start line and headers), never of the body.
+    // URI passwords of the head (start line and headers), never of the body. A head without its
+    // empty line was cut (bound of the raw text, cut datagram): its last URI may be cut too.
     let raw = match raw.find("\n\n") {
         Some(end) => {
             let (head, body) = raw.split_at(end);
             format!("{}{body}", mask_uri_passwords(head))
         }
-        None => mask_uri_passwords(&raw),
+        None => mask_cut_uri_passwords(&raw),
     };
     let mut msg = SipMessage {
         start,
@@ -299,30 +303,22 @@ pub fn parse(data: &[u8]) -> Option<SipMessage> {
         raw_truncated,
     };
     // A head without its final empty line (cut datagram) is read up to its end.
-    let head = split_head(window).unwrap_or(Head {
+    let complete = split_head(window);
+    let head_complete = complete.is_some();
+    let head = complete.unwrap_or(Head {
         first_end,
         headers_end: window.len(),
         body_start: window.len(),
     });
     let headers = collect_headers(head.header_lines(window), &mut msg.headers_truncated);
-    for (name, value) in &headers {
-        apply_header(&mut msg, name, value);
-    }
     // A password in a SIP URI (`sip:user:password@host`, RFC 3261 section 19.1.1) is masked in
-    // every extracted URI.
-    for uri in [
-        msg.from.uri.as_mut(),
-        msg.to.uri.as_mut(),
-        msg.contact.as_mut(),
-        msg.auth.as_mut().and_then(|a| a.uri.as_mut()),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        *uri = mask_uri_passwords(uri);
-    }
-    if let StartLine::Request { uri, .. } = &mut msg.start {
-        *uri = mask_uri_passwords(uri);
+    // every extracted URI (`name_addr`, `digest_params`, `start_line`), before any cut. A value
+    // may itself have been cut: at the bound of `collect_headers`, or as the last header of a
+    // head without its empty line.
+    let last = headers.len().saturating_sub(1);
+    for (i, (name, value)) in headers.iter().enumerate() {
+        let cut = value.len() >= MAX_VALUE || (!head_complete && i == last);
+        apply_header(&mut msg, name, value, cut);
     }
     let body = window.get(head.body_start..).unwrap_or_default();
     let body = match msg.content_length {
@@ -450,7 +446,7 @@ fn collect_headers<'a>(
                 continue;
             }
             if let Some((_, value)) = out.last_mut() {
-                let room = (MAX_FIELD + 4).saturating_sub(value.len());
+                let room = MAX_VALUE.saturating_sub(value.len());
                 if room > 1 {
                     value.push(b' ');
                     let more = line.trim_ascii();
@@ -473,7 +469,7 @@ fn collect_headers<'a>(
         skipping = false;
         let name = String::from_utf8_lossy(name).to_ascii_lowercase();
         let value = value
-            .get(..value.len().min(MAX_FIELD + 4))
+            .get(..value.len().min(MAX_VALUE))
             .unwrap_or_default()
             .to_vec();
         out.push((name, value));
@@ -494,7 +490,7 @@ fn split_header(line: &[u8]) -> Option<(&[u8], &[u8])> {
 }
 
 /// Applies one header to the message. The first occurrence of a header wins.
-fn apply_header(msg: &mut SipMessage, name: &str, value: &[u8]) {
+fn apply_header(msg: &mut SipMessage, name: &str, value: &[u8], cut: bool) {
     let text = || field(value, MAX_FIELD);
     match name {
         "call-id" | "i" => {
@@ -504,12 +500,12 @@ fn apply_header(msg: &mut SipMessage, name: &str, value: &[u8]) {
         }
         "from" | "f" => {
             if msg.from.uri.is_none() && msg.from.name.is_none() {
-                msg.from = name_addr(value);
+                msg.from = name_addr(value, cut);
             }
         }
         "to" | "t" => {
             if msg.to.uri.is_none() && msg.to.name.is_none() {
-                msg.to = name_addr(value);
+                msg.to = name_addr(value, cut);
             }
         }
         "cseq" => {
@@ -527,7 +523,7 @@ fn apply_header(msg: &mut SipMessage, name: &str, value: &[u8]) {
                 msg.contact = if value.trim_ascii() == b"*" {
                     Some("*".to_owned())
                 } else {
-                    name_addr(value).uri
+                    name_addr(value, cut).uri
                 };
             }
         }
@@ -608,7 +604,7 @@ fn start_line(line: &[u8]) -> Option<StartLine> {
     }
     Some(StartLine::Request {
         method,
-        uri: field(uri.as_bytes(), MAX_FIELD)?,
+        uri: field(mask_uri_passwords(uri).as_bytes(), MAX_FIELD)?,
     })
 }
 
@@ -635,7 +631,8 @@ fn is_token_char(b: u8) -> bool {
 }
 
 /// `From` / `To` / `Contact` value: `"Name" <uri>;tag=x`, `Name <uri>;tag=x` or `uri;tag=x`.
-fn name_addr(value: &[u8]) -> NameAddr {
+/// `cut`: the value may have been cut at its end (see [`mask_cut_uri_passwords`]).
+fn name_addr(value: &[u8], cut: bool) -> NameAddr {
     let text = String::from_utf8_lossy(value);
     let text = text.trim();
     let (name, rest) = if let Some(quoted) = text.strip_prefix('"') {
@@ -647,23 +644,34 @@ fn name_addr(value: &[u8]) -> NameAddr {
     } else {
         (None, text)
     };
+    // The password of the URI is masked before the URI is split from its parameters: a `;` or `,`
+    // of a password is not one of their separators. Only a URI that runs to the end of the value
+    // (no closing `>`) can have been cut.
     let (name, uri, params) = match (rest.find('<'), rest.find('>')) {
         (Some(open), Some(close)) if open < close => {
             let display = rest.get(..open).unwrap_or_default().trim();
             let name = name.or_else(|| (!display.is_empty()).then(|| display.to_owned()));
+            let uri = rest.get(open.saturating_add(1)..close).unwrap_or_default();
             (
                 name,
-                rest.get(open.saturating_add(1)..close).unwrap_or_default(),
-                rest.get(close.saturating_add(1)..).unwrap_or_default(),
+                mask_uri_passwords(uri),
+                rest.get(close.saturating_add(1)..)
+                    .unwrap_or_default()
+                    .to_owned(),
             )
         }
         _ => {
             let rest = rest.trim();
-            let cut = rest.find(';').unwrap_or(rest.len());
+            let rest = if cut {
+                mask_cut_uri_passwords(rest)
+            } else {
+                mask_uri_passwords(rest)
+            };
+            let at = rest.find(';').unwrap_or(rest.len());
             (
                 name,
-                rest.get(..cut).unwrap_or_default(),
-                rest.get(cut..).unwrap_or_default(),
+                rest.get(..at).unwrap_or_default().to_owned(),
+                rest.get(at..).unwrap_or_default().to_owned(),
             )
         }
     };
@@ -718,12 +726,32 @@ struct DigestParams {
     qop: Option<String>,
 }
 
-/// One `key=value` parameter of an authentication header: lower-case key, unescaped value, and
-/// whether the value was quoted.
+/// One `key=value` parameter of an authentication header: lower-case key, unescaped value,
+/// whether the value was quoted, and whether its closing quote was found.
 struct AuthParam {
     key: String,
     value: String,
     quoted: bool,
+    closed: bool,
+}
+
+impl AuthParam {
+    /// The key is a token (RFC 3261 section 25.1): anything else is the rest of a malformed
+    /// header (`response "abc", nonce=...` reads as one key), never shown.
+    fn key_is_token(&self) -> bool {
+        !self.key.is_empty() && self.key.bytes().all(is_token_char)
+    }
+
+    /// The value is what it claims to be: a quoted string with its closing quote, or a value
+    /// without `=` nor `"`. Otherwise it swallowed the following parameters of a malformed header
+    /// (`username="alice, response=...`, `username=alice;response=...`).
+    fn is_sound(&self) -> bool {
+        if self.quoted {
+            self.closed
+        } else {
+            !self.value.contains(['=', '"'])
+        }
+    }
 }
 
 /// Scheme and parameters of an authentication header value (`Digest k=v, k="v", ...`), at most
@@ -751,10 +779,11 @@ fn auth_params(text: &str) -> (&str, Vec<AuthParam>, bool) {
             .get(eq.saturating_add(1)..)
             .unwrap_or_default()
             .trim_start();
-        let (value, quoted) = if let Some(quoted) = rest.strip_prefix('"') {
+        let (value, quoted, closed) = if let Some(quoted) = rest.strip_prefix('"') {
             let end = closing_quote(quoted);
+            let closed = end < quoted.len();
             rest = quoted.get(end.saturating_add(1)..).unwrap_or_default();
-            (unescape(quoted.get(..end).unwrap_or(quoted)), true)
+            (unescape(quoted.get(..end).unwrap_or(quoted)), true, closed)
         } else {
             // A token ends at a comma or a blank: `username=alice response=abc` is two parameters.
             let end = rest
@@ -762,9 +791,14 @@ fn auth_params(text: &str) -> (&str, Vec<AuthParam>, bool) {
                 .unwrap_or(rest.len());
             let v = rest.get(..end).unwrap_or_default().to_owned();
             rest = rest.get(end..).unwrap_or_default();
-            (v, false)
+            (v, false, true)
         };
-        out.push(AuthParam { key, value, quoted });
+        out.push(AuthParam {
+            key,
+            value,
+            quoted,
+            closed,
+        });
     }
     (scheme, out, false)
 }
@@ -777,7 +811,7 @@ fn digest_params(value: &[u8]) -> Option<DigestParams> {
         return None;
     }
     let mut out = DigestParams::default();
-    for p in params {
+    for p in params.into_iter().filter(AuthParam::is_sound) {
         let slot = match p.key.as_str() {
             "username" => &mut out.username,
             "realm" => &mut out.realm,
@@ -787,7 +821,11 @@ fn digest_params(value: &[u8]) -> Option<DigestParams> {
             _ => continue,
         };
         if slot.is_none() {
-            *slot = field(p.value.as_bytes(), MAX_FIELD);
+            *slot = if p.key == "uri" {
+                field(mask_uri_passwords(&p.value).as_bytes(), MAX_FIELD)
+            } else {
+                field(p.value.as_bytes(), MAX_FIELD)
+            };
         }
     }
     Some(out)
@@ -869,9 +907,22 @@ pub fn raw_text(data: &[u8], max: usize) -> (String, bool) {
 }
 
 /// `text` with the password of every `sip:` / `sips:` URI masked: `sip:alice:secret@host`
-/// becomes `sip:alice:<masked>@host`. The user part ends at `@`; a URI without `@` before its
-/// end (`;`, `?`, `>`, `,`, a quote or a blank) has no user part.
+/// becomes `sip:alice:<masked>@host`. A blank, `<`, `>` or `"` ends a URI; the user part ends at
+/// the last `@` before that end, so a password holding `;`, `?` or `,` (RFC 3261 section 25.1)
+/// is masked whole. A URI without `@` before its end has no user part.
 pub fn mask_uri_passwords(text: &str) -> String {
+    mask_uris(text, false)
+}
+
+/// [`mask_uri_passwords`] for a text that may have been cut at its end (a bound, a cut
+/// datagram): a URI that runs to the end of the text without its `@` may be a user part whose
+/// password was cut short, and is masked from its first colon. A `host:port` at the very end of
+/// such a text is masked too (a port lost, never a password shown).
+pub fn mask_cut_uri_passwords(text: &str) -> String {
+    mask_uris(text, true)
+}
+
+fn mask_uris(text: &str, cut: bool) -> String {
     let lower = text.to_ascii_lowercase();
     let mut out = String::with_capacity(text.len());
     let mut done = 0usize;
@@ -889,13 +940,20 @@ pub fn mask_uri_passwords(text: &str) -> String {
         };
         let user_start = at.saturating_add(scheme);
         let rest = text.get(user_start..).unwrap_or_default();
-        let end = rest
-            .find(|c: char| {
-                matches!(c, '@' | ';' | '?' | '>' | ',' | '"' | '<') || c.is_whitespace()
-            })
+        // Blanks, `<`, `>` and `"` always end a URI; `;`, `?` and `,` may be in a password
+        // (RFC 3261 section 25.1), so they end the user part only without a later `@`.
+        let strong = rest
+            .find(|c: char| matches!(c, '>' | '"' | '<') || c.is_whitespace())
             .unwrap_or(rest.len());
+        let window = rest.get(..strong).unwrap_or_default();
+        let (end, mask) = match window.rfind('@') {
+            Some(at_sign) => (at_sign, true),
+            // A cut text without `@`: the password may run to its end.
+            None if cut && strong == rest.len() => (strong, true),
+            None => (window.find([';', '?', ',']).unwrap_or(strong), false),
+        };
         search = user_start.saturating_add(end);
-        if !rest.get(end..).unwrap_or_default().starts_with('@') {
+        if !mask {
             continue;
         }
         let Some(colon) = rest.get(..end).and_then(|u| u.find(':')) else {
@@ -952,7 +1010,9 @@ fn redact_auth_value(name: &str, value: &str) -> String {
     let mut parts: Vec<String> = params
         .iter()
         .map(|p| {
-            if !KEPT_AUTH_PARAMS.contains(&p.key.as_str()) {
+            if !p.key_is_token() {
+                MASK.to_owned()
+            } else if !KEPT_AUTH_PARAMS.contains(&p.key.as_str()) || !p.is_sound() {
                 format!("{}={MASK}", p.key)
             } else if p.quoted {
                 format!(

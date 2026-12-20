@@ -263,6 +263,44 @@ pub fn plain_ws(sc: &mut Scenario, client: Host, broker: Host) {
     s.close();
 }
 
+/// Secrets of [`authorizer_ws`] (P7.1): signatures and tokens of the WebSocket query and of the
+/// user name.
+pub const AUTHORIZER_SECRETS: &[&str] = &[
+    "ws-sig-5e7a91",
+    "ws-token-c4d2",
+    "user-sig-7f3b",
+    "user-token-1a9c",
+];
+
+/// A device behind an AWS `IoT` custom authorizer over WebSocket on [`WS_PORT`] (P7.1): the query
+/// of the Upgrade request and the user name both carry a signature and a token
+/// ([`AUTHORIZER_SECRETS`]); no password. Client `thermo-ws`.
+pub fn authorizer_ws(sc: &mut Scenario, client: Host, broker: Host) {
+    let m = Mqtt::V311;
+    let mut k = Keys(17);
+    let mut s = sc.tcp_open(client, broker, &TcpOptions::new(WS_PORT));
+    s.client_send(&ws::request(
+        "/mqtt?x-amz-customauthorizer-name=plant&X-Amz-Signature=ws-sig-5e7a91\
+         &token=ws-token-c4d2",
+        "broker.lan:9001",
+        &["mqtt"],
+        None,
+    ));
+    s.server_send(&ws::response(Some("mqtt"), None));
+    let user = "thermo-ws?x-amz-customauthorizer-name=plant\
+                &x-amz-customauthorizer-signature=user-sig-7f3b&token=user-token-1a9c";
+    s.client_send(&ws::binary(
+        k.next(),
+        &ConnectSpec::v311("thermo-ws").login(user, None).encode(),
+    ));
+    s.server_send(&ws::binary(None, &m.connack(false, 0, None)));
+    s.client_send(&ws::binary(
+        k.next(),
+        &m.publish("plant/thermo/humidity", b"40"),
+    ));
+    s.close();
+}
+
 /// Traffic that is not MQTT over WebSocket: a chat WebSocket with text messages on port 8080, a
 /// WebSocket whose first binary message is not a CONNECT, and an ordinary HTTP GET.
 pub fn not_mqtt_ws(sc: &mut Scenario, client: Host, server: Host) {

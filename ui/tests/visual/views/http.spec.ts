@@ -21,8 +21,41 @@ async function httpData({ page, D, view }: ShotContext): Promise<void> {
   await page.waitForLoadState('networkidle');
 }
 
-defineShots({
-  http: { path: sessionView('http'), check: httpData },
-  'http-range': { path: async (page) => rangedPath(page, 'http') },
-  'http-headers': { path: sessionView('http-headers'), check: httpData },
-});
+/** Secrets of the URIs, headers and forms of the demo (fake fixture values, P7.1), masked before storage. */
+const QUERY_SECRETS = [
+  'q-hunter2-7c1d',
+  'form-s3cret-9e4a',
+  'tok-3f9b1c77a2',
+  'ref-pass-55e0',
+  'loc-token-a81f',
+  'ui-pass-6b2e',
+  'js-0a1b2c3d4e',
+  'semi-pw-3d71',
+  'refresh-tk-90ab',
+];
+
+/** The long request whose authority, path parameter and query carry masked secrets, unfolded. */
+async function maskedUri({ page, D }: ShotContext): Promise<void> {
+  const list = page.getByRole('list', { name: filled(D.views.http.listLabel) });
+  await expect(list).toBeVisible();
+  const before = (await page.getByTestId('http-row-count').textContent()) ?? '';
+  await page.getByRole('searchbox').fill('checkout');
+  await expect(page.getByTestId('http-row-count')).not.toHaveText(before);
+  await list.getByRole('button', { expanded: false }).first().click();
+  await expect(page.getByRole('table', { name: D.views.http.detail.requestHeaders }).first()).toBeVisible();
+  await expect(list.getByText('jsessionid=<masked>', { exact: false }).first()).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await list.getByRole('button', { expanded: true }).first().evaluate((el) => {
+    el.scrollIntoView({ block: 'start' });
+  });
+}
+
+defineShots(
+  {
+    http: { path: sessionView('http'), check: httpData },
+    'http-range': { path: async (page) => rangedPath(page, 'http') },
+    'http-headers': { path: sessionView('http-headers'), check: httpData },
+    'http-masked': { path: sessionView('http'), check: maskedUri },
+  },
+  { secrets: QUERY_SECRETS },
+);

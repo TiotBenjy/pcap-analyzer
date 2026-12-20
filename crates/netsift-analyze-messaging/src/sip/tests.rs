@@ -250,3 +250,33 @@ fn sip_off_port_5060_is_recognized_by_content() {
     netsift_fixtures::detection::look_alikes(&mut sc, a, b);
     assert_eq!(run(&sc).0.len(), 0);
 }
+
+#[test]
+fn malformed_messages_never_keep_a_secret() {
+    let mut sc = Scenario::new();
+    fx::sip_malformed_secrets(&mut sc, &fx::alice_phone(), &fx::pbx_party());
+    let (sip, creds) = run(&sc);
+    assert_eq!(sip.len(), 5, "every message is recorded");
+    let long = sip
+        .iter()
+        .find(|r| r.message.raw_truncated)
+        .expect("the long message is cut");
+    assert!(
+        long.message.raw.ends_with("Reply-To: <sip:201:<masked>"),
+        "{}",
+        long.message.raw
+    );
+    for r in &sip {
+        let shown = format!("{:?} {} {:?}", r, r.message.raw, r.message.start);
+        for secret in fx::MALFORMED_SECRETS {
+            // A bound may leave a prefix of a secret: none of five characters or more shows.
+            assert!(!shown.contains(&secret[..5]), "{secret}: {shown}");
+        }
+    }
+    for c in &creds {
+        let shown = format!("{:?} {:?} {:?}", c.username, c.secret, c.details);
+        for secret in fx::MALFORMED_SECRETS {
+            assert!(!shown.contains(&secret[..5]), "{secret}: {shown}");
+        }
+    }
+}

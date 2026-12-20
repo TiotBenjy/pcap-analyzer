@@ -18,6 +18,56 @@ Analyseur `http` sur le flux TCP réassemblé (détection par contenu, pas seule
   (magic) et par en-tête, les deux conservés.
 - Émet `WebRecord::Credential` pour Authorization Basic et formulaires (champs `pass`, `pwd`, `password`...),
   utilisé par l'onglet Credentials.
+- Secrets des URI masqués **avant stockage** (P7.1, ADR-057, `netsift_analyze_core::credential::uri`, appliqué
+  par `http::redact`) : dans la cible de la requête (`uri`, `query` et leur index FTS), dans les valeurs des
+  en-têtes `Referer`, `Location` et `Content-Location` et de tout autre en-tête dont la valeur contient `?`, `#`,
+  `//` ou `sip:` (`Refresh`, `Link`, `X-Original-URL`, `X-Rewrite-URL`, `Destination`...), sauf
+  `Authorization`, `Proxy-Authorization`, `Cookie` et `Set-Cookie` (`http_headers`, `referer`, et leur index
+  FTS), et dans l'aperçu d'un corps de requête `application/x-www-form-urlencoded`, sont masqués :
+  - le mot de passe de **chaque** URI à autorité du texte (après chaque `://`, et un `//` en tête) : les
+    informations d'utilisateur vont jusqu'au dernier `@` avant le prochain `?`, `#`, blanc, `<`, `>`, `"` ou
+    `://` (au-delà d'un `?` ou `#`, jusqu'au premier `@` sans `/` avant lui : `http://u:<masked>@h/` pour
+    `http://u:pa?ss@h/`), et ce qui suit leur premier `:` est masqué si ce `:` précède tout `/` (`http://bob:<masked>@h.test/`,
+    `/r?url=http://u:<masked>@h/`, `//u:<masked>@h/a`, `http://u:<masked>@h/` pour `http://u:pa/ss@h/`) ; un
+    port suivi d'un `@` dans le chemin (`http://h:8080/a/@b`) est masqué aussi (sens sûr) ;
+  - le mot de passe des URI `sip:` d'un en-tête (règles de `docs/specs/sip.md`) ;
+  - la valeur d'un paramètre sensible d'un segment du chemin (`/cart;jsessionid=<masked>/item`), de la query
+    ou du fragment. `&`, `;`, `?` et `#` servent à **repérer** une paire ; une fois le nom reconnu sensible, sa
+    valeur court jusqu'au prochain `&` ou `#` (jusqu'au prochain `/` dans le chemin), ou jusqu'à la fin : un
+    `;`, un blanc ou un guillemet d'un mot de passe est masqué avec lui (`password=ab;cd&x=1` donne
+    `password=<masked>&x=1`). Le nom du paramètre reste visible, un segment sans `;` (`/password=x`) n'est pas
+    un paramètre. Dans la valeur d'un en-tête seulement, une valeur s'arrête aussi à un blanc, `<`, `>` ou `"`
+    (URI entourée de texte : `<https://h/a?token=<masked>>; rel=next`).
+
+  Paramètre sensible (nom décodé ; un nom de plus de 128 octets est comparé par son début et par sa fin) :
+  - égal, sans casse, à `access_key`, `accesskey`, `auth`, `authorization`, `code` (code d'autorisation OAuth à
+    usage unique d'une redirection), `key`, `private_key`, `sid`, `sig` ou `ticket` ;
+  - ou dont un mot vaut `newpass`, `newpwd`, `oldpass`, `oldpwd`, `otp`, `pass`, `passcode`, `pin`, `pincode`,
+    `psw`, `pswd`, `pw`, `pwd`, `pword` ou `userpass`, ou se termine par `pass`, `pwd` ou `pswd` (sauf `bypass`,
+    `compass`, `encompass`, `impass`, `overpass`, `surpass`, `trespass`, `underpass`). Les mots sont séparés
+    par tout ce qui n'est pas une lettre ou un chiffre et par un passage de minuscule à majuscule, chiffres
+    finaux ignorés : `new_pass`, `pass1`, `user[pwd]`, `pin_code`, `userPwd`, `adminPass`, `mypass`, jamais
+    `passenger` ni `spin` ;
+  - ou contenant, sans casse, `adgangskode`, `api-key`, `api_key`, `apikey`, `contrasena`, `contraseña`,
+    `haslo`, `hasło`, `heslo`, `jwt`, `kennwort`, `lösenord`, `losenord`, `mot-de-passe`, `mot_de_passe`,
+    `motdepasse`, `passcode`, `passord`, `passphrase`, `passwd`, `passwort`, `password`, `pincode`, `salasana`,
+    `secret`, `senha`, `sessid`, `session`, `signature`, `sifre`, `şifre`, `token`, `wachtwoord` ou `пароль`
+    (mêmes langues que les invites de Telnet).
+
+  La même règle, sans les jetons ni les clés (`is_password_name`), désigne le champ de mot de passe d'un
+  formulaire de connexion lu pour Credentials (`userPwd`, `adminPass`, `pswd`...). Les identifiants sont lus
+  avant le masquage : un mot de passe passé en query ou en formulaire reste dans Credentials (masqué par défaut
+  dans l'UI). Les en-têtes `Authorization`, `Proxy-Authorization`, `Cookie` et `Set-Cookie` restent stockés tels
+  quels, indexés par la recherche des en-têtes (voulu : retrouver une session par son cookie), et masqués par
+  défaut à l'affichage, comme tout en-tête nommé comme un secret (`ui/src/lib/secretNames.ts`, même règle de
+  noms, plus un dernier mot `key` : `Private-Token`, `X-Goog-Api-Key`, `Ocp-Apim-Subscription-Key`,
+  `X-Amz-Security-Token`, `Api-Key`...). Sessions importées avant P7.1 : rien n'est réécrit, il faut les
+  réimporter pour masquer leurs URI.
+
+  Limites assumées : un mot de passe encodé dans une URI elle-même encodée (`url=http%3A%2F%2Fu%3Apw%40h`) n'est
+  pas reconnu ; un mot de passe d'autorité qui contient à la fois `/` et `?` (ou `#`) non encodés reste en clair ;
+  les valeurs des en-têtes nommés comme un secret sont stockées telles quelles,
+  masquées à l'affichage seulement.
 - Réponse `101 Switching Protocols` : la transaction est gardée, la suite de la connexion n'est plus lue
   (tunnel). MQTT sur WebSocket est reconnu par l'analyseur `mqtt` (groupe `messaging`), qui lit lui-même
   l'ouverture WebSocket (ADR-044, `docs/specs/mqtt.md`).

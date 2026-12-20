@@ -79,8 +79,15 @@ Connexions TCP dont le port serveur (ou client, pour une connexion prise en cour
   - saisie du nom : se termine par `:` précédé de `login`, `username`, `user name`, `user`, `login as`,
     `utilisateur`, `nom d'utilisateur`, `identifiant`, `benutzername`, `benutzer` ou `usuario` ;
   - saisie du mot de passe : se termine par `password`, `passwd`, `passcode`, `mot de passe`,
-    `passwort`, `kennwort`, `contraseña`, `senha` ou `wachtwoord` (suivi ou non de `:` ou `?`), ou
-    contient l'un d'eux et se termine par `:` (`Password for jdoe:`, `Enter password`, `Mot de passe :`) ;
+    `passwort`, `kennwort`, `contraseña`, `senha`, `wachtwoord`, `passphrase`, `pass phrase`, `parola`,
+    `lösenord`, `passord`, `adgangskode`, `salasana`, `hasło`, `heslo`, `şifre` ou `пароль` (suivi ou non
+    de `:` ou `?`), ou contient l'un d'eux et se termine par `:` (`Password for jdoe:`, `Enter password`,
+    `Mot de passe :`), ou se termine par `:` précédé du mot entier `pin`, `otp` ou `token`, ou d'une
+    expression qui nomme un code secret (`access code`, `auth code`, `authentication code`,
+    `authorization code`, `one-time code`, `security code`, `verification code`, `code secret`,
+    `code d'accès`, `code de vérification`) : `PIN:`, `Enter OTP:`, `Verification code:`, jamais
+    `barcode:` ; `code` seul n'en est pas une (`Country code:`, `Zip code:`) ; langues et mots courts
+    ajoutés par P7.1 ;
 - écho absent : une ligne tapée touche par touche (au moins deux segments), sans qu'aucun caractère ne
   revienne en écho ni que le serveur n'envoie quoi que ce soit pendant la frappe, alors qu'il a annoncé
   `WILL ECHO`, est suspecte. La décision attend la première réponse du serveur après la fin de ligne :
@@ -117,13 +124,15 @@ Choix retenu :
 - la recherche `q` porte sur `transcript`, jamais sur `secrets`, et la liste des sessions ne renvoie
   aucune transcription ;
 - un mot de passe que ces règles ne reconnaissent pas reste un run `client` en clair, stocké dans
-  `transcript` et trouvé par `q`. Cas connus :
+  `transcript` et trouvé par `q`. Limites assumées (revues par P7.1 : aucune règle sûre ne les couvre sans
+  masquer aussi des commandes ordinaires, ce qui rendrait les transcriptions illisibles) :
   - frappe anticipée : tout envoyé d'un bloc avant les invites (`(echo user; echo pass) | telnet`), ou
     client en mode ligne sans écho du serveur, si l'invite n'est pas reconnue ;
   - invite absente de la capture (connexion reprise en cours) et serveur sans `WILL ECHO` ;
-  - invite non reconnue (autre langue, `Code :`) quand le serveur ne fait pas d'écho négocié ou que
-    la ligne part d'un bloc ;
-  - mot de passe tapé par erreur à l'invite `login:` (renvoyé en écho, il est lu comme un nom) ;
+  - invite non reconnue (langue ou formulation hors des listes ci-dessus) quand le serveur ne fait pas
+    d'écho négocié ou que la ligne part d'un bloc ;
+  - mot de passe tapé par erreur à l'invite `login:` (renvoyé en écho, il est lu comme un nom : il apparaît
+    en clair dans la transcription et comme nom d'utilisateur de la tentative suivante) ;
   - à l'inverse, si un trou emporte toute la ligne du mot de passe, la ligne suivante du client qui
     arrive après un trou (une commande) est masquée par excès de prudence ;
 - seul le détail d'une session (`/telnet/sessions/{flow}`) recompose les runs avec leur valeur, comme le

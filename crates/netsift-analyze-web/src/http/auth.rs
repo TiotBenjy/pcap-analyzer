@@ -207,9 +207,16 @@ fn form_credential(view: &MessageView<'_>, encoded: &str, source: &str) -> Optio
             Some((url_decode(k, 128), url_decode(v, MAX_SECRET)))
         })
         .collect();
+    // An explicit password field first (`password`, `pwd`), then any name of a password
+    // (`pass_word`, `userPwd`, `adminPass`).
     let (secret_field, secret) = fields
         .iter()
-        .find(|(k, v)| !v.is_empty() && is_secret_field(k))?;
+        .find(|(k, v)| !v.is_empty() && is_explicit_secret_field(k))
+        .or_else(|| {
+            fields
+                .iter()
+                .find(|(k, v)| !v.is_empty() && is_secret_field(k))
+        })?;
     let user = fields
         .iter()
         .find(|(k, v)| !v.is_empty() && k != secret_field && is_user_field(k));
@@ -226,8 +233,14 @@ fn form_credential(view: &MessageView<'_>, encoded: &str, source: &str) -> Optio
     Some(cred)
 }
 
-/// Field names holding a password.
+/// Field names holding a password: explicit ones, or any name of a password by the shared rule
+/// (`userPwd`, `adminPass`, `pswd`...).
 fn is_secret_field(name: &str) -> bool {
+    is_explicit_secret_field(name) || netsift_analyze_core::credential::uri::is_password_name(name)
+}
+
+/// Field names that say plainly they hold a password.
+fn is_explicit_secret_field(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.contains("password")
         || n.contains("passwd")
@@ -302,10 +315,15 @@ mod tests {
             "pwd",
             "j_password",
             "login_password",
+            "userPwd",
+            "loginPwd",
+            "adminPass",
+            "mypass",
+            "pswd",
         ] {
             assert!(is_secret_field(n), "{n}");
         }
-        for n in ["bypass", "passenger", "q", "username"] {
+        for n in ["bypass", "passenger", "compass", "q", "username", "token"] {
             assert!(!is_secret_field(n), "{n}");
         }
         for n in ["username", "login", "Email", "j_username", "uname"] {

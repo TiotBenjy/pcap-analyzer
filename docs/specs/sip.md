@@ -42,7 +42,10 @@ ports des flux RTP de la voix, sans qu'il soit besoin de lire l'audio.
   `Digest` : `username`, `realm`, `uri`, `algorithm`, `qop`, `stale` et `domain` restent lisibles, toute
   autre valeur (`response`, `nonce`, `cnonce`, `opaque`, `nc`...) devient `<masked>`. `Basic`, schéma
   inconnu et `Authentication-Info` : toute la valeur devient `<masked>`. Une valeur non citée s'arrête
-  à la première virgule ou espace. Un retour chariot isolé devient U+FFFD (jamais une fin de ligne,
+  à la première virgule ou espace. Message malformé (P7.1) : un paramètre dont la clé n'est pas un
+  `token` (`response "abc", nonce=...` se lit comme une seule clé) devient `<masked>` en entier ; un
+  paramètre gardé dont le guillemet n'est jamais fermé, ou dont la valeur non citée contient `=` ou `"`
+  (elle a avalé les paramètres suivants), devient `clé=<masked>` et n'est pas extrait non plus. Un retour chariot isolé devient U+FFFD (jamais une fin de ligne,
   comme pour le parseur) : un en-tête d'authentification ne peut pas passer pour du corps. Ni le stockage, ni l'API, ni
   l'UI (affichage et copie) ne voient donc ces secrets ; les `Debug` des types qui portent le brut ne
   l'impriment jamais.
@@ -227,7 +230,11 @@ aucune donnée SIP (« Aucun message SIP »), plage vide (« Rien dans la plage 
   flux (le flux du premier se termine avant l'offre du second).
 - Mots de passe dans les URI SIP (`sip:user:password@host`, RFC 3261 section 19.1.1) : masqués
   (`<masked>`) dans la ligne de requête et les en-têtes du brut, et dans l'URI de requête, From, To,
-  Contact et l'`uri` du Digest extraits.
+  Contact et l'`uri` du Digest extraits, avant toute coupe à `MAX_FIELD`. Texte coupé (P7.1) : quand le
+  brut s'arrête à `MAX_RAW` ou que la tête n'a pas de ligne vide (datagramme coupé), et quand une valeur
+  d'en-tête atteint sa borne ou est la dernière d'une tête coupée, une URI qui va jusqu'à la fin du texte
+  sans son `@` est masquée à partir de son premier `:` (un `hôte:port` en fin de texte coupé perd donc son
+  port, jamais un mot de passe n'apparaît).
 
 ## Critères d'acceptation
 

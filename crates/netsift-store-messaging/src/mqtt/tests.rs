@@ -52,6 +52,7 @@ fn connection(
         server_keep_alive: None,
         session_expiry: None,
         username: None,
+        username_token: None,
         password: None,
         password_len: None,
         auth_method: None,

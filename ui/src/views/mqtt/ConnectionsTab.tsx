@@ -230,6 +230,7 @@ function StatusBadges({ connection: c }: { connection: MqttConnectionInfo }) {
     <>
       {c.auth === 'none' && <Badge tone="warning">{t('views.mqtt.connections.badge.anonymous')}</Badge>}
       {c.auth === 'password' && <Badge>{t('views.mqtt.connections.badge.credentials')}</Badge>}
+      {c.username_token && <Badge>{t('views.mqtt.connections.badge.token')}</Badge>}
       {c.auth === 'enhanced' && <Badge>{t('views.mqtt.connections.badge.enhanced')}</Badge>}
       {c.login === 'accepted' && <Badge tone="success">{t('views.mqtt.connections.badge.accepted')}</Badge>}
       {c.login === 'rejected' && <Badge tone="warning">{t('views.mqtt.connections.badge.rejected')}</Badge>}
@@ -380,6 +381,18 @@ function ConnectSection({ sessionId, detail: d }: { sessionId: string; detail: M
         {c.username !== null && (
           <Field label={t('views.mqtt.detail.username')}>
             <span className="font-mono break-all"><CaptureText value={c.username} /></span>
+          </Field>
+        )}
+        {d.username_token !== null && (
+          <Field label={t('views.mqtt.detail.usernameToken')} wide>
+            <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+              <SecretValue value={d.username_token} label={t('views.mqtt.detail.usernameToken')} />
+              {d.password === null && (
+                <Link to="/sessions/$sessionId/credentials" params={{ sessionId }} className="text-accent hover:underline">
+                  {t('views.mqtt.detail.openCredentials')}
+                </Link>
+              )}
+            </span>
           </Field>
         )}
         {d.password !== null && (

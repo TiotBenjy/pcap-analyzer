@@ -539,6 +539,58 @@ pub fn sip_oversized(sc: &mut Scenario, from: &Phone, to: &Phone) {
     send(sc, to, from, &d.response(200, "OK", 1, "OPTIONS", to.agent));
 }
 
+/// Secrets sent by [`sip_malformed_secrets`]: none may reach a record, the raw text included.
+pub const MALFORMED_SECRETS: &[&str] = &[
+    "f00dfeed01",
+    "c0ffee02",
+    "beef9abc03",
+    "zz9cutzz9cut",
+    "hunter2cut",
+];
+
+/// Malformed messages that carry secrets (P7.1): Digest headers whose parameters run into each
+/// other (a key that is not a token, a quote never closed, an unquoted value holding `=`), a
+/// message longer than the raw text kept whose bound falls inside the password of a URI, and a
+/// datagram cut inside the password of a URI. Secrets: [`MALFORMED_SECRETS`].
+pub fn sip_malformed_secrets(sc: &mut Scenario, phone: &Phone, registrar: &Phone) {
+    let registrar_uri = format!("sip:{REALM}");
+    let d = Dialog::new("malformed-5ec7@10.20.0.21", phone, &registrar_uri, "UDP");
+    for (cseq, auth) in [
+        "Digest username=\"201\", response \"f00dfeed01\", nonce=\"n1\"",
+        "Digest realm=\"pbx.example.test\", username=\"201, response=c0ffee02",
+        "Digest username=201;response=beef9abc03, algorithm=MD5",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let cseq = u32::try_from(cseq).unwrap_or(0).saturating_add(1);
+        let msg = d
+            .request("REGISTER", &registrar_uri, cseq, phone.agent)
+            .header("Authorization", auth);
+        send(sc, phone, registrar, &msg);
+        sc.advance(10 * NS_PER_MS);
+    }
+    // The raw text is cut at 4096 bytes (`netsift_dissect::sip::MAX_RAW`), inside this password.
+    let mut long = d.request("MESSAGE", &registrar_uri, 4, phone.agent);
+    let head = long
+        .bytes()
+        .len()
+        .saturating_sub("Content-Length: 0\r\n\r\n".len());
+    // The password starts 6 bytes before the bound.
+    let pad = (4096 - 6usize)
+        .saturating_sub(head)
+        .saturating_sub("X-Pad: \r\nReply-To: <sip:201:".len());
+    long = long
+        .header("X-Pad", "p".repeat(pad))
+        .header("Reply-To", "<sip:201:zz9cutzz9cut@pbx.example.test>");
+    send(sc, phone, registrar, &long);
+    sc.advance(10 * NS_PER_MS);
+    let cut = format!(
+        "INVITE {registrar_uri} SIP/2.0\r\nCall-ID: malformed-cut@10.20.0.21\r\nTo: <sip:300:hunter2cut"
+    );
+    sc.udp(phone.host, registrar.host, PORT, PORT, cut.as_bytes());
+}
+
 /// What [`sip_showcase`] sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShowcaseCounts {

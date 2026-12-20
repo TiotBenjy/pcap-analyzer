@@ -612,3 +612,34 @@ fn a_password_then_a_command_before_the_answer_masks_the_password() {
     assert_eq!(creds.len(), 1);
     assert_eq!(creds[0].secret.as_deref(), Some("4321"));
 }
+
+#[test]
+fn code_and_foreign_password_prompts_are_secret() {
+    // Line mode, no echo negotiated: only the prompt tells that the line is secret (P7.1).
+    for (prompt, secret) in [
+        ("Verification code: ", "code-fixture-4821"),
+        ("Has\u{142}o: ", "haslo-fixture"),
+        ("PIN: ", "pin-fixture-0000"),
+    ] {
+        let mut sc = Scenario::new();
+        let mut s = sc.tcp_open(
+            telnet_hosts::workstation(),
+            telnet_hosts::unix_server(),
+            &TcpOptions::new(fx::PORT),
+        );
+        s.server_send(b"login: ");
+        s.client_send(b"ops\r\n");
+        s.server_send(prompt.as_bytes());
+        s.client_send(format!("{secret}\r\n").as_bytes());
+        s.server_send(b"\r\nLast login: never\r\n$ ");
+        s.client_send(b"id\r\n");
+        s.close();
+        let (session, creds) = session_of(sc.packets());
+        let text = visible(&session);
+        assert!(!text.contains(secret), "{prompt}: {text}");
+        assert!(text.contains("id"), "{text}");
+        assert_eq!(creds.len(), 1, "{prompt}");
+        assert_eq!(creds[0].secret.as_deref(), Some(secret));
+        assert_eq!(creds[0].username.as_deref(), Some("ops"));
+    }
+}

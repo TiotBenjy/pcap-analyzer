@@ -24,6 +24,15 @@ const MQTT_SECRETS = [
   'admin-guess6-fixture',
   'web-fixture',
   'mobile-fixture',
+  // Tokens sent as the user name (P7.1), their password, and the secrets of the WebSocket query
+  // and of the user name of the custom authorizer session.
+  'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0aGVybW8tNyJ9.W8vK2mQ7pX4nR9tB3cZ6hJ1dF5gS0aE',
+  '8sYtq8IG2BJjK5oGPVyp',
+  'thermo-demo-pass',
+  'ws-sig-5e7a91',
+  'ws-token-c4d2',
+  'user-sig-7f3b',
+  'user-token-1a9c',
 ];
 
 /** MQTT connections not followed during the import (bounds never reached by the demo). */
@@ -85,6 +94,25 @@ defineShots(
         await expect(transcript.getByTestId('mqtt-payload')).toBeVisible();
         await page.waitForLoadState('networkidle');
         // The unfolded row from its top: CONNECT, CONNACK, end and the masked password.
+        await list.getByRole('button', { expanded: true }).first().evaluate((el) => {
+          el.scrollIntoView({ block: 'start' });
+        });
+      },
+    },
+    'mqtt-token': {
+      path: sessionView('mqtt'),
+      check: async (ctx) => {
+        const { page, D } = ctx;
+        const list = await connections(ctx);
+        // A device whose user name is an access token (P7.1): badge in the list, the token masked
+        // in the detail.
+        await page.getByPlaceholder(D.views.mqtt.connections.search).fill('thermo-7');
+        await expect(list.getByText(D.views.mqtt.connections.badge.token, { exact: true })).toHaveCount(1);
+        await list.getByRole('button', { expanded: false }).first().click();
+        await expect(
+          page.getByRole('button', { name: filled(D.secret.show, { label: D.views.mqtt.detail.usernameToken }) }).first(),
+        ).toBeVisible();
+        await page.waitForLoadState('networkidle');
         await list.getByRole('button', { expanded: true }).first().evaluate((el) => {
           el.scrollIntoView({ block: 'start' });
         });

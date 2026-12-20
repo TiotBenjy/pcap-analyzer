@@ -244,7 +244,8 @@ async fn detail_returns_both_messages_with_headers() {
     assert_eq!(req["headers"][1]["name"], "Authorization");
     assert_eq!(req["headers"][1]["value"], "Basic dXNlcjpwYXNz");
     assert_eq!(req["body_size"], 13);
-    assert_eq!(req["preview"], "user=a&pass=b");
+    // The value of a password field is masked before storage (P7.1, ADR-057).
+    assert_eq!(req["preview"], "user=a&pass=<masked>");
     assert_eq!(d["response"]["headers"][0]["name"], "Location");
     assert!(d["flow_first_ts_us"].as_i64().is_some());
 

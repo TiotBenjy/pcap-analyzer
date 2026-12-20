@@ -480,6 +480,9 @@ pub struct MqttConnectionInfo {
     pub client_id: Option<String>,
     pub assigned_client_id: Option<String>,
     pub username: Option<String>,
+    /// The user name had the shape of a token: `username` is `null` and the token is served by
+    /// the detail only, as a secret (P7.1, ADR-057).
+    pub username_token: bool,
     pub has_password: bool,
     pub auth: Option<MqttAuth>,
     /// `null` without CONNACK.
@@ -519,7 +522,7 @@ fn connection_info(e: &ConnectionEntry) -> MqttConnectionInfo {
     if e.auth_failures {
         signals.push(MqttSignalKind::AuthFailures);
     }
-    if e.has_password {
+    if e.has_password || e.username_token {
         signals.push(MqttSignalKind::CleartextCredentials);
     }
     let client_key = match e.client_id.as_deref() {
@@ -547,6 +550,7 @@ fn connection_info(e: &ConnectionEntry) -> MqttConnectionInfo {
         client_id: e.client_id.clone(),
         assigned_client_id: e.assigned_client_id.clone(),
         username: e.username.clone(),
+        username_token: e.username_token,
         has_password: e.has_password,
         auth: e.auth.as_deref().and_then(MqttAuth::parse),
         login: match e.login.as_deref() {
@@ -626,6 +630,8 @@ pub struct MqttConnectionDetail {
     /// UTF-8 text, else `hex:` and its hexadecimal. Sensitive: masked by default.
     pub password: Option<String>,
     pub password_len: Option<u32>,
+    /// Token sent as the user name (`connection.username_token`). Sensitive: masked by default.
+    pub username_token: Option<String>,
     pub will: Option<MqttWill>,
     pub connect_props: Vec<MqttProperty>,
     pub connack_ts_us: Option<i64>,
@@ -656,6 +662,10 @@ impl std::fmt::Debug for MqttConnectionDetail {
         f.debug_struct("MqttConnectionDetail")
             .field("connection", &self.connection)
             .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field(
+                "username_token",
+                &self.username_token.as_ref().map(|_| "<redacted>"),
+            )
             .field("subscriptions", &self.subscriptions.len())
             .field("topics", &self.topics.len())
             .finish_non_exhaustive()
@@ -1340,6 +1350,7 @@ fn detail_info(d: mqtt::ConnectionDetail) -> MqttConnectionDetail {
         auth_method: e.auth_method,
         password: d.password,
         password_len: e.password_len,
+        username_token: d.username_token,
         will,
         connect_props: properties(e.connect_props),
         connack_ts_us: e.connack_ts.map(convert::us),

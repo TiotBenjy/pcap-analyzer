@@ -257,6 +257,8 @@ struct ServersQuery {
     category: Option<String>,
     /// Servers listed per role: default 50, clamped to `1..=500`.
     limit: Option<u32>,
+    /// Only the servers whose address starts with this text or whose names contain it.
+    q: Option<String>,
 }
 
 /// Address category label of a server, as `Endpoint::new` computes it.
@@ -408,6 +410,16 @@ async fn list(
         ],
     };
     let categories = parse_categories(query.category.as_deref())?;
+    let search = query
+        .q
+        .map(|t| t.trim().to_owned())
+        .filter(|t| !t.is_empty());
+    if search
+        .as_ref()
+        .is_some_and(|t| t.len() > store::MAX_SEARCH_LEN)
+    {
+        return Err(ApiError::BadRequest("q: too long".to_owned()));
+    }
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT) as usize;
     let (params, cancel) = (range.params, range.flag());
     blocking(&state, move |s| {
@@ -431,6 +443,7 @@ async fn list(
             role,
             categories: categories.as_deref(),
             limit: u32::try_from(limit).unwrap_or(MAX_LIMIT),
+            search: search.as_deref(),
         };
         let found = store::evidence(conn, &q)?;
         let found_signals = store::signals(conn, role, categories.as_deref(), store::MAX_SIGNALS)?;

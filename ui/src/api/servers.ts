@@ -13,6 +13,8 @@ export interface ServerFilters {
   categories?: readonly AddressCategory[];
   /** Servers listed per role (the API defaults to 50, at most 500). */
   limit?: number;
+  /** Servers whose address starts with this text or whose names contain it. */
+  q?: string;
 }
 
 export function getServers(
@@ -25,6 +27,7 @@ export function getServers(
   if (filters.role !== undefined) q.set('role', filters.role);
   if (filters.categories !== undefined) q.set('category', filters.categories.join(','));
   if (filters.limit !== undefined) q.set('limit', String(filters.limit));
+  if (filters.q !== undefined && filters.q !== '') q.set('q', filters.q);
   const text = q.toString();
   return apiGet(withRange(`/sessions/${encodeURIComponent(id)}/servers${text === '' ? '' : `?${text}`}`, range), signal);
 }

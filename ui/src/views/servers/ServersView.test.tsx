@@ -113,6 +113,16 @@ it('sends the category filter to the API', async () => {
   );
 });
 
+it('sends the search to the API', async () => {
+  const user = setupUser();
+  renderApp(`/sessions/${ID}/servers`);
+  await screen.findByRole('table', { name: 'DNS servers' });
+  await user.type(screen.getByRole('searchbox'), ' 192.168 ');
+  await waitFor(() =>
+    expect(vi.mocked(serversApi.getServers)).toHaveBeenLastCalledWith(ID, { q: '192.168' }, expect.anything(), null),
+  );
+});
+
 it('presents a session imported before the view as not analyzed', async () => {
   vi.mocked(serversApi.getServers).mockResolvedValue(overview({ analyzed: false }));
   renderApp(`/sessions/${ID}/servers`);

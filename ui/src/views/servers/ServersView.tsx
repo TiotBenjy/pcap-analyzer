@@ -33,6 +33,8 @@ import { Endpoint } from '../../components/Endpoint';
 import { ErrorState } from '../../components/ErrorState';
 import { MultiSelect } from '../../components/MultiSelect';
 import { PageHeader } from '../../components/PageHeader';
+import { SearchInput } from '../../components/SearchInput';
+import { useDebounced } from '../../lib/useDebounced';
 import { Skeleton } from '../../components/Skeleton';
 import { cn } from '../../lib/cn';
 import { formatCount } from '../../lib/format';
@@ -84,9 +86,14 @@ export default function ServersView() {
   const viewable = isViewable(session.data);
   const [categories, setCategories] = useState<ReadonlySet<AddressCategory>>(() => new Set(ADDRESS_CATEGORY_ORDER));
   const allCategories = categories.size === ADDRESS_CATEGORY_ORDER.length;
+  const [search, setSearch] = useState('');
+  const q = useDebounced(search.trim());
   const filters = useMemo(
-    () => (allCategories ? {} : { categories: ADDRESS_CATEGORY_ORDER.filter((c) => categories.has(c)) }),
-    [allCategories, categories],
+    () => ({
+      ...(allCategories ? {} : { categories: ADDRESS_CATEGORY_ORDER.filter((c) => categories.has(c)) }),
+      ...(q === '' ? {} : { q }),
+    }),
+    [allCategories, categories, q],
   );
   const query = useServers(sessionId, filters, viewable);
   const data = query.data;
@@ -108,12 +115,15 @@ export default function ServersView() {
         <Card
           title={t('views.servers.rolesTitle')}
           filters={
-            <MultiSelect
-              label={t('views.servers.categories')}
-              options={categoryOptions}
-              selected={categories}
-              onChange={setCategories}
-            />
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <SearchInput value={search} onChange={setSearch} placeholder={t('views.servers.search')} />
+              <MultiSelect
+                label={t('views.servers.categories')}
+                options={categoryOptions}
+                selected={categories}
+                onChange={setCategories}
+              />
+            </div>
           }
         >
           {query.isPending ? (
@@ -425,7 +435,8 @@ function EvidenceTable({ server }: { server: RoleServer }) {
       <thead>
         <tr className="text-left text-meta text-muted">
           <th scope="col" className="w-[30%] py-1 pr-3 font-medium">{t('views.servers.evidence')}</th>
-          <th scope="col" className="w-20 py-1 pr-3 text-right font-medium">{t('views.servers.count')}</th>
+          {/* Wide enough for "Session entière" on one line under a range. */}
+          <th scope="col" className="w-28 py-1 pr-3 text-right font-medium">{t('views.servers.count')}</th>
           <th scope="col" className="w-20 py-1 pr-3 text-right font-medium">{t('views.servers.clients')}</th>
           <th scope="col" className="hidden w-44 py-1 pr-3 font-medium lg:table-cell">{t('views.servers.firstSeen')}</th>
           <th scope="col" className="w-44 py-1 pr-3 font-medium">{t('views.servers.lastSeen')}</th>

@@ -399,7 +399,13 @@ pub struct EvidenceQuery<'a> {
     pub categories: Option<&'a [String]>,
     /// Servers kept per role, strongest first (clamped to `1..=MAX_SERVERS_PER_ROLE`).
     pub limit: u32,
+    /// Only the servers whose address starts with this text or whose names contain it (any
+    /// case), as the search of the host list; `None`: every server.
+    pub search: Option<&'a str>,
 }
+
+/// Longest search text of [`EvidenceQuery::search`], in bytes.
+pub const MAX_SEARCH_LEN: usize = 256;
 
 /// Largest number of servers read per role.
 pub const MAX_SERVERS_PER_ROLE: u32 = 1000;
@@ -420,7 +426,7 @@ pub struct RoleEvidence {
 /// skipped.
 pub fn evidence(conn: &Connection, q: &EvidenceQuery<'_>) -> Result<RoleEvidence> {
     let limit = q.limit.clamp(1, MAX_SERVERS_PER_ROLE);
-    if q.categories.is_none() && FINALIZER.done(conn)? {
+    if q.categories.is_none() && q.search.is_none() && FINALIZER.done(conn)? {
         return ranked_evidence(conn, q.role, limit);
     }
     ranking_evidence(conn, q, limit)
@@ -524,10 +530,11 @@ fn collect_evidence(
     out
 }
 
-/// [`evidence`] ranking the servers at read time: with a category filter, or before the step
-/// `servers` stored the ranks.
+/// [`evidence`] ranking the servers at read time: with a category filter or a search, or before
+/// the step `servers` stored the ranks.
 fn ranking_evidence(conn: &Connection, q: &EvidenceQuery<'_>, limit: u32) -> Result<RoleEvidence> {
     let categories = q.categories.map(serde_json::to_string).transpose()?;
+    let search = q.search.map(str::to_lowercase);
     let (evidence_from, _) = role_relations(conn)?;
     let mut stmt = conn.prepare(&format!(
         "WITH e AS MATERIALIZED (
@@ -536,7 +543,9 @@ fn ranking_evidence(conn: &Connection, q: &EvidenceQuery<'_>, limit: u32) -> Res
              FROM {evidence_from} e LEFT JOIN hosts h ON h.ip = e.ip
              WHERE e.ip IS NOT NULL AND (?1 IS NULL OR e.role = ?1)
                AND (?2 IS NULL OR h.category IS NULL
-                    OR h.category IN (SELECT value FROM json_each(?2)))),
+                    OR h.category IN (SELECT value FROM json_each(?2)))
+               AND (?4 IS NULL OR substr(lower(e.ip), 1, length(?4)) = ?4
+                    OR instr(lower(coalesce(h.names, '')), ?4) > 0)),
          r AS (
              SELECT role, ip,
                     row_number() OVER (PARTITION BY role ORDER BY sum(count) DESC, ip) AS rank,
@@ -549,7 +558,7 @@ fn ranking_evidence(conn: &Connection, q: &EvidenceQuery<'_>, limit: u32) -> Res
          ORDER BY e.role, r.rank, e.count DESC, e.kind, e.example"
     ))?;
     let rows = stmt
-        .query_map(params![q.role, categories, limit], evidence_row)?
+        .query_map(params![q.role, categories, limit, search], evidence_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(collect_evidence(rows.into_iter()))
 }

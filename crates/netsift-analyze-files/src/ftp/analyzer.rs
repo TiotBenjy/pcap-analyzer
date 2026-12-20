@@ -382,6 +382,17 @@ impl fmt::Debug for FtpAnalyzer {
     }
 }
 
+/// Command and data port of the final reply to a passive command (227 to `PASV`, 228 to `LPSV`,
+/// 229 to `EPSV`), when it announces one.
+fn passive_port(pending: &Pending, code: u16, text: &str) -> Option<(&'static str, u16)> {
+    match pending {
+        Pending::Pasv { .. } if code == 227 => parse_pasv_reply(text).map(|(_, p)| ("PASV", p)),
+        Pending::Lpsv { .. } if code == 228 => parse_lpsv_reply(text).map(|(_, p)| ("LPSV", p)),
+        Pending::Epsv { .. } if code == 229 => parse_epsv_reply(text).map(|p| ("EPSV", p)),
+        _ => None,
+    }
+}
+
 impl FtpAnalyzer {
     pub const ID: AnalyzerId = AnalyzerId("ftp");
 
@@ -716,47 +727,19 @@ impl FtpAnalyzer {
                 c.note(ts, NOTE_TLS, out);
                 self.unexpect(c);
             }
-            Pending::Pasv { frame } if code == 227 => {
-                if let Some((_, port)) = parse_pasv_reply(text) {
-                    let e = Expect {
-                        port,
-                        after_frame: frame,
-                        ts,
-                        channel: Channel {
-                            mode: DataMode::Passive,
-                            command: "PASV",
-                        },
-                    };
-                    self.expect(c, e);
-                }
-            }
-            Pending::Lpsv { frame } if code == 228 => {
-                if let Some((_, port)) = parse_lpsv_reply(text) {
-                    let e = Expect {
-                        port,
-                        after_frame: frame,
-                        ts,
-                        channel: Channel {
-                            mode: DataMode::Passive,
-                            command: "LPSV",
-                        },
-                    };
-                    self.expect(c, e);
-                }
-            }
-            Pending::Epsv { frame } if code == 229 => {
-                if let Some(port) = parse_epsv_reply(text) {
-                    let e = Expect {
-                        port,
-                        after_frame: frame,
-                        ts,
-                        channel: Channel {
-                            mode: DataMode::Passive,
-                            command: "EPSV",
-                        },
-                    };
-                    self.expect(c, e);
-                }
+            Pending::Pasv { frame } | Pending::Lpsv { frame } | Pending::Epsv { frame }
+                if let Some((command, port)) = passive_port(&pending, code, text) =>
+            {
+                let e = Expect {
+                    port,
+                    after_frame: frame,
+                    ts,
+                    channel: Channel {
+                        mode: DataMode::Passive,
+                        command,
+                    },
+                };
+                self.expect(c, e);
             }
             Pending::Port if !ok => self.unexpect(c),
             Pending::Rest(offset) => c.rest = (code == 350).then_some(offset),

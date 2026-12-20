@@ -445,7 +445,7 @@ mod tests {
             record(HANDSHAKE, 0, &[1, 0, 0])[..10].to_vec(),
             vec![HANDSHAKE, 0xfe],
         ]);
-        assert!(events.is_empty());
+        assert_eq!(events.len(), 0);
         assert!(d.buffered() <= 1024);
         // Too many holes: dropped.
         let m = vec![1u8; 200];
@@ -453,7 +453,7 @@ mod tests {
             .map(|i| record(HANDSHAKE, 0, &fragment(11, 0, &m, i * 4, 1)))
             .collect();
         let (d, events) = run(&holes);
-        assert!(events.is_empty());
+        assert_eq!(events.len(), 0);
         assert!(d.pending.iter().all(|p| p.ranges.len() <= MAX_RANGES));
     }
 

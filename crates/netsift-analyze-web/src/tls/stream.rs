@@ -163,9 +163,7 @@ impl DirParser {
             let n = (HEADER - self.buf.len()).min(data.len() - pos);
             self.buf.extend_from_slice(data.get(pos..pos + n)?);
             pos += n;
-            let Some(&[kind, major, minor, hi, lo]) = self.buf.first_chunk::<HEADER>() else {
-                return None;
-            };
+            let &[kind, major, minor, hi, lo] = self.buf.first_chunk::<HEADER>()?;
             self.buf.clear();
             let len = usize::from(u16::from_be_bytes([hi, lo]));
             if !(CHANGE_CIPHER_SPEC..=HEARTBEAT).contains(&kind)

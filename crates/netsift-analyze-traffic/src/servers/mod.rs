@@ -109,10 +109,10 @@ pub struct Dhcpv6Seen {
     pub client_mac: Option<[u8; 6]>,
     pub client_duid: Option<Vec<u8>>,
     pub server_duid: Option<Vec<u8>>,
-    /// First address of the IA_NA options, with its valid lifetime.
+    /// First address of the `IA_NA` options, with its valid lifetime.
     pub address: Option<Ipv6Addr>,
     pub valid_s: Option<u32>,
-    /// First delegated prefix (IA_PD).
+    /// First delegated prefix (`IA_PD`).
     pub prefix: Option<(Ipv6Addr, u8)>,
     pub dns_servers: Vec<Ipv6Addr>,
     /// Client FQDN (option 39).

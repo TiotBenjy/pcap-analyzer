@@ -48,6 +48,7 @@ fn send(sc: &mut Scenario, from: Host, to: Host, ports: (u16, u16), records: &[V
 }
 
 /// Sends one DTLS handshake from `client:client_port` to `server:COAPS_PORT`.
+#[allow(clippy::too_many_lines)] // One flight of the handshake after the other, in order.
 pub fn handshake(sc: &mut Scenario, client: Host, server: Host, client_port: u16, spec: &DtlsSpec) {
     let tls13 = spec.version == dtls::DTLS_1_3;
     let to_server = (client_port, COAPS_PORT);

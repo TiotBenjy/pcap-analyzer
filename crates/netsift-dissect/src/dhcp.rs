@@ -257,7 +257,7 @@ impl<'a> Collected<'a> {
         msg.server_id = self.value(54, four).and_then(single_ip);
         msg.requested_ip = self.value(50, four).and_then(single_ip);
         msg.subnet_mask = self.value(1, four).and_then(single_ip);
-        let list = |v: &[u8]| !v.is_empty() && v.len() % 4 == 0;
+        let list = |v: &[u8]| !v.is_empty() && v.len().is_multiple_of(4);
         msg.routers = self.value(3, list).map(ip_list).unwrap_or_default();
         msg.dns_servers = self.value(6, list).map(ip_list).unwrap_or_default();
         msg.lease_time = self

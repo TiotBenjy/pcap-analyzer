@@ -286,10 +286,11 @@ fn v6(s: &str) -> Ipv6Addr {
     s.parse().expect("IPv6 literal")
 }
 
-/// DHCPv6 and NTP broadcasts: the router (fe80::1) answers a SOLICIT / ADVERTISE / REQUEST / REPLY
-/// exchange of a client (DUID-LL) with 2001:db8:1::60 and the delegated prefix 2001:db8:ff00::/56;
-/// a server (2001:db8:ffff::547) leases 2001:db8:2::61 to a client (DUID-LLT) behind a relay
-/// (link 2001:db8:2::1); the router broadcasts the time (NTP mode 5) to 192.168.1.255 twice.
+/// DHCPv6 and NTP broadcasts: the router (`fe80::1`) answers a SOLICIT / ADVERTISE / REQUEST /
+/// REPLY exchange of a client (DUID-LL) with `2001:db8:1::60` and the delegated prefix
+/// `2001:db8:ff00::/56`; a server (`2001:db8:ffff::547`) leases `2001:db8:2::61` to a client
+/// (DUID-LLT) behind a relay (link `2001:db8:2::1`); the router broadcasts the time (NTP mode 5)
+/// to 192.168.1.255 twice.
 pub fn dhcpv6_and_ntp_broadcast(sc: &mut Scenario) {
     let router_mac = hosts::router().mac;
     let router = Host::v6(router_mac, v6("fe80::1"));

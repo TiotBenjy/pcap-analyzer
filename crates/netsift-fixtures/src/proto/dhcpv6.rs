@@ -41,9 +41,9 @@ pub struct Dhcpv6Message {
     pub xid: u32,
     pub client_duid: Option<Vec<u8>>,
     pub server_duid: Option<Vec<u8>>,
-    /// IA_NA address and its valid lifetime.
+    /// `IA_NA` address and its valid lifetime.
     pub address: Option<(Ipv6Addr, u32)>,
-    /// IA_PD prefix, length and valid lifetime.
+    /// `IA_PD` prefix, length and valid lifetime.
     pub prefix: Option<(Ipv6Addr, u8, u32)>,
     pub dns_servers: Vec<Ipv6Addr>,
     /// Client FQDN (option 39), dotted.
@@ -86,7 +86,7 @@ impl Dhcpv6Message {
             out.extend(option(25, &ia_pd));
         }
         if !self.dns_servers.is_empty() {
-            let servers: Vec<u8> = self.dns_servers.iter().flat_map(|a| a.octets()).collect();
+            let servers: Vec<u8> = self.dns_servers.iter().flat_map(Ipv6Addr::octets).collect();
             out.extend(option(23, &servers));
         }
         if let Some(name) = &self.fqdn {

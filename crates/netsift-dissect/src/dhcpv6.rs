@@ -1,9 +1,9 @@
 //! DHCPv6 message parser (RFC 8415; DNS servers of RFC 3646, client FQDN of RFC 4704).
 //!
 //! Decoded: the message type and transaction id, the client and server DUIDs (option 1 and 2,
-//! with the link-layer address of a DUID-LLT or DUID-LL), the addresses of the IA_NA options
+//! with the link-layer address of a DUID-LLT or DUID-LL), the addresses of the `IA_NA` options
 //! (option 3 with its IA Address options 5) and their valid lifetime, the delegated prefixes of the
-//! IA_PD options (25, with IA Prefix options 26), the DNS servers (23), the client FQDN (39), the
+//! `IA_PD` options (25, with IA Prefix options 26), the DNS servers (23), the client FQDN (39), the
 //! server preference (7), the rapid commit option (14) and the status code (13).
 //!
 //! A relay message (`RELAY-FORW`, `RELAY-REPL`) is unwrapped: its Relay Message option (9) holds
@@ -99,7 +99,7 @@ impl MessageType {
     }
 }
 
-/// A delegated prefix (IA_PD).
+/// A delegated prefix (`IA_PD`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Prefix {
     pub prefix: Ipv6Addr,
@@ -115,7 +115,7 @@ pub struct Message {
     pub transaction_id: u32,
     pub client_duid: Option<Vec<u8>>,
     pub server_duid: Option<Vec<u8>>,
-    /// Addresses of the IA_NA options, in order.
+    /// Addresses of the `IA_NA` options, in order.
     pub addresses: Vec<Ipv6Addr>,
     /// Valid lifetime of the first address, in seconds.
     pub valid_s: Option<u32>,
@@ -244,7 +244,7 @@ fn apply_options(data: &[u8], msg: &mut Message) {
         match code {
             1 if msg.client_duid.is_none() => msg.client_duid = duid(value),
             2 if msg.server_duid.is_none() => msg.server_duid = duid(value),
-            // IA_NA: IAID, T1, T2, then IA Address options (address, preferred, valid).
+            // `IA_NA`: IAID, T1, T2, then IA Address options (address, preferred, valid).
             3 => {
                 let (inner, ok) = options(value.get(12..).unwrap_or_default());
                 msg.malformed |= !ok || value.len() < 12;
@@ -260,7 +260,7 @@ fn apply_options(data: &[u8], msg: &mut Message) {
                     }
                 }
             }
-            // IA_PD: IAID, T1, T2, then IA Prefix options (preferred, valid, length, prefix).
+            // `IA_PD`: IAID, T1, T2, then IA Prefix options (preferred, valid, length, prefix).
             25 => {
                 let (inner, ok) = options(value.get(12..).unwrap_or_default());
                 msg.malformed |= !ok || value.len() < 12;
@@ -392,7 +392,7 @@ mod tests {
         let m = parse(&reply()).unwrap();
         assert_eq!(m.message_type, MessageType::Reply);
         assert!(m.message_type.from_server());
-        assert_eq!(m.transaction_id, 0xabcdef);
+        assert_eq!(m.transaction_id, 0x00ab_cdef);
         assert_eq!(m.client_mac(), Some([2, 0, 0, 0, 0, 0x10]));
         assert_eq!(
             m.server_duid.as_deref().map(duid_mac),

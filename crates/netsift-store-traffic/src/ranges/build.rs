@@ -100,6 +100,7 @@ fn overlap_copy(table: &str, wide: bool) -> String {
 fn server_evidence_sql() -> String {
     let s = ATTACHED;
     let brokers = broker_evidence_sql();
+    let dhcp = dhcp_evidence_sql();
     format!(
         "INSERT INTO main.server_evidence (role, ip, kind, count, clients, first_ts, last_ts, example)
 WITH srv AS (
@@ -136,26 +137,7 @@ LEFT JOIN main.open_port_clients c ON c.ip = o.ip AND c.transport = o.transport 
 WHERE o.port IN (53, 67, 88, 123, 139, 389, 445, 636, 3268, 3269)
    OR (o.port IN (1414, 1883, 8883) AND o.transport = 6)
 UNION ALL
-SELECT 'dhcp', d.server_ip, 'dhcp_' || d.msg_type, count(*), count(DISTINCT d.client_mac),
-       min(d.ts), max(d.ts),
-       (SELECT x.yiaddr FROM {s}.dhcp_messages x
-        WHERE x.op = 2 AND x.msg_type = d.msg_type AND x.server_ip = d.server_ip
-          AND x.ts >= ?98 AND x.ts < ?99
-        ORDER BY x.ts DESC, x.yiaddr DESC LIMIT 1)
-FROM {s}.dhcp_messages d
-WHERE d.op = 2 AND d.msg_type IN ('offer', 'ack', 'nak', 'advertise', 'reply')
-  AND d.ts >= ?98 AND d.ts < ?99
-  AND NOT (d.src_ip IS d.giaddr AND EXISTS (
-      SELECT 1 FROM {s}.dhcp_messages x
-      WHERE x.xid = d.xid AND x.client_mac IS d.client_mac AND x.op = 2
-        AND x.msg_type = d.msg_type AND x.src_ip IS NOT d.giaddr
-        AND x.ts >= ?98 AND x.ts < ?99))
-  AND NOT (d.giaddr IS NULL AND d.client_duid IS NOT NULL AND EXISTS (
-      SELECT 1 FROM {s}.dhcp_messages x
-      WHERE x.xid = d.xid AND x.client_mac IS d.client_mac AND x.op = 2
-        AND x.msg_type = d.msg_type AND x.client_duid = d.client_duid
-        AND x.giaddr IS NOT NULL AND x.ts >= ?98 AND x.ts < ?99))
-GROUP BY d.server_ip, d.msg_type
+{dhcp}
 UNION ALL
 SELECT CASE WHEN s.owner LIKE '\\_kerberos.%' ESCAPE '\\' THEN 'kerberos' ELSE 'ldap' END,
        n.ip, 'dns_srv', count(*), NULL, min(s.ts), max(s.ts), min(s.owner)
@@ -203,6 +185,34 @@ WHERE resp_ts IS NOT NULL AND +resp_ts >= ?98 AND +resp_ts < ?99
 GROUP BY server_ip
 UNION ALL
 {brokers}"
+    )
+}
+
+/// DHCP branch of [`server_evidence_sql`]: replies of the range (`DHCPv4` and `DHCPv6`), relay legs
+/// apart.
+fn dhcp_evidence_sql() -> String {
+    let s = ATTACHED;
+    format!(
+        "SELECT 'dhcp', d.server_ip, 'dhcp_' || d.msg_type, count(*), count(DISTINCT d.client_mac),
+       min(d.ts), max(d.ts),
+       (SELECT x.yiaddr FROM {s}.dhcp_messages x
+        WHERE x.op = 2 AND x.msg_type = d.msg_type AND x.server_ip = d.server_ip
+          AND x.ts >= ?98 AND x.ts < ?99
+        ORDER BY x.ts DESC, x.yiaddr DESC LIMIT 1)
+FROM {s}.dhcp_messages d
+WHERE d.op = 2 AND d.msg_type IN ('offer', 'ack', 'nak', 'advertise', 'reply')
+  AND d.ts >= ?98 AND d.ts < ?99
+  AND NOT (d.src_ip IS d.giaddr AND EXISTS (
+      SELECT 1 FROM {s}.dhcp_messages x
+      WHERE x.xid = d.xid AND x.client_mac IS d.client_mac AND x.op = 2
+        AND x.msg_type = d.msg_type AND x.src_ip IS NOT d.giaddr
+        AND x.ts >= ?98 AND x.ts < ?99))
+  AND NOT (d.giaddr IS NULL AND d.client_duid IS NOT NULL AND EXISTS (
+      SELECT 1 FROM {s}.dhcp_messages x
+      WHERE x.xid = d.xid AND x.client_mac IS d.client_mac AND x.op = 2
+        AND x.msg_type = d.msg_type AND x.client_duid = d.client_duid
+        AND x.giaddr IS NOT NULL AND x.ts >= ?98 AND x.ts < ?99))
+GROUP BY d.server_ip, d.msg_type"
     )
 }
 

@@ -3,13 +3,13 @@
 -- DHCPv6 messages (RFC 8415) go to `dhcp_messages`, like DHCPv4: `op` 2 for a server message
 -- (ADVERTISE, REPLY, RECONFIGURE, relayed or not), `msg_type` the lower-case label (`solicit`,
 -- `advertise`, `request`, `reply`, `information-request`...), `xid` the 24-bit transaction id,
--- `client_mac` the Ethernet address of a DUID-LLT or DUID-LL, `yiaddr` the first IA_NA address,
+-- `client_mac` the Ethernet address of a DUID-LLT or DUID-LL, `yiaddr` the first `IA_NA` address,
 -- `giaddr` the link address of the outermost relay, `lease_s` its valid lifetime, `hostname` the
 -- client FQDN (option 39), `dns_servers` option 23. A DHCPv6 server has no identifier option 54:
 -- `server_ip` is the sender. The columns below are NULL for DHCPv4.
 ALTER TABLE dhcp_messages ADD COLUMN client_duid TEXT;  -- hexadecimal
 ALTER TABLE dhcp_messages ADD COLUMN server_duid TEXT;  -- hexadecimal
-ALTER TABLE dhcp_messages ADD COLUMN prefix TEXT;       -- first delegated prefix (IA_PD), 2001:db8::/56
+ALTER TABLE dhcp_messages ADD COLUMN prefix TEXT;       -- first delegated prefix (`IA_PD`), 2001:db8::/56
 
 -- NTP broadcasts (mode 5, to a broadcast or multicast address) are folded with the responses:
 -- `client_ip` is then the destination address, `broadcast` 1.

@@ -699,6 +699,7 @@ pub const MAX_SIGN_MESSAGES: usize = 200_000;
 pub const SIMULTANEOUS_WINDOW_NS: i64 = 30_000_000_000;
 
 /// What the bindings of a conflicting address say ([`conflict_signs`]).
+#[allow(clippy::struct_excessive_bools)] // Independent facts, one per sign.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SignFacts {
     /// Two periods of activity (first to last message) overlap.

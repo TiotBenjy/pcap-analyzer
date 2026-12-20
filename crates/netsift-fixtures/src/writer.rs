@@ -66,24 +66,46 @@ impl TsResolution {
         }
     }
 
-    /// Converts nanoseconds since the epoch to units of this resolution (truncating).
-    pub fn units_from_ns(self, ts_ns: i64) -> io::Result<u64> {
-        let ns = u128::try_from(ts_ns).map_err(|_| invalid("negative timestamp"))?;
-        let units = match self {
-            Self::Pow10(n) if n <= 9 => ns / 10u128.pow(u32::from(9 - n)),
-            Self::Pow10(n) => ns * 10u128.pow(u32::from(n.min(38) - 9)),
-            Self::Pow2(n) => (ns << n.min(64)) / 1_000_000_000,
-        };
-        u64::try_from(units).map_err(|_| invalid("timestamp overflows the pcapng resolution"))
+    /// Exponent of the resolution as written in the file (7 bits, see [`Self::option_byte`]).
+    fn exponent(self) -> u32 {
+        u32::from(self.option_byte() & 0x7f)
     }
 
-    /// Converts units of this resolution back to nanoseconds (truncating).
+    /// Converts nanoseconds since the epoch to units of this resolution (truncating), with
+    /// checked arithmetic: a resolution finer than the timestamp allows (beyond 10^-29 s for a
+    /// date of today, or 2^-64 s) is an error, never an overflow.
+    pub fn units_from_ns(self, ts_ns: i64) -> io::Result<u64> {
+        let overflow = || invalid("timestamp overflows the pcapng resolution");
+        let ns = u128::try_from(ts_ns).map_err(|_| invalid("negative timestamp"))?;
+        let n = self.exponent();
+        let units = match self {
+            Self::Pow10(_) if n <= 9 => ns / 10u128.pow(9 - n),
+            Self::Pow10(_) => 10u128
+                .checked_pow(n - 9)
+                .and_then(|scale| ns.checked_mul(scale))
+                .ok_or_else(overflow)?,
+            Self::Pow2(_) => {
+                // `ns << n` must not lose bits: `ns` needs `128 - leading_zeros` of them.
+                if n > ns.leading_zeros() {
+                    return Err(overflow());
+                }
+                (ns << n) / 1_000_000_000
+            }
+        };
+        u64::try_from(units).map_err(|_| overflow())
+    }
+
+    /// Converts units of this resolution back to nanoseconds (truncating; saturates at
+    /// `i64::MAX`).
     pub fn ns_from_units(self, units: u64) -> i64 {
         let units = u128::from(units);
+        let n = self.exponent();
         let ns = match self {
-            Self::Pow10(n) if n <= 9 => units * 10u128.pow(u32::from(9 - n)),
-            Self::Pow10(n) => units / 10u128.pow(u32::from(n.min(38) - 9)),
-            Self::Pow2(n) => (units * 1_000_000_000) >> n.min(64),
+            Self::Pow10(_) if n <= 9 => units * 10u128.pow(9 - n),
+            // A scale beyond u128 leaves less than one nanosecond.
+            Self::Pow10(_) => 10u128.checked_pow(n - 9).map_or(0, |scale| units / scale),
+            // `units * 10^9` fits in 94 bits, and `n` is below 128.
+            Self::Pow2(_) => (units * 1_000_000_000) >> n,
         };
         i64::try_from(ns).unwrap_or(i64::MAX)
     }
@@ -608,6 +630,36 @@ mod tests {
         let back = TsResolution::Pow2(20).ns_from_units(units);
         assert!(ts - back < 1_000, "2^-20 s is below one microsecond");
         assert!(TsResolution::NANO.units_from_ns(-1).is_err());
+    }
+
+    #[test]
+    fn tsresol_overflow_is_an_error() {
+        let ts = 1_700_000_000_123_456_789;
+        // 10^-11 s fits in 64 bits for a date of 1970, not for today.
+        assert_eq!(
+            TsResolution::Pow10(11).units_from_ns(1_000).unwrap(),
+            100_000
+        );
+        assert!(TsResolution::Pow10(11).units_from_ns(ts).is_err());
+        // Beyond 10^-29 s the product no longer fits in 128 bits; beyond 10^-47 s, neither
+        // does the scale: both are errors, not panics.
+        for n in [29, 30, 38, 47, 48, 127] {
+            assert!(TsResolution::Pow10(n).units_from_ns(ts).is_err(), "10^-{n}");
+            assert!(TsResolution::Pow10(n).ns_from_units(u64::MAX) >= 0);
+        }
+        // A scale that does not fit in 128 bits cannot be written, even for the epoch.
+        assert_eq!(TsResolution::Pow10(38).units_from_ns(0).unwrap(), 0);
+        assert!(TsResolution::Pow10(48).units_from_ns(0).is_err());
+        // Base 2: 2^-64 s overflows 64 bits, 2^-127 s overflows the shift itself.
+        assert!(TsResolution::Pow2(64).units_from_ns(ts).is_err());
+        assert!(TsResolution::Pow2(127).units_from_ns(ts).is_err());
+        assert_eq!(TsResolution::Pow2(127).units_from_ns(0).unwrap(), 0);
+        assert_eq!(TsResolution::Pow2(127).ns_from_units(u64::MAX), 0);
+        // The 7-bit exponent written in the file is the one used.
+        assert_eq!(
+            TsResolution::Pow10(6 | 0x80).units_from_ns(ts).unwrap(),
+            TsResolution::MICRO.units_from_ns(ts).unwrap()
+        );
     }
 
     #[test]

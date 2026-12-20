@@ -101,7 +101,7 @@ CREATE TABLE chunks (
     head_hash  TEXT,                                -- hex digest of the first 64 KiB
     status     TEXT NOT NULL DEFAULT 'ok'
                CHECK (status IN ('ok', 'truncated', 'duplicate', 'ignored'))
-);
+, codec TEXT CHECK (codec IN ('none', 'gzip', 'zstd', 'lz4')));
 
 -- index chunks_first_ts
 CREATE INDEX chunks_first_ts ON chunks (first_ts);

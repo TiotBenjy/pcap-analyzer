@@ -3,7 +3,10 @@
 //! Chunks are opened in order of their first timestamp (from the inventory), and only when the
 //! merge reaches that timestamp. Disjoint chunks are therefore read one after the other with a
 //! single file open; overlapping chunks are merged through a min-heap holding one packet per
-//! open chunk. Memory is bounded by the number of open chunks ([`ReadOptions::max_open`]).
+//! open chunk. Memory is bounded by the number of open chunks ([`ReadOptions::max_open`]) and by
+//! a budget shared by their decoders ([`ReadOptions::reader_memory`]): each open chunk reserves
+//! the worst case of its codec ([`reader_memory`]), so 64 zstd readers can never hold 64 windows
+//! of 32 MiB at once.
 //!
 //! Clock stepping back at a chunk boundary (last packet of chunk N later than the first of
 //! chunk N+1, e.g. an NTP correction between two files): chunk N+1 is opened as soon as the
@@ -24,7 +27,7 @@ use super::group::ChunkGroup;
 use super::{ChunkStats, Opener};
 use crate::reader::MAX_WARNINGS;
 use crate::source::{
-    CaptureError, CaptureFormat, CaptureInfo, PacketSource, RawPacket, ReadWarning,
+    CaptureError, CaptureFormat, CaptureInfo, Compression, PacketSource, RawPacket, ReadWarning,
 };
 
 /// Maximum number of anomalies kept by a [`ChunkSetSource`]; a final
@@ -34,12 +37,39 @@ pub const MAX_ANOMALIES: usize = 100_000;
 /// Distinct link types tracked in [`ChunkSetSource::info`].
 const MAX_LINKTYPES: usize = 256;
 
+/// Default of [`ReadOptions::reader_memory`]: 256 MiB, that is 7 zstd readers at their worst
+/// case, 30 LZ4 readers, or the 64 readers of `max_open` for plain or gzip chunks.
+pub const DEFAULT_READER_MEMORY: u64 = 256 * 1024 * 1024;
+
+/// Worst-case memory of one open reader of a chunk compressed with `compression`: its read
+/// buffer plus, for compressed files, the history and block buffers its decoder may fill
+/// (zstd: [`crate::reader::MAX_ZSTD_WINDOW`] and a block; LZ4: a 4 MiB block, its decoded copy
+/// and 64 KiB of history; gzip: the inflate state of `miniz_oxide`, about 43 KiB with its
+/// 32 KiB window, and the 32 KiB input buffer of `flate2`). The packet held in the
+/// merge heap is not counted: it is bounded by the packet size limit like any reader's.
+pub const fn reader_memory(compression: Compression) -> u64 {
+    const KIB: u64 = 1024;
+    const BUFFER: u64 = 256 * KIB;
+    match compression {
+        Compression::None => BUFFER,
+        Compression::Gzip => BUFFER + 96 * KIB,
+        Compression::Zstd => BUFFER + crate::reader::MAX_ZSTD_WINDOW + 256 * KIB,
+        Compression::Lz4 => BUFFER + 2 * 4 * 1024 * KIB + 64 * KIB,
+    }
+}
+
 /// Options of [`ChunkSetSource`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReadOptions {
     /// Maximum number of chunk files open at once during a k-way merge (default 64). Beyond it,
     /// packets may come out of timestamp order ([`AnomalyKind::MergeFanoutLimit`]).
     pub max_open: usize,
+    /// Memory budget of the readers open at once, in bytes (default
+    /// [`DEFAULT_READER_MEMORY`]): a chunk is opened only when its worst case
+    /// ([`reader_memory`]) fits in what the open readers leave, like `max_open` otherwise
+    /// ([`AnomalyKind::MergeFanoutLimit`] with the number of readers then open). One reader is
+    /// always allowed, whatever the budget.
+    pub reader_memory: u64,
     pub continuity: ContinuityConfig,
 }
 
@@ -47,6 +77,7 @@ impl Default for ReadOptions {
     fn default() -> Self {
         Self {
             max_open: 64,
+            reader_memory: DEFAULT_READER_MEMORY,
             continuity: ContinuityConfig::default(),
         }
     }
@@ -87,6 +118,8 @@ struct Slot {
     path: Option<PathBuf>,
     /// Inventoried size: the progress contribution of the chunk once read.
     size: u64,
+    /// Memory reserved by the reader while the chunk is open ([`reader_memory`]).
+    memory: u64,
     first_ts: Option<i64>,
     reader: Option<Box<dyn PacketSource>>,
     /// Reader warnings already copied.
@@ -113,6 +146,8 @@ pub struct ChunkSetSource {
     heap: BinaryHeap<Reverse<Head>>,
     /// Chunk ids of the open files (at most `max_open`).
     open: Vec<u32>,
+    /// Sum of the reservations of the open files (within `reader_memory` but for one file).
+    reserved: u64,
     finished_bytes: u64,
     total_bytes: u64,
     info: CaptureInfo,
@@ -137,7 +172,7 @@ impl ChunkSetSource {
         let mut slots: Vec<Slot> = group.members.iter().map(|_| Slot::default()).collect();
         let mut info = CaptureInfo {
             format: CaptureFormat::Pcap,
-            compressed: false,
+            compression: Compression::None,
             linktypes: Vec::new(),
             snaplen: None,
         };
@@ -153,7 +188,9 @@ impl ChunkSetSource {
                 info.snaplen = meta.info.snaplen;
                 first_info = false;
             }
-            info.compressed |= meta.info.compressed;
+            if !info.compressed() {
+                info.compression = meta.info.compression;
+            }
             for lt in &meta.info.linktypes {
                 add_linktype(&mut info, *lt);
             }
@@ -161,6 +198,7 @@ impl ChunkSetSource {
             if let Some(slot) = usize::try_from(chunk).ok().and_then(|i| slots.get_mut(i)) {
                 slot.path = Some(member.entry.path.clone());
                 slot.size = member.entry.size;
+                slot.memory = reader_memory(meta.info.compression);
                 slot.first_ts = meta.first_ts;
                 pending.push((meta.first_ts.is_none(), meta.first_ts, chunk));
             }
@@ -173,6 +211,7 @@ impl ChunkSetSource {
             pending: pending.into_iter().map(|(_, _, chunk)| chunk).collect(),
             heap: BinaryHeap::new(),
             open: Vec::new(),
+            reserved: 0,
             finished_bytes: 0,
             total_bytes,
             info,
@@ -215,6 +254,25 @@ impl ChunkSetSource {
     /// Chunk ids of the files currently open (the "current chunk" of the progress display).
     pub fn open_chunks(&self) -> &[u32] {
         &self.open
+    }
+
+    /// Worst-case memory reserved by the readers open now (at most
+    /// [`ReadOptions::reader_memory`], or the reservation of a single reader beyond it).
+    pub fn reserved_memory(&self) -> u64 {
+        self.reserved
+    }
+
+    /// True when one more reader, of `chunk`, fits in both bounds of the merge.
+    fn can_open(&self, chunk: u32) -> bool {
+        if self.open.is_empty() {
+            return true;
+        }
+        let memory = usize::try_from(chunk)
+            .ok()
+            .and_then(|i| self.slots.get(i))
+            .map_or(0, |s| s.memory);
+        self.open.len() < self.options.max_open.max(1)
+            && self.reserved.saturating_add(memory) <= self.options.reader_memory
     }
 
     /// True once every chunk has been read.
@@ -299,7 +357,9 @@ impl ChunkSetSource {
             Ok(reader) => {
                 if let Some(slot) = self.slot(chunk) {
                     slot.reader = Some(reader);
+                    let memory = slot.memory;
                     self.open.push(chunk);
+                    self.reserved = self.reserved.saturating_add(memory);
                     self.pull(chunk);
                 }
             }
@@ -367,8 +427,10 @@ impl ChunkSetSource {
         let was_open = slot.reader.take().is_some();
         slot.stats.complete = true;
         let size = slot.size;
+        let memory = slot.memory;
         if was_open {
             self.open.retain(|&c| c != chunk);
+            self.reserved = self.reserved.saturating_sub(memory);
         }
         self.finished_bytes = self.finished_bytes.saturating_add(size);
     }
@@ -408,8 +470,9 @@ fn add_linktype(info: &mut CaptureInfo, linktype: u32) {
 }
 
 impl PacketSource for ChunkSetSource {
-    /// Format and snaplen of the first chunk; `compressed` if any chunk is; link types of all
-    /// chunks (completed as packets with new link types are read).
+    /// Format and snaplen of the first chunk; compression of the first compressed chunk (so
+    /// `compressed()` if any chunk is); link types of all chunks (completed as packets with new
+    /// link types are read).
     fn info(&self) -> &CaptureInfo {
         &self.info
     }
@@ -420,14 +483,16 @@ impl PacketSource for ChunkSetSource {
                 return Ok(None);
             }
             if let Some(next) = self.should_open_next() {
-                let limit = self.options.max_open.max(1);
-                if self.open.len() < limit {
+                if self.can_open(next) {
                     self.pending.pop_front();
                     self.open_chunk(next);
                     continue;
                 }
                 if !self.fanout_reported {
                     self.fanout_reported = true;
+                    // The limit that applied: `max_open`, or fewer readers when the memory
+                    // budget was reached first.
+                    let limit = self.open.len();
                     self.push_anomaly(Anomaly {
                         chunk: None,
                         kind: AnomalyKind::MergeFanoutLimit { limit },
@@ -588,7 +653,7 @@ mod tests {
                 Ok(Box::new(Fake {
                     info: CaptureInfo {
                         format: CaptureFormat::PcapNg,
-                        compressed: false,
+                        compression: Compression::None,
                         linktypes: vec![script.linktype],
                         snaplen: None,
                     },
@@ -617,7 +682,11 @@ mod tests {
                         kind: EntryKind::Capture(Box::new(CaptureMeta {
                             info: CaptureInfo {
                                 format: CaptureFormat::PcapNg,
-                                compressed: i == 1,
+                                compression: if i == 1 {
+                                    Compression::Gzip
+                                } else {
+                                    Compression::None
+                                },
                                 linktypes: vec![script.linktype],
                                 snaplen: None,
                             },
@@ -677,7 +746,7 @@ mod tests {
         assert_eq!(source.bytes_read(), 3000);
         assert!(source.is_finished());
         assert_eq!(source.anomalies(), &[]);
-        assert!(source.info().compressed);
+        assert!(source.info().compressed());
         let stats: Vec<_> = source
             .chunk_stats()
             .map(|s| (s.packets, s.first_ts, s.last_ts))
@@ -787,6 +856,104 @@ mod tests {
                 .iter()
                 .any(|a| a.kind == AnomalyKind::MergeFanoutLimit { limit: 2 })
         );
+    }
+
+    /// `group` with every chunk compressed with `compression` (as the inventory saw them).
+    fn with_compression(mut group: ChunkGroup, compression: Compression) -> ChunkGroup {
+        for member in &mut group.members {
+            if let EntryKind::Capture(meta) = &mut member.entry.kind {
+                meta.info.compression = compression;
+            }
+        }
+        group
+    }
+
+    /// Drains `source`, checking after each packet that the open readers stay in the budget.
+    fn drain_within(source: &mut ChunkSetSource, budget: u64) -> Vec<i64> {
+        let mut out = Vec::new();
+        while let Some(p) = source.next_packet().unwrap() {
+            assert!(
+                source.open_chunks().len() <= 1 || source.reserved_memory() <= budget,
+                "{} readers reserve {}",
+                source.open_chunks().len(),
+                source.reserved_memory()
+            );
+            out.push(p.ts_ns);
+        }
+        assert_eq!(source.reserved_memory(), 0);
+        out
+    }
+
+    /// Overlapping zstd chunks: the shared budget opens fewer readers than `max_open` (P7.3).
+    #[test]
+    fn reader_memory_budget_bounds_overlapping_zstd_chunks() {
+        let names: Vec<String> = (0..12).map(|i| format!("c{i:02}")).collect();
+        let scripts: Vec<(&str, Script)> = names
+            .iter()
+            .zip(0i64..)
+            .map(|(n, i)| (n.as_str(), script(&[i, 100 + i])))
+            .collect();
+        let world = World::new(&scripts);
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let zstd = reader_memory(Compression::Zstd);
+        assert!(zstd > crate::reader::MAX_ZSTD_WINDOW);
+        // Default budget: 7 zstd readers of about 32.5 MiB fit in 256 MiB, 64 would not.
+        let group = with_compression(world.group(&refs), Compression::Zstd);
+        let mut source =
+            ChunkSetSource::with_opener(&group, ReadOptions::default(), world.opener());
+        let fit = usize::try_from(DEFAULT_READER_MEMORY / zstd).unwrap();
+        assert_eq!(fit, 7);
+        assert_eq!(drain_within(&mut source, DEFAULT_READER_MEMORY).len(), 24);
+        assert_eq!(world.max_open(), fit);
+        assert!(
+            source
+                .anomalies()
+                .iter()
+                .any(|a| a.kind == AnomalyKind::MergeFanoutLimit { limit: fit })
+        );
+        // Plain chunks: the default budget lets all 12 be merged in timestamp order.
+        let world = World::new(&scripts);
+        let group = with_compression(world.group(&refs), Compression::None);
+        let mut source =
+            ChunkSetSource::with_opener(&group, ReadOptions::default(), world.opener());
+        let ts = drain_within(&mut source, DEFAULT_READER_MEMORY);
+        assert!(ts.is_sorted());
+        assert_eq!(world.max_open(), 12);
+        assert!(
+            source
+                .anomalies()
+                .iter()
+                .all(|a| matches!(a.kind, AnomalyKind::Overlap { .. }))
+        );
+        // A budget for two zstd readers, or for none: one reader is always allowed.
+        for (budget, open) in [(2 * zstd, 2), (zstd - 1, 1), (0, 1)] {
+            let world = World::new(&scripts);
+            let group = with_compression(world.group(&refs), Compression::Zstd);
+            let options = ReadOptions {
+                reader_memory: budget,
+                ..ReadOptions::default()
+            };
+            let mut source = ChunkSetSource::with_opener(&group, options, world.opener());
+            assert_eq!(drain_within(&mut source, budget).len(), 24, "{budget}");
+            assert_eq!(world.max_open(), open, "{budget}");
+            assert!(
+                source
+                    .anomalies()
+                    .iter()
+                    .any(|a| a.kind == AnomalyKind::MergeFanoutLimit { limit: open })
+            );
+        }
+    }
+
+    #[test]
+    fn reader_memory_worst_cases() {
+        assert_eq!(reader_memory(Compression::None), 256 * 1024);
+        assert!(reader_memory(Compression::Gzip) < 1024 * 1024);
+        assert!(reader_memory(Compression::Lz4) > 8 * 1024 * 1024);
+        assert!(reader_memory(Compression::Lz4) < 9 * 1024 * 1024);
+        // The default 64 readers of LZ4 chunks would exceed the budget too.
+        assert!(64 * reader_memory(Compression::Lz4) > DEFAULT_READER_MEMORY);
+        assert!(64 * reader_memory(Compression::Gzip) <= DEFAULT_READER_MEMORY);
     }
 
     #[test]

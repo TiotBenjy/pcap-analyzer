@@ -261,7 +261,7 @@ fn rewritten(row: &ChunkRow, entry: &InventoryEntry) -> bool {
 /// suffix and it starts with the same packet time. A compressed file that starts later holds new
 /// content (the name was reused, then compressed before the chunk was read).
 fn compressed_copy(tail: &Tail, entry: &InventoryEntry) -> bool {
-    let compressed = entry.capture().is_some_and(|m| m.info.compressed);
+    let compressed = entry.capture().is_some_and(|m| m.info.compressed());
     let Some(stem) = crate::watch::strip_compression(&entry.name).filter(|_| compressed) else {
         return false;
     };
@@ -786,7 +786,7 @@ impl RunCtx<'_> {
 #[cfg(test)]
 mod tests {
     use netsift_capture::chunkset::{CaptureMeta, EntryKind, Fingerprint};
-    use netsift_capture::{CaptureFormat, CaptureInfo};
+    use netsift_capture::{CaptureFormat, CaptureInfo, Compression};
     use netsift_store::append::Totals;
 
     use super::*;
@@ -798,6 +798,7 @@ mod tests {
             path: path.to_owned(),
             format: None,
             compressed: false,
+            codec: None,
             linktypes: vec![1],
             snaplen: None,
             first_ts: Some(first_ts),
@@ -837,7 +838,7 @@ mod tests {
             kind: EntryKind::Capture(Box::new(CaptureMeta {
                 info: CaptureInfo {
                     format: CaptureFormat::Pcap,
-                    compressed: false,
+                    compression: Compression::None,
                     linktypes: vec![1],
                     snaplen: None,
                 },

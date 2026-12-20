@@ -79,8 +79,9 @@ pub enum AnomalyKind {
     Read(ReadWarning),
     /// Reading stopped early on an error; the packets read before it are kept.
     ReadError { reason: String },
-    /// More chunks overlap than readers may be open at once: some packets are delivered out of
-    /// timestamp order. Group-level.
+    /// More chunks overlap than readers may be open at once (`ReadOptions::max_open`, or fewer
+    /// when their memory budget is reached first): some packets are delivered out of timestamp
+    /// order. `limit` is the number of readers open when it happened. Group-level.
     MergeFanoutLimit { limit: usize },
     /// Packets were delivered with a timestamp earlier than the previous packet of the merged
     /// output (clock going backwards inside a chunk, or fan-out limit). Group-level, updated in

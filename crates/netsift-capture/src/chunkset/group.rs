@@ -215,7 +215,7 @@ fn copy_key(member: &ChunkMember) -> Option<CopyKey> {
 fn mark_compressed_copies(members: &mut [ChunkMember]) {
     let mut originals: HashMap<CopyKey, usize> = HashMap::new();
     for (index, member) in members.iter().enumerate() {
-        let plain = member.entry.capture().is_some_and(|m| !m.info.compressed);
+        let plain = member.entry.capture().is_some_and(|m| !m.info.compressed());
         if member.status == MemberStatus::Active
             && plain
             && let Some(key) = copy_key(member)
@@ -227,7 +227,7 @@ fn mark_compressed_copies(members: &mut [ChunkMember]) {
     let mut copies = Vec::new();
     for (index, member) in members.iter().enumerate() {
         let compressed_copy = naming::strip_compression(&member.entry.name).is_some()
-            && member.entry.capture().is_some_and(|m| m.info.compressed);
+            && member.entry.capture().is_some_and(|m| m.info.compressed());
         if member.status != MemberStatus::Active || !compressed_copy {
             continue;
         }
@@ -410,7 +410,7 @@ mod tests {
 
     use super::*;
     use crate::chunkset::inventory::{CaptureMeta, EntryKind, Fingerprint};
-    use crate::source::{CaptureFormat, CaptureInfo};
+    use crate::source::{CaptureFormat, CaptureInfo, Compression};
 
     fn capture_at(path: &str, first_ts: i64) -> InventoryEntry {
         let path = Path::new(path);
@@ -422,7 +422,7 @@ mod tests {
             kind: EntryKind::Capture(Box::new(CaptureMeta {
                 info: CaptureInfo {
                     format: CaptureFormat::Pcap,
-                    compressed: false,
+                    compression: Compression::None,
                     linktypes: vec![1],
                     snaplen: Some(65535),
                 },
@@ -671,7 +671,7 @@ mod tests {
         let plain = capture("cap.pcap", 1);
         let mut gz = capture("cap.pcap.gz", 1);
         if let EntryKind::Capture(meta) = &mut gz.kind {
-            meta.info.compressed = true;
+            meta.info.compression = Compression::Gzip;
         }
         let mut other_dir = gz.clone();
         other_dir.path = "/elsewhere/cap.pcap.gz".into();
@@ -708,7 +708,7 @@ mod tests {
         let compressed = |name: &str| {
             let mut entry = capture(name, 1);
             if let EntryKind::Capture(meta) = &mut entry.kind {
-                meta.info.compressed = true;
+                meta.info.compression = Compression::Gzip;
             }
             entry
         };

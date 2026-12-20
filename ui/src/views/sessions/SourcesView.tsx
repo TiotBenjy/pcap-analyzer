@@ -14,7 +14,7 @@ import { ErrorState } from '../../components/ErrorState';
 import { MiddleTruncate } from '../../components/MiddleTruncate';
 import { PageHeader } from '../../components/PageHeader';
 import { Skeleton } from '../../components/Skeleton';
-import { baseName, compressionSuffix, formatBytes, formatCount, formatSpan, sameLocalDay, timeZoneLabel } from '../../lib/format';
+import { baseName, formatBytes, formatCount, formatSpan, sameLocalDay, timeZoneLabel } from '../../lib/format';
 import { anomalyDetail, anomalyLabel, anomalySummary, anomalyWhere } from './anomalies';
 import { buildCoverage } from './coverage';
 import { CoverageTimeline } from './CoverageTimeline';
@@ -151,7 +151,7 @@ interface TableProps<T> {
 
 function ChunkTable({ query, oneDay }: TableProps<ChunkInfo>) {
   const { t } = useTranslation();
-  const tsWidth = oneDay ? 96 : 168;
+  const tsWidth = oneDay ? 84 : 168;
   const columns = useMemo<ColumnDef<ChunkInfo, unknown>[]>(
     () => [
       {
@@ -226,13 +226,18 @@ function ChunkTable({ query, oneDay }: TableProps<ChunkInfo>) {
         id: 'format',
         accessorFn: (c) => c.format,
         header: t('views.sources.col.format'),
-        size: 80,
-        cell: ({ row }) => (
-          <span className="font-mono text-meta">
-            {row.original.format}
-            {compressionSuffix(row.original.path, row.original.compressed)}
-          </span>
-        ),
+        size: 104,
+        cell: ({ row }) => {
+          // Codec detected from the content (ADR-059), shown after the format when compressed.
+          const codec = row.original.codec;
+          const label = t(`views.sources.codec.${codec ?? 'unknown'}`);
+          return (
+            <span className="text-meta" title={t('views.sources.codecTitle', { codec: label })}>
+              <span className="font-mono">{row.original.format}</span>
+              {codec !== null && codec !== 'none' && <span className="text-muted"> {label}</span>}
+            </span>
+          );
+        },
       },
     ],
     [t, oneDay, tsWidth],

@@ -132,8 +132,9 @@ pub fn sources(conn: &Connection) -> Result<Sources> {
     let mut files = Vec::new();
     {
         let mut stmt = conn.prepare(&format!(
-            "SELECT seq, path, format, compressed, status, packets, file_size, first_ts, last_ts, \
-             head_hash FROM chunks ORDER BY id LIMIT {MAX_FILES}"
+            "SELECT seq, path, format, \
+             CASE WHEN codec IS NULL AND compressed <> 0 THEN 'compressed' ELSE codec END, \
+             status, packets, file_size, first_ts, last_ts, head_hash FROM chunks ORDER BY id LIMIT {MAX_FILES}"
         ))?;
         let mut rows = stmt.query([])?;
         while let Some(r) = rows.next()? {
@@ -141,7 +142,7 @@ pub fn sources(conn: &Connection) -> Result<Sources> {
                 seq: r.get(0)?,
                 name: file_name(&label(r, 1)?),
                 format: r.get(2)?,
-                compressed: r.get::<_, i64>(3)? != 0,
+                codec: r.get(3)?,
                 status: r.get(4)?,
                 packets: unsigned(r.get(5)?),
                 file_size: unsigned(r.get(6)?),

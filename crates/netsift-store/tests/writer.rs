@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use common::{flow, host, ts};
 use netsift_store::query::{anomalies_page, chunks_page, count_flows, get_meta};
 use netsift_store::{
-    AnomalyRow, ChunkFormat, ChunkRow, ChunkStatus, MetaRow, OpenMode, PageRequest, Session,
-    StoreError, StoreRecord, StoreWriter, WriterConfig,
+    AnomalyRow, ChunkCodec, ChunkFormat, ChunkRow, ChunkStatus, MetaRow, OpenMode, PageRequest,
+    Session, StoreError, StoreRecord, StoreWriter, WriterConfig,
 };
 use rusqlite::Connection;
 
@@ -95,6 +95,7 @@ fn finish_writes_every_record_type() {
         path: "/captures/cap_100000_20260101000000.pcapng.gz".into(),
         format: Some(ChunkFormat::PcapNg),
         compressed: true,
+        codec: Some(ChunkCodec::Zstd),
         linktypes: vec![1, 113],
         snaplen: Some(262_144),
         first_ts: Some(1_000),
@@ -220,7 +221,7 @@ fn host_upsert_merges() {
     second.names = vec!["c.local".into(), "a.local".into(), String::new()];
     second.macs = vec![[0xff; 6], [0x02, 0, 0, 0, 0, 1]];
     second.country = Some("FR".into());
-    second.category = Some("link-local".into());
+    second.category = Some("link_local".into());
     w.send(StoreRecord::Host(second)).unwrap();
 
     let mut third = host("fe80::1", 700, 900);
@@ -269,7 +270,7 @@ fn host_upsert_merges() {
     let names: Vec<String> = serde_json::from_str(&names).unwrap();
     assert_eq!(names, ["a.local", "b.local", "c.local"]);
     assert_eq!(country.as_deref(), Some("FR"));
-    assert_eq!(category.as_deref(), Some("link-local"));
+    assert_eq!(category.as_deref(), Some("link_local"));
     assert_eq!((first, last), (100, 900));
 
     let names: Vec<String> = serde_json::from_str(&row("10.0.0.2").1).unwrap();

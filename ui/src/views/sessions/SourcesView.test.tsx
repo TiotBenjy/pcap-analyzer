@@ -303,6 +303,41 @@ describe('Sources view', () => {
     expect(within(anomalyTable).getByText('Time gap')).toBeInTheDocument();
   });
 
+  it('shows the codec detected from the content, not the one of the name', async () => {
+    const [plain, zst, gz, unknown] = chunks(4);
+    if (plain === undefined || zst === undefined || gz === undefined || unknown === undefined) throw new Error('fixture');
+    m.listChunks.mockResolvedValue(
+      page([
+        plain,
+        { ...zst, path: '/captures/office/ring_00002_20261108.pcapng', codec: 'zstd' },
+        { ...gz, path: '/captures/office/ring_00003_20261108.pcapng.lz4', codec: 'gzip' },
+        { ...unknown, format: 'unknown', codec: null },
+      ]),
+    );
+    renderApp('/sessions/01JC0FFEE0000000000000000A/sources');
+    const chunkTable = await screen.findByRole('table', { name: 'Chunks of the session' });
+    const formats = within(chunkTable)
+      .getAllByRole('row')
+      .slice(1)
+      .map((r) => {
+        const cell = r.lastElementChild?.firstElementChild;
+        return [cell?.textContent, cell?.getAttribute('title')];
+      });
+    expect(formats).toEqual([
+      ['pcapng', 'Compression: None'],
+      ['pcapng zstd', 'Compression: zstd'],
+      ['pcapng gzip', 'Compression: gzip'],
+      ['unknown', 'Compression: Unknown'],
+    ]);
+    await i18n.changeLanguage('fr');
+    try {
+      expect(await within(chunkTable).findByTitle(/^Compression\s: Aucune$/)).toBeInTheDocument();
+      expect(within(chunkTable).getByTitle(/^Compression\s: Inconnue$/)).toBeInTheDocument();
+    } finally {
+      await i18n.changeLanguage('en');
+    }
+  });
+
   it('shows the empty states of a session without chunks', async () => {
     m.listChunks.mockResolvedValue(page([]));
     m.listAnomalies.mockResolvedValue(page([]));

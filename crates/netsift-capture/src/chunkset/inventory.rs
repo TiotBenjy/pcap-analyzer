@@ -47,7 +47,8 @@ pub const DEFAULT_MAX_FILES: usize = 100_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InventoryOptions {
     /// Descend into sub-directories (at most [`MAX_DEPTH`] levels; symlinked directories are
-    /// not followed).
+    /// not followed). Whatever this option, a symbolic link to a file is inventoried only when
+    /// its target is inside the inventoried folder ([`resolves_inside`]).
     pub recursive: bool,
     /// Read every packet of each capture to fill [`CaptureMeta::scan`] (last timestamp, packet
     /// count, warnings). Costs a full read of the folder; off by default.
@@ -193,6 +194,7 @@ pub fn inventory_with(
         ..Inventory::default()
     };
     let mut walk = Walk {
+        root: PathBuf::new(),
         recursive: options.recursive,
         max_files: options.max_files,
         files: Vec::new(),
@@ -200,6 +202,9 @@ pub fn inventory_with(
         limit_reached: false,
     };
     if meta.is_dir() {
+        // Links are resolved against the canonical form of the folder (the folder itself may
+        // be reached through a link).
+        walk.root = fs::canonicalize(path).map_err(io_err)?;
         // The root must be listable; sub-directories only produce walk errors.
         let listing = fs::read_dir(path).map_err(io_err)?;
         walk.collect(listing, 0);
@@ -226,8 +231,26 @@ pub fn inventory_with(
 
 const NOT_REGULAR: &str = "not a regular file";
 
+/// Reason of a symbolic link skipped by [`resolves_inside`].
+pub const LINK_OUTSIDE: &str = "symbolic link to a file outside the folder";
+
+/// True when `path` resolves (all symbolic links followed) to a location inside
+/// `canonical_root`, itself canonical. An inventory or a folder watch reads only those: a link
+/// in a folder of captures must not make the application read a file elsewhere, out of the
+/// folder the user chose (and, in the dev web mode, out of the allowed roots the API checked the
+/// folder against). `false` when the path cannot be resolved (dangling link, loop).
+///
+/// The check and the later opening of the file are not atomic: a link replaced in between is
+/// followed. Folders of captures are not expected to be written by an adversary while they are
+/// read; the check stops links already present.
+pub fn resolves_inside(path: &Path, canonical_root: &Path) -> bool {
+    fs::canonicalize(path).is_ok_and(|target| target.starts_with(canonical_root))
+}
+
 /// Directory walk state, bounded by `max_files`.
 struct Walk {
+    /// Canonical form of the inventoried folder.
+    root: PathBuf,
     recursive: bool,
     max_files: usize,
     files: Vec<PathBuf>,
@@ -282,9 +305,12 @@ impl Walk {
                     }
                 }
             } else if file_type.is_symlink() {
-                // Symlinks to regular files are inventoried; symlinks to directories are never
-                // followed (no loops).
+                // Symlinks to regular files inside the folder are inventoried, those that lead
+                // out of it are skipped; symlinks to directories are never followed (no loops).
                 match fs::metadata(&path) {
+                    Ok(m) if m.is_file() && !resolves_inside(&path, &self.root) => {
+                        self.skip(path, LINK_OUTSIDE);
+                    }
                     Ok(m) if m.is_file() => self.add_file(path),
                     Ok(m) if m.is_dir() => {}
                     Ok(_) => self.skip(path, NOT_REGULAR),

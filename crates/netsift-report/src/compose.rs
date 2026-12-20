@@ -533,8 +533,9 @@ fn sources(l: Lang, s: &Strings, src: &Sources, out: &mut Vec<Block>) {
             .iter()
             .map(|f| {
                 let mut format = f.format.clone().unwrap_or_default();
-                if f.compressed {
-                    format.push_str(", z");
+                if let Some(codec) = f.codec.as_deref().filter(|c| *c != "none") {
+                    format.push_str(", ");
+                    format.push_str(&i18n::codec(l, codec));
                 }
                 vec![
                     f.seq.map_or_else(String::new, |n| n.to_string()),

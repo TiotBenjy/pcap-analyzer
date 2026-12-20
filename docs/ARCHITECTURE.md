@@ -329,6 +329,7 @@ jusqu'à un réimport (ADR-013).
 - Mémoire résidente < 1,5 Go quelle que soit la taille de la session (tout est borné).
 - Bornes par défaut (configurables) : 16 Mio par flux et 256 Mio pour l'ensemble des flux pour le
   réassemblage TCP, 64 Mio max pour un objet extrait, 128 Mio de corps HTTP retenus, timeout de flux
-  TCP 300 s / UDP 60 s en temps paquet, 2 M flux actifs max (LRU). Les bornes globales sont partagées
+  TCP 300 s / UDP 60 s en temps paquet, 2 M flux actifs max (LRU), 64 lecteurs et 256 Mio (pire cas de
+  leur codec) pour les lecteurs ouverts d'une fusion k-voies (ADR-059). Les bornes globales sont partagées
   entre les shards (ADR-023).
 - Mesures, outillage (`./x.sh bench`) et suivis : `docs/PERFORMANCE.md`.

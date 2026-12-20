@@ -43,6 +43,14 @@ export const sourcesEn = {
     format: 'Format',
     state: 'State',
   },
+  codecTitle: 'Compression: {{codec}}',
+  codec: {
+    none: 'None',
+    gzip: 'gzip',
+    zstd: 'zstd',
+    lz4: 'LZ4',
+    unknown: 'Unknown',
+  },
   anomalyCol: {
     type: 'Type',
     location: 'Location',
@@ -110,6 +118,14 @@ export const sourcesFr: typeof sourcesEn = {
     format: 'Format',
     state: 'État',
   },
+  codecTitle: 'Compression\u00a0: {{codec}}',
+  codec: {
+    none: 'Aucune',
+    gzip: 'gzip',
+    zstd: 'zstd',
+    lz4: 'LZ4',
+    unknown: 'Inconnue',
+  },
   anomalyCol: {
     type: 'Type',
     location: 'Emplacement',
@@ -137,6 +153,9 @@ export const sourcesFr: typeof sourcesEn = {
   summaryOther_one: '{{count}} autre anomalie',
   summaryOther_other: '{{count}} autres anomalies',
 };
+
+/** Codec names, written the same in every language (i18n.test.ts). */
+export const names = ['gzip', 'zstd'];
 
 export const texts = defineTexts(
   {

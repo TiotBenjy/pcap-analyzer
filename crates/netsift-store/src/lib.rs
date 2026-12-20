@@ -66,8 +66,8 @@ pub use netsift_store_core::{
 };
 pub use ports::OpenPortRow;
 pub use records::{
-    AnomalyRow, ChunkFormat, ChunkRow, ChunkStatus, FlowRow, HostRow, MetaRow, StoreRecord,
-    TimeseriesRow,
+    AnomalyRow, ChunkCodec, ChunkFormat, ChunkRow, ChunkStatus, FlowRow, HostRow, MetaRow,
+    StoreRecord, TimeseriesRow,
 };
 pub use smb::{SmbAnnounceEntry, SmbAnnounceRow, SmbFileRow, SmbSessionEntry, SmbSessionRow};
 pub use writer::{FinalizeWatch, StoreSender, StoreWriter, WriterConfig, WriterStats};

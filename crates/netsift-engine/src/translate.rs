@@ -9,10 +9,10 @@ use netsift_analyze::{
     SmbAnnounce, SmbFile, SmbRecord, SmbSession, TrafficRecord, TrafficSample, WebRecord,
 };
 use netsift_capture::chunkset::{Anomaly, AnomalyKind, ChunkGroup, ChunkStats, MemberStatus};
-use netsift_capture::{CaptureFormat, ReadWarning};
+use netsift_capture::{CaptureFormat, Compression, ReadWarning};
 use netsift_store::http::{HttpMessageRow, HttpRow};
 use netsift_store::{
-    AnomalyRow, ChunkFormat, ChunkRow, ChunkStatus, ConversationRow, FlowRow, HostRow,
+    AnomalyRow, ChunkCodec, ChunkFormat, ChunkRow, ChunkStatus, ConversationRow, FlowRow, HostRow,
     HostTrafficRow, OpenPortRow, SmbAnnounceRow, SmbFileRow, SmbSessionRow, StoreRecord,
     TimeseriesRow,
 };
@@ -470,7 +470,13 @@ pub fn chunk_rows_at(
                     CaptureFormat::Pcap => ChunkFormat::Pcap,
                     CaptureFormat::PcapNg => ChunkFormat::PcapNg,
                 }),
-                compressed: meta.is_some_and(|m| m.info.compressed),
+                compressed: meta.is_some_and(|m| m.info.compressed()),
+                codec: meta.map(|m| match m.info.compression {
+                    Compression::None => ChunkCodec::None,
+                    Compression::Gzip => ChunkCodec::Gzip,
+                    Compression::Zstd => ChunkCodec::Zstd,
+                    Compression::Lz4 => ChunkCodec::Lz4,
+                }),
                 linktypes: meta.map(|m| m.info.linktypes.clone()).unwrap_or_default(),
                 snaplen: meta.and_then(|m| m.info.snaplen),
                 first_ts: st.and_then(|s| s.min_ts).or_else(|| entry.first_ts()),

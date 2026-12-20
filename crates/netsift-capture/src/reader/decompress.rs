@@ -23,6 +23,8 @@ use ruzstd::decoding::errors::{FrameDecoderError, FrameHeaderError};
 use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
 use twox_hash::XxHash32;
 
+use crate::source::Compression;
+
 /// Compression of a capture file, detected from its magic number.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Codec {
@@ -46,10 +48,15 @@ impl Codec {
     }
 
     pub(crate) fn name(self) -> &'static str {
+        self.compression().as_str()
+    }
+
+    /// Public form of the codec.
+    pub(crate) fn compression(self) -> Compression {
         match self {
-            Self::Gzip => "gzip",
-            Self::Zstd => "zstd",
-            Self::Lz4 => "lz4",
+            Self::Gzip => Compression::Gzip,
+            Self::Zstd => Compression::Zstd,
+            Self::Lz4 => Compression::Lz4,
         }
     }
 }
@@ -68,6 +75,9 @@ pub const MAX_ZSTD_WINDOW: u64 = 32 * 1024 * 1024;
 
 /// History kept between linked LZ4 blocks (format constant).
 const LZ4_WINDOW: usize = 64 * 1024;
+
+/// Block size word that ends an LZ4 frame (the only one: see [`Lz4Reader::next_block`]).
+const LZ4_END_MARK: u32 = 0;
 
 /// Skippable frame magic (0x184D2A50 to 0x184D2A5F, little endian), shared by zstd and LZ4.
 pub(crate) fn is_skippable(magic: &[u8]) -> bool {
@@ -181,12 +191,18 @@ impl<R: Read> Read for EofTracker<R> {
     }
 }
 
-/// zstd decoder: concatenated frames, skippable frames, content checksums verified.
+/// zstd decoder: concatenated frames, skippable frames, content checksums and declared content
+/// sizes verified.
 pub(crate) struct ZstdReader<R> {
     src: EofTracker<R>,
-    /// Decoder of the current frame; a new one per frame, so that the window of a frame is
-    /// allocated as data is decoded rather than reserved up front.
+    /// Decoder of the current frame, a new one per frame. ruzstd reserves the whole window
+    /// declared by the frame header (at most [`MAX_ZSTD_WINDOW`]) as soon as the frame starts;
+    /// dropping the decoder at the end of the frame frees it.
     frame: Option<FrameDecoder>,
+    /// Content size declared by the header of the current frame, when it declares one.
+    content_size: Option<u64>,
+    /// Bytes of the current frame returned so far.
+    decoded: u64,
     done: bool,
 }
 
@@ -199,6 +215,8 @@ impl<R: Read> ZstdReader<R> {
                 failed: None,
             },
             frame: None,
+            content_size: None,
+            decoded: 0,
             done: false,
         }
     }
@@ -212,12 +230,23 @@ impl<R: Read> ZstdReader<R> {
         if magic != ZSTD_MAGIC {
             return Err(corrupt("unexpected data after the last frame"));
         }
+        // Frame header descriptor, read here to know whether the frame declares its content size
+        // (`ruzstd` reports 0 for a size that is absent): Frame_Content_Size_flag, or the
+        // Single_Segment_flag, which implies a size field.
+        let mut descriptor = [0u8; 1];
+        read_exact_or_cut(&mut self.src, &mut descriptor)?;
+        let [flags] = descriptor;
+        let declares_size = flags >> 6 != 0 || flags & 0x20 != 0;
         let mut frame = FrameDecoder::new();
         frame.set_max_window_size(MAX_ZSTD_WINDOW);
-        let header = Cursor::new(magic).chain(&mut self.src);
+        let header = Cursor::new(magic)
+            .chain(Cursor::new(descriptor))
+            .chain(&mut self.src);
         if let Err(e) = frame.init(header) {
             return Err(self.decode_error(e));
         }
+        self.content_size = declares_size.then(|| frame.content_size());
+        self.decoded = 0;
         self.frame = Some(frame);
         Ok(true)
     }
@@ -259,6 +288,13 @@ impl<R: Read> ZstdReader<R> {
             if frame.can_collect() > 0 {
                 let n = frame.read(buf)?;
                 if n > 0 {
+                    self.decoded = self
+                        .decoded
+                        .saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
+                    // More data than declared: corrupt, whether or not the frame has a checksum.
+                    if self.content_size.is_some_and(|size| self.decoded > size) {
+                        return Err(corrupt("content size mismatch"));
+                    }
                     return Ok(n);
                 }
             }
@@ -270,6 +306,10 @@ impl<R: Read> ZstdReader<R> {
                 ) && stored != computed
                 {
                     return Err(corrupt("content checksum mismatch"));
+                }
+                // Checked even without a checksum, which is optional (`zstd --no-check`).
+                if self.content_size.is_some_and(|size| size != self.decoded) {
+                    return Err(corrupt("content size mismatch"));
                 }
                 self.frame = None;
                 continue;
@@ -419,7 +459,11 @@ impl<R: Read> Lz4Reader<R> {
         };
         // Inside a frame, the end of the stream before the end mark is a truncation.
         let word = read_u32_le(&mut self.src)?;
-        if word == 0 {
+        // The end mark is the word 0 only. `0x80000000` (high bit set, size 0) is an empty block
+        // stored uncompressed, as in the reference decoder (`lz4frame.c`): its block checksum,
+        // when the frame has them, is read and verified below, and the frame goes on. It decodes
+        // to nothing and costs 4 bytes of input (or 8), so a run of them cannot loop forever.
+        if word == LZ4_END_MARK {
             if frame.content_checksum {
                 let stored = read_u32_le(&mut self.src)?;
                 if stored != frame.hasher.finish_32() {

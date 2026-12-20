@@ -304,21 +304,21 @@ function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDe
       id: 'name',
       header: t('views.smb.announce.server'),
       accessorFn: (a) => a.server_name,
-      size: 160,
+      size: 150,
       meta: { card: 'title' },
       cell: ({ row }) => <Name announce={row.original} />,
     },
     {
       id: 'source',
       header: t('views.smb.announce.source'),
-      size: 140,
+      size: 130,
       cell: ({ row }) => <Endpoint endpoint={row.original.source} />,
     },
     {
       id: 'destination',
       header: t('views.smb.announce.destination'),
       accessorFn: (a) => a.dst_name,
-      size: 150,
+      size: 140,
       cell: ({ row }) => (
         <span data-testid="truncatable" className="block truncate font-mono text-meta" title={visibleText(row.original.dst_name)}>
           <CaptureText value={row.original.dst_name} />
@@ -329,7 +329,7 @@ function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDe
       id: 'os',
       header: t('views.smb.announce.os'),
       accessorFn: (a) => a.os_label,
-      size: 140,
+      size: 180,
       cell: ({ row }) => {
         const a = row.original;
         return (
@@ -342,7 +342,7 @@ function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDe
     {
       id: 'roles',
       header: t('views.smb.announce.roles'),
-      size: 220,
+      size: 170,
       meta: { card: 'block' },
       cell: ({ row }) => <Roles roles={row.original.roles} />,
     },
@@ -350,7 +350,7 @@ function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDe
       id: 'comment',
       header: t('views.smb.announce.comment'),
       accessorFn: (a) => a.comment,
-      size: 100,
+      size: ranged ? 92 : 140,
       cell: ({ row }) =>
         row.original.comment === '' ? null : (
           <span data-testid="truncatable" className="block truncate text-muted" title={visibleText(row.original.comment)}>
@@ -418,7 +418,7 @@ function authColumns(t: TFunction, wide: boolean): ColumnDef<SmbAuthInfo, unknow
     {
       id: 'client',
       header: t('views.smb.auth.client'),
-      size: 180,
+      size: 170,
       meta: { card: 'title' },
       // A card reads "client -> server" on its first line; the table has a column for each.
       cell: ({ row }) =>
@@ -435,7 +435,7 @@ function authColumns(t: TFunction, wide: boolean): ColumnDef<SmbAuthInfo, unknow
     {
       id: 'server',
       header: t('views.smb.auth.server'),
-      size: 180,
+      size: 170,
       meta: { card: 'hidden' },
       cell: ({ row }) => <Endpoint endpoint={row.original.server} port={row.original.server_port} />,
     },
@@ -443,12 +443,13 @@ function authColumns(t: TFunction, wide: boolean): ColumnDef<SmbAuthInfo, unknow
       id: 'protocol',
       header: t('views.smb.auth.protocol'),
       accessorFn: (s) => s.dialect ?? s.protocol,
-      size: 120,
+      size: 160,
       cell: ({ row }) => {
         const s = row.original;
         return (
-          <span className="flex min-w-0 items-center gap-1 text-meta">
-            <span data-testid="truncatable" className="truncate" title={visibleText(s.dialect ?? s.protocol)}>
+          // The badge goes under the dialect rather than cutting it.
+          <span className="flex min-w-0 flex-wrap items-center gap-1 text-meta">
+            <span data-testid="truncatable" className="max-w-full truncate" title={visibleText(s.dialect ?? s.protocol)}>
               <CaptureText value={s.dialect ?? s.protocol.toUpperCase()} />
             </span>
             <Encrypted count={s.encrypted} />
@@ -460,7 +461,7 @@ function authColumns(t: TFunction, wide: boolean): ColumnDef<SmbAuthInfo, unknow
       id: 'domain',
       header: t('views.smb.auth.domain'),
       accessorFn: (s) => s.domain ?? '',
-      size: 130,
+      size: 125,
       meta: { card: 'hidden' },
       cell: ({ row }) => <MonoText value={row.original.domain ?? ''} />,
     },
@@ -468,7 +469,7 @@ function authColumns(t: TFunction, wide: boolean): ColumnDef<SmbAuthInfo, unknow
       id: 'account',
       header: t('views.smb.auth.account'),
       accessorFn: (s) => s.account ?? '',
-      size: 130,
+      size: 125,
       // A card shows "domain / account" under this label.
       cell: ({ row }) => <MonoText value={wide ? (row.original.account ?? '') : accountText(row.original)} />,
     },

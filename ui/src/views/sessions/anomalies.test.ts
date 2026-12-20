@@ -42,6 +42,8 @@ describe('backward steps', () => {
     expect(anomalyDetail(t, backwards(6, 42))).toBe(`Goes back 42${NBSP}µs`);
     expect(anomalyDetail(t, backwards(6, 3_600_000_000))).toBe(`Goes back 1${NBSP}h 00${NBSP}min`);
     expect(anomalyDetail(t, anomaly('timestamp_backwards', 6, {}))).toBe('');
+    // A limit is a quantity: grouped for the language.
+    expect(anomalyDetail(t, anomaly('limit_reached', null, { limit: 100_000 }))).toBe('Limit 100,000');
     expect(anomalyDetail(t, anomaly('out_of_order', null, { packets: 1500, max_backstep_us: 2_500_000 }))).toBe(
       `1,500 packets, up to 2.5${NBSP}s back`,
     );

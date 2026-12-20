@@ -1,4 +1,6 @@
-import i18n from '../i18n';
+// The i18next instance itself, not `../i18n` (which imports this module for its quantity
+// formatter): no import cycle. It is initialized by `../i18n`, loaded first by `main.tsx`.
+import i18n from 'i18next';
 
 // The only place where numbers, sizes, durations and dates are turned into text
 // (docs/UI_GUIDELINES.md, "Formats"). Every function takes the language as its last argument,
@@ -17,7 +19,8 @@ const NBSP = '\u00a0';
 
 /** Active language of the UI (`en`, `fr`). */
 export function currentLanguage(): string {
-  return i18n.language;
+  // `undefined` until `../i18n` has initialized the instance (a module used on its own, in tests).
+  return (i18n.language as string | undefined) ?? 'en';
 }
 
 const isFrench = (lang: string) => lang.startsWith('fr');

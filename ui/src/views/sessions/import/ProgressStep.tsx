@@ -229,7 +229,8 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="min-w-0">
       <dt className="text-meta text-muted">{label}</dt>
-      <dd className="num truncate">{children === '' ? ' ' : children}</dd>
+      {/* An empty value keeps its line: the figures do not move when it arrives. */}
+      <dd className="num min-h-[1lh] truncate">{children}</dd>
     </div>
   );
 }

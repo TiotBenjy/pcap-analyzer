@@ -9,7 +9,10 @@ interface StatCardProps {
   value: string | null;
   /** Full value or explanation shown on hover (the value may be truncated). */
   title?: string;
-  /** Secondary text under the value (period, anomalies...): up to two lines, full text on hover. */
+  /**
+   * Secondary text under the value (period, anomalies...): up to two lines, full text on hover. An
+   * empty hint keeps its line, so that the cards of a band have the same height.
+   */
   hint?: string;
   icon?: LucideIcon;
   /** Colors the hint text only (never a large fill). */
@@ -35,9 +38,12 @@ export function StatCard({ label, value, title, hint, icon: Icon, tone = 'neutra
       )}
       {hint !== undefined && (
         <p
-          // A blank hint only keeps the card heights even: nothing to truncate.
+          // A blank hint (`''`) only keeps the card heights even: one empty line, nothing to truncate.
           {...(hint.trim() === '' ? {} : { 'data-testid': 'truncatable', title: visibleText(hint) })}
-          className={cn('line-clamp-2 min-w-0 break-words text-meta', tone === 'warning' ? 'text-warning' : 'text-muted')}
+          className={cn(
+            'line-clamp-2 min-h-[1lh] min-w-0 break-words text-meta',
+            tone === 'warning' ? 'text-warning' : 'text-muted',
+          )}
         >
           <CaptureText value={hint} />
         </p>

@@ -138,7 +138,8 @@ export function anomalyDetail(t: TFunction, a: AnomalyInfo): string {
     }
     case 'limit_reached':
     case 'merge_fanout_limit': {
-      const limit = text(d, 'limit');
+      // A number, grouped by the quantity formatter (`10,000`, `10 000`).
+      const limit = num(d, 'limit');
       return limit === null ? '' : t('anomalies.limit', { limit });
     }
     case 'analyzer_panicked': {

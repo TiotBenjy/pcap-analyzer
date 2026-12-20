@@ -60,6 +60,7 @@ impl MessageView<'_> {
 pub fn inspect_message(
     view: &MessageView<'_>,
     body: &mut HttpBody,
+    received: u64,
     config: &HttpConfig,
     out: &mut dyn RecordSink<WebRecord>,
 ) {
@@ -69,13 +70,17 @@ pub fn inspect_message(
     let decoded = view.state != BodyState::NotDecoded;
     body.mime_magic = decoded.then(|| sniff_mime(view.body)).flatten();
     if decoded {
-        body.preview = preview(
-            view.header("content-type"),
-            body.mime_magic,
-            view.body,
-            preview_limit(config, body.wire_len),
-        )
-        .map(|p| within_budget(p, config));
+        // The secrets of the preview are masked before it is stored (P7.1, ADR-057; the
+        // credentials read the body itself), then the masked text is cut back to the limit:
+        // masking (`"x"` -> `"<masked>"`) never grows a preview beyond its limit or its budget.
+        let content_type = view.header("content-type");
+        let limit = preview_limit(config, received);
+        body.preview = preview(content_type, body.mime_magic, view.body, limit)
+            .map(|p| match super::redact::mask_preview(content_type, &p) {
+                std::borrow::Cow::Borrowed(_) => p,
+                std::borrow::Cow::Owned(masked) => cut(masked, limit),
+            })
+            .map(|p| within_budget(p, config));
     }
     // Objects (P3.6, ADR-039): only the bodies selected by `objects::selected` reach the disk
     // (images and documents by content, in responses); request bodies may hold passwords.
@@ -84,26 +89,36 @@ pub fn inspect_message(
     }
 }
 
-/// Largest preview of a body of `wire_len` bytes on the wire: [`HttpConfig::preview_bytes`], at
-/// most [`MAX_PREVIEW_RATIO`] times the wire size, never below [`BASE_PREVIEW_BYTES`].
-fn preview_limit(config: &HttpConfig, wire_len: u64) -> usize {
+/// Largest preview of a body of which `received` bytes of content were received (neither the
+/// bytes lost in gaps nor the chunked framing): [`HttpConfig::preview_bytes`], at most
+/// [`MAX_PREVIEW_RATIO`] times what was received, never below [`BASE_PREVIEW_BYTES`].
+fn preview_limit(config: &HttpConfig, received: u64) -> usize {
     let by_ratio =
-        usize::try_from(wire_len.saturating_mul(MAX_PREVIEW_RATIO)).unwrap_or(usize::MAX);
+        usize::try_from(received.saturating_mul(MAX_PREVIEW_RATIO)).unwrap_or(usize::MAX);
     config.preview_bytes.min(by_ratio.max(BASE_PREVIEW_BYTES))
 }
 
 /// `preview`, its bytes beyond [`BASE_PREVIEW_BYTES`] taken from the import budget, cut there
 /// (on a character boundary) when the budget is spent.
-fn within_budget(mut preview: String, config: &HttpConfig) -> String {
+fn within_budget(preview: String, config: &HttpConfig) -> String {
     let extra = preview.len().saturating_sub(BASE_PREVIEW_BYTES);
     if extra > 0 && !config.preview_budget.take(extra as u64) {
-        let cut = (0..=BASE_PREVIEW_BYTES)
-            .rev()
-            .find(|i| preview.is_char_boundary(*i))
-            .unwrap_or(0);
-        preview.truncate(cut);
+        return cut(preview, BASE_PREVIEW_BYTES);
     }
     preview
+}
+
+/// `text` cut to at most `max` bytes, on a character boundary. A cut only removes text: inside
+/// a `<masked>` mark it reveals nothing.
+fn cut(mut text: String, max: usize) -> String {
+    if text.len() > max {
+        let at = (0..=max)
+            .rev()
+            .find(|i| text.is_char_boundary(*i))
+            .unwrap_or(0);
+        text.truncate(at);
+    }
+    text
 }
 
 /// True for media types whose content is text.

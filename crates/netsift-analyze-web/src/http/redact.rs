@@ -70,6 +70,9 @@ pub enum BodyShape {
     Json,
     Form,
     Markup,
+    /// JavaScript (`text/javascript`...) that does not start like JSON: a JSONP callback, an
+    /// anti-XSSI prefix (`)]}'`), an object literal.
+    Script,
     /// Untyped or `text/plain`, neither JSON nor a strict form.
     Loose,
     Other,
@@ -88,6 +91,8 @@ pub fn body_shape(content_type: Option<&str>, text: &str) -> BodyShape {
         BodyShape::Json
     } else if is_form(content_type) || looks_like_form(text) {
         BodyShape::Form
+    } else if media.as_deref().is_some_and(is_script_media) {
+        BodyShape::Script
     } else if media.as_deref().is_some_and(is_markup_media)
         || (untyped && text.trim_start().starts_with('<'))
     {
@@ -103,15 +108,33 @@ pub fn body_shape(content_type: Option<&str>, text: &str) -> BodyShape {
 /// module), borrowed when nothing changes.
 pub fn mask_preview<'a>(content_type: Option<&str>, preview: &'a str) -> Cow<'a, str> {
     match body_shape(content_type, preview) {
-        BodyShape::Json => mask_json(preview),
+        // JSON, then the quoted names it may still hold (a GraphQL query in a JSON string).
+        BodyShape::Json | BodyShape::Script => then(mask_json(preview), mask_markup),
         BodyShape::Form => mask_params(preview),
         BodyShape::Markup => mask_markup(preview),
-        BodyShape::Loose => match mask_markup(preview) {
-            Cow::Borrowed(p) => mask_loose_pairs(p),
-            Cow::Owned(m) => Cow::Owned(mask_loose_pairs(&m).into_owned()),
-        },
+        BodyShape::Loose => then(then(mask_json(preview), mask_markup), mask_loose_pairs),
         BodyShape::Other => Cow::Borrowed(preview),
     }
+}
+
+/// `first`, then `next` applied to it, borrowed when neither changes anything.
+fn then(first: Cow<'_, str>, next: fn(&str) -> Cow<'_, str>) -> Cow<'_, str> {
+    match first {
+        Cow::Borrowed(text) => next(text),
+        Cow::Owned(text) => Cow::Owned(next(&text).into_owned()),
+    }
+}
+
+/// True for JavaScript media types.
+pub fn is_script_media(media: &str) -> bool {
+    matches!(
+        media,
+        "text/javascript"
+            | "application/javascript"
+            | "application/x-javascript"
+            | "text/ecmascript"
+            | "application/ecmascript"
+    )
 }
 
 /// True for XML (`application/xml`, `text/xml`, `+xml`: SOAP...) and GraphQL media types.
@@ -204,6 +227,48 @@ mod tests {
         ] {
             assert_eq!(mask_preview(ct, json), masked, "{ct:?}");
         }
+        // A byte order mark never hides the JSON after it.
+        let bom = format!("\u{feff}{json}");
+        for ct in [Some("application/json"), Some("text/plain"), None] {
+            assert_eq!(
+                mask_preview(ct, &bom),
+                format!("\u{feff}{masked}"),
+                "{ct:?}"
+            );
+        }
+        // Anti-XSSI prefixes and JSONP callbacks: scripts and free text.
+        let token = r#"{"access_token":"S","token_type":"Bearer"}"#;
+        let hidden = r#"{"access_token":"<masked>","token_type":"Bearer"}"#;
+        for ct in [
+            Some("text/javascript"),
+            Some("application/javascript"),
+            Some("text/plain"),
+            None,
+        ] {
+            for (before, after) in [(")]}',\n", ""), ("cb(", ");")] {
+                assert_eq!(
+                    mask_preview(ct, &format!("{before}{token}{after}")),
+                    format!("{before}{hidden}{after}"),
+                    "{ct:?} {before}"
+                );
+            }
+        }
+        // A script object literal, quoted keys included.
+        assert_eq!(
+            mask_preview(
+                Some("application/javascript"),
+                "var c = {'password':'S', user: 'u'};"
+            ),
+            "var c = {'password':'<masked>', user: 'u'};"
+        );
+        // A GraphQL query sent in JSON.
+        assert_eq!(
+            mask_preview(
+                Some("application/json"),
+                r#"{"query":"mutation { login(password: \"S\") { token } }"}"#
+            ),
+            r#"{"query":"mutation { login(password: \"<masked>\") { token } }"}"#
+        );
         // A page that does not start like JSON is left as it is.
         let page = r#"<p>{"password":"shown"}</p>"#;
         assert_eq!(mask_preview(Some("text/html"), page), page);

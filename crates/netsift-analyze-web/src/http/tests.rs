@@ -389,6 +389,74 @@ fn a_small_compressed_body_gets_a_preview_bounded_by_its_wire_size() {
 }
 
 #[test]
+fn masking_never_grows_a_preview_beyond_its_limit() {
+    // `"1"` -> `"<masked>"` grows the text by 70 %: the masked preview is cut back to 64 KiB,
+    // on a character boundary.
+    let body: String = std::iter::once("[".to_owned())
+        .chain((0..8000).map(|i| format!(r#"{{"pw":"{}","é":"é"}},"#, i % 10)))
+        .collect();
+    assert!(body.len() > 64 * 1024);
+    let mut sc = Scenario::new();
+    let mut s = sc.tcp_open(hosts::workstation(), hosts::web_server(), &opts(80));
+    s.client_send(&request("GET", "/list", "", b""));
+    s.server_send(&response(
+        "200 OK",
+        "Content-Type: application/json\r\n",
+        body.as_bytes(),
+    ));
+    s.close();
+    let txs = run(sc.packets());
+    let preview = txs[0]
+        .response
+        .as_ref()
+        .unwrap()
+        .message
+        .body
+        .preview
+        .clone()
+        .unwrap();
+    assert!(preview.len() <= 64 * 1024, "{}", preview.len());
+    assert!(preview.len() > 60 * 1024, "{}", preview.len());
+    for digit in 0..10 {
+        assert!(!preview.contains(&format!(r#""pw":"{digit}""#)));
+    }
+}
+
+#[test]
+fn bytes_lost_in_a_gap_do_not_raise_the_preview_bound() {
+    // A small compressed body announced much larger, whose end is lost: the ratio counts the
+    // bytes received, not the gap (nor the chunked framing).
+    let text = "a".repeat(128 * 1024);
+    let gz = gzip(text.as_bytes());
+    let lost = 100_000;
+    let mut sc = Scenario::new();
+    let mut s = sc.tcp_open(hosts::workstation(), hosts::web_server(), &opts(80));
+    s.client_send(&request("GET", "/z", "", b""));
+    s.server_send(
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",
+            gz.len() + lost + 1
+        )
+        .as_bytes(),
+    );
+    s.server_send(&gz);
+    let gap = s.server_send(&vec![0u8; lost]);
+    s.server_send(b"z");
+    let mut packets = sc.into_packets();
+    packets.drain(gap);
+    let txs = run(&packets);
+    let b = &txs[0].response.as_ref().unwrap().message.body;
+    assert_eq!(b.state, BodyState::Incomplete);
+    assert!(b.wire_len > lost as u64, "{}", b.wire_len);
+    let received = gz.len() as u64 + 1;
+    let len = b.preview.as_ref().unwrap().len() as u64;
+    assert!(
+        len <= (received * MAX_PREVIEW_RATIO).max(BASE_PREVIEW_BYTES as u64),
+        "{len} for {received} bytes received"
+    );
+}
+
+#[test]
 fn request_without_response_and_truncated_response() {
     let mut sc = Scenario::new();
     // The server never answers.

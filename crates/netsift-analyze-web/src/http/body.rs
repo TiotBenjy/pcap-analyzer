@@ -115,6 +115,9 @@ pub(crate) struct Fed {
 #[derive(Debug)]
 pub(crate) struct Finished {
     pub(crate) wire_len: u64,
+    /// Bytes of content actually received: neither the bytes lost in gaps nor the chunked
+    /// framing.
+    pub(crate) received: u64,
     pub(crate) decoded_len: u64,
     pub(crate) chunked: bool,
     pub(crate) state: BodyState,
@@ -129,6 +132,8 @@ pub(crate) struct BodyReader {
     reading: Reading,
     chunked: bool,
     wire_len: u64,
+    /// Bytes of content received (see [`Finished::received`]).
+    received: u64,
     /// Bytes were lost inside the body.
     gap: bool,
     collector: Collector,
@@ -151,6 +156,7 @@ impl BodyReader {
             reading,
             chunked: framing == Framing::Chunked,
             wire_len: 0,
+            received: 0,
             gap: false,
             collector: Collector::new(encoding, retain, shared),
         }
@@ -168,8 +174,7 @@ impl BodyReader {
             let n = match self.reading {
                 Reading::Length(remaining) => {
                     let n = take(remaining, rest.len());
-                    self.collector
-                        .write(rest.get(..n).unwrap_or_default(), shared);
+                    self.content(rest.get(..n).unwrap_or_default(), shared);
                     let left = remaining.saturating_sub(n as u64);
                     self.reading = if left == 0 {
                         Reading::Done
@@ -179,7 +184,7 @@ impl BodyReader {
                     n
                 }
                 Reading::UntilClose => {
-                    self.collector.write(rest, shared);
+                    self.content(rest, shared);
                     rest.len()
                 }
                 Reading::Chunked(state) => self.chunked_step(state, rest, shared),
@@ -194,12 +199,17 @@ impl BodyReader {
         }
     }
 
+    /// Bytes of content, counted and decoded.
+    fn content(&mut self, data: &[u8], shared: &mut Shared) {
+        self.received = self.received.saturating_add(data.len() as u64);
+        self.collector.write(data, shared);
+    }
+
     /// One step of the chunked decoder; returns the bytes consumed (at least one).
     fn chunked_step(&mut self, state: Chunk, rest: &[u8], shared: &mut Shared) -> usize {
         if let Chunk::Data(remaining) = state {
             let n = take(remaining, rest.len());
-            self.collector
-                .write(rest.get(..n).unwrap_or_default(), shared);
+            self.content(rest.get(..n).unwrap_or_default(), shared);
             let left = remaining.saturating_sub(n as u64);
             self.reading = Reading::Chunked(if left == 0 {
                 Chunk::DataEnd { cr: false }
@@ -275,6 +285,7 @@ impl BodyReader {
         };
         Finished {
             wire_len: self.wire_len,
+            received: self.received,
             decoded_len: decode.total,
             chunked: self.chunked,
             state,

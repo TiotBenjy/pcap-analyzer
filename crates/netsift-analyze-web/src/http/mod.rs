@@ -673,16 +673,11 @@ impl FlowState {
             body: &done.data,
             body_complete: state == BodyState::Complete && done.fully_retained,
         };
-        inspect::inspect_message(&view, &mut body, &sh.config, out);
+        // The preview is masked there; the credentials read the body itself.
+        inspect::inspect_message(&view, &mut body, done.received, &sh.config, out);
         auth::inspect(&view, &mut self.auth, out);
-        // Credentials are read: the secrets of the URIs and form bodies are masked before the
-        // transaction is stored (P7.1, ADR-057).
-        if let Some(preview) = body.preview.as_mut()
-            && let std::borrow::Cow::Owned(masked) =
-                redact::mask_preview(view.header("content-type"), preview)
-        {
-            *preview = masked;
-        }
+        // Credentials are read: the secrets of the URIs are masked before the transaction is
+        // stored (P7.1, ADR-057).
         let mut headers = msg.headers;
         redact::mask_headers(&mut headers);
         let message = HttpMessage {

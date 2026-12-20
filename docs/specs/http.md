@@ -16,11 +16,16 @@ Analyseur `http` sur le flux TCP réassemblé (détection par contenu, pas seule
   de la chaîne), requête sans réponse.
 - Aperçu des corps (`req_preview`, `resp_preview`) : premiers octets du corps décodé, pris dans le budget global
   des corps retenus (ADR-023). 4 Kio au plus avant P7.5 ; depuis, jusqu'à 64 Kio, bornés sur disque de deux façons :
-  - par corps : `min(64 Kio, max(4 Kio, 64 × taille du corps sur le fil))`, pour qu'un petit corps compressé
-    ne donne pas un aperçu de 64 Kio ;
-  - par import : les octets au-delà des 4 premiers Kio de chaque aperçu sont pris dans un budget de session
+  - par corps : `min(64 Kio, max(4 Kio, 64 × octets du corps reçus))`, pour qu'un petit corps compressé ne
+    donne pas un aperçu de 64 Kio ; les octets reçus ne comptent ni ceux perdus dans un trou TCP ni le cadrage
+    chunked ;
+  - par import : les octets au-delà des 4 premiers Kio de chaque aperçu sont pris dans un budget
     (`max_preview_total`, 1 Gio par défaut) partagé entre les shards (ADR-023, `HttpConfig::for_import`) ; une
-    fois épuisé, les aperçus suivants sont coupés à 4 Kio (sur une limite de caractère).
+    fois épuisé, les aperçus suivants sont coupés à 4 Kio (sur une limite de caractère). Le budget vaut pour un
+    import : chaque ajout de chunks, dont ceux d'une surveillance de dossier, repart d'un budget entier, comme
+    les bornes globales de FTP et SMB ;
+  - l'aperçu est masqué (ci-dessous) avant d'être borné : le texte masqué (`"x"` devient `"<masked>"`) est
+    recoupé à la limite du corps sur une limite de caractère, et ne prend donc jamais plus que sa part du budget.
 - Connexion prise en cours de route (ni SYN ni SYN-ACK vus) : le flux est orienté par son premier paquet, puis
   l'analyseur réoriente la connexion si le premier message lu est une réponse (`HTTP/1.x` envoyé par le côté
   pris pour le client) ; client et serveur des transactions sont alors ceux du contenu.
@@ -74,11 +79,16 @@ Analyseur `http` sur le flux TCP réassemblé (détection par contenu, pas seule
     (mêmes langues que les invites de Telnet).
 
   L'aperçu est lu selon sa forme, avant son type déclaré (même lecture que les identifiants, `redact::body_shape`) :
-  GraphQL par son type, puis JSON s'il commence par `{` ou `[` (quel que soit le type : jeton envoyé en
-  `text/javascript` ou `text/html`, JSON posté avec un type de formulaire) ou par un type JSON, puis formulaire
-  par son type ou sa forme, puis XML (`application/xml`, `text/xml`, `+xml` comme SOAP, `application/graphql`, ou
-  corps sans type ou `text/plain` qui commence par `<`), enfin texte libre (sans type ou `text/plain`). Un autre
-  type (HTML, CSV...) qui n'a ni la forme JSON ni celle d'un formulaire est laissé tel quel.
+  GraphQL par son type, puis JSON s'il commence par `{` ou `[`, après des blancs et une marque d'ordre des octets
+  (U+FEFF) éventuels (quel que soit le type : jeton envoyé en `text/javascript` ou `text/html`, JSON posté avec un
+  type de formulaire) ou par un type JSON, puis formulaire par son type ou sa forme, puis JavaScript
+  (`text/javascript`, `application/javascript`...), puis XML (`application/xml`, `text/xml`, `+xml` comme SOAP,
+  `application/graphql`, ou corps sans type ou `text/plain` qui commence par `<`), enfin texte libre (sans type ou
+  `text/plain`). Un autre type (HTML, CSV...) qui n'a ni la forme JSON ni celle d'un formulaire est laissé tel
+  quel. Un JSON, un JavaScript et un texte libre passent par les règles JSON puis par celles du balisage (ci-dessous),
+  un texte libre aussi par celle des paires : un préfixe anti-XSSI (`)]}',`), un appel JSONP (`cb({...})`) ou un
+  littéral d'objet n'empêchent pas le masquage, et une requête GraphQL envoyée en JSON
+  (`{"query":"... password: \"x\" ..."}`) a ses arguments sensibles masqués.
 
   Dans l'aperçu d'un corps JSON, la valeur de chaque clé sensible (même règle de noms, à toute profondeur) est remplacée par
   `"<masked>"` ; une valeur composée (objet, tableau) d'une clé sensible est masquée en entier. Le parcours est
@@ -89,11 +99,20 @@ Analyseur `http` sur le flux TCP réassemblé (détection par contenu, pas seule
 
   Dans l'aperçu XML, SOAP ou GraphQL, et dans celui d'un texte libre (`netsift_analyze_core::credential::markup`,
   une passe linéaire bornée, même règle de noms, préfixe d'espace de noms ignoré) : le texte d'un élément au nom
-  sensible jusqu'au `<` suivant (`<wsse:Password Type="...">x</wsse:Password>`), et une valeur entre guillemets
-  après un nom sensible et `=` ou `:` (attribut `password="x"`, argument GraphQL `password: "x"`). Dans un texte
-  libre s'y ajoutent les paires `nom=valeur` au nom sensible, où qu'elles commencent (après un blanc, `&`, `?`,
-  `;` ou `,`) : la valeur est masquée jusqu'au `&` suivant ou la fin de la ligne ; une valeur qui commence comme
-  du JSON (`data={"password":...}`) a ses clés sensibles masquées.
+  sensible jusqu'au `<` suivant ou une section `<![CDATA[...]]>` entière (`<wsse:Password Type="...">x</wsse:Password>`),
+  et une valeur entre guillemets après un nom sensible, nu ou entre guillemets, et `=` ou `:` (attribut
+  `password="x"`, argument GraphQL `password: "x"`, membre `"password": "x"` ou `{'password':'x'}`, chaîne
+  échappée `password: \"x\"` dans une chaîne JSON). Un `\` n'échappe qu'après `:`, jamais dans un attribut XML ; la
+  valeur d'un nom non sensible n'est pas sautée, si bien qu'un guillemet jamais fermé (`path="C:\temp\"`) ne cache
+  rien de ce qui suit. Dans un texte libre s'y ajoutent les paires `nom=valeur` au nom sensible (blancs admis
+  autour de `=`), où qu'elles commencent (après un blanc, `&`, `?`, `;` ou `,`) : la valeur est masquée jusqu'au
+  `&` suivant ou la fin de la ligne ; une valeur qui commence comme du JSON (`data={"password":...}`) a ses clés
+  sensibles masquées.
+
+  Limites connues (règles textuelles simples, sans analyse complète) : un attribut XML sans guillemets
+  (`password=x` dans une balise), le YAML (`password: x` sans guillemets), une valeur libre sur plusieurs lignes
+  (masquée jusqu'à la fin de sa première ligne) et le HTML (`<input name="password" value="...">`, laissé tel
+  quel) ne sont pas masqués.
 
   La même règle, sans les jetons ni les clés (`is_password_name`), désigne le champ de mot de passe d'un
   formulaire de connexion lu pour Credentials (`userPwd`, `adminPass`, `pswd`...). Les identifiants sont lus

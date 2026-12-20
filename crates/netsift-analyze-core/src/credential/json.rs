@@ -23,9 +23,14 @@ const MAX_KEY: usize = 256;
 /// Characters of a value decoded by [`fields`].
 const MAX_VALUE: usize = 1024;
 
-/// True when `text` starts (after blanks) like a JSON object or array.
+/// Byte order mark (U+FEFF) that may open a UTF-8 text.
+pub const BOM: char = '\u{feff}';
+
+/// True when `text` starts (after blanks and a byte order mark) like a JSON object or array.
 pub fn looks_like_json(text: &str) -> bool {
-    matches!(text.trim_start().as_bytes().first(), Some(b'{' | b'['))
+    let text = text.trim_start();
+    let text = text.strip_prefix(BOM).unwrap_or(text).trim_start();
+    matches!(text.as_bytes().first(), Some(b'{' | b'['))
 }
 
 /// A scalar value of a JSON text, with the key it belongs to (the key of its object, or of the
@@ -190,13 +195,16 @@ fn scan(text: &str, mut on: impl FnMut(&Scalar<'_>)) {
             }
             b if b.is_ascii_whitespace() => i += 1,
             _ => {
-                // A number, a literal, or anything else up to the next delimiter.
+                // A number, a literal, or anything else (a byte order mark, an anti-XSSI prefix
+                // `)]}'`, a JSONP callback `cb(`) up to the next delimiter: never past the
+                // opening of a container.
                 let len = bytes
                     .get(i..)
                     .unwrap_or_default()
                     .iter()
                     .position(|c| {
-                        matches!(c, b',' | b'}' | b']' | b':' | b'"') || c.is_ascii_whitespace()
+                        matches!(c, b',' | b'{' | b'[' | b'}' | b']' | b':' | b'"')
+                            || c.is_ascii_whitespace()
                     })
                     .unwrap_or(bytes.len() - i);
                 let end = i + len.max(1);
@@ -339,6 +347,29 @@ mod tests {
             "auth": {"type": "<masked>", "code": "<masked>"}, "items": [1, 2],
             "profile": {"name": "Bob", "apiKey": "<masked>", "tokens": ["<masked>", {"x": "<masked>"}]}}"#
         );
+    }
+
+    #[test]
+    fn prefixes_never_hide_the_json_after_them() {
+        let masked = r#"{"access_token":"<masked>"}"#;
+        for (prefix, suffix) in [
+            ("\u{feff}", ""),
+            ("\u{feff} \n", ""),
+            (")]}',\n", ""),
+            ("while(1);", ""),
+            ("cb(", ");"),
+            ("/**/ typeof cb === 'function' && cb(", ");"),
+        ] {
+            let text = format!(r#"{prefix}{{"access_token":"S"}}{suffix}"#);
+            assert_eq!(
+                mask_json(&text),
+                format!("{prefix}{masked}{suffix}"),
+                "{prefix}"
+            );
+        }
+        assert!(looks_like_json("\u{feff}{}"));
+        assert!(looks_like_json(" \u{feff} ["));
+        assert!(!looks_like_json("\u{feff}x{"));
     }
 
     #[test]

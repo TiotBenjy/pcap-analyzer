@@ -279,6 +279,8 @@ fn media(view: &MessageView<'_>) -> Option<String> {
 
 /// Bytes of a body read for credentials (its start: a login or a token response is small).
 const MAX_BODY_TEXT: usize = 64 * 1024;
+/// Byte order mark of a UTF-8 text, skipped before the first byte of a body is looked at.
+const UTF8_BOM: [u8; 3] = [0xEF, 0xBB, 0xBF];
 /// Leading blanks skipped before the first byte of a body is looked at.
 const MAX_LEADING_BLANKS: usize = 1024;
 
@@ -291,7 +293,11 @@ fn body_text(view: &MessageView<'_>) -> Option<(BodyShape, String)> {
         .body
         .get(..view.body.len().min(MAX_LEADING_BLANKS))
         .unwrap_or_default();
-    let first = *head.iter().find(|b| !b.is_ascii_whitespace())?;
+    // The first byte after blanks and a byte order mark (`EF BB BF`).
+    let start = head.iter().position(|b| !b.is_ascii_whitespace())?;
+    let rest = head.get(start..).unwrap_or_default();
+    let rest = rest.strip_prefix(&UTF8_BOM[..]).unwrap_or(rest);
+    let first = *rest.iter().find(|b| !b.is_ascii_whitespace())?;
     let typed = super::redact::is_form(content_type)
         || media(view)
             .as_deref()

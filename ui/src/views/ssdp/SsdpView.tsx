@@ -683,9 +683,10 @@ function MessageDetail({ message: m }: { message: SsdpMessageInfo }) {
         <CopyButton value={m.raw} name={t('views.ssdp.messages.rawName')} />
       </div>
       {/* Text only: React escapes it, nothing in a capture is ever interpreted as markup. */}
+      {/* At most 2 KiB, wrapped in full: no box that scrolls on its own inside the list (SIP does the same). */}
       <pre
         data-testid="ssdp-raw"
-        className="max-h-80 max-w-full min-w-0 overflow-auto rounded-md border border-line bg-surface p-3 font-mono text-meta whitespace-pre"
+        className="max-w-full min-w-0 rounded-md border border-line bg-surface p-3 font-mono text-meta whitespace-pre-wrap [overflow-wrap:anywhere]"
       >
         <CaptureText multiline value={m.raw} />
       </pre>

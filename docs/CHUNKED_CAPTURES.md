@@ -19,13 +19,19 @@ Extensions acceptées : `.pcap`, `.pcapng`, `.cap`, `.dmp`, sans extension (tcpd
 chacune éventuellement suffixée `.gz`, `.zst` ou `.lz4` (insensible à la casse). Le format **et la
 compression** sont déterminés par le **magic number**, jamais par l'extension : un `.pcap` compressé
 en zstd est lu, un `.pcap.zst` non compressé aussi. Le suffixe de compression ne sert qu'au nommage
-(motifs ci-dessous, copie compressée d'un fichier).
+(motifs ci-dessous, copie compressée d'un fichier). Le codec détecté (`none`, `gzip`, `zstd`, `lz4`) est
+enregistré par chunk (`chunks.codec`, migration 3400, ADR-059) et affiché dans la colonne « Compression »
+de la vue Sources.
 
 Compression (`netsift_capture::reader`, ADR-029) : décompression en flux, mémoire bornée, progression
 sur les octets compressés lus. gzip multi-membres ; zstd (trames concaténées, trames ignorables,
-somme de contrôle vérifiée, fenêtre de 32 Mio au plus : `zstd --long` et `--ultra -21/-22` refusés
-avec la raison) ; LZ4 au format frame de l'outil `lz4` (blocs indépendants ou chaînés, sommes de
-contrôle vérifiées ; ancien format `lz4 -l` et dictionnaires non pris en charge). Fichier compressé
+somme de contrôle et taille de contenu déclarée vérifiées, la seconde même sans somme de contrôle,
+fenêtre de 32 Mio au plus : `zstd --long` et `--ultra -21/-22` refusés avec la raison) ; LZ4 au format
+frame de l'outil `lz4` (blocs indépendants ou chaînés, sommes de contrôle vérifiées ; seul le mot
+`0x00000000` termine une trame, `0x80000000` est un bloc vide stocké non compressé, comme dans le
+décodeur de référence ; ancien format `lz4 -l` et dictionnaires non pris en charge). Une trame
+ignorable en tête doit précéder une trame zstd ou LZ4 : un pcap non compressé ou un flux gzip derrière
+elle n'est pas reconnu. Fichier compressé
 coupé : `truncated_tail` comme un `.gz` tronqué ; flux corrompu : erreur de lecture du chunk. Limite :
 le décodeur zstd ne rend la dernière fenêtre d'une trame qu'à sa fin, et LZ4 un bloc entier (4 Mio par
 défaut avec l'outil `lz4`), donc un fichier coupé perd au plus cette quantité avant la coupure ; un
@@ -36,6 +42,11 @@ petit fichier coupé avant son premier bloc complet est signalé illisible (`unr
 1. **Inventaire** (non récursif par défaut, option récursive) : pour chaque fichier, lire l'en-tête
    et le premier paquet (magic, format, linktype(s), snaplen, précision, `first_ts`). Ignorer les
    fichiers non reconnus en les listant dans le rapport. Fichiers vides : signalés, ignorés.
+   Liens symboliques (ADR-059) : un lien vers un fichier n'est inventorié que si sa cible, tous liens
+   résolus, est dans le dossier inventorié (forme canonique) ; sinon il est écarté avec une erreur de
+   parcours (« symbolic link to a file outside the folder »), sans être ouvert. Les liens vers des
+   dossiers ne sont jamais suivis. La surveillance d'un dossier applique la même règle à son listage.
+   Un fichier donné directement comme entrée (lien compris) est lu : c'est le choix de l'utilisateur.
 2. **Regroupement** en jeux de chunks par motif de nom, dans cet ordre de priorité :
    - `^(?P<prefix>.+)_(?P<num>\d{5,})_(?P<ts>\d{14})\.(?P<ext>[^.]+)(\.(gz|zst|lz4))?$`
    - `^(?P<prefix>.+)_(?P<ts>\d{14})_(?P<num>\d{5,})\.(?P<ext>[^.]+)(\.(gz|zst|lz4))?$`
@@ -59,7 +70,11 @@ petit fichier coupé avant son premier bloc complet est signalé illisible (`unr
 5. **Lecture** :
    - chunks disjoints dans le temps (cas normal) : lecture séquentielle concaténée ;
    - chunks qui se chevauchent (ex. plusieurs interfaces capturées dans des fichiers séparés) :
-     **fusion k-voies** par horodatage avec un tas borné (un lecteur ouvert par chunk actif) ;
+     **fusion k-voies** par horodatage avec un tas borné (un lecteur ouvert par chunk actif), au plus
+     64 lecteurs et un budget mémoire commun de 256 Mio (`ReadOptions::reader_memory`, ADR-059) : chaque
+     lecteur réserve le pire cas de son codec (32,5 Mio en zstd, 8,3 Mio en LZ4, 256 à 320 Kio sinon), soit
+     7 lecteurs zstd à la fois ; au-delà, comme au-delà de 64, les chunks suivants attendent et des paquets
+     sortent hors ordre (`merge_fanout_limit` avec le nombre de lecteurs ouverts, `out_of_order`) ;
    - pcapng : gérer plusieurs IDB (une interface = un linktype + une résolution de timestamp),
      blocs SHB multiples (pcapng concaténés), EPB/SPB/PB, ignorer proprement les blocs inconnus ;
    - pcap : microsecondes et nanosecondes (magic `a1b23c4d`), deux endianness.
@@ -69,10 +84,19 @@ petit fichier coupé avant son premier bloc complet est signalé illisible (`unr
 7. **Progression** : basée sur les octets lus / octets totaux de tous les chunks retenus ;
    l'UI affiche le chunk en cours, le débit et l'ETA ; annulation possible à tout moment
    (la session reste consultable avec ce qui a été analysé, marquée « incomplète »).
+   Les anomalies connues dès l'inventaire (numéros manquants, doublons, types de lien) et celles des
+   lecteurs (paquet tronqué, horodatage qui recule, erreur de lecture) sont publiées pendant la lecture ;
+   les **trous temporels et chevauchements** ne le sont qu'à la fin de la lecture (phase `finishing`), par
+   choix (ADR-059) : le seuil d'un trou est 2 x l'intervalle médian entre chunks, connu seulement quand tous
+   sont lus, et l'étendue d'un chunk (horodatages min et max, qui peuvent reculer dans le fichier) seulement
+   quand il est lu en entier ; publier plus tôt donnerait des lignes provisoires différentes de la table
+   `anomalies`. Avec `full_scan`, l'inventaire les prévoit avant l'import.
 
 ## Ce que l'UI montre (vue Captures + en-tête de session)
 
-- Liste des chunks : n°, nom, taille, début, fin, durée, paquets, état (ok / tronqué / doublon / ignoré).
+- Liste des chunks : n°, nom, taille, début, fin, durée, paquets, état (ok / tronqué / doublon / ignoré),
+  format et compression détectés par le contenu (« Aucune », gzip, zstd, LZ4, « Inconnue » pour un fichier
+  non reconnu ou un chunk compressé d'une session antérieure à la migration 3400 sans suffixe connu).
 - Frise temporelle de couverture : un segment par chunk, trous et chevauchements mis en évidence.
 - Bandeau d'anomalies résumé (« 2 fichiers manquants dans la séquence, 1 trou de 43 s »), détail dépliable.
 - Horodatages qui reculent : chaque anomalie donne le recul (`précédent - courant`, « recule de 1,2 ms »), le résumé

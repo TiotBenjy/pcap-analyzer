@@ -2689,3 +2689,43 @@ acceptée : la remplacer par une nouvelle qui la référence.
     STARTTLS des quatre protocoles sur port standard et non standard (`netsift-analyze-web` `tls::tests`),
     équivalence fichier unique, chunks et 1, 4, 7 shards (`netsift-engine/tests/ingest/detection.rs`), fixtures
     `netsift_fixtures::detection`.
+
+## ADR-059 — Lecture des captures : codec enregistré, liens confinés au dossier, mémoire des lecteurs bornée
+
+- Contexte : P7.3, reliquat de la lecture compressée (P5.7, ADR-029) et des captures hostiles (vague 2.A).
+  Le codec n'était connu que par un booléen (`CaptureInfo::compressed`, `chunks.compressed`) et l'onglet
+  Sources déduisait son suffixe du nom ; l'inventaire suivait un lien symbolique vers n'importe quel fichier ;
+  la fusion k-voies pouvait ouvrir 64 lecteurs zstd de 32 Mio de fenêtre chacun ; les trous et chevauchements
+  n'étaient publiés qu'à la fin de la lecture.
+- Décision :
+  - **codec** : `netsift_capture::Compression` (`none`, `gzip`, `zstd`, `lz4`) remplace le booléen de
+    `CaptureInfo` (`compressed()` reste une méthode) ; colonne `chunks.codec` (migration
+    `3400_chunk_codec.sql`, `compressed` gardé pour les lecteurs existants, dont le rapport) et
+    `ChunkInfo.codec` (`ChunkCodec | null`) dans l'API, à la place de `compressed`. Une session antérieure
+    reçoit `none` pour un chunk non compressé reconnu et, pour un chunk compressé, le codec de son suffixe
+    (ce que l'onglet affichait), sinon `NULL` (« Inconnue ») jusqu'à un réimport ;
+  - **liens symboliques** : l'inventaire d'un dossier et le listage de la surveillance ne gardent un lien
+    vers un fichier que si sa cible canonique est sous la forme canonique du dossier
+    (`chunkset::resolves_inside`) ; sinon erreur de parcours `LINK_OUTSIDE` (inventaire) ou fichier ignoré
+    (surveillance). Plutôt que de ne suivre aucun lien : un dossier de captures organisé par liens internes
+    reste lisible, et le dossier inventorié est déjà dans les racines autorisées (mode web) ou choisi par
+    l'utilisateur (desktop). La vérification et l'ouverture ne sont pas atomiques : un lien remplacé entre
+    les deux est suivi (dossier de captures supposé non écrit par un adversaire pendant sa lecture) ;
+  - **mémoire des lecteurs** : `ReadOptions::reader_memory`, budget commun aux lecteurs ouverts d'une
+    fusion (256 Mio par défaut), chaque lecteur réservant le pire cas de son codec d'après l'inventaire
+    (`chunkset::reader_memory` : zstd 32,5 Mio, LZ4 8,3 Mio, gzip 320 Kio, sans compression 256 Kio). Un
+    chunk n'est ouvert que s'il tient dans le budget ; un lecteur est toujours permis. Au-delà, même
+    traitement que `max_open` : `merge_fanout_limit` (avec le nombre de lecteurs alors ouverts) et paquets
+    hors ordre comptés par `out_of_order`. Le pire cas plutôt que la fenêtre déclarée : une trame zstd
+    suivante peut en déclarer une plus grande, et la réservation reste fixe pendant la lecture du chunk ;
+  - **trous et chevauchements** publiés à la fin de la lecture seulement (documenté, non changé) : le seuil
+    d'un trou dépend de l'intervalle médian de tout le jeu et l'étendue d'un chunk de sa lecture complète ;
+    les publier plus tôt demanderait des lignes provisoires différentes de la table `anomalies`, que la
+    progression reproduit à l'identique. `full_scan` de l'inventaire les prévoit avant l'import ;
+  - **lecture compressée** : seul le mot `0` termine une trame LZ4 (`0x80000000` est un bloc vide stocké,
+    comme dans `lz4frame.c`) ; après une trame ignorable, seule une trame zstd ou LZ4 est acceptée ; la
+    taille de contenu déclarée d'une trame zstd est comparée aux octets décodés même sans somme de contrôle.
+- Conséquences : le type `ChunkInfo` change (`codec` au lieu de `compressed`), le schéma gagne une colonne ;
+  la vue Sources a une colonne « Compression ». Une fusion de plus de 7 chunks zstd qui se chevauchent sort
+  des paquets hors ordre là où elle aurait pu consommer jusqu'à 2 Gio. Le rapport affiche encore « z »
+  pour un chunk compressé, sans le codec.

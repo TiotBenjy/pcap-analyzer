@@ -87,6 +87,28 @@ jobs:
             exit 1
           }
 
+  windows-check:
+    name: Windows (check, clippy)
+    # Le code `cfg(windows)` (chemins UNC et verbatim, identité des fichiers, desktop) n'est compilé
+    # ni par le gate local (conteneur Linux, sans cible Windows) ni par le job rust : sans ce job, une
+    # erreur de compilation Windows n'apparaît qu'au build de release (échec de v0.5.0). Compilation et
+    # clippy seulement : les tests restent sur Linux. apps/desktop compile sans ui/dist construite
+    # (son build.rs crée une page de remplacement, jamais publiée).
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain Rust (épinglée)
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master (2026-12-10)
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: windows
+      - run: cargo check --workspace --all-targets --locked
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
   deny:
     name: Licences et avis de sécurité
     runs-on: ubuntu-22.04

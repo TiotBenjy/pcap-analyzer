@@ -766,16 +766,11 @@ Performance hors vague 6.B :
 
 Compléments d'analyse :
 
-- HTTP : aperçu de corps de 4 Kio au lieu de 64 ; un seul `Content-Encoding` décodé ; compteurs de méthodes qui
-  ignorent la recherche ; connexion prise en cours de route sans SYN-ACK orientée par son premier paquet (P3.2,
-  2026-11-08).
 - TLS : DTLS non traité, une session TLS par flux (P3.3, 2026-11-08). MQTT : pas de resynchronisation des trames
   WebSocket après une perte, HTTP/2 et WebSocket chiffré non reconnus (P5.15b, 2026-12-06).
 - SMB1 sans extended security (défi dans la réponse NEGOTIATE), dialecte et signature SMB1 non extraits (P3.5,
   2026-11-08).
 - Servers : DHCPv6, option overload, options longues et NTP broadcast non décodés (P3.8, 2026-11-09).
-- Credentials : formulaires JSON, HTTP Digest, SASL NTLM/GSS dans LDAP/SMTP, littéraux IMAP `{n}`, APOP sans ligne
-  hashcat ; entrée repliée = détails de la première observation (SNMP Set non distingué de Get) (P3.7, 2026-11-14).
 - FTP : `LPRT`/`LPSV` (P5.8, 2026-11-23). SSDP : réponses depuis un port autre que 1900, ordre des appareils à égalité
   selon `rowid` (P5.5, 2026-11-22). SIP : raison d'un statut = `min(reason)`, SIP sur WebSocket, octets RTP en compte
   exact (P5.6, 2026-11-23). ARP : signes limités aux 16 premières MAC, « simultané » jugé sur l'étendue
@@ -875,7 +870,7 @@ P7.6 3700).
       256 Mio), tailles zstd vérifiées. Suivis : espace après l'ellipse de `MiddleTruncate` (P7.7) ; pas de chunk zstd dans
       la démo et nommage `-G` + `-C` (P7.9).
 
-### Vague 7.B — Bornes, analyse et performance (parallèle, après 7.A) — en cours (P7.5)
+### Vague 7.B — Bornes, analyse et performance (parallèle, après 7.A) — terminée le 2026-12-20
 
 - [x] **P7.4** `fix/global-bounds` — Bornes par shard de Telnet et FTP rendues globales (ADR-023), plafond disque des
       bases de plages, points « Desktop » et « GeoIP hors Unix » du reliquat, chemins UNC Windows.
@@ -886,9 +881,17 @@ P7.6 3700).
       verbatim/UNC, périphériques et noms réservés refusés ; job CI `windows-check`. Gardé : session `importing` au-delà
       de `STOP_LIMIT` récupérée au lancement suivant. À vérifier à la main sur un bundle : dialogue de réparation du
       catalogue et second lancement pendant l'arrêt.
-- [~] **P7.5** `feat/http-credentials` — Compléments HTTP (aperçu de 64 Kio, plusieurs `Content-Encoding`, compteurs
+- [x] **P7.5** `feat/http-credentials` — Compléments HTTP (aperçu de 64 Kio, plusieurs `Content-Encoding`, compteurs
       de méthodes sous recherche, connexion prise en cours) et Credentials (formulaires JSON, HTTP Digest, SASL
       NTLM/GSS dans LDAP et SMTP, littéraux IMAP, APOP, SNMP Set distinct). Après P7.1.
+      Fusionnée le 2026-12-20 : `Content-Encoding` empilés (3 au plus, bombes arrêtées), aperçus de 64 Kio bornés sur
+      disque (`ByteBudget` de 1 Gio par import, puis 4 Kio ; au plus 64 fois les octets reçus), aperçus masqués par
+      leur forme quel que soit le type (JSON avec BOM, anti-XSSI, JSONP, formulaires, XML/SOAP/CDATA, GraphQL, texte
+      libre), jetons OAuth émis et masqués, compteurs de méthodes sous recherche, connexion prise en cours réorientée ;
+      Credentials : formulaires JSON, HTTP Digest en `metadata-only` comme SIP (ni réponse ni nonce), SASL NTLM et
+      Kerberos en métadonnées, littéraux IMAP, APOP, accès SNMP distinct. Aucun nouveau format de cassage. Suivis :
+      `Authorization` stocké tel quel dans `http_headers` et son FTS (ADR-057) ; limites de masquage écrites dans
+      `docs/specs/http.md` (attribut XML sans guillemets, YAML, valeur multi-ligne, `<input value>`).
 - [x] **P7.6** `perf/import-tail` — Points « Performance hors vague 6.B » du reliquat : fin d'import, requêtes entre
       150 et 300 ms, phase des miniatures, repli `server_evidence_source`, pic disque du WAL, étape réseau au-delà de
       2 M conversations, coût de `lift`, migration 2400, recherche Telnet.
@@ -899,7 +902,7 @@ P7.6 3700).
 
 ### Vague 7.C — Interface et protocoles (parallèle, après 7.B) — en cours
 
-- [ ] **P7.7** `feat/views-followups` — Points « UI et vues » du reliquat (Connections, Network, DNS, SSDP, SMB,
+- [~] **P7.7** `feat/views-followups` — Points « UI et vues » du reliquat (Connections, Network, DNS, SSDP, SMB,
       Credentials, Pictures, SIP, Telnet, composants) et i18n, plus les suivis de P6.12 et P6.13. Après P7.5 (vue
       Credentials).
 - [~] **P7.8** `feat/protocol-followups` — Points « Compléments d'analyse » restants : DTLS et plusieurs sessions TLS par

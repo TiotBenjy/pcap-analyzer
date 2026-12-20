@@ -11,7 +11,7 @@ Qui échange le plus de données avec qui, et où se situent géographiquement l
 Table `flows` (moteur) agrégée par paire d'extrémités (`conversations` : IP A, IP B, octets A->B, B->A, paquets,
 flux, protocoles applicatifs, premier/dernier ts). Classification et pays via `netsift-geo`.
 API : `/connections/stats` (top pays source/destination en octets), `/connections/top?n=10|20|50&exclude_dns=`
-(matrice pour le chord), `/connections` (paginé, tri par octets, filtres from/to/protocole/catégorie).
+(matrice pour le chord), `/connections` (paginé, `sort` = bytes, packets, flows, first_ts, last_ts et `order`, filtres from/to/protocol/category).
 
 ## Mise en page
 
@@ -26,7 +26,12 @@ API : `/connections/stats` (top pays source/destination en octets), `/connection
      survol d'un arc = mise en évidence de ses rubans + infobulle.
    - < 768 px : liste classée des paires avec barres.
 3. Tableau des conversations : De (IP ou nom), Vers, Octets (total et par sens), Paquets, Flux, Protocoles, Durée,
-   Première / dernière activité. Filtres texte dans l'en-tête de colonnes De/Vers.
+   Première / dernière activité. Une conversation est orientée par l'initiateur : « De » est l'extrémité qui a
+   ouvert les flux (client), « Vers » celle qui les a reçus. Dans l'en-tête de la carte (P7.7) : filtres texte
+   De / Vers (adresse ou nom, sans casse, Unicode compris), protocole (une étiquette portée par au moins un flux),
+   catégories d'adresse (une extrémité au moins), et ordre côté serveur : plus d'octets (défaut), de paquets, de
+   flux, activité la plus récente ou la plus ancienne. Pas de tri par clic sur les colonnes : la liste est
+   paginée côté serveur.
 
 ## Améliorations par rapport à la référence
 

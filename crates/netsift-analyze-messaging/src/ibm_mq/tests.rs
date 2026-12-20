@@ -664,3 +664,46 @@ fn probe_debug_never_prints_its_data() {
     assert!(!shown.contains("109, 113"), "{shown}");
     assert!(!shown.contains("mq-fixture"), "{shown}");
 }
+
+/// The segments that continue a long message are counted from their headers, never buffered: a
+/// message of 64 000 bytes in segments of 20 000 holds at most its first segment in memory.
+#[test]
+fn continuation_segments_are_not_buffered() {
+    let mut sc = Scenario::new();
+    let order = Order::Little;
+    let cs = Charset::Ascii;
+    let mut s = sc.tcp_open(mq_hosts::app(), mq_hosts::qm1(), &TcpOptions::new(fx::PORT));
+    let id = IdSpec::new("APP1.SVRCONN", "QM1").encode(order, cs);
+    let t = Tsh::new(order, seg::INITIAL_DATA);
+    s.client_send(&t.encode(&id));
+    s.server_send(&t.encode(&id));
+    let total = 64_000_usize;
+    let text = fx::bulk_text(total);
+    let md = MdSpec::datagram("appuser", fx::MQAT_JAVA, "bulk", 1);
+    let mut body = fx::wire::api_header(order, 0, 0, 0, 1);
+    body.extend(md.encode(order, cs));
+    body.extend(fx::wire::pmo(order, 2, 8, 0, cs));
+    body.extend(order.u32(u32::try_from(total).unwrap()));
+    let (first, rest) = text.split_at(1_000);
+    body.extend_from_slice(first);
+    let put = Tsh::new(order, seg::PUT).conversation(1, 9);
+    s.client_send(&put.encode(&body));
+    let first_len = put.encode(&body).len();
+    for part in rest.chunks(20_000) {
+        s.client_send(&put.encode(part));
+    }
+    s.close();
+    let mut analyzer = IbmMqAnalyzer::new(&MessagingConfig::default());
+    let ops: Vec<MqOperation> = run(&mut analyzer, sc.packets())
+        .into_iter()
+        .filter_map(|r| match r {
+            MessagingRecord::IbmMq(IbmMqRecord::Operation(o)) => Some(*o),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ops.len(), 1);
+    assert_eq!(ops[0].msg_len, Some(total as u64));
+    assert_eq!(ops[0].msg_seen, Some(total as u64));
+    let peak = analyzer.shared.peak_buffer;
+    assert!(peak <= first_len, "peak {peak}, first segment {first_len}");
+}

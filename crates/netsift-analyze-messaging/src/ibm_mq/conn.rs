@@ -51,6 +51,9 @@ pub(crate) struct Shared {
     state_budget: usize,
     /// Bytes still allowed for segment buffers beyond [`FREE_BUFFER`].
     buffer_budget: usize,
+    /// Most bytes of a segment held in a buffer at once (tests).
+    #[cfg(test)]
+    pub(crate) peak_buffer: usize,
 }
 
 impl Shared {
@@ -58,6 +61,8 @@ impl Shared {
         Self {
             state_budget: config.max_state_bytes,
             buffer_budget: config.max_buffer_bytes,
+            #[cfg(test)]
+            peak_buffer: 0,
         }
     }
 
@@ -116,6 +121,17 @@ struct Cont {
     call: MqiCall,
     remaining: u64,
     target: ContTarget,
+}
+
+impl Cont {
+    /// True when the segment `h` continues this message: same call, request and conversation.
+    fn continued_by(&self, h: &SegmentHeader) -> bool {
+        self.code == h.segment_type.code()
+            && self.request_id == h.request_id
+            && (h.form == HeaderForm::Tsh
+                || h.conversation_id.unwrap_or(0) == self.conversation
+                || self.conversation == 0)
+    }
 }
 
 /// One direction of a connection. `Debug` gives the size of the buffer, never its bytes (they may
@@ -502,7 +518,14 @@ impl Conn {
                                 continue;
                             }
                             let data_len = h.data_len();
-                            let mut keep = data_len.min(wire::MAX_PREFIX);
+                            // A continuation segment is only counted (its length is in its
+                            // header): its data is skipped, never buffered.
+                            let cont = side.cont.as_ref().is_some_and(|c| c.continued_by(&h));
+                            let mut keep = if cont {
+                                0
+                            } else {
+                                data_len.min(wire::MAX_PREFIX)
+                            };
                             let mut charged = 0usize;
                             let total = h.header_len().saturating_add(keep);
                             if total > FREE_BUFFER {
@@ -533,6 +556,10 @@ impl Conn {
                     side.buf
                         .extend_from_slice(rest.get(..take).unwrap_or_default());
                     pos = pos.saturating_add(take);
+                    #[cfg(test)]
+                    {
+                        shared.peak_buffer = shared.peak_buffer.max(side.buf.len());
+                    }
                     if side.buf.len() >= target {
                         self.complete(i, client, ts, shared, out);
                     }
@@ -684,19 +711,13 @@ impl Conn {
         ts: i64,
         out: &mut dyn RecordSink<MessagingRecord>,
     ) -> bool {
-        let conversation = h.conversation_id.unwrap_or(0);
         let Some(side) = self.sides.get_mut(i) else {
             return false;
         };
         let Some(cont) = side.cont.as_mut() else {
             return false;
         };
-        let same = cont.code == h.segment_type.code()
-            && cont.request_id == h.request_id
-            && (h.form == HeaderForm::Tsh
-                || conversation == cont.conversation
-                || cont.conversation == 0);
-        if !same {
+        if !cont.continued_by(h) {
             self.abandon_cont(i, out);
             return false;
         }

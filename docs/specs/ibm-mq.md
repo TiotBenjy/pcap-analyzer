@@ -231,7 +231,8 @@ partagé.
    IBM MQ en clair (les sessions TLS du port vont dans l'onglet TLS et dans « Chiffré » ci-dessous).
 
 **Découpage et pertes** : tampon par sens borné à 64 Kio plus l'en-tête ; au-delà, la suite du segment est
-sautée d'après `MQSegmLen`. Segment invalide : le sens se resynchronise sur un début de segment TCP suivant
+sautée d'après `MQSegmLen`. Un segment qui continue un message (même appel, requête et conversation) n'est
+compté que par son en-tête : ses données sont sautées sans tampon (P7.8). Segment invalide : le sens se resynchronise sur un début de segment TCP suivant
 qui commence par un en-tête valide suivi d'un second (64 essais au plus, puis abandon du sens ; compteurs
 `malformed` et `gaps`).
 
@@ -283,7 +284,9 @@ et gestionnaire) ; plateforme **déduite** et présentée comme telle : type d'a
 et des MQMD (UNIX, WINDOWS_NT, ZOS, OS400, JAVA...), encodage (gros ou petit-boutiste, flottants S/390) et
 jeu de caractères (EBCDIC : z/OS ou IBM i).
 
-**Classification du trafic** : libellé `ibm-mq` (`AppProto::IbmMq`) pour TCP 1414 dans la classification et
+**Classification du trafic** : libellé `ibm_mq` (`AppProto::IbmMq` ; `ibm-mq` dans la proposition, mais un
+libellé stocké ne contient que `[a-z0-9_]`, comme `mqtt_sn` ; P7.8 aligne la spec sur le stockage, sans migration)
+pour TCP 1414 dans la classification et
 la palette de l'UI (Overview, Connexions). Une connexion détectée sur un autre port garde son libellé de
 port, comme MQTT.
 

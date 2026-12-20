@@ -753,10 +753,6 @@ Suivis encore ouverts au 2026-12-10, sans tâche de la phase 6 adaptée ou trop 
 à la demande ou dans une tâche voisine. Source entre parenthèses. Repris en phase 7 (2026-12-20) : chaque tâche de la
 phase 7 cite les points qu'elle traite ; un point traité est retiré d'ici à la fusion de sa tâche.
 
-Robustesse et sécurité :
-
-- Fixtures : nommage tcpdump `-G` combiné à `-C` (vague 1.A, 2026-11-08).
-
 Performance hors vague 6.B :
 
 - Premier `setOption` ECharts environ 90 ms et mesures dans WebKitGTK (P4.8, 2026-11-15) ; plan Probe/Lookup choisi
@@ -808,23 +804,16 @@ UI et vues :
 
 Outillage, release et dépendances :
 
-- Campagnes de fuzz longues : `capture` (`panic!` internes de ruzstd, P5.7), prolongation d'`analyzers` et
-  `pipeline` (P4.1), premières campagnes longues de `documents` et `ftp` ; résultats dans `docs/FUZZING.md`
-  (P6.4, 2026-12-10).
+- Campagnes de fuzz longues (plusieurs heures par cible) : P7.9 n'a fait qu'une campagne bornée de 20 min par cible,
+  sans crash (`docs/FUZZING.md`, 2026-12-20).
 - Hook `.claude/hooks/guard-toolchain.sh` qui découpe la commande sans tenir compte des guillemets (commandes passées
   au conteneur, heredocs) : modification réservée à l'utilisateur (phase 0, 2026-11-07).
-- `release.sh` propose de pousser un tag présent seulement en local sans inviter à vérifier son commit ; proc-macros
-  et outils de build listés sans être embarqués, preflight Tailwind et polyfill Vite non listés (P4.5, 2026-11-15).
-- Base GeoIP du bundle sans mois DB-IP enregistré (`scripts/ci/geoip.sh` pourrait l'écrire, P4.9, 2026-11-15) ;
-  `wait_imports` partage une seule borne `IMPORT_GRACE` entre imports et téléchargement (P4.10, 2026-11-15).
-- Override `minimatch` de `ui/package.json` à retirer quand eslint l'acceptera (vague 3.A, 2026-11-08).
-- `tokio` en dépendance normale des crates de vues `local`, `web`, `messaging`, `traffic` pour leurs seuls tests
-  (P5.21, 2026-11-30) ; `netsift-engine` et `netsift-api-files` recompilés à chaque modification d'un groupe,
-  `ModuleRows` liste centrale du socle, `Assembly::CORE_ONLY` réservé aux tests (P5.22, 2026-12-03).
-- Pièges à reporter dans `docs/GIT_WORKFLOW.md` ou le skill `dev-env` : `./x.sh -C <worktree> check` exécute le
-  `x.sh` de la racine, une branche qui modifie le gate le teste avec celui du worktree (P4.1, 2026-11-15) ; passer `t`
-  en paramètre d'un helper peut faire échouer `tsc` (type trop profond), passer plutôt les libellés (P3.2,
-  2026-11-08) ; noms de journaux uniques dans le scratchpad partagé entre agents (P5.6, 2026-11-23).
+- `netsift-engine` et `netsift-api-files` recompilés à chaque modification d'un groupe, `ModuleRows` liste centrale
+  du socle, `Assembly::CORE_ONLY` réservé aux tests (P5.22, 2026-12-03).
+- Script de mois GeoIP (`scripts/lib/geoip.sh`, `grep -obaF`) testé sous Linux seulement : vérifier la ligne
+  « GeoIP: mois … » des jobs macOS et Windows à la prochaine release (P7.9, 2026-12-20).
+- Regroupement `-G` + `-C` : sans lecture complète des fichiers (import, surveillance), deux interfaces capturées en
+  même temps et de même forme de nom sont réunies, avec une anomalie de chevauchement (P7.9, 2026-12-20).
 
 Vérifications manuelles hors de la liste « À faire par l'utilisateur » :
 
@@ -908,8 +897,12 @@ P7.6 3700).
 - [~] **P7.8** `feat/protocol-followups` — Points « Compléments d'analyse » restants : DTLS et plusieurs sessions TLS par
       flux, MQTT sur WebSocket, SMB1, DHCPv6 et options, FTP `LPRT`/`LPSV`, SSDP, SIP, ARP, IBM MQ, libellés stockés,
       limites de Save PCAP.
-- [~] **P7.9** `chore/tooling-followups` — Points « Outillage, release et dépendances » du reliquat (sauf le hook, réservé
+- [x] **P7.9** `chore/tooling-followups` — Points « Outillage, release et dépendances » du reliquat (sauf le hook, réservé
       à l'utilisateur) et campagnes de fuzz longues. Tests instables vus pendant la vague 7.A : capture
       `overview-import-range` (dialogue de progression encore ouvert après Échap, 1920 px), `netsift-engine::watch
       stop_ends_the_watch_and_cancel_cancels_the_append`, `netsift-api-online outbound::tests::network_errors_never_carry_the_url`.
+      Fusionnée le 2026-12-20 : panique du décodeur zstd rapportée comme flux corrompu, tcpdump `-G` + `-C` lu comme un
+      seul jeu, mois DB-IP de la base du bundle, `release.sh` (tag local), licences des seules crates embarquées,
+      `tokio` en dev-dependency, override `minimatch` retiré, borne propre au téléchargement de mise à jour, pièges
+      dans `GIT_WORKFLOW.md`, campagne de fuzz de 20 min par cible sans crash, trois tests instables corrigés.
 

@@ -122,7 +122,9 @@ const ABSENT_MIN: i64 = -(1 << 62);
 /// Id of a conversation of a range absent from the session conversations (an import interrupted
 /// before the `connections` analyzer wrote it, while the flows were): negative, so that it never
 /// meets a session id, and a function of its ends alone, so that it is the same in every range and
-/// every build (a collision of two pairs takes the next free id below, in the order of their ends).
+/// every build. Two pairs with the same hash (62 bits: rare) cannot both have it: the first one met
+/// (earlier pass, then order of the ends) keeps it, the other takes the next free id below, so
+/// that its id may differ between two ranges that do not hold the same pairs.
 /// The flows of such a conversation are found through the range database (`/connections/{id}/flows`
 /// with the range).
 pub fn absent_id(src: &str, dst: &str) -> i64 {
@@ -176,8 +178,6 @@ struct Fold<'c> {
     pairs: HashMap<(u16, u16), i64>,
     labels: Labels,
     hosts: HashMap<Box<str>, Traffic>,
-    /// Ids given to the conversations absent from the session ([`absent_id`]), across passes.
-    absent: HashSet<i64>,
     passes: u64,
     seen: u32,
 }
@@ -200,7 +200,6 @@ pub(super) fn fold_flows(
         pairs: HashMap::new(),
         labels: Labels::default(),
         hosts: HashMap::new(),
-        absent: HashSet::new(),
         passes: active.div_ceil(FLOWS_PER_PASS).max(1),
         seen: 0,
     };
@@ -348,7 +347,8 @@ impl Fold<'_> {
     }
 
     /// Ids of the session conversations (an index-only scan of `UNIQUE (src_ip, dst_ip)`); one
-    /// absent from the session gets an id above them all.
+    /// absent from the session gets [`absent_id`], or the next free id below it when another pair
+    /// of this pass or one written by an earlier pass (primary key of the range table) has it.
     fn assign_ids(
         &mut self,
         groups: &mut Groups,
@@ -370,18 +370,25 @@ impl Fold<'_> {
                 g.id = Some(r.get(0)?);
             }
         }
-        // In a fixed order, so that the rare hash collisions resolve the same way every time.
+        // In a fixed order, so that the rare hash collisions resolve the same way for the same
+        // pairs and passes.
         let mut missing: Vec<(&str, &str, &mut Group)> = groups
             .iter_mut()
             .flat_map(|(src, m)| m.iter_mut().map(move |(dst, g)| (&**src, &**dst, g)))
             .filter(|(_, _, g)| g.id.is_none())
             .collect();
         missing.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        // Bounded by the pairs of the pass; the earlier passes are in the range table.
+        let mut taken: HashSet<i64> = HashSet::new();
+        let mut written = self
+            .conn
+            .prepare_cached("SELECT 1 FROM main.conversations WHERE id = ?1")?;
         for (src, dst, g) in missing {
             let mut id = absent_id(src, dst);
-            while !self.absent.insert(id) {
+            while taken.contains(&id) || written.exists([id])? {
                 id = if id == ABSENT_MIN { -1 } else { id - 1 };
             }
+            taken.insert(id);
             g.id = Some(id);
         }
         Ok(())

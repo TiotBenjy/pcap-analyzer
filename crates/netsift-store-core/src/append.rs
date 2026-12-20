@@ -279,10 +279,7 @@ pub fn begin(conn: &Connection, readable_follow: bool, first_chunk: u32) -> Resu
         Ok(())
     })();
     match result {
-        Ok(()) => {
-            conn.execute_batch("COMMIT")?;
-            Ok(())
-        }
+        Ok(()) => crate::finalize::commit_or_rollback(conn),
         Err(e) => {
             let _ = conn.execute_batch("ROLLBACK");
             Err(e)

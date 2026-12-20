@@ -119,26 +119,36 @@ impl FinalizeReport {
 }
 
 /// Memory of the terms an FTS5 table holds before writing them as a segment, while
-/// [`rebuild_search_index`] runs (FTS5 option `hashsize`, 1 MiB by default).
+/// [`rebuild_search_index`] runs (FTS5 option `hashsize`).
 pub const REBUILD_HASH_SIZE: i64 = 64 * 1024 * 1024;
+
+/// Default of the FTS5 option `hashsize` (1 MiB, `FTS5_DEFAULT_HASHSIZE` of SQLite).
+pub const FTS5_DEFAULT_HASH_SIZE: i64 = 1024 * 1024;
 
 /// Rebuilds the FTS5 index `table` (external content) from its content table, in the
 /// transaction of the caller, with [`REBUILD_HASH_SIZE`] of pending terms instead of 1 MiB:
 /// fewer and larger segments to write and merge (P7.6: 2.4 s instead of 4.8 s for `dns_fts` on the
-/// bench). The option is removed afterwards, so that the inserts of later transactions keep the
-/// default.
+/// bench). The option is then set back, by the same FTS5 command, to its former value (read in
+/// the `<table>_config` shadow table), else to the default: the inserts of later transactions
+/// (an append) keep the small buffer.
 pub fn rebuild_search_index(conn: &Connection, table: &str) -> Result<()> {
     let quoted = format!("\"{}\"", table.replace('"', "\"\""));
-    conn.execute(
-        &format!("INSERT INTO {quoted} ({quoted}, rank) VALUES ('hashsize', ?1)"),
-        [REBUILD_HASH_SIZE],
-    )?;
+    let config = format!("\"{}\"", format!("{table}_config").replace('"', "\"\""));
+    let former: i64 = conn
+        .query_row(
+            &format!("SELECT v FROM {config} WHERE k = 'hashsize'"),
+            [],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(FTS5_DEFAULT_HASH_SIZE);
+    let set = format!("INSERT INTO {quoted} ({quoted}, rank) VALUES ('hashsize', ?1)");
+    conn.execute(&set, [REBUILD_HASH_SIZE])?;
     conn.execute(
         &format!("INSERT INTO {quoted} ({quoted}) VALUES ('rebuild')"),
         [],
     )?;
-    let config = format!("\"{}\"", format!("{table}_config").replace('"', "\"\""));
-    conn.execute(&format!("DELETE FROM {config} WHERE k = 'hashsize'"), [])?;
+    conn.execute(&set, [former])?;
     Ok(())
 }
 
@@ -171,6 +181,20 @@ pub fn with_indexes_dropped<T>(
         conn.execute_batch(sql)?;
     }
     Ok(out)
+}
+
+/// Commits the transaction opened by `BEGIN IMMEDIATE`, or rolls it back when the commit fails
+/// (deferred constraint, full disk, I/O error): SQLite keeps the transaction open after a failed
+/// `COMMIT`, and the next `BEGIN` of the connection would fail ("cannot start a transaction
+/// within a transaction").
+pub fn commit_or_rollback(conn: &Connection) -> Result<()> {
+    if let Err(e) = conn.execute_batch("COMMIT") {
+        if !conn.is_autocommit() {
+            let _ = conn.execute_batch("ROLLBACK");
+        }
+        return Err(e.into());
+    }
+    Ok(())
 }
 
 /// Markers of the steps done (`id:version`), from `meta`.
@@ -358,7 +382,7 @@ fn run_one(conn: &Connection, step: &Finalizer, unless_appending: bool) -> Resul
     })();
     match result {
         Ok(outcome @ Outcome::Ran { .. }) => {
-            conn.execute_batch("COMMIT")?;
+            commit_or_rollback(conn)?;
             Ok(outcome)
         }
         Ok(other) => {
@@ -742,14 +766,23 @@ mod tests {
             .collect::<rusqlite::Result<_>>()
             .unwrap();
         assert_eq!(ids, [1, 3]);
-        let options: i64 = conn
-            .query_row(
-                "SELECT count(*) FROM notes_fts_config WHERE k = 'hashsize'",
+        let hash_size = |conn: &Connection| -> i64 {
+            conn.query_row(
+                "SELECT v FROM notes_fts_config WHERE k = 'hashsize'",
                 [],
                 |r| r.get(0),
             )
-            .unwrap();
-        assert_eq!(options, 0);
+            .unwrap()
+        };
+        assert_eq!(hash_size(conn), FTS5_DEFAULT_HASH_SIZE);
+        // A value set before is kept.
+        conn.execute(
+            "INSERT INTO notes_fts (notes_fts, rank) VALUES ('hashsize', 4096)",
+            [],
+        )
+        .unwrap();
+        rebuild_search_index(conn, "notes_fts").unwrap();
+        assert_eq!(hash_size(conn), 4096);
         conn.execute(
             "INSERT INTO notes_fts (notes_fts) VALUES ('integrity-check')",
             [],
@@ -804,5 +837,51 @@ mod tests {
             })
         });
         assert!(failed.is_err());
+    }
+
+    /// A step whose writes break a deferred foreign key: its `COMMIT` fails.
+    fn breaks_a_deferred_key(conn: &Connection) -> Result<()> {
+        conn.execute("INSERT INTO child (parent) VALUES (42)", [])?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_commit_is_rolled_back_and_the_next_steps_run() {
+        let (_dir, session) = session();
+        let conn = session.conn();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE parent (id INTEGER PRIMARY KEY);
+             CREATE TABLE child (parent INTEGER REFERENCES parent (id)
+                                 DEFERRABLE INITIALLY DEFERRED);",
+        )
+        .unwrap();
+        let step = |id, run| Finalizer {
+            id,
+            version: 1,
+            after: &[],
+            fills: &[],
+            reads: &[],
+            run,
+            incremental: None,
+        };
+        let steps = [
+            step("commit_fails", breaks_a_deferred_key),
+            step("next", ok),
+        ];
+        let report = run_steps(conn, &steps, &mut |_| {}).unwrap();
+        assert_eq!(report.ran, vec!["next"]);
+        assert_eq!(report.failed.len(), 1, "{report:?}");
+        assert!(conn.is_autocommit(), "transaction left open");
+        let rows: i64 = conn
+            .query_row("SELECT count(*) FROM child", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0, "rolled back");
+
+        // The helper alone, as `deferred::build_by_parts` and `deferred::defer` use it.
+        conn.execute_batch("BEGIN IMMEDIATE; INSERT INTO child (parent) VALUES (7);")
+            .unwrap();
+        assert!(commit_or_rollback(conn).is_err());
+        assert!(conn.is_autocommit());
     }
 }

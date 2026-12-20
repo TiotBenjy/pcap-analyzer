@@ -92,7 +92,7 @@ pub fn defer(conn: &Connection, steps: &[Finalizer]) -> Result<usize> {
     })();
     match result {
         Ok(()) => {
-            conn.execute_batch("COMMIT")?;
+            crate::finalize::commit_or_rollback(conn)?;
             Ok(defs.len())
         }
         Err(e) => {
@@ -130,8 +130,9 @@ pub fn build_by_parts(conn: &Connection) -> Result<()> {
     };
     for (name, sql) in defs {
         conn.execute_batch("BEGIN IMMEDIATE")?;
+        // A failed commit is rolled back and ends the parts: what is left goes to the step.
         match create(conn, &name, &sql) {
-            Ok(()) => conn.execute_batch("COMMIT")?,
+            Ok(()) => crate::finalize::commit_or_rollback(conn)?,
             Err(e) => {
                 let _ = conn.execute_batch("ROLLBACK");
                 tracing::debug!(index = %name, "deferred index left to the step: {e}");

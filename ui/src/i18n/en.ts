@@ -312,6 +312,7 @@ export const en = {
     copy: 'Copy {{name}}',
     copied: 'Copied',
     shownOf: '{{shown}} of {{total}}',
+    scrollColumns: 'Scroll sideways for more columns',
   },
   notices: {
     region: 'Application notices',

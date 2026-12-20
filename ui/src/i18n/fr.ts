@@ -315,6 +315,7 @@ export const fr: Dictionary = {
     copy: 'Copier {{name}}',
     copied: 'Copié',
     shownOf: '{{shown}} sur {{total}}',
+    scrollColumns: 'Faire défiler sur le côté pour voir les autres colonnes',
   },
   notices: {
     region: "Notifications de l'application",

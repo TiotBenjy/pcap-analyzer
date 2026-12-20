@@ -36,6 +36,14 @@ Analyseur `smb_netbios` :
   la capture ne sont pas suivis ; sur un arbre inconnu, ni les noms de tubes connus (`srvsvc`, `lsarpc`...) ni
   une ouverture que la réponse `CREATE` désigne comme un tube (horodatages ou attributs nuls). La fin de
   fichier d'un `SET_INFO` n'est retenue qu'à sa réponse en succès.
+- SMB1 (P7.8) : dialectes proposés par la requête `SMB_COM_NEGOTIATE` (16 au plus, 32 octets chacun, liste rejetée
+  entière si elle est mal formée : un nom faux décalerait les index) et dialecte retenu par l'index de la réponse
+  (`NT LM 0.12`...), aucun sans la requête ; signature d'après `SecurityMode` de la réponse NT LM 0.12 (0x08
+  exigée, 0x04 activée, sinon désactivée) ; GUID du serveur en sécurité étendue. Une session SMB1 sans sécurité
+  étendue (défi de 8 octets dans la réponse `NEGOTIATE`, réponses LM/NTLM dans `SESSION_SETUP_ANDX` de
+  `WordCount` 13) n'est pas encore lue comme authentification NTLM : elle touche les identifiants, que P7.5
+  remanie (piste : lire le défi dans la réponse, compte, domaine et réponses dans la requête, et émettre le même
+  `FilesRecord::Credential` que NTLMSSP).
 - SMB3 chiffré : chaque message à en-tête de transformation (`\xfdSMB`) est compté par session
   (`smb_sessions.encrypted`) ; rien n'est déchiffré. SMB 3.1.1 compressé et fichiers SMB1 hors périmètre.
 - Bornes : 1 024 requêtes en vol et 64 arbres par connexion, 4 096 fichiers ouverts suivis (partagés entre les

@@ -18,7 +18,7 @@ use netsift_flow::{
 use super::SmbAnalyzer;
 use crate::FilesConfig;
 use crate::analyzer::Analyzer;
-use crate::record::{Credential, FilesRecord, SecretState, SmbRecord};
+use crate::record::{Credential, FilesRecord, SecretState, Signing, SmbProtocol, SmbRecord};
 
 // ---- scenario-level harness (real flow layer) --------------------------------------------------
 
@@ -424,4 +424,46 @@ fn ntlmssp_bytes_in_a_write_do_not_fabricate_a_credential() {
     d.feed(Direction::ToServer, 0, &smb::nbss(&pdu));
     let records = d.finish();
     assert_eq!(credentials(&records).len(), 0);
+}
+
+/// SMB1 negotiation: the dialect named by the response's index into the request's list, the
+/// signing posture of its `SecurityMode`, the server GUID with extended security.
+#[test]
+fn smb1_negotiation_gives_dialect_and_signing() {
+    let session = |response: &[u8], with_request: bool| {
+        let mut d = Direct::new();
+        if with_request {
+            d.feed(
+                Direction::ToServer,
+                0,
+                &smb::nbss(&smb::smb1_negotiate_request(&[
+                    "PC NETWORK PROGRAM 1.0",
+                    "LANMAN1.0",
+                    "NT LM 0.12",
+                ])),
+            );
+        }
+        d.feed(Direction::ToClient, 0, &smb::nbss(response));
+        d.finish()
+            .into_iter()
+            .find_map(|r| match r {
+                FilesRecord::Smb(SmbRecord::Session(s)) => Some(s),
+                _ => None,
+            })
+            .expect("a session")
+    };
+    let s = session(&smb::smb1_negotiate_response_nt(2, 0x0f, None), true);
+    assert_eq!(s.protocol, SmbProtocol::Smb1);
+    assert_eq!(s.dialect.as_deref(), Some("NT LM 0.12"));
+    assert_eq!(s.signing, Signing::Required);
+    assert_eq!(s.server_guid, None);
+    let guid = [6u8; 16];
+    let s = session(&smb::smb1_negotiate_response_nt(2, 0x03, Some(guid)), true);
+    assert_eq!(s.signing, Signing::Disabled);
+    assert_eq!(s.server_guid, Some(guid));
+    // Without the request, the index names nothing; out of range neither.
+    let s = session(&smb::smb1_negotiate_response_nt(2, 0x07, None), false);
+    assert_eq!((s.dialect, s.signing), (None, Signing::Enabled));
+    let s = session(&smb::smb1_negotiate_response_nt(9, 0x07, None), true);
+    assert_eq!(s.dialect, None);
 }

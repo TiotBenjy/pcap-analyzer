@@ -15,7 +15,10 @@
 //! Skippable frames (same layout in zstd and LZ4) are skipped by streaming, never buffered.
 //! `ruzstd` still has internal `panic!`s and assertions on some corrupt blocks: a panic while
 //! decoding a zstd stream is caught and reported as a corrupt stream (`InvalidData`), so a
-//! hostile chunk never ends the import.
+//! hostile chunk never ends the import, and logged as a warning with the file name and the panic
+//! message. The default panic hook still prints the panic on stderr: the hook is global to the
+//! process, and replacing it from a library would also replace that of the application (or of
+//! libFuzzer, which turns any panic into a crash).
 //! Known limit: `ruzstd` releases the last window of a zstd frame only when the frame ends, so
 //! a truncated zstd file loses up to one window of decoded data before its truncation point.
 
@@ -208,6 +211,8 @@ pub(crate) struct ZstdReader<R> {
     /// Bytes of the current frame returned so far.
     decoded: u64,
     done: bool,
+    /// File name of the stream, for the warning of a decoder failure.
+    name: Option<String>,
 }
 
 impl<R: Read> ZstdReader<R> {
@@ -222,7 +227,14 @@ impl<R: Read> ZstdReader<R> {
             content_size: None,
             decoded: 0,
             done: false,
+            name: None,
         }
+    }
+
+    /// Names the stream (file name, never the path) in the warning of a decoder failure.
+    pub(crate) fn named(mut self, name: Option<String>) -> Self {
+        self.name = name;
+        self
     }
 
     /// Starts the next frame; `false` at the clean end of the stream.
@@ -332,8 +344,19 @@ impl<R: Read> Read for ZstdReader<R> {
             return Ok(0);
         }
         // The decoder state is dropped below after a panic, never used again.
-        let result = catch_unwind(AssertUnwindSafe(|| self.read_inner(buf)))
-            .unwrap_or_else(|_| Err(corrupt("zstd decoder failure")));
+        let result =
+            catch_unwind(AssertUnwindSafe(|| self.read_inner(buf))).unwrap_or_else(|panic| {
+                let reason = panic
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+                    .unwrap_or("panic");
+                tracing::warn!(
+                    file = self.name.as_deref().unwrap_or("-"),
+                    "zstd decoder failure, chunk read as corrupt: {reason}"
+                );
+                Err(corrupt("zstd decoder failure"))
+            });
         // Any error, or the end, is final.
         if matches!(result, Ok(0) | Err(_)) {
             self.done = true;
@@ -617,13 +640,55 @@ mod tests {
         // block of 16 bytes whose content is missing: ruzstd reads past the prefix.
         let mut bytes = ZSTD_MAGIC.to_vec();
         bytes.extend([0x00, 0x58, 0x81, 0x00, 0x00]);
-        let mut reader = ZstdReader::new(PanicAfter(Cursor::new(bytes)));
+        let mut reader =
+            ZstdReader::new(PanicAfter(Cursor::new(bytes))).named(Some("cap.pcap1.zst".to_owned()));
         let mut buf = [0u8; 64];
-        let err = reader.read(&mut buf).unwrap_err();
+        let log = LogBuffer::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(log.clone())
+            .with_ansi(false)
+            .finish();
+        let err =
+            tracing::subscriber::with_default(subscriber, || reader.read(&mut buf)).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
         assert_eq!(err.to_string(), "zstd decoder failure");
         // Final, like any other error.
         assert_eq!(reader.read(&mut buf).unwrap(), 0);
+        // One warning: file name and panic message.
+        let log = log.text();
+        assert_eq!(log.lines().count(), 1, "{log}");
+        assert!(log.contains("WARN"), "{log}");
+        assert!(log.contains("file=\"cap.pcap1.zst\""), "{log}");
+        assert!(log.contains("decoder bug"), "{log}");
+    }
+
+    /// Log lines written by a test subscriber.
+    #[derive(Clone, Default)]
+    struct LogBuffer(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl LogBuffer {
+        fn text(&self) -> String {
+            String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        }
+    }
+
+    impl io::Write for LogBuffer {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogBuffer {
+        type Writer = Self;
+
+        fn make_writer(&'a self) -> Self {
+            self.clone()
+        }
     }
 
     #[test]

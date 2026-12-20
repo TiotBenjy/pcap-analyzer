@@ -174,7 +174,8 @@ ASan + `debug-assertions`.
 - `capture` : aucun des `panic!` internes de `ruzstd` atteint (fichiers zstd mutés compris). Ils restent
   possibles (assertions des blocs et des tables FSE de `ruzstd` 0.9) : depuis P7.9, le lecteur zstd attrape une
   panique pendant le décodage et la rapporte comme un flux corrompu (`InvalidData`, chunk `malformed`), sans
-  arrêter l'import. Sous libFuzzer, le crochet de panique de `libfuzzer-sys` interrompt quand même le processus :
+  arrêter l'import, avec un avertissement dans le journal (nom du fichier et message de la panique ; le crochet de
+  panique par défaut l'affiche aussi sur stderr, car il est global au processus). Sous libFuzzer, le crochet de panique de `libfuzzer-sys` interrompt quand même le processus :
   une telle panique reste un crash de la cible, à rapporter en amont avec l'entrée minimisée.
 - `analyzers` et `pipeline` dépassent la couverture de la campagne P4.1 (cov 13 358 et 14 385) : de nouveaux
   analyseurs sont arrivés depuis, et le débit (120 à 250 exécutions par seconde) reste la limite de ces cibles.

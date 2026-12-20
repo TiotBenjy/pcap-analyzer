@@ -10,7 +10,8 @@ agents, serveurs, en-têtes inhabituels.
 ## Données
 
 Réutilise `http_transactions` et `http_headers` (analyseur `http`, branche `feat/http`).
-API : `/http/headers/stats` (méthodes avec compteurs), `/http/headers?method=&q=&name=` (paginé, FTS).
+API : `/http/headers/stats` (méthodes avec compteurs), `/http/headers?method=&q=&name=` (paginé, FTS),
+`/http/headers/methods?q=&name=` (compteurs des bascules de méthode sous une recherche ou un nom d'en-tête, P7.5).
 
 ## Mise en page
 

@@ -72,7 +72,9 @@ struct TcpFlow {
 pub struct CredentialsAnalyzer {
     flows: HashMap<FlowId, Option<TcpFlow>>,
     /// Communities emitted per SNMP flow (bounded by [`MAX_PER_FLOW`]).
-    snmp: HashMap<FlowId, usize>,
+    /// Per SNMP flow: credentials emitted, and the access of the last request (that of its
+    /// response).
+    snmp: HashMap<FlowId, (usize, &'static str)>,
     /// TCP flows whose ports identify nothing, recognized by content.
     sniffers: SniffTable,
     /// UDP flows whose ports identify nothing, tried as SNMP.
@@ -249,14 +251,16 @@ impl Analyzer<TrafficRecord> for CredentialsAnalyzer {
             }
             None => return,
         };
-        let emitted = self.snmp.entry(flow).or_insert(0);
+        let (emitted, last_access) = self.snmp.entry(flow).or_insert((0, "read"));
         if *emitted >= MAX_PER_FLOW {
             return;
         }
         if let Some(c) = community {
             *emitted += 1;
+            let access = snmp::access(c.pdu, last_access);
             out.emit(TrafficRecord::Credential(snmp::credential(
                 c,
+                access,
                 Some(flow),
                 client,
                 server,

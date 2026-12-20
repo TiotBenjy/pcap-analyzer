@@ -1,8 +1,10 @@
 //! Public types of the `http` analyzer: settings and the transactions it emits.
 
+use std::sync::Arc;
+
 use netsift_flow::{Endpoint, FlowId};
 
-use netsift_analyze_core::bounds::shard_share;
+use netsift_analyze_core::bounds::{ByteBudget, shard_share};
 
 use crate::analyzer::BlobRef;
 
@@ -53,9 +55,24 @@ pub struct HttpConfig {
     /// header is read, before any output, so the ratio check cannot protect against many idle
     /// streams.
     pub max_brotli_decoders: usize,
-    /// Size of the text preview kept for textual bodies, in bytes.
+    /// Size of the text preview kept for textual bodies, in bytes (64 KiB: the body tab of the
+    /// HTTP view, `docs/specs/http.md`). Kept in memory within [`Self::max_retained_bytes`] while
+    /// the body is read, stored with the transaction. Beyond [`BASE_PREVIEW_BYTES`], a preview
+    /// takes its bytes from [`Self::preview_budget`] and is at most 64 times its body on the
+    /// wire ([`MAX_PREVIEW_RATIO`]: a small compressed body does not fill 64 KiB of storage).
     pub preview_bytes: usize,
+    /// Preview bytes beyond [`BASE_PREVIEW_BYTES`] stored for the whole import, all shards
+    /// together (1 GiB). Once spent, previews are cut at [`BASE_PREVIEW_BYTES`].
+    pub max_preview_total: u64,
+    /// Budget of [`Self::max_preview_total`] shared by the shards, a fresh one per import
+    /// ([`Self::for_import`]).
+    pub preview_budget: Arc<ByteBudget>,
 }
+
+/// Preview bytes every textual body gets, outside of [`HttpConfig::preview_budget`].
+pub const BASE_PREVIEW_BYTES: usize = 4096;
+/// Largest preview, in multiples of the body bytes on the wire.
+pub const MAX_PREVIEW_RATIO: u64 = 64;
 
 /// Decoded size from which the decompression ratio is checked (small bodies of zeros are fine).
 pub const RATIO_CHECK_MIN: u64 = 1024 * 1024;
@@ -72,7 +89,9 @@ impl Default for HttpConfig {
             max_pending: 64,
             max_decoders: 256,
             max_brotli_decoders: 8,
-            preview_bytes: 4096,
+            preview_bytes: 64 * 1024,
+            max_preview_total: 1 << 30,
+            preview_budget: Arc::new(ByteBudget::new(1 << 30)),
         }
     }
 }
@@ -83,8 +102,10 @@ const MIN_RETAINED_BYTES: usize = 256 * 1024;
 impl HttpConfig {
     /// Prepares one import by `shards` shards (see `AnalyzerConfig::for_import`): the memory
     /// bounds (P4.2), retained bodies and content decoders, are global and each shard gets its
-    /// share, so that their total does not grow with the number of cores.
+    /// share, so that their total does not grow with the number of cores. The budget of the
+    /// previews is shared by the shards, a fresh one per import.
     pub fn for_import(&mut self, shards: usize) {
+        self.preview_budget = Arc::new(ByteBudget::new(self.max_preview_total));
         self.max_retained_bytes = shard_share(self.max_retained_bytes, shards, MIN_RETAINED_BYTES);
         self.max_decoders = shard_share(self.max_decoders, shards, 1);
         self.max_brotli_decoders = shard_share(self.max_brotli_decoders, shards, 1);

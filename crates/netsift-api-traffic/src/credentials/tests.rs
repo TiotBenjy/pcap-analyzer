@@ -105,9 +105,11 @@ async fn list_stats_and_paths_carry_no_secret() {
     let (status, list) = env.get(&base).await;
     assert_eq!(status, StatusCode::OK, "{list}");
     let items = list["items"].as_array().unwrap();
-    // FTP, SNMP, Basic, Proxy, HTTP NTLM, SMB NTLM, 3 SMTP, POP3, IMAP, LDAP.
-    assert_eq!(items.len(), 12, "{list}");
-    assert_eq!(list["total_estimate"], 12);
+    // FTP, SNMP, Basic, Proxy, HTTP NTLM, SMB NTLM, 3 SMTP, POP3, IMAP, LDAP; then (P7.5)
+    // Digest, JSON login, 2 OAuth tokens, SMTP NTLM and Kerberos, LDAP NTLM and Kerberos, IMAP
+    // literal, APOP, and one community read and written (two entries).
+    assert_eq!(items.len(), 24, "{list}");
+    assert_eq!(list["total_estimate"], 24);
     let ftp = &items[0];
     assert_eq!(ftp["protocol"], "ftp");
     assert_eq!(ftp["username"], "alice");
@@ -127,10 +129,11 @@ async fn list_stats_and_paths_carry_no_secret() {
     let (status, stats) = env.get(&format!("{base}/stats")).await;
     assert_eq!(status, StatusCode::OK, "{stats}");
     assert_eq!(stats["analyzed"], true);
-    assert_eq!(stats["total"], 12);
-    assert_eq!(stats["plaintext"], 9);
-    assert_eq!(stats["recoverable"], 3);
-    assert_eq!(stats["metadata_only"], 0);
+    assert_eq!(stats["total"], 24);
+    assert_eq!(stats["plaintext"], 15);
+    // Digest is an identity only (metadata), like SIP Digest.
+    assert_eq!(stats["recoverable"], 4);
+    assert_eq!(stats["metadata_only"], 5);
     assert_eq!(stats["handshakes"], 0);
     let modes: Vec<u64> = stats["hashcat_modes"]
         .as_array()
@@ -138,6 +141,7 @@ async fn list_stats_and_paths_carry_no_secret() {
         .iter()
         .map(|m| m["mode"].as_u64().unwrap())
         .collect();
+    // No recovery line for the challenge-responses added by P7.5 (Digest, APOP, SASL NTLM).
     assert_eq!(modes, vec![5500, 5600, 16400]);
 
     let (status, paths) = env.get(&format!("{base}/paths?limit=3")).await;
@@ -146,7 +150,10 @@ async fn list_stats_and_paths_carry_no_secret() {
     assert!(paths["others"].as_u64().unwrap() > 0);
 
     for body in [list.to_string(), stats.to_string(), paths.to_string()] {
-        for secret in SECRETS {
+        for secret in SECRETS
+            .iter()
+            .chain(netsift_fixtures::credentials::CHALLENGE_SECRETS)
+        {
             assert!(!body.contains(secret), "a list route leaked a secret");
         }
         assert!(!body.contains("hashcat_line"));
@@ -154,10 +161,22 @@ async fn list_stats_and_paths_carry_no_secret() {
 
     // Filters.
     let (_, smtp) = env.get(&format!("{base}?protocol=smtp")).await;
-    assert_eq!(smtp["items"].as_array().unwrap().len(), 3);
+    assert_eq!(smtp["items"].as_array().unwrap().len(), 5);
     let (_, rec) = env.get(&format!("{base}?state=recoverable&limit=1")).await;
     assert_eq!(rec["items"].as_array().unwrap().len(), 1);
-    assert_eq!(rec["total_estimate"], 3);
+    assert_eq!(rec["total_estimate"], 4);
+    // A community used to write is its own entry, next to its read entry.
+    let (_, snmp) = env.get(&format!("{base}?protocol=snmp")).await;
+    let mut access: Vec<String> = snmp["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|c| c["details"].as_array().unwrap().clone())
+        .filter(|d| d["key"] == "access")
+        .map(|d| d["value"].as_str().unwrap().to_owned())
+        .collect();
+    access.sort();
+    assert_eq!(access, ["read", "read", "write"]);
     assert!(rec["next_cursor"].is_string());
     let (status, _) = env.get(&format!("{base}?state=bogus")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -212,7 +231,7 @@ async fn exports_csv_and_hashcat_as_attachments() {
     );
     let csv = String::from_utf8(body).unwrap();
     let lines: Vec<&str> = csv.split("\r\n").filter(|l| !l.is_empty()).collect();
-    assert_eq!(lines.len(), 13, "{csv}");
+    assert_eq!(lines.len(), 25, "{csv}");
     assert!(lines[0].starts_with("first_seen,last_seen,protocol"));
     assert!(
         lines[1].contains(",ftp,ftp,") && lines[1].contains("s3cret-fixture"),
@@ -260,7 +279,7 @@ async fn the_module_is_listed_in_the_summary() {
         .find(|m| m["id"] == "credentials")
         .cloned()
         .unwrap();
-    assert_eq!(module["count"], 12);
+    assert_eq!(module["count"], 24);
 }
 
 #[test]

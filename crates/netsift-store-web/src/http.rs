@@ -606,6 +606,36 @@ fn entries(conn: &Connection, ids: &[i64]) -> Result<Vec<HttpEntry>> {
     Ok(ids.iter().filter_map(|id| by_id.remove(id)).collect())
 }
 
+/// Method groups with their transaction counts among the transactions matching `filter`, its
+/// own method filter left out, in display order: the counters of the method toggles follow the
+/// search and the other filters of the list (P7.5).
+pub fn filtered_method_counts(conn: &Connection, filter: &HttpFilter) -> Result<Vec<Count>> {
+    let filter = HttpFilter {
+        methods: None,
+        ..filter.clone()
+    };
+    let conditions = conditions(&filter, FINALIZER.done(conn)?)?;
+    let sql = match conditions.sql() {
+        Some(w) => format!(
+            "SELECT t.method_group, count(*) FROM http_transactions t WHERE {w} \
+             GROUP BY t.method_group"
+        ),
+        None => "SELECT t.method_group, count(*) FROM http_transactions t \
+                 GROUP BY t.method_group"
+            .to_owned(),
+    };
+    let mut stmt = conn.prepare(&sql)?;
+    let found = stmt
+        .query_map(conditions.params().as_slice(), |r| {
+            Ok(Count {
+                key: r.get(0)?,
+                count: u64::try_from(r.get::<_, i64>(1)?).unwrap_or(0),
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(ordered(found, &METHOD_GROUPS))
+}
+
 /// Number of transactions matching `filter`.
 pub fn count_transactions(conn: &Connection, filter: &HttpFilter) -> Result<u64> {
     let conditions = conditions(filter, FINALIZER.done(conn)?)?;

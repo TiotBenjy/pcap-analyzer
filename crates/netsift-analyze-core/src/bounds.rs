@@ -13,10 +13,56 @@
 //!
 //! Each group crate applies them to its own settings (`for_import` of its config, which creates
 //! the fresh budgets of one import), called by the engine through `AnalyzerConfig::for_import`;
-//! the settings are then cloned into every shard, sharing the budgets.
+//! the settings are then cloned into every shard, sharing the budgets. A budget of stored bytes,
+//! taken and never given back ([`ByteBudget`]: HTTP previews), is created afresh by the same
+//! `for_import`.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+/// A number of bytes shared by the shards of one import (the analyzer settings hold it in an
+/// `Arc`, a fresh one per import from their `for_import`): each shard takes what it uses, and
+/// nothing is given back (a budget of stored bytes, not of memory). Two budgets compare equal
+/// when their totals are equal.
+#[derive(Debug)]
+pub struct ByteBudget {
+    total: u64,
+    remaining: AtomicU64,
+}
+
+impl ByteBudget {
+    pub const fn new(total: u64) -> Self {
+        Self {
+            total,
+            remaining: AtomicU64::new(total),
+        }
+    }
+
+    /// Takes `n` bytes; false (nothing taken) when fewer remain.
+    pub fn take(&self, n: u64) -> bool {
+        self.remaining
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |r| r.checked_sub(n))
+            .is_ok()
+    }
+
+    /// Bytes still available.
+    pub fn remaining(&self) -> u64 {
+        self.remaining.load(Ordering::Acquire)
+    }
+
+    /// Bytes of the budget when it was created.
+    pub const fn total(&self) -> u64 {
+        self.total
+    }
+}
+
+impl PartialEq for ByteBudget {
+    fn eq(&self, other: &Self) -> bool {
+        self.total == other.total
+    }
+}
+
+impl Eq for ByteBudget {}
 
 /// Share of `total` for one of `shards` shards, at least `min` (the smallest useful bound of
 /// one shard: one maximal message, a few flows...).
@@ -188,6 +234,17 @@ impl Drop for LocalPool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn budget_is_taken_until_empty() {
+        let b = ByteBudget::new(10);
+        assert!(b.take(4));
+        assert!(b.take(6));
+        assert!(!b.take(1));
+        assert!(b.take(0));
+        assert_eq!((b.remaining(), b.total()), (0, 10));
+        assert_eq!(b, ByteBudget::new(10));
+    }
 
     #[test]
     fn share_is_divided_and_floored() {

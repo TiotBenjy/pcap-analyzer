@@ -1,16 +1,23 @@
-//! LDAP simple binds (RFC 4511 4.2), parsed with `ldap-parser`.
+//! LDAP binds (RFC 4511 4.2), parsed with `ldap-parser`.
 //!
 //! The client stream is cut into BER messages (`LDAPMessage` SEQUENCE, length read from the
 //! header and bounded); a `BindRequest` with simple authentication and a non-empty password is a
-//! plain-text credential (DN and password). The server stream gives the `BindResponse` result
-//! code, matched by message id. Anonymous and unauthenticated binds (empty password) and SASL
-//! binds carry no password and are ignored. A stream that stops looking like LDAP (`StartTLS`,
-//! garbage) is abandoned.
+//! plain-text credential (DN and password). A SASL bind (RFC 4513 5.2) with the `GSS-SPNEGO`,
+//! `GSSAPI` or `NTLM` mechanism gives the identity of an NTLMSSP AUTHENTICATE (account, domain,
+//! workstation) or the realm and service of a Kerberos ticket ([`netsift_analyze_core::gss`]), as
+//! metadata only: no secret, no recovery line. The server stream gives the `BindResponse` result
+//! code, matched by message id (`saslBindInProgress` leaves the result unknown). Anonymous and
+//! unauthenticated binds (empty password) carry nothing and are ignored, as are the other SASL
+//! mechanisms and Microsoft's `sicily` binds. A stream that stops looking like LDAP (`StartTLS`,
+//! a SASL security layer, garbage) is abandoned; a bind larger than 16 KiB (a Kerberos ticket
+//! with very large authorization data) is skipped unparsed.
 
 use std::fmt;
 
 use ldap_parser::FromBer as _;
 use ldap_parser::ldap::{AuthenticationChoice, LdapMessage, ProtocolOp};
+use netsift_analyze_core::gss::{self, GssToken};
+use netsift_analyze_core::ntlmssp::NtlmMessage;
 use netsift_flow::{FlowId, FlowKey};
 
 use super::text::{MAX_IDENTITY, MAX_SECRET, bounded, clip};
@@ -20,17 +27,28 @@ use crate::record::{Credential, SecretState, TrafficRecord};
 
 /// LDAP and Global Catalog ports.
 pub(crate) const PORTS: [u16; 2] = [389, 3268];
-/// Largest message buffered whole: a bind fits in well under 1 KiB; bigger messages (search
-/// results...) are skipped unparsed, without buffering.
+/// Largest server message buffered whole: a bind response fits in well under 1 KiB; bigger
+/// messages (search results...) are skipped unparsed, without buffering.
 const MAX_MESSAGE: usize = 4 * 1024;
+/// Largest client `BindRequest` buffered whole: a simple bind is small, a SASL bind carries a
+/// Kerberos ticket (a few KiB with its authorization data). Other client messages keep the
+/// bound of [`MAX_MESSAGE`].
+const MAX_BIND: usize = 16 * 1024;
+/// Tag of a `BindRequest` (`[APPLICATION 0]`, constructed).
+const BIND_REQUEST: u8 = 0x60;
 /// Binds waiting for their response, per flow.
 const MAX_PENDING: usize = 8;
 /// `invalidCredentials` result code.
 const INVALID_CREDENTIALS: u32 = 49;
+/// `saslBindInProgress` result code: the exchange goes on.
+const SASL_BIND_IN_PROGRESS: u32 = 14;
+/// SASL mechanisms whose tokens are GSS-API tokens or NTLMSSP messages.
+const GSS_MECHANISMS: [&str; 3] = ["GSS-SPNEGO", "GSSAPI", "NTLM"];
 
 /// Splits a byte stream into BER `SEQUENCE` messages. `Debug` shows lengths only.
-#[derive(Default)]
 struct BerStream {
+    /// Largest `BindRequest` parsed (other messages: [`MAX_MESSAGE`]).
+    max: usize,
     buf: Vec<u8>,
     /// Bytes of an oversized message still to skip.
     skip: usize,
@@ -65,9 +83,29 @@ fn message_len(buf: &[u8]) -> Result<Option<usize>, ()> {
     Ok(Some(2 + n + len))
 }
 
+/// Tag of the protocol operation of the `LDAPMessage` at the start of `buf` (after its message
+/// id): `None` while the bytes are missing, `Some(0)` when the header is not understood.
+fn op_tag(buf: &[u8]) -> Option<u8> {
+    let first = *buf.get(1)?;
+    let header = if first < 0x80 {
+        2
+    } else {
+        2 + usize::from(first & 0x7f)
+    };
+    if *buf.get(header)? != 0x02 {
+        return Some(0);
+    }
+    let id_len = *buf.get(header + 1)?;
+    if id_len >= 0x80 {
+        return Some(0);
+    }
+    buf.get(header + 2 + usize::from(id_len)).copied()
+}
+
 impl fmt::Debug for BerStream {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BerStream")
+            .field("max", &self.max)
             .field("buffered", &self.buf.len())
             .field("skip", &self.skip)
             .field("broken", &self.broken)
@@ -76,6 +114,28 @@ impl fmt::Debug for BerStream {
 }
 
 impl BerStream {
+    const fn new(max: usize) -> Self {
+        Self {
+            max,
+            buf: Vec::new(),
+            skip: 0,
+            broken: false,
+        }
+    }
+
+    /// Whether a message of `total` bytes at the start of the buffer is parsed: up to
+    /// [`MAX_MESSAGE`], or up to [`Self::max`] for a `BindRequest`. `None` while its operation is
+    /// not known yet.
+    fn parsed(&self, total: usize) -> Option<bool> {
+        if total <= MAX_MESSAGE {
+            Some(true)
+        } else if total > self.max {
+            Some(false)
+        } else {
+            op_tag(&self.buf).map(|t| t == BIND_REQUEST)
+        }
+    }
+
     /// Appends `data` and calls `f` on every complete message small enough to parse.
     fn push(&mut self, mut data: &[u8], mut f: impl FnMut(&[u8])) {
         while !data.is_empty() && !self.broken {
@@ -85,8 +145,13 @@ impl BerStream {
                 data = data.get(n..).unwrap_or_default();
                 continue;
             }
-            // Never buffer more than one header plus a bounded message.
-            let room = (MAX_MESSAGE + 8).saturating_sub(self.buf.len());
+            // Never buffer more than one header plus a bounded message (a larger bound for a
+            // bind once its operation is known).
+            let limit = match message_len(&self.buf) {
+                Ok(Some(total)) if self.parsed(total) == Some(true) => total.max(MAX_MESSAGE),
+                _ => MAX_MESSAGE,
+            };
+            let room = (limit + 8).saturating_sub(self.buf.len());
             let take = room.min(data.len());
             self.buf
                 .extend_from_slice(data.get(..take).unwrap_or_default());
@@ -99,7 +164,7 @@ impl BerStream {
                         return;
                     }
                     Ok(None) => break,
-                    Ok(Some(total)) if total > MAX_MESSAGE => {
+                    Ok(Some(total)) if self.parsed(total) == Some(false) => {
                         // Oversized: drop what is buffered and skip the rest of it.
                         let have = self.buf.len().min(total);
                         self.buf.drain(..have);
@@ -109,7 +174,11 @@ impl BerStream {
                         }
                     }
                     Ok(Some(total)) => {
-                        let Some(msg) = self.buf.get(..total) else {
+                        let Some(msg) = self
+                            .buf
+                            .get(..total)
+                            .filter(|_| self.parsed(total).is_some())
+                        else {
                             break; // Incomplete.
                         };
                         f(msg);
@@ -145,6 +214,14 @@ enum Bind {
         dn: String,
         password: String,
     },
+    /// A SASL bind whose token named an identity.
+    Sasl {
+        id: u32,
+        version: u8,
+        dn: String,
+        mechanism: &'static str,
+        token: GssToken,
+    },
     Other,
 }
 
@@ -160,7 +237,31 @@ fn parse_client(msg: &[u8]) -> Bind {
                 dn: clip(&req.name.0, MAX_IDENTITY),
                 password: bounded(&pw, MAX_SECRET),
             },
-            _ => Bind::Other,
+            AuthenticationChoice::Sasl(sasl) => {
+                let Some(mechanism) = GSS_MECHANISMS
+                    .into_iter()
+                    .find(|m| m.eq_ignore_ascii_case(&sasl.mechanism.0))
+                else {
+                    return Bind::Other;
+                };
+                let token = sasl.credentials.as_deref().and_then(gss::parse);
+                match token {
+                    Some(
+                        token @ (GssToken::Kerberos(_)
+                        | GssToken::Ntlm(NtlmMessage::Authenticate(_))),
+                    ) if !matches!(&token, GssToken::Ntlm(NtlmMessage::Authenticate(a)) if a.anonymous) => {
+                        Bind::Sasl {
+                            id: m.message_id.0,
+                            version: req.version,
+                            dn: clip(&req.name.0, MAX_IDENTITY),
+                            mechanism,
+                            token,
+                        }
+                    }
+                    _ => Bind::Other,
+                }
+            }
+            AuthenticationChoice::Simple(_) => Bind::Other,
         },
         _ => Bind::Other,
     }
@@ -192,8 +293,8 @@ impl LdapFlow {
         Self {
             id,
             key,
-            client: BerStream::default(),
-            server: BerStream::default(),
+            client: BerStream::new(MAX_BIND),
+            server: BerStream::new(MAX_MESSAGE),
             pending: Vec::new(),
             emitted: 0,
         }
@@ -211,29 +312,42 @@ impl LdapFlow {
         }
         let mut binds = Vec::new();
         self.client.push(data, |msg| {
-            if let Bind::Simple {
-                id,
-                version,
-                dn,
-                password,
-            } = parse_client(msg)
-            {
-                binds.push((id, version, dn, password));
+            let bind = parse_client(msg);
+            if !matches!(bind, Bind::Other) {
+                binds.push(bind);
             }
         });
-        for (id, version, dn, password) in binds {
-            let mut cred = base_credential(
-                "ldap",
-                "ldap",
-                self.id,
-                &self.key,
-                ts,
-                SecretState::Plaintext,
-            );
-            cred.username = Some(dn).filter(|d| !d.is_empty());
-            cred.secret = Some(password);
-            cred.details
-                .push(("version".to_owned(), version.to_string()));
+        for bind in binds {
+            let (id, cred) = match bind {
+                Bind::Simple {
+                    id,
+                    version,
+                    dn,
+                    password,
+                } => {
+                    let mut cred = base_credential(
+                        "ldap",
+                        "ldap",
+                        self.id,
+                        &self.key,
+                        ts,
+                        SecretState::Plaintext,
+                    );
+                    cred.username = Some(dn).filter(|d| !d.is_empty());
+                    cred.secret = Some(password);
+                    cred.details
+                        .push(("version".to_owned(), version.to_string()));
+                    (id, cred)
+                }
+                Bind::Sasl {
+                    id,
+                    version,
+                    dn,
+                    mechanism,
+                    token,
+                } => (id, self.sasl_credential(ts, version, dn, mechanism, token)),
+                Bind::Other => continue,
+            };
             if self.pending.len() >= MAX_PENDING {
                 let (_, old) = self.pending.remove(0);
                 self.emit(old, out);
@@ -260,6 +374,11 @@ impl LdapFlow {
         for (id, code) in results {
             if let Some(i) = self.pending.iter().position(|(p, _)| *p == id) {
                 let (_, mut cred) = self.pending.remove(i);
+                if code == SASL_BIND_IN_PROGRESS {
+                    // The outcome comes in a later bind of the exchange.
+                    self.emit(cred, out);
+                    continue;
+                }
                 let result = if code == 0 { "accepted" } else { "rejected" };
                 cred.details.push(("result".to_owned(), result.to_owned()));
                 if code != 0 {
@@ -273,6 +392,55 @@ impl LdapFlow {
                 self.emit(cred, out);
             }
         }
+    }
+
+    /// The metadata of a SASL bind: NTLM identity or Kerberos service.
+    fn sasl_credential(
+        &self,
+        ts: i64,
+        version: u8,
+        dn: String,
+        mechanism: &'static str,
+        token: GssToken,
+    ) -> Credential {
+        let kind = match token {
+            GssToken::Kerberos(_) => "kerberos",
+            GssToken::Ntlm(_) => "ntlm",
+        };
+        let mut cred = base_credential(
+            "ldap",
+            kind,
+            self.id,
+            &self.key,
+            ts,
+            SecretState::MetadataOnly,
+        );
+        match token {
+            GssToken::Ntlm(NtlmMessage::Authenticate(auth)) => {
+                cred.username = auth.user.as_deref().map(|u| clip(u, MAX_IDENTITY));
+                cred.domain = auth.domain.as_deref().map(|d| clip(d, MAX_IDENTITY));
+                cred.workstation = auth.workstation.as_deref().map(|w| clip(w, MAX_IDENTITY));
+            }
+            GssToken::Kerberos(svc) => {
+                // The realm of the ticket, not a domain of the client (whose name is encrypted).
+                if !svc.realm.is_empty() {
+                    cred.details.push(("realm".to_owned(), svc.realm));
+                }
+                if !svc.service.is_empty() {
+                    cred.details.push(("service".to_owned(), svc.service));
+                }
+            }
+            GssToken::Ntlm(_) => {}
+        }
+        // A SASL bind names no DN in general; one that does is kept as context.
+        if !dn.is_empty() {
+            cred.details.push(("dn".to_owned(), dn));
+        }
+        cred.details
+            .push(("mechanism".to_owned(), mechanism.to_owned()));
+        cred.details
+            .push(("version".to_owned(), version.to_string()));
+        cred
     }
 
     pub(crate) fn end(&mut self, out: &mut dyn RecordSink<TrafficRecord>) {
@@ -306,7 +474,7 @@ mod tests {
 
     #[test]
     fn oversized_messages_are_skipped_without_buffering() {
-        let mut s = BerStream::default();
+        let mut s = BerStream::new(MAX_MESSAGE);
         let mut seen = Vec::new();
         // A 70 000-byte message, then a small one, fed in pieces.
         let big_len = 70_000usize;
@@ -324,8 +492,41 @@ mod tests {
     }
 
     #[test]
+    fn only_a_bind_may_exceed_the_message_bound() {
+        // `LDAPMessage` of `len` content bytes: message id 7, then an operation tagged `op`.
+        let message = |op: u8, len: usize| {
+            let op_len = len - 3 - 4;
+            let mut m = vec![0x30, 0x82];
+            m.extend_from_slice(&u16::try_from(len).unwrap().to_be_bytes());
+            m.extend_from_slice(&[0x02, 0x01, 0x07, op, 0x82]);
+            m.extend_from_slice(&u16::try_from(op_len).unwrap().to_be_bytes());
+            m.extend(std::iter::repeat_n(0u8, op_len));
+            m
+        };
+        let mut s = BerStream::new(MAX_BIND);
+        let mut seen = Vec::new();
+        let search = message(0x63, 10_000);
+        let bind = message(BIND_REQUEST, 10_000);
+        let mut all = search.clone();
+        all.extend_from_slice(&bind);
+        for piece in all.chunks(700) {
+            s.push(piece, |m| {
+                seen.push(m.first().copied().zip(m.get(7).copied()));
+            });
+            assert!(s.buf.len() <= MAX_BIND + 8);
+        }
+        // The search request is skipped, the bind parsed.
+        assert_eq!(seen, [Some((0x30, BIND_REQUEST))]);
+        // A bind beyond `MAX_BIND` is skipped too.
+        let mut s = BerStream::new(MAX_BIND);
+        let mut n = 0;
+        s.push(&message(BIND_REQUEST, MAX_BIND + 10), |_| n += 1);
+        assert_eq!(n, 0);
+    }
+
+    #[test]
     fn garbage_breaks_the_stream() {
-        let mut s = BerStream::default();
+        let mut s = BerStream::new(MAX_MESSAGE);
         let mut n = 0;
         s.push(b"\x16\x03\x01 TLS", |_| n += 1);
         assert!(s.broken);

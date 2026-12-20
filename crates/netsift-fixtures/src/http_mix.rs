@@ -448,6 +448,167 @@ pub fn secret_queries(sc: &mut Scenario) {
     sc.advance(20 * NS_PER_MS);
 }
 
+/// Secrets of [`secret_bodies`] (fake values).
+pub const BODY_SECRETS: &[&str] = &[
+    "cs-body-1f2e",
+    "js-at-4c5d",
+    "jf-pw-7a8b",
+    "xml-pw-2b3c",
+    "gql-pw-6d7e",
+    "plain-pw-8f9a",
+    "bom-json-1a2b",
+    "bom-plain-3c4d",
+    "bom-none-5e6f",
+    "jsonp-7a8b",
+    "cdata-9c0d",
+    "gql-json-2e3f",
+];
+
+/// Bodies whose secrets are read by their shape or their markup, whatever their declared type
+/// (P7.5): an OAuth client-credentials grant answered by a JSON token sent as `text/javascript`,
+/// JSON posted with a form type, a SOAP password, a GraphQL login and a `text/plain` note with a
+/// loose `password=` pair; then OAuth tokens behind a byte order mark (typed as JSON, as
+/// `text/plain` and untyped), a JSONP callback, a SOAP password in a CDATA section and a GraphQL
+/// login sent as JSON. Secrets: [`BODY_SECRETS`]. Client 192.168.1.24 and server
+/// 203.0.113.14, used by no other scenario.
+pub fn secret_bodies(sc: &mut Scenario) {
+    let app = server([203, 0, 113, 14]);
+    let mut s = sc.tcp_open(client(24), app, &TcpOptions::new(80));
+    let post = |target: &str, content_type: &str, body: &[u8]| {
+        request(
+            "POST",
+            "api.example.test",
+            target,
+            CURL,
+            &format!("Content-Type: {content_type}\r\n"),
+            body,
+        )
+    };
+    let ok = response("200 OK", "Content-Type: text/html\r\n", b"<p>ok</p>");
+    exchange(
+        &mut s,
+        &post(
+            "/oauth/token",
+            "application/x-www-form-urlencoded",
+            b"grant_type=client_credentials&client_id=reports&client_secret=cs-body-1f2e",
+        ),
+        &response(
+            "200 OK",
+            "Content-Type: text/javascript\r\n",
+            br#"{"access_token":"js-at-4c5d","token_type":"Bearer","expires_in":300}"#,
+        ),
+    );
+    exchange(
+        &mut s,
+        &post(
+            "/api/login",
+            "application/x-www-form-urlencoded",
+            br#"{"user":"erin","password":"jf-pw-7a8b"}"#,
+        ),
+        &ok,
+    );
+    exchange(
+        &mut s,
+        &post(
+            "/soap/auth",
+            "text/xml; charset=utf-8",
+            b"<Envelope><Body><Login><User>erin</User><Password>xml-pw-2b3c</Password></Login></Body></Envelope>",
+        ),
+        &ok,
+    );
+    exchange(
+        &mut s,
+        &post(
+            "/graphql",
+            "application/graphql",
+            br#"mutation { login(user: "erin", password: "gql-pw-6d7e") { ok } }"#,
+        ),
+        &ok,
+    );
+    exchange(
+        &mut s,
+        &post(
+            "/notes",
+            "text/plain",
+            b"reminder for erin\r\nuser=erin password=plain-pw-8f9a\r\n",
+        ),
+        &ok,
+    );
+    prefixed_bodies(&mut s);
+    s.close();
+    sc.advance(20 * NS_PER_MS);
+}
+
+/// The bodies of [`secret_bodies`] whose secrets follow a prefix (byte order mark, JSONP
+/// callback) or hide in a CDATA section or a JSON string.
+fn prefixed_bodies(s: &mut TcpSession<'_>) {
+    let post = |target: &str, content_type: &str, body: &[u8]| {
+        request(
+            "POST",
+            "api.example.test",
+            target,
+            CURL,
+            &format!("Content-Type: {content_type}\r\n"),
+            body,
+        )
+    };
+    let ok = response("200 OK", "Content-Type: text/html\r\n", b"<p>ok</p>");
+    for (content_type, token) in [
+        ("Content-Type: application/json\r\n", "bom-json-1a2b"),
+        ("Content-Type: text/plain\r\n", "bom-plain-3c4d"),
+        ("", "bom-none-5e6f"),
+    ] {
+        exchange(
+            s,
+            &post(
+                "/oauth/token",
+                "application/x-www-form-urlencoded",
+                b"grant_type=refresh_token",
+            ),
+            &response(
+                "200 OK",
+                content_type,
+                format!("\u{feff}{{\"access_token\":\"{token}\",\"token_type\":\"Bearer\"}}")
+                    .as_bytes(),
+            ),
+        );
+    }
+    exchange(
+        s,
+        &request(
+            "GET",
+            "api.example.test",
+            "/session?callback=cb",
+            CURL,
+            "",
+            b"",
+        ),
+        &response(
+            "200 OK",
+            "Content-Type: application/javascript\r\n",
+            br#"/**/cb({"session":{"token":"jsonp-7a8b"}});"#,
+        ),
+    );
+    exchange(
+        s,
+        &post(
+            "/soap/auth",
+            "application/soap+xml",
+            b"<Login><User>erin</User><Password><![CDATA[cdata-9c0d]]></Password></Login>",
+        ),
+        &ok,
+    );
+    exchange(
+        s,
+        &post(
+            "/graphql",
+            "application/json",
+            br#"{"query":"mutation { login(user: \"erin\", password: \"gql-json-2e3f\") { ok } }"}"#,
+        ),
+        &ok,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

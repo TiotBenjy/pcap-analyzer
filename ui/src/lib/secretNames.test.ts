@@ -29,6 +29,11 @@ describe('secret names', () => {
     }
   });
 
+  it('leaves the descriptions of a token visible', () => {
+    for (const name of ['token_type', 'Token-Type', 'expires_in', 'scope']) expect(isSecretName(name), name).toBe(false);
+    for (const name of ['access_token', 'refresh_token', 'id_token']) expect(isSecretName(name), name).toBe(true);
+  });
+
   it('reads a trailing key word as a secret header', () => {
     expect(isSecretHeaderName('Ocp-Apim-Subscription-Key')).toBe(true);
     expect(isSecretHeaderName('Sec-WebSocket-Key')).toBe(false);

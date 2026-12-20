@@ -2,15 +2,21 @@
 //!
 //! - **Detection by content**, whatever the port: a connection is HTTP when its first data
 //!   (within the first few segments) starts a request (`METHOD target HTTP/1.x`) or a response
-//!   (`HTTP/1.x`). Other connections are ignored after that probe.
+//!   (`HTTP/1.x`). Other connections are ignored after that probe. A connection picked up in the
+//!   middle without its handshake is oriented by the flow table after its first packet, which
+//!   may come from the server: when the first data of the "client" is a response (or that of the
+//!   "server" a request), the connection is read with both ends swapped, so that the requests
+//!   always come from the client of the transactions.
 //! - **Pairing**: requests are queued per connection and responses are matched in order
 //!   (pipelining, keep-alive). Interim responses (`1xx`) are skipped; `101` and a `2xx` answer to
 //!   `CONNECT` end the HTTP part of the connection (tunnel). A request without response is
 //!   emitted at the end of the connection; a response whose request was not captured is emitted
 //!   alone.
 //! - **Bodies** (`body`): `Content-Length`, `Transfer-Encoding: chunked` or until the close;
-//!   content codings gzip, deflate (zlib or raw) and brotli decoded incrementally. Decoding stops
-//!   at [`HttpConfig::max_body_bytes`] (`truncated`) or when the decompression ratio exceeds
+//!   content codings gzip, deflate (zlib or raw) and brotli decoded incrementally, stacked ones
+//!   (`Content-Encoding: gzip, br`) undone in reverse order, at most `body::MAX_CODINGS`. Decoding
+//!   stops at [`HttpConfig::max_body_bytes`] (`truncated`, also for the output of an
+//!   intermediate decoder) or when the decompression ratio of any decoder of the chain exceeds
 //!   [`HttpConfig::max_decompression_ratio`] (`bomb`). Decoded bytes are kept within a shard-wide
 //!   budget ([`HttpConfig::max_retained_bytes`]), only to inspect the body when it ends.
 //! - **Gaps** (lost segments): inside a body of known length the framing survives (the body is
@@ -27,8 +33,8 @@
 //! documents, by content, in responses), whose digest appears in `http_transactions` (P3.6,
 //! ADR-039). Credentials (`Authorization: Basic` / `NTLM`, login forms) are emitted by
 //! [`auth::inspect`] for the same view, as `WebRecord::Credential` (P3.7). The secrets of the
-//! request target, of the URI headers and of a form body preview are then masked ([`redact`],
-//! P7.1, ADR-057): the stored transaction never holds them.
+//! request target, of the URI headers and of the form and JSON body previews are then masked
+//! ([`redact`], P7.1, P7.5, ADR-057): the stored transaction never holds them.
 
 pub(crate) mod auth;
 mod body;
@@ -51,12 +57,20 @@ use message::{MAX_HEAD, ResponseNext};
 
 pub use inspect::{MessageView, Role};
 pub use types::{
-    BodyState, HttpBody, HttpConfig, HttpHeader, HttpMessage, HttpRequest, HttpResponse,
-    HttpTransaction, RATIO_CHECK_MIN, media_type,
+    BASE_PREVIEW_BYTES, BodyState, HttpBody, HttpConfig, HttpHeader, HttpMessage, HttpRequest,
+    HttpResponse, HttpTransaction, MAX_PREVIEW_RATIO, RATIO_CHECK_MIN, media_type,
 };
 
 /// Segments looked at (per connection) before deciding that a connection is not HTTP.
 const PROBE_SEGMENTS: u8 = 4;
+
+/// The other direction.
+fn reverse(dir: Direction) -> Direction {
+    match dir {
+        Direction::ToServer => Direction::ToClient,
+        Direction::ToClient => Direction::ToServer,
+    }
+}
 
 /// The `http` analyzer (one instance per shard).
 #[derive(Debug)]
@@ -67,10 +81,12 @@ pub struct HttpAnalyzer {
 
 #[derive(Debug)]
 enum Conn {
-    /// Not decided yet: segments seen so far, FIN seen from the server.
+    /// Not decided yet: segments seen so far, FIN seen in each direction of the flow key (the
+    /// server is known once the first message tells which end sends the requests).
     Probing {
         seen: u8,
-        server_fin: bool,
+        fin_to_client: bool,
+        fin_to_server: bool,
     },
     NotHttp,
     Http(Box<FlowState>),
@@ -101,23 +117,44 @@ impl Analyzer<WebRecord> for HttpAnalyzer {
     ) {
         let conn = self.flows.entry(ctx.id).or_insert(Conn::Probing {
             seen: 0,
-            server_fin: false,
+            fin_to_client: false,
+            fin_to_server: false,
         });
-        if let Conn::Probing { seen, server_fin } = *conn {
-            let starts = match dir {
-                Direction::ToServer => message::starts_request(data),
-                Direction::ToClient => message::starts_response(data),
+        if let Conn::Probing {
+            seen,
+            fin_to_client,
+            fin_to_server,
+        } = *conn
+        {
+            let (as_keyed, swapped) = match dir {
+                Direction::ToServer => (
+                    message::starts_request(data),
+                    message::starts_response(data),
+                ),
+                Direction::ToClient => (
+                    message::starts_response(data),
+                    message::starts_request(data),
+                ),
             };
-            if starts {
-                let mut state = FlowState::new(ctx.key, ctx.id);
-                state.server_fin = server_fin;
+            if as_keyed || swapped {
+                let swapped = !as_keyed;
+                let mut state = FlowState::new(ctx.key, ctx.id, swapped);
+                state.server_fin = if swapped {
+                    fin_to_server
+                } else {
+                    fin_to_client
+                };
                 *conn = Conn::Http(Box::new(state));
             } else {
                 let seen = seen.saturating_add(1);
                 *conn = if seen >= PROBE_SEGMENTS {
                     Conn::NotHttp
                 } else {
-                    Conn::Probing { seen, server_fin }
+                    Conn::Probing {
+                        seen,
+                        fin_to_client,
+                        fin_to_server,
+                    }
                 };
                 return;
             }
@@ -126,6 +163,7 @@ impl Analyzer<WebRecord> for HttpAnalyzer {
             // A gap before the first message: nothing to resynchronize from.
             let gap = if state.started { ctx.gap_before } else { 0 };
             state.started = true;
+            let dir = if state.swapped { reverse(dir) } else { dir };
             state.feed(dir, ctx, gap, data, &mut self.shared, out);
         }
     }
@@ -140,17 +178,34 @@ impl Analyzer<WebRecord> for HttpAnalyzer {
         let (Some(flow), Some(Transport::Tcp(tcp))) = (ctx.flow, &pkt.transport) else {
             return;
         };
-        if flow.dir != Direction::ToClient || !tcp.flags.fin() {
+        if !tcp.flags.fin() {
             return;
         }
         // The FIN may come with (or before) the first data of the connection.
         let conn = self.flows.entry(flow.id).or_insert(Conn::Probing {
             seen: 0,
-            server_fin: false,
+            fin_to_client: false,
+            fin_to_server: false,
         });
         match conn {
-            Conn::Probing { server_fin, .. } => *server_fin = true,
-            Conn::Http(state) => state.server_fin = true,
+            Conn::Probing {
+                fin_to_client,
+                fin_to_server,
+                ..
+            } => match flow.dir {
+                Direction::ToClient => *fin_to_client = true,
+                Direction::ToServer => *fin_to_server = true,
+            },
+            Conn::Http(state) => {
+                let server_dir = if state.swapped {
+                    Direction::ToServer
+                } else {
+                    Direction::ToClient
+                };
+                if flow.dir == server_dir {
+                    state.server_fin = true;
+                }
+            }
             Conn::NotHttp => {}
         }
     }
@@ -237,8 +292,11 @@ struct Exchange {
 /// One HTTP connection.
 #[derive(Debug)]
 struct FlowState {
+    /// Client (sender of the requests) and server, swapped from the flow key when `swapped`.
     key: FlowKey,
     id: FlowId,
+    /// The flow key has the ends the other way round (connection picked up in the middle).
+    swapped: bool,
     started: bool,
     /// The server sent a FIN.
     server_fin: bool,
@@ -257,10 +315,20 @@ enum Finished {
 }
 
 impl FlowState {
-    fn new(key: FlowKey, id: FlowId) -> Self {
+    fn new(key: FlowKey, id: FlowId, swapped: bool) -> Self {
+        let key = if swapped {
+            FlowKey {
+                proto: key.proto,
+                client: key.server,
+                server: key.client,
+            }
+        } else {
+            key
+        };
         Self {
             key,
             id,
+            swapped,
             started: false,
             server_fin: false,
             last_ts: 0,
@@ -605,19 +673,13 @@ impl FlowState {
             body: &done.data,
             body_complete: state == BodyState::Complete && done.fully_retained,
         };
-        inspect::inspect_message(&view, &mut body, &sh.config, out);
+        // The preview is masked there; the credentials read the body itself.
+        inspect::inspect_message(&view, &mut body, done.received, &sh.config, out);
         auth::inspect(&view, &mut self.auth, out);
-        // Credentials are read: the secrets of the URIs and form bodies are masked before the
-        // transaction is stored (P7.1, ADR-057).
-        let form = role == Role::Request && redact::is_form(view.header("content-type"));
+        // Credentials are read: the secrets of the URIs are masked before the transaction is
+        // stored (P7.1, ADR-057).
         let mut headers = msg.headers;
         redact::mask_headers(&mut headers);
-        if form
-            && let Some(preview) = body.preview.as_mut()
-            && let std::borrow::Cow::Owned(masked) = redact::mask_params(preview)
-        {
-            *preview = masked;
-        }
         let message = HttpMessage {
             ts_ns: msg.ts_ns,
             end_ts_ns: msg.end_ts_ns,

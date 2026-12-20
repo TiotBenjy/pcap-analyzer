@@ -100,6 +100,10 @@ const SECRET_PARTS: &[&str] = &[
     "token",
 ];
 
+/// Names that describe a token without holding one (OAuth 2.0 token responses, RFC 6749 5.1):
+/// never sensitive, compared without case, `_` and `-` alike.
+const NOT_SECRET_NAMES: &[&str] = &["expires_in", "scope", "token_type"];
+
 /// Bytes of a parameter name decoded for the comparison, at its start and at its end.
 const MAX_NAME: usize = 128;
 
@@ -110,10 +114,14 @@ const HEADER_VALUE_END: &[char] = &[' ', '\t', '<', '>', '"'];
 
 /// True when a parameter named `name` (as sent, percent-encoded or not) holds a secret: a
 /// password ([`is_password_name`]), a token, a key, a signature, a session... A name longer than
-/// [`MAX_NAME`] is compared by its start and by its end.
+/// [`MAX_NAME`] is compared by its start and by its end. [`NOT_SECRET_NAMES`] (`token_type`,
+/// `expires_in`, `scope`) are not.
 pub fn is_sensitive_param(name: &str) -> bool {
     by_head_and_tail(name, |n| {
         let lower = n.trim().to_lowercase();
+        if NOT_SECRET_NAMES.contains(&lower.replace('-', "_").as_str()) {
+            return false;
+        }
         SECRET_NAMES.contains(&lower.as_str())
             || SECRET_PARTS.iter().any(|p| lower.contains(p))
             || names_password(n)
@@ -218,6 +226,30 @@ fn mask_uri_in(uri: &str, in_header: bool) -> Cow<'_, str> {
 /// to the next `&` or `#`, or to the end.
 pub fn mask_params(text: &str) -> Cow<'_, str> {
     mask_pairs(text, &QUERY, false)
+}
+
+/// True when `text` has the shape of an `application/x-www-form-urlencoded` body sent without
+/// that type: one line (a final line break aside) of at least one `name=value` pair separated by
+/// `&`, names made of letters, digits and `_ - . [ ] % + * ~`, values without blank nor control
+/// character. Used to mask (and read) forms posted with another `Content-Type` or none.
+pub fn looks_like_form(text: &str) -> bool {
+    let text = text
+        .strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(text);
+    if text.is_empty() || !text.contains('=') {
+        return false;
+    }
+    let name_char = |c: char| c.is_ascii_alphanumeric() || "_-.[]%+*~".contains(c);
+    text.split('&').all(|pair| match pair.split_once('=') {
+        Some((name, value)) => {
+            !name.is_empty()
+                && name.chars().all(name_char)
+                && !value.chars().any(|c| c.is_whitespace() || c.is_control())
+        }
+        // A flag without value (`&debug&`), but not free text.
+        None => !pair.is_empty() && pair.chars().all(name_char),
+    })
 }
 
 /// Where the pairs of a part of a URI start and where a sensitive value ends.

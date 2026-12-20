@@ -10,6 +10,8 @@
 //!   emitters;
 //! - [`detect`]: protocols recognized by content on any port (FTP, SMTP, POP3, IMAP, SIP, LDAP)
 //!   and the upgrade of a text protocol to TLS (`STARTTLS`), ADR-056;
+//! - [`gss`]: GSS-API tokens of SASL exchanges (NTLMSSP, Kerberos service of an `AP-REQ`) in
+//!   LDAP and the mail protocols;
 //! - [`ntlmssp`]: NTLMSSP messages and their hashcat lines (SMB, HTTP);
 //! - [`services`]: IANA service names of ports (embedded registry);
 //! - [`sniff`]: MIME types of extracted contents, from their magic numbers (HTTP, FTP);
@@ -38,6 +40,7 @@ pub mod detect;
 #[cfg(any(test, feature = "fuzzing"))]
 #[doc(hidden)]
 pub mod fuzz;
+pub mod gss;
 pub mod ntlmssp;
 pub mod services;
 pub mod sniff;

@@ -300,7 +300,160 @@ fn chunked_gzip_response_is_decoded() {
     assert_eq!(b.wire_len, body.len() as u64);
     // A page is never an object (only images are, P3.6).
     assert!(b.blob.is_none());
-    assert_eq!(b.preview.as_ref().unwrap().len(), 4096);
+    // The whole page fits in the preview (64 KiB).
+    assert_eq!(b.preview.as_deref(), Some(page.as_str()));
+}
+
+#[test]
+fn previews_keep_the_first_64_kib() {
+    let page = "<p>".to_owned() + &"0123456789abcdef".repeat(8 * 1024);
+    let mut sc = Scenario::new();
+    let mut s = sc.tcp_open(hosts::workstation(), hosts::web_server(), &opts(80));
+    s.client_send(&request("GET", "/big", "", b""));
+    s.server_send(&response(
+        "200 OK",
+        "Content-Type: text/html\r\n",
+        page.as_bytes(),
+    ));
+    s.close();
+    let txs = run(sc.packets());
+    let b = &txs[0].response.as_ref().unwrap().message.body;
+    assert_eq!(b.decoded_len, page.len() as u64);
+    assert_eq!(b.preview.as_ref().unwrap().len(), 64 * 1024);
+    assert!(page.starts_with(b.preview.as_deref().unwrap()));
+}
+
+#[test]
+fn previews_beyond_4_kib_take_from_the_import_budget() {
+    let page = "<p>".to_owned() + &"0123456789abcdef".repeat(1024);
+    let mut sc = Scenario::new();
+    for _ in 0..3 {
+        let mut s = sc.tcp_open(hosts::workstation(), hosts::web_server(), &opts(80));
+        s.client_send(&request("GET", "/page", "", b""));
+        s.server_send(&response(
+            "200 OK",
+            "Content-Type: text/html\r\n",
+            page.as_bytes(),
+        ));
+        s.close();
+    }
+    // Room for one preview beyond its first 4 KiB, not two.
+    let budget = (page.len() - BASE_PREVIEW_BYTES) as u64 + 100;
+    let config = HttpConfig {
+        max_preview_total: budget,
+        preview_budget: std::sync::Arc::new(netsift_analyze_core::bounds::ByteBudget::new(budget)),
+        ..HttpConfig::default()
+    };
+    let txs = run_with(sc.packets(), config, false);
+    let lens: Vec<usize> = txs
+        .iter()
+        .map(|t| {
+            t.response
+                .as_ref()
+                .unwrap()
+                .message
+                .body
+                .preview
+                .as_ref()
+                .unwrap()
+                .len()
+        })
+        .collect();
+    assert_eq!(lens, [page.len(), BASE_PREVIEW_BYTES, BASE_PREVIEW_BYTES]);
+}
+
+#[test]
+fn a_small_compressed_body_gets_a_preview_bounded_by_its_wire_size() {
+    // 128 KiB of text compressed to a few hundred bytes: the preview is at most 64 times that.
+    let text = "a".repeat(128 * 1024);
+    let gz = gzip(text.as_bytes());
+    let mut sc = Scenario::new();
+    let mut s = sc.tcp_open(hosts::workstation(), hosts::web_server(), &opts(80));
+    s.client_send(&request("GET", "/z", "", b""));
+    s.server_send(&response(
+        "200 OK",
+        "Content-Type: text/plain\r\nContent-Encoding: gzip\r\n",
+        &gz,
+    ));
+    s.close();
+    let txs = run(sc.packets());
+    let b = &txs[0].response.as_ref().unwrap().message.body;
+    assert_eq!(b.decoded_len, text.len() as u64);
+    let len = b.preview.as_ref().unwrap().len() as u64;
+    assert!(
+        len <= (b.wire_len * MAX_PREVIEW_RATIO).max(BASE_PREVIEW_BYTES as u64),
+        "{len} for {}",
+        b.wire_len
+    );
+    assert!(len < 64 * 1024, "{len}");
+}
+
+#[test]
+fn masking_never_grows_a_preview_beyond_its_limit() {
+    // `"1"` -> `"<masked>"` grows the text by 70 %: the masked preview is cut back to 64 KiB,
+    // on a character boundary.
+    let body: String = std::iter::once("[".to_owned())
+        .chain((0..8000).map(|i| format!(r#"{{"pw":"{}","é":"é"}},"#, i % 10)))
+        .collect();
+    assert!(body.len() > 64 * 1024);
+    let mut sc = Scenario::new();
+    let mut s = sc.tcp_open(hosts::workstation(), hosts::web_server(), &opts(80));
+    s.client_send(&request("GET", "/list", "", b""));
+    s.server_send(&response(
+        "200 OK",
+        "Content-Type: application/json\r\n",
+        body.as_bytes(),
+    ));
+    s.close();
+    let txs = run(sc.packets());
+    let preview = txs[0]
+        .response
+        .as_ref()
+        .unwrap()
+        .message
+        .body
+        .preview
+        .clone()
+        .unwrap();
+    assert!(preview.len() <= 64 * 1024, "{}", preview.len());
+    assert!(preview.len() > 60 * 1024, "{}", preview.len());
+    for digit in 0..10 {
+        assert!(!preview.contains(&format!(r#""pw":"{digit}""#)));
+    }
+}
+
+#[test]
+fn bytes_lost_in_a_gap_do_not_raise_the_preview_bound() {
+    // A small compressed body announced much larger, whose end is lost: the ratio counts the
+    // bytes received, not the gap (nor the chunked framing).
+    let text = "a".repeat(128 * 1024);
+    let gz = gzip(text.as_bytes());
+    let lost = 100_000;
+    let mut sc = Scenario::new();
+    let mut s = sc.tcp_open(hosts::workstation(), hosts::web_server(), &opts(80));
+    s.client_send(&request("GET", "/z", "", b""));
+    s.server_send(
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",
+            gz.len() + lost + 1
+        )
+        .as_bytes(),
+    );
+    s.server_send(&gz);
+    let gap = s.server_send(&vec![0u8; lost]);
+    s.server_send(b"z");
+    let mut packets = sc.into_packets();
+    packets.drain(gap);
+    let txs = run(&packets);
+    let b = &txs[0].response.as_ref().unwrap().message.body;
+    assert_eq!(b.state, BodyState::Incomplete);
+    assert!(b.wire_len > lost as u64, "{}", b.wire_len);
+    let received = gz.len() as u64 + 1;
+    let len = b.preview.as_ref().unwrap().len() as u64;
+    assert!(
+        len <= (received * MAX_PREVIEW_RATIO).max(BASE_PREVIEW_BYTES as u64),
+        "{len} for {received} bytes received"
+    );
 }
 
 #[test]
@@ -632,6 +785,34 @@ fn response_without_request_midstream() {
 }
 
 #[test]
+fn connection_picked_up_on_a_response_is_oriented_by_content() {
+    use netsift_fixtures::craft::{Side, TcpConv};
+    // No handshake on a port HTTP is not known on: the first packet seen is a response, so the
+    // flow table takes the server for the client. Requests and responses tell the ends apart.
+    let mut sc = Scenario::new();
+    let conv = TcpConv::new(hosts::workstation(), hosts::web_server(), 51_000, 8_888);
+    let first = response("200 OK", "Content-Length: 2\r\n", b"ok");
+    let next = request("GET", "/next", "", b"");
+    let second = response("404 Not Found", "Content-Length: 0\r\n", b"");
+    let (f, n) = (first.len() as u64, next.len() as u64);
+    sc.push_frame(conv.data(Side::Server, 0, 0, &first));
+    sc.push_frame(conv.data(Side::Client, 0, f, &next));
+    sc.push_frame(conv.data(Side::Server, f, n, &second));
+    sc.push_frame(conv.fin(Side::Server, f + second.len() as u64, n));
+    let txs = run(sc.packets());
+    assert_eq!(txs.len(), 2, "{}", render(&txs));
+    let client = hosts::workstation().ip;
+    for tx in &txs {
+        assert_eq!(tx.client.ip, client, "the requester is the client");
+        assert_eq!(tx.server.port, 8_888);
+    }
+    assert!(txs[0].request.is_none());
+    assert_eq!(txs[0].response.as_ref().unwrap().status, 200);
+    assert_eq!(txs[1].path().as_deref(), Some("/next"));
+    assert_eq!(txs[1].response.as_ref().unwrap().status, 404);
+}
+
+#[test]
 fn gap_inside_a_body_keeps_the_next_transaction() {
     let mut sc = Scenario::new();
     let mut s = sc.tcp_open(
@@ -902,4 +1083,55 @@ fn secrets_of_uris_and_forms_are_masked_but_credentials_kept() {
             (Some("carol"), Some("q-hunter2-7c1d")),
         ]
     );
+}
+
+#[test]
+fn secrets_of_bodies_are_masked_by_shape_and_markup() {
+    use netsift_fixtures::http_mix::{BODY_SECRETS, secret_bodies};
+    let mut sc = Scenario::new();
+    secret_bodies(&mut sc);
+    let mut h = Harness {
+        http: HttpAnalyzer::new(&WebConfig::default()),
+        records: Vec::new(),
+        blobs: false,
+    };
+    let mut table = FlowTable::new(FlowConfig::default());
+    for (i, p) in sc.packets().iter().enumerate() {
+        let wire = u32::try_from(p.data.len()).unwrap();
+        table.process(p.ts_ns, 0, i as u64, p.linktype, wire, &p.data, &mut h);
+    }
+    table.finish(&mut h);
+    let mut txs = Vec::new();
+    let mut creds = Vec::new();
+    for r in h.records {
+        match r {
+            WebRecord::Http(t) => txs.push(*t),
+            WebRecord::Credential(c) => creds.push(c),
+            other => panic!("unexpected record {other:?}"),
+        }
+    }
+    txs.sort_by_key(|t| (t.ts_ns(), t.seq));
+    let previews: Vec<(Option<String>, Option<String>)> = txs
+        .iter()
+        .map(|t| {
+            let body = |m: Option<&HttpMessage>| m.and_then(|m| m.body.preview.clone());
+            (
+                body(t.request.as_ref().map(|r| &r.message)),
+                body(t.response.as_ref().map(|r| &r.message)),
+            )
+        })
+        .collect();
+    insta::assert_debug_snapshot!(previews);
+    let shown = format!("{txs:?}");
+    for secret in BODY_SECRETS {
+        assert!(!shown.contains(secret), "{secret} in the transactions");
+    }
+    // The token sent as a script and the JSON posted as a form are credentials, read before the
+    // masking (a client secret without a user name is not a login form).
+    let mut found: Vec<(&str, Option<&str>)> = creds
+        .iter()
+        .map(|c| (c.kind, c.secret.as_deref()))
+        .collect();
+    found.sort_unstable();
+    insta::assert_debug_snapshot!(found);
 }

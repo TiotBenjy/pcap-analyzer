@@ -7,6 +7,8 @@
 //! the pure parsers below need this door.
 
 // --- one line per entry point, sorted ---
+pub use netsift_analyze_core::fuzz::credential_text;
+pub use netsift_analyze_core::fuzz::gss;
 pub use netsift_analyze_core::fuzz::ntlmssp;
 pub use netsift_analyze_files::fuzz::connection_input as smb_connection_input;
 pub use netsift_analyze_files::fuzz::smb;

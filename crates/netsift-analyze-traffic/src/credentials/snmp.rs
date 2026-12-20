@@ -3,6 +3,11 @@
 //! The community travels in clear in every message. The manager (client) is the sender of
 //! requests to UDP 161 and the receiver of their responses; traps and informs go to UDP 162,
 //! from the agent. `SNMPv3` (user-based security) carries no community and is ignored.
+//!
+//! Each credential says what the community was used for (`access`: `write` for a `SetRequest`,
+//! `notify` for traps and informs, `read` for the other requests, that of the last request of the
+//! flow for a response or a report): the engine folds identical communities per access, so that
+//! a write community is never hidden behind the read entry of the same string.
 
 use std::net::IpAddr;
 
@@ -121,9 +126,24 @@ pub(crate) fn orient_by_pdu(
     }
 }
 
+/// What a message does with its community: `write` (set), `notify` (traps, informs), `read`
+/// (other requests). A response or a report answers the last request of its flow: it takes
+/// `last` (`read` when none was seen), and a request updates `last`.
+pub(crate) fn access(pdu: &str, last: &mut &'static str) -> &'static str {
+    let access = match pdu {
+        "response" | "report" => return last,
+        "set-request" => "write",
+        "trap" | "trap-v2" | "inform-request" => "notify",
+        _ => "read",
+    };
+    *last = access;
+    access
+}
+
 /// The credential of a community.
 pub(crate) fn credential(
     c: Community,
+    access: &'static str,
     flow: Option<FlowId>,
     client: Endpoint,
     server: Endpoint,
@@ -146,6 +166,7 @@ pub(crate) fn credential(
         details: vec![
             ("version".to_owned(), c.version.to_owned()),
             ("pdu".to_owned(), c.pdu.to_owned()),
+            ("access".to_owned(), access.to_owned()),
         ],
     }
 }
@@ -181,6 +202,19 @@ mod tests {
             ("v1", "set-request", "private")
         );
         assert!(parse(&message(SnmpVersion::V2c, "", Fx::GetRequest)).is_none());
+    }
+
+    #[test]
+    fn access_follows_the_pdu() {
+        let mut last = "read";
+        assert_eq!(access("response", &mut last), "read");
+        assert_eq!(access("set-request", &mut last), "write");
+        assert_eq!(access("response", &mut last), "write");
+        assert_eq!(access("get-request", &mut last), "read");
+        assert_eq!(access("get-bulk-request", &mut last), "read");
+        assert_eq!(access("report", &mut last), "read");
+        assert_eq!(access("trap-v2", &mut last), "notify");
+        assert_eq!(access("inform-request", &mut last), "notify");
     }
 
     #[test]

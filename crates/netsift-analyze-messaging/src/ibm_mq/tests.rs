@@ -652,3 +652,15 @@ fn large_first_segment_on_port() {
     assert_eq!(out.ops[0].msg_len, Some(6_000));
     assert_eq!(out.ops[0].object_source, Some(ObjectSource::Unresolved));
 }
+
+#[test]
+fn probe_debug_never_prints_its_data() {
+    let probe = super::Probe {
+        data: [b"mq-fixture".to_vec(), b"ok".to_vec()],
+        ..super::Probe::default()
+    };
+    let shown = format!("{probe:?}");
+    assert!(shown.contains("<10 + 2 bytes>"), "{shown}");
+    assert!(!shown.contains("109, 113"), "{shown}");
+    assert!(!shown.contains("mq-fixture"), "{shown}");
+}

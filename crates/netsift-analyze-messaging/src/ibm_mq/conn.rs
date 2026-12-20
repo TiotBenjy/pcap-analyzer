@@ -118,12 +118,24 @@ struct Cont {
     target: ContTarget,
 }
 
-#[derive(Debug)]
+/// One direction of a connection. `Debug` gives the size of the buffer, never its bytes (they may
+/// hold an MQCSP password or message data).
 struct Side {
     buf: Vec<u8>,
     framing: Framing,
     tries: u32,
     cont: Option<Cont>,
+}
+
+impl std::fmt::Debug for Side {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Side")
+            .field("buf", &format_args!("<{} bytes>", self.buf.len()))
+            .field("framing", &self.framing)
+            .field("tries", &self.tries)
+            .field("cont", &self.cont)
+            .finish()
+    }
 }
 
 impl Side {
@@ -1506,5 +1518,20 @@ fn resync_point(data: &[u8]) -> bool {
     match data.get(len..) {
         None | Some([]) => true,
         Some(next) => !matches!(wire::segment_header(next), HeaderStatus::Invalid),
+    }
+}
+
+#[cfg(test)]
+mod debug_tests {
+    use super::Side;
+
+    #[test]
+    fn side_debug_never_prints_buffered_bytes() {
+        let mut side = Side::new();
+        side.buf.extend_from_slice(b"\x00mq-fixture-password\x00");
+        let shown = format!("{side:?}");
+        assert!(shown.contains("<21 bytes>"), "{shown}");
+        assert!(!shown.contains("109, 113"), "{shown}");
+        assert!(!shown.contains("mq-fixture"), "{shown}");
     }
 }

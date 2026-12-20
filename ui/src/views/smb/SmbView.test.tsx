@@ -167,3 +167,23 @@ it('says when the files of an older session were not extracted', async () => {
   const note = await screen.findByTestId('smb-files');
   expect(note).toHaveTextContent('imported by an earlier version');
 });
+
+it('searches the announcements and the authentications in the page', async () => {
+  const user = setupUser();
+  renderApp(`/sessions/${ID}/smb`);
+  await waitFor(() => expect(screen.getByText('FILESRV01')).toBeInTheDocument());
+  await user.type(screen.getByRole('searchbox', { name: 'Name, address, OS or comment' }), 'windows xp');
+  await waitFor(() => expect(screen.queryByText('FILESRV01')).toBeNull());
+  expect(screen.getByText('LEGACYPC')).toBeInTheDocument();
+  await user.clear(screen.getByRole('searchbox', { name: 'Name, address, OS or comment' }));
+  await user.type(screen.getByRole('searchbox', { name: 'Name, address, OS or comment' }), 'nothing');
+  expect(await screen.findByText('No announcement matches the search')).toBeInTheDocument();
+
+  await user.click(screen.getByRole('radio', { name: /Authentications/ }));
+  await waitFor(() => expect(screen.getByText('alice')).toBeInTheDocument());
+  await user.type(screen.getByRole('searchbox', { name: 'Host, domain or account' }), 'bob');
+  expect(await screen.findByText('No authentication matches the search')).toBeInTheDocument();
+  await user.clear(screen.getByRole('searchbox', { name: 'Host, domain or account' }));
+  await user.type(screen.getByRole('searchbox', { name: 'Host, domain or account' }), 'ALICE');
+  expect(await screen.findByText('alice')).toBeInTheDocument();
+});

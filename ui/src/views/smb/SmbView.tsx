@@ -13,6 +13,7 @@ import type { SmbAnnounceInfo } from '../../api/types/SmbAnnounceInfo';
 import type { SmbAuthInfo } from '../../api/types/SmbAuthInfo';
 import type { SmbStats } from '../../api/types/SmbStats';
 import { osParts } from './osParts';
+import { filterAnnounces, filterAuth } from './filter';
 import { CHART_HEIGHT } from '../../charts/sizes';
 import { Badge } from '../../components/Badge';
 import { Card } from '../../components/Card';
@@ -22,6 +23,7 @@ import { DataTable } from '../../components/DataTable';
 import { Endpoint } from '../../components/Endpoint';
 import { ErrorState } from '../../components/ErrorState';
 import { PageHeader } from '../../components/PageHeader';
+import { SearchInput } from '../../components/SearchInput';
 import { SegmentedControl } from '../../components/SegmentedControl';
 import { Skeleton } from '../../components/Skeleton';
 import { WholeSessionValue } from '../../components/WholeSession';
@@ -121,9 +123,7 @@ export default function SmbView() {
             />
           </div>
           {tab === 'announces' ? (
-            <Card flush>
-              <AnnounceTable query={announces} />
-            </Card>
+            <AnnounceTable query={announces} />
           ) : (
             <AuthPanel query={auth} sessionId={sessionId} hasAuth={(stats.data?.auth_count ?? 0) > 0} />
           )}
@@ -400,20 +400,29 @@ function AnnounceTable({ query }: { query: ListQuery<SmbAnnounceInfo> }) {
   const wide = useMediaQuery(MD_QUERY);
   const ranged = useViewRange() !== null;
   const columns = useMemo(() => announceColumns(t, ranged, wide), [t, ranged, wide]);
+  const [search, setSearch] = useState('');
+  const shown = useMemo(() => filterAnnounces(query.data?.items ?? [], search), [query.data, search]);
+  const searched = search.trim() !== '';
   return (
-    <Block query={query}>
-      {(items) => (
-        <DataTable
-          columns={columns}
-          data={items}
-          getRowId={(a) => `${a.source.ip}-${a.server_name}-${a.dst_name}`}
-          ariaLabel={t('views.smb.announce.label')}
-          emptyText={t('views.smb.announce.empty')}
-          emptyIcon={FolderTree}
-          cards
-        />
-      )}
-    </Block>
+    <Card flush filters={
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <SearchInput value={search} onChange={setSearch} placeholder={t('views.smb.announce.search')} />
+        </div>
+      }>
+      <Block query={query}>
+        {() => (
+          <DataTable
+            columns={columns}
+            data={shown}
+            getRowId={(a) => `${a.source.ip}-${a.server_name}-${a.dst_name}`}
+            ariaLabel={t('views.smb.announce.label')}
+            emptyText={searched ? t('views.smb.announce.noMatch') : t('views.smb.announce.empty')}
+            emptyIcon={FolderTree}
+            cards
+          />
+        )}
+      </Block>
+    </Card>
   );
 }
 
@@ -520,6 +529,9 @@ function AuthPanel({ query, sessionId, hasAuth }: { query: ListQuery<SmbAuthInfo
   const { t } = useTranslation();
   const wide = useMediaQuery(MD_QUERY);
   const columns = useMemo(() => authColumns(t, wide), [t, wide]);
+  const [search, setSearch] = useState('');
+  const shown = useMemo(() => filterAuth(query.data?.items ?? [], search), [query.data, search]);
+  const searched = search.trim() !== '';
   return (
     <div className="flex flex-col gap-2">
       {hasAuth && (
@@ -533,15 +545,19 @@ function AuthPanel({ query, sessionId, hasAuth }: { query: ListQuery<SmbAuthInfo
           )}
         </div>
       )}
-      <Card flush>
+      <Card flush filters={
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <SearchInput value={search} onChange={setSearch} placeholder={t('views.smb.auth.search')} />
+        </div>
+      }>
         <Block query={query}>
-          {(items) => (
+          {() => (
             <DataTable
               columns={columns}
-              data={items}
+              data={shown}
               getRowId={(s) => String(s.flow_id)}
               ariaLabel={t('views.smb.auth.label')}
-              emptyText={t('views.smb.auth.empty')}
+              emptyText={searched ? t('views.smb.auth.noMatch') : t('views.smb.auth.empty')}
               emptyIcon={KeyRound}
               cards
             />

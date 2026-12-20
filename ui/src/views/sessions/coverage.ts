@@ -25,6 +25,9 @@ export interface Gap extends Interval {
 export interface MissingMark {
   /** Position of the marker, in the middle of the hole when it can be located. */
   at: number;
+  /** The hole itself: end of the previous chunk to start of the next one (`at` alone when unknown). */
+  start: number;
+  end: number;
   first: number;
   last: number;
 }
@@ -147,7 +150,9 @@ export function buildCoverage(chunks: readonly ChunkInfo[], anomalies: readonly 
       const next = startOf(a);
       if (seqRange === null || next === null) continue;
       const prev = previousEnd(next);
-      missing.push({ at: clamp(prev === null ? next : (prev + next) / 2), ...seqRange });
+      const from = clamp(prev ?? next);
+      const to = clamp(next);
+      missing.push({ at: clamp(prev === null ? next : (prev + next) / 2), start: Math.min(from, to), end: to, ...seqRange });
     }
   }
 
@@ -183,14 +188,142 @@ export function ticks(
   tzOffsetMin: number = new Date(start / 1000).getTimezoneOffset(),
 ): { values: number[]; step: number } {
   const span = Math.max(1, end - start);
-  const usPerPx = span / Math.max(1, width);
+  const step = tickStep(span / Math.max(1, width), minSpacing);
+  const values = roundTimes(start, end, step, tzOffsetMin);
+  return { values: values.length === 0 ? [start] : values, step };
+}
+
+/** Smallest round step at least `minSpacing` px apart at `usPerPx`. */
+function tickStep(usPerPx: number, minSpacing: number): number {
   const week = TICK_STEPS_US.at(-1) ?? 604_800 * SECOND;
-  const step =
-    TICK_STEPS_US.find((s) => s / usPerPx >= minSpacing) ?? Math.ceil((minSpacing * usPerPx) / week) * week;
+  return TICK_STEPS_US.find((s) => s / usPerPx >= minSpacing) ?? Math.ceil((minSpacing * usPerPx) / week) * week;
+}
+
+/** Multiples of `step` in local time inside `[start, end]` (at most 100). */
+function roundTimes(start: number, end: number, step: number, tzOffsetMin: number): number[] {
   const offset = tzOffsetMin * 60 * SECOND;
   const values: number[] = [];
   for (let v = Math.ceil((start - offset) / step) * step + offset; v <= end && values.length < 100; v += step) {
     values.push(v);
   }
-  return { values: values.length === 0 ? [start] : values, step };
+  return values;
+}
+
+/** A stretch of the time axis: drawn to scale, or a long gap shortened to a fixed width. */
+export interface AxisPiece extends Interval {
+  /** Pixels of the piece on the axis. */
+  x0: number;
+  x1: number;
+  /** A long gap drawn shorter than its duration (axis break). */
+  broken: boolean;
+}
+
+export interface CoverageScale {
+  /** Total width of the drawing, px. */
+  width: number;
+  pieces: AxisPiece[];
+  /** Pixel position of a time (clamped to the axis). */
+  x: (us: number) => number;
+  /** Ticks on round local times, inside the pieces drawn to scale only. */
+  ticks: { values: number[]; step: number };
+}
+
+export interface ScaleOptions {
+  /** Width available in the container, px. */
+  available: number;
+  /** Horizontal padding inside the drawing, px. */
+  pad: number;
+  /** Width of a shortened gap, px. */
+  breakPx: number;
+  /** A chunk of median duration gets at least this width (the drawing scrolls beyond the container). */
+  minChunkPx: number;
+  maxWidth: number;
+  tickSpacing: number;
+  tzOffsetMin?: number;
+}
+
+/** A gap is shortened when it takes this share of the session or more... */
+const BREAK_SHARE = 0.1;
+/** ...and lasts at least this many median chunks. */
+const BREAK_CHUNKS = 8;
+
+function median(values: readonly number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return quantile(sorted, 0.5);
+}
+
+/**
+ * Time axis of the coverage timeline. Long time gaps (a capture stopped for the night, a missing
+ * stretch of a ring buffer) are shortened to `breakPx`, so that the chunks around them stay
+ * legible instead of being squeezed at both ends; they keep their duration in their tooltip.
+ * The drawing is at least as wide as the container, and wider (scrolling inside it) when a chunk
+ * of median duration would get less than `minChunkPx`.
+ */
+export function coverageScale(coverage: Coverage, o: ScaleOptions): CoverageScale {
+  const span = Math.max(1, coverage.end - coverage.start);
+  const typical = Math.max(1_000_000, median(coverage.segments.map((s) => s.end - s.start)));
+  const breaks = coverage.gaps
+    .filter(
+      (g) =>
+        g.end - g.start >= Math.max(BREAK_SHARE * span, BREAK_CHUNKS * typical) &&
+        // A chunk of another lane running through the gap keeps it to scale.
+        !coverage.segments.some((s) => s.start < g.end && s.end > g.start),
+    )
+    .sort((a, b) => a.start - b.start)
+    .reduce<Interval[]>((acc, g) => {
+      const last = acc.at(-1);
+      if (last !== undefined && g.start <= last.end) last.end = Math.max(last.end, g.end);
+      else acc.push({ start: g.start, end: g.end });
+      return acc;
+    }, []);
+  const linear = Math.max(1, span - breaks.reduce((n, b) => n + (b.end - b.start), 0));
+  const fixed = 2 * o.pad + breaks.length * o.breakPx;
+  const wanted = Math.min((linear / typical) * o.minChunkPx, coverage.segments.length * o.minChunkPx * 4);
+  const width = Math.max(o.available, Math.min(Math.ceil(fixed + wanted), o.maxWidth));
+  const pxPerUs = Math.max(0, width - fixed) / linear;
+
+  const pieces: AxisPiece[] = [];
+  let at = coverage.start;
+  let x = o.pad;
+  const push = (start: number, end: number, broken: boolean) => {
+    if (end <= start && !broken) return;
+    const w = broken ? o.breakPx : (end - start) * pxPerUs;
+    pieces.push({ start, end, x0: x, x1: x + w, broken });
+    x += w;
+  };
+  for (const b of breaks) {
+    push(at, b.start, false);
+    push(b.start, b.end, true);
+    at = b.end;
+  }
+  push(at, Math.max(at, coverage.end), false);
+  if (pieces.length === 0) pieces.push({ start: coverage.start, end: coverage.end, x0: o.pad, x1: width - o.pad, broken: false });
+
+  const toX = (us: number): number => {
+    const first = pieces[0];
+    const last = pieces.at(-1);
+    if (first === undefined || last === undefined) return o.pad;
+    if (us <= first.start) return first.x0;
+    if (us >= last.end) return last.x1;
+    const p = pieces.find((q) => us <= q.end) ?? last;
+    const len = p.end - p.start;
+    return len <= 0 ? p.x0 : p.x0 + ((us - p.start) / len) * (p.x1 - p.x0);
+  };
+
+  // One round step for the whole axis (same density in every piece), ticks of the pieces drawn
+  // to scale only, never two labels closer than half the spacing (around a break).
+  const step = tickStep(pxPerUs > 0 ? 1 / pxPerUs : span, o.tickSpacing);
+  const tz = o.tzOffsetMin ?? new Date(coverage.start / 1000).getTimezoneOffset();
+  const values: number[] = [];
+  let lastX = -Infinity;
+  for (const p of pieces) {
+    if (p.broken) continue;
+    for (const v of roundTimes(p.start, p.end, step, tz)) {
+      const vx = toX(v);
+      if (vx - lastX < o.tickSpacing / 2) continue;
+      values.push(v);
+      lastX = vx;
+    }
+  }
+  return { width, pieces, x: toX, ticks: { values: values.length === 0 ? [coverage.start] : values, step } };
 }

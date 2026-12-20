@@ -6,7 +6,7 @@ import i18n from '../../i18n';
 import { renderApp, setViewportWide } from '../../test/renderApp';
 import { anomaly, chunks, page, session } from '../../test/sessionFixtures';
 import { anomalyDetail, anomalyLabel, anomalySummary } from './anomalies';
-import { buildCoverage, MAX_LANES, ticks } from './coverage';
+import { buildCoverage, coverageScale, MAX_LANES, type ScaleOptions, ticks } from './coverage';
 
 vi.mock('../../api/sessions');
 vi.mock('../../api/client', async (importOriginal) => ({
@@ -96,6 +96,60 @@ describe('buildCoverage', () => {
   });
 });
 
+describe('coverageScale', () => {
+  const OPTIONS: ScaleOptions = { available: 360, pad: 8, breakPx: 28, minChunkPx: 6, maxWidth: 40_000, tickSpacing: 180, tzOffsetMin: 0 };
+  const HOUR = 3_600_000_000;
+
+  it('shortens a long gap so that the chunks around it keep their width', () => {
+    // 20 one-minute chunks, a 3 h stop after the 10th.
+    const list = chunks(20, [], 10, 3 * HOUR);
+    const c = buildCoverage(list, [anomaly('time_gap', 10, { previous: 9, gap_us: 3 * HOUR + 1_000_000 })]);
+    if (c === null) throw new Error('coverage');
+    const scale = coverageScale(c, OPTIONS);
+    expect(scale.pieces.map((p) => p.broken)).toEqual([false, true, false]);
+    const broken = scale.pieces[1];
+    expect((broken?.x1 ?? 0) - (broken?.x0 ?? 0)).toBe(28);
+    // The axis spans the drawing, in time order; the chunks share what the break leaves.
+    expect(scale.width).toBe(360);
+    expect(scale.x(c.start)).toBe(8);
+    expect(scale.x(c.end)).toBeCloseTo(352, 6);
+    const xs = c.segments.map((seg) => scale.x(seg.start));
+    expect([...xs].sort((a, b) => a - b)).toEqual(xs);
+    const first = c.segments[0];
+    if (first === undefined) throw new Error('segment');
+    expect(scale.x(first.end) - scale.x(first.start)).toBeGreaterThan(12);
+    // No tick inside the shortened gap.
+    for (const v of scale.ticks.values) expect(v <= (broken?.start ?? 0) || v >= (broken?.end ?? 0)).toBe(true);
+  });
+
+  it('keeps a short gap to scale', () => {
+    const c = buildCoverage(CHUNKS, ANOMALIES);
+    if (c === null) throw new Error('coverage');
+    const scale = coverageScale(c, OPTIONS);
+    expect(scale.pieces.every((p) => !p.broken)).toBe(true);
+  });
+
+  it('widens the drawing (scrolling in its container) rather than squeezing the chunks', () => {
+    const c = buildCoverage(chunks(100), []);
+    if (c === null) throw new Error('coverage');
+    const scale = coverageScale(c, { ...OPTIONS, available: 300 });
+    expect(scale.width).toBeGreaterThan(300);
+    const seg = c.segments[0];
+    if (seg === undefined) throw new Error('segment');
+    expect(scale.x(seg.end) - scale.x(seg.start)).toBeGreaterThanOrEqual(5.9);
+    // Ticks stay apart.
+    const xs = scale.ticks.values.map(scale.x);
+    for (let i = 1; i < xs.length; i++) expect((xs[i] ?? 0) - (xs[i - 1] ?? 0)).toBeGreaterThanOrEqual(90);
+  });
+
+  it('outlines the hole of a missing file between its neighbours', () => {
+    const c = buildCoverage(CHUNKS, ANOMALIES);
+    const hole = c?.missing[0];
+    expect(hole?.start).toBe(CHUNKS[11]?.last_ts_us);
+    expect(hole?.end).toBe(CHUNKS[12]?.first_ts_us);
+  });
+});
+
 describe('anomaly texts', () => {
   it('translates known codes and falls back for unknown ones', () => {
     for (const code of [
@@ -166,7 +220,7 @@ describe('Sources view', () => {
     );
 
     const chunkTable = screen.getByRole('table', { name: 'Chunks of the session' });
-    expect(timeline).toHaveAttribute('aria-details', chunkTable.parentElement?.parentElement?.id ?? 'missing');
+    expect(document.getElementById(timeline.getAttribute('aria-details') ?? 'missing')).toContainElement(chunkTable);
     expect(within(chunkTable).getAllByRole('row')).toHaveLength(12);
     // Middle truncation keeps the end of the name; the full path is the tooltip.
     const name = within(chunkTable).getByTitle('/captures/office/ring_00001_20261108.pcapng');

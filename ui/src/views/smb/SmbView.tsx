@@ -304,7 +304,7 @@ function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDe
       id: 'name',
       header: t('views.smb.announce.server'),
       accessorFn: (a) => a.server_name,
-      size: 170,
+      size: 160,
       meta: { card: 'title' },
       cell: ({ row }) => <Name announce={row.original} />,
     },
@@ -318,7 +318,7 @@ function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDe
       id: 'destination',
       header: t('views.smb.announce.destination'),
       accessorFn: (a) => a.dst_name,
-      size: 130,
+      size: 150,
       cell: ({ row }) => (
         <span data-testid="truncatable" className="block truncate font-mono text-meta" title={visibleText(row.original.dst_name)}>
           <CaptureText value={row.original.dst_name} />
@@ -329,7 +329,7 @@ function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDe
       id: 'os',
       header: t('views.smb.announce.os'),
       accessorFn: (a) => a.os_label,
-      size: 150,
+      size: 140,
       cell: ({ row }) => {
         const a = row.original;
         return (

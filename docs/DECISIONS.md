@@ -223,7 +223,7 @@ acceptée : la remplacer par une nouvelle qui la référence.
     courant ou précédent) et échoue sans base valide : une release ne part jamais sans base. L'état est exposé par `GET /server-info` (`geoip.status`
     `available|missing|invalid`, `built_at_us`), qui est authentifié et décrit déjà la configuration du
     serveur. `/health` reste une sonde de vivacité sans E/S et sans authentification. Le fichier n'est
-    rouvert que si sa taille ou sa date change ;
+    rouvert que si sa taille, sa date, son inode ou l'empreinte de ses extrémités change (ADR-015) ;
   - capabilities : `dialog:allow-open` et `opener:allow-open-path`, ce dernier limité à
     `$LOCALDATA/NetSift/exports`. `core:default` est retiré : l'UI n'appelle que ses propres commandes ;
   - `allow_any_path: true`, car les chemins viennent du dialogue natif. `max_imports` vaut 1 jusqu'à
@@ -391,7 +391,11 @@ acceptée : la remplacer par une nouvelle qui la référence.
   - rechargement à chaud : l'API garde la base chargée (`Arc<GeoDb>`) et la remplace après une
     installation ; chaque import reçoit au démarrage la base du moment (`AnalyzerConfig::geo`) et la
     garde jusqu'à sa fin. Un fichier remplacé hors de l'application est détecté par taille, date de
-    modification et inode (Unix) ;
+    modification, inode (Unix) et, depuis P7.4, une empreinte bornée de son contenu (64 Kio au début et à la fin,
+    où sont les métadonnées d'une base MaxMind) : sous Windows (pas d'inode en `std` stable) comme pour un
+    fichier réécrit sur place, un remplacement de même taille et de même date est vu. Une coupure en cours de
+    corps d'un téléchargement échoue comme un autre échec de transfert (`geoip-download-failed`, ancienne
+    base intacte, aucun fichier temporaire) ;
   - une seule mise à jour à la fois (409 `geoip-update-running`), routes refusées en `--read-only`,
     erreurs `problem+json` sans chemin ni détail interne (`geoip-download-failed`, `geoip-invalid`,
     `geoip-too-large`), progression par `GET /api/v1/geoip/update`.

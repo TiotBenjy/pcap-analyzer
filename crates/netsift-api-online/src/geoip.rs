@@ -6,7 +6,9 @@
 //!   bundle. The loaded database is kept in memory and shared with the imports (`Arc<GeoDb>`).
 //! - Hot reload: an update swaps the shared database once the new file is installed; imports
 //!   started afterwards use it, a running import keeps the one it started with. A file replaced
-//!   behind the server's back is noticed by its size, modification time and (Unix) inode.
+//!   behind the server's back is noticed by its size, modification time, inode (Unix) and a
+//!   bounded fingerprint of its content ([`FINGERPRINT_BYTES`] at each end: Windows has no inode
+//!   in stable `std`, and a file rewritten in place keeps its inode).
 //! - One update at a time; a refused file never replaces the current one (`netsift_geo::install`).
 //! - Freshness (`GET /geoip/status`, [`freshness`]): month of the database in use against the
 //!   current month, and the startup check of download.db-ip.com when the user enabled it.
@@ -48,8 +50,12 @@ pub(crate) fn month_record_path(user: &Path) -> PathBuf {
     user.with_extension("month")
 }
 
-/// Size, modification time and inode (0 where unknown) of a database file.
-type Stamp = (u64, Option<SystemTime>, u64);
+/// Size, modification time, inode (0 where unknown) and content fingerprint of a database file.
+type Stamp = (u64, Option<SystemTime>, u64, u64);
+
+/// Bytes hashed at the start and at the end of a database file by [`stamp`]: the end holds the
+/// metadata of a `MaxMind` database (build date, type), the start its first search tree nodes.
+pub(crate) const FINGERPRINT_BYTES: u64 = 64 * 1024;
 /// Stamps of the user file and of the bundled one.
 type Key = (Option<Stamp>, Option<Stamp>);
 
@@ -298,7 +304,7 @@ fn install_error(e: GeoError) -> ApiError {
     }
 }
 
-fn info(db: &GeoDb, source: GeoipSource, (size, modified, _): Stamp) -> GeoipInfo {
+fn info(db: &GeoDb, source: GeoipSource, (size, modified, _, _): Stamp) -> GeoipInfo {
     GeoipInfo {
         status: GeoipStatus::Available,
         source: Some(source),
@@ -320,8 +326,35 @@ fn stamp(path: &Path) -> Option<Stamp> {
     let inode = std::os::unix::fs::MetadataExt::ino(&meta);
     #[cfg(not(unix))]
     let inode = 0;
-    meta.is_file()
-        .then(|| (meta.len(), meta.modified().ok(), inode))
+    if !meta.is_file() {
+        return None;
+    }
+    // Unreadable now: a stamp all the same (the loading reports it), never equal to a readable one.
+    let print = fingerprint(path, meta.len()).unwrap_or(u64::MAX);
+    Some((meta.len(), meta.modified().ok(), inode, print))
+}
+
+/// Hash of the first and last [`FINGERPRINT_BYTES`] of a file of `len` bytes (at most 128 KiB
+/// read, whatever its size): a replacement of the same size and modification time, which keeps
+/// the inode or has none (Windows), still changes the key. Stable within the process only.
+pub(crate) fn fingerprint(path: &Path, len: u64) -> std::io::Result<u64> {
+    use std::hash::{Hash as _, Hasher as _};
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let mut file = std::fs::File::open(path)?;
+    let head_len = len.min(FINGERPRINT_BYTES);
+    let mut head = Vec::new();
+    (&mut file).take(head_len).read_to_end(&mut head)?;
+    let tail_start = len.saturating_sub(FINGERPRINT_BYTES).max(head_len);
+    let mut tail = Vec::new();
+    if tail_start < len {
+        file.seek(SeekFrom::Start(tail_start))?;
+        file.take(len - tail_start).read_to_end(&mut tail)?;
+    }
+    let mut h = std::hash::DefaultHasher::new();
+    len.hash(&mut h);
+    head.hash(&mut h);
+    tail.hash(&mut h);
+    Ok(h.finish())
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

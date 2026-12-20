@@ -9,9 +9,16 @@
 //! by their analyzer (`put_blob`: TLS certificates) are not charged. Once it is spent, `put` returns `None` and the analyzers keep the metadata without
 //! content. Which objects are stored then depends on the shard timing: the import is only
 //! independent of the number of shards while the budget lasts.
+//!
+//! Durability: a blob's content is flushed to the disk (`sync_data`) before its temporary file is
+//! renamed to its digest, so that after a power loss a blob name never holds partial content. The
+//! directories that received new names are synced once, when the shard ends ([`BlobWriter::finish`],
+//! Unix only: Windows cannot open a directory for this): a name lost by a crash before then is an
+//! object without content (404 on download), never a wrong one.
 
-use std::collections::HashSet;
-use std::path::PathBuf;
+use std::collections::{BTreeSet, HashSet};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -67,6 +74,9 @@ pub(crate) struct BlobWriter {
     warned_budget: bool,
     /// Digests of the blobs this shard wrote or found (bounded: cleared when full).
     known: HashSet<[u8; 32]>,
+    /// Directories where this shard renamed a blob since the last [`BlobWriter::finish`] (at most
+    /// the 256 `blobs/<aa>/` directories and `blobs/`).
+    renamed_in: BTreeSet<PathBuf>,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -89,6 +99,19 @@ impl BlobWriter {
             warned: false,
             warned_budget: false,
             known: HashSet::new(),
+            renamed_in: BTreeSet::new(),
+        }
+    }
+
+    /// Syncs the directories that received blobs, so that their names survive a power loss.
+    /// Called once the shard has written its last blob; failures are only logged (the blobs are
+    /// there, their names may not survive a crash).
+    pub(crate) fn finish(&mut self) {
+        for dir in std::mem::take(&mut self.renamed_in) {
+            if let Err(e) = sync_dir(&dir) {
+                tracing::warn!(shard = self.shard, "cannot sync a blob directory: {e}");
+                break;
+            }
         }
     }
 
@@ -156,7 +179,7 @@ impl BlobWriter {
             self.shard,
             self.seq
         ));
-        if let Err(e) = std::fs::write(&tmp, data) {
+        if let Err(e) = write_synced(&tmp, data) {
             // A partial temporary file (disk full) must not stay behind.
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
@@ -168,7 +191,34 @@ impl BlobWriter {
             if !path.is_file() {
                 return Err(e);
             }
+            return Ok(());
         }
+        if !self.renamed_in.contains(parent) {
+            self.renamed_in.insert(parent.to_path_buf());
+            // `blobs/` holds the entry of `<aa>/`, which may be new.
+            self.renamed_in.insert(self.dir.as_ref().clone());
+        }
+        Ok(())
+    }
+}
+
+/// Writes `data` to a new file `path` and flushes it to the disk before returning.
+fn write_synced(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(data)?;
+    file.sync_data()
+}
+
+/// Flushes the entries of directory `dir` to the disk (no-op where a directory cannot be
+/// opened as a file).
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::fs::File::open(dir)?.sync_all()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
         Ok(())
     }
 }
@@ -198,6 +248,31 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert_eq!(a.put(b"certificate", true), Some(r1));
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn syncs_the_directories_that_received_blobs_once() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = Arc::new(tmp.path().join("blobs"));
+        let mut w = BlobWriter::new(Arc::clone(&dir), Arc::new(BlobBudget::new(u64::MAX)), 0);
+        let r = w.put(b"first", true).unwrap();
+        w.put(b"second", true).unwrap();
+        let name = r.to_hex();
+        assert!(w.renamed_in.contains(&dir.join(&name[..2])));
+        assert!(w.renamed_in.contains(dir.as_ref()));
+        assert!(w.renamed_in.len() <= 3, "{:?}", w.renamed_in);
+        w.finish();
+        assert!(w.renamed_in.is_empty());
+        // Content flushed and renamed: the blob reads back whole.
+        assert_eq!(
+            std::fs::read(dir.join(&name[..2]).join(&name)).unwrap(),
+            b"first"
+        );
+        // A directory removed meanwhile is only logged.
+        w.put(b"third", true).unwrap();
+        std::fs::remove_dir_all(dir.as_ref()).unwrap();
+        w.finish();
+        assert!(w.renamed_in.is_empty());
     }
 
     #[test]

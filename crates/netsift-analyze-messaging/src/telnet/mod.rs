@@ -653,10 +653,12 @@ impl Analyzer<MessagingRecord> for TelnetAnalyzer {
         if side == CLIENT {
             session.new_segment = true;
         }
-        // One decoded byte appends at most one byte of transcript, which never exceeds
-        // `MAX_BYTES`: what this segment may need, if the other shards left it. What it did not
-        // use goes back at once (two atomic operations per segment): an idle shard holds nothing.
-        self.pool.top_up(data.len().min(MAX_BYTES));
+        // One byte of the segment appends at most two bytes of transcript (a client control
+        // character is written `^C`; a byte the decoder held back from the previous segment, a
+        // split `IAC IAC`, only completes one), and a transcript never exceeds `MAX_BYTES`: what
+        // this segment may need, if the other shards left it. What it did not use goes back at
+        // once (two atomic operations per segment): an idle shard holds nothing.
+        self.pool.top_up(data.len().saturating_mul(2).min(MAX_BYTES));
         let budget = self.pool.held_mut();
         decoder.feed(data, &mut |event| {
             session.event(side, event, ctx.ts_ns, budget, out);

@@ -608,6 +608,25 @@ fn drive(segments: &[(bool, u64, &[u8])]) -> (TelnetSession, Vec<Credential>) {
     (session.unwrap(), creds)
 }
 
+/// A client control character is written on two bytes (`^C`): a segment of one key reserves
+/// enough of the budget for it, whatever is left in the budget shared by the shards.
+#[test]
+fn a_control_key_alone_in_its_segment_is_written_whole() {
+    let (alone, _) = drive(&[(false, 0, b"$ "), (true, 0, b"\x03"), (true, 0, b"\r\n")]);
+    assert!(!alone.truncated);
+    assert_eq!(visible(&alone), "$ ^C\n");
+    let (typed, _) = drive(&[
+        (false, 0, b"$ "),
+        (true, 0, b"l"),
+        (true, 0, b"s"),
+        (true, 0, b"\x03"),
+        (true, 0, b"ls\x03"),
+        (true, 0, b"\x03\x03"),
+    ]);
+    assert!(!typed.truncated);
+    assert_eq!(visible(&typed), "$ ls^Cls^C^C^C");
+}
+
 #[test]
 fn a_server_gap_keeps_the_password_being_typed() {
     let (session, creds) = drive(&[

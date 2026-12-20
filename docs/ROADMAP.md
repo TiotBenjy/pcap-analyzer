@@ -706,7 +706,7 @@ de sa taille. Ordre : P6.5 et P6.6b en parallèle, puis P6.6a, puis P6.7.
 
 ### Vague 6.D — Finition de l'UI (après 6.A, relue par `ui-reviewer`)
 
-- [ ] **P6.12** `fix/ui-mobile` — Défauts à 375 et 768 px relevés par les revues : défilements imbriqués, tableaux
+- [x] **P6.12** `fix/ui-mobile` — Défauts à 375 et 768 px relevés par les revues : défilements imbriqués, tableaux
       faits main (DNS, Open Ports, Servers, SMB, Credentials) en mode cartes de `DataTable`, frise des chunks lisible et
       trou d'un fichier manquant visible, détails qui défilent dans la liste (SSDP, SIP), placeholders et badges coupés.
       Relevés précis : tableau des conversations sans indice de défilement à 375/768 px (P3.4, 2026-11-08) ; IP/port
@@ -716,7 +716,14 @@ de sa taille. Ordre : P6.5 et P6.6b en parallèle, puis P6.6a, puis P6.7.
       de la pastille de plage jamais capturé à 375 px, colonne Rôles SMB étroite à 768 px (P5.2a, 2026-11-22) ;
       StatCards sur 2 colonnes à 375 px (P5.4, 2026-11-22) ; `<pre>` brut de SSDP encore en `max-h` (défilement
       imbriqué, P5.6, 2026-11-23).
-- [ ] **P6.13** `fix/ui-consistency` — Une seule forme de la mention « Session entière » (y compris Credentials et
+      Fusionnée le 2026-12-20 : indice de défilement horizontal des tableaux, cartes compactes sans tri sous md, SMB et
+      hôtes d'Open Ports sur `DataTable`, détails sans défilement imbriqué, frise des chunks à trous raccourcis et
+      fichier manquant visible, contrôle automatique des placeholders dans les captures. Écartés : StatCards sur
+      2 colonnes à 375 px (exception écrite) ; paires DNS, Servers et chemins Credentials restés faits main (lignes
+      dépliables). Suivis : liste de cartes qui passe dans une boîte à défilement au-delà de 200 cartes sous md (perte
+      de position, virtualiser contre `#main`) ; `ExpandableList` virtualisée à 768 px et plus (au-delà de 25 lignes)
+      encore défilée dans son panneau.
+- [x] **P6.13** `fix/ui-consistency` — Une seule forme de la mention « Session entière » (y compris Credentials et
       Open Ports) ; pastille de `Badge` visible sur une rangée dépliée ; couleurs distinctes SMB/NetBIOS et DNS/DHCP ;
       voile des dialogues visible en sombre ; « Captures » hors de l'intitulé « Session » de la barre latérale ;
       alignement des cartes de Paramètres ; libellé de `StatCard` tronqué avec infobulle. Après P6.12.
@@ -732,6 +739,13 @@ de sa taille. Ordre : P6.5 et P6.6b en parallèle, puis P6.6a, puis P6.7.
       colonne « Last seen » de Servers hors de la plage (P6.9) ; entrée active de la barre latérale non défilée en vue
       pour les vues du bas de la liste ; « Administrées localement » au pluriel sous une seule MAC
       (`ui/src/i18n/macAddress.ts`, `ethernet.i18n.ts`) ; lignes avec badge « Local » plus hautes d'environ 4 px (P5.10).
+      Fusionnée le 2026-12-20 : palette commune (familles de teintes, `rankColor`, jamais deux séries de même couleur),
+      légende d'adresses partagée, forme unique « Session entière », total des donuts, recherche `q` de Servers (API) et
+      dates des preuves coupées à la plage, entrée active de la barre latérale défilée en vue. Écarté : listes natives
+      de Pictures (motif documenté). Suivis : pliage de casse ASCII de la recherche Servers et Hosts (`lower()` SQLite)
+      et recherche sur le JSON brut des noms ; message « aucun résultat » de Servers générique ; nom de certificat
+      encore court dans TLS à 1280 px ; nom et période tronqués dans Captures à 1280 px (fr) ; commentaire SMB tronqué
+      sous plage ; `WholeSessionHeader` centré au-dessus de valeurs alignées ; commit 73a9ad2 qui ne compile pas seul.
 
 ### Non planifié (reliquat du tri P6.0)
 

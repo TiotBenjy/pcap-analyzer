@@ -1,5 +1,5 @@
 //! Message bodies: framing (length, chunked, until close), content decoding (gzip, deflate,
-//! brotli) with bounded output, and retention of the decoded bytes under a per-shard budget.
+//! brotli, stacked) with bounded output, and retention of the decoded bytes under a per-shard budget.
 
 use std::io::{self, Write};
 
@@ -443,84 +443,288 @@ impl Write for Sink {
     }
 }
 
-enum Decoder {
-    Identity,
-    /// `deflate` before its first byte: zlib-wrapped (RFC 9110) or raw (seen in practice).
-    Deflate,
-    Gzip(Box<flate2::write::MultiGzDecoder<Sink>>),
-    Zlib(Box<flate2::write::ZlibDecoder<Sink>>),
-    RawDeflate(Box<flate2::write::DeflateDecoder<Sink>>),
-    Brotli(Box<brotli_decompressor::DecompressorWriter<Sink>>),
-    /// Decoding stopped (error, limit, gap); the outcome is in `Collector::stopped`.
-    Stopped,
+/// Most content codings undone on one body (`Content-Encoding: gzip, br` is two). A body with
+/// more is kept as received (`not_decoded`).
+pub(crate) const MAX_CODINGS: usize = 3;
+
+/// One step of the decoding chain: a content decoder writing into the next step, or the sink.
+///
+/// The bytes written into a decoder step are counted (`fed`): the output of every intermediate
+/// decoder is bounded like the decoded body ([`HttpConfig::max_body_bytes`]) and checked against
+/// the decompression ratio, so that a stacked coding cannot hide a bomb inside an inner stream
+/// whose final output stays small.
+struct Stage {
+    kind: StageKind,
+    /// Bytes written into this decoder.
+    fed: u64,
+    /// Most bytes accepted by this decoder (`u64::MAX` for the outermost one, which reads the
+    /// wire).
+    limit: u64,
+    /// `limit` was reached.
+    over: bool,
 }
 
-impl std::fmt::Debug for Decoder {
+enum StageKind {
+    Sink(Sink),
+    /// `deflate` before its first byte: zlib-wrapped (RFC 9110) or raw (seen in practice).
+    Deflate(Box<Stage>),
+    Gzip(Box<flate2::write::MultiGzDecoder<Stage>>),
+    Zlib(Box<flate2::write::ZlibDecoder<Stage>>),
+    RawDeflate(Box<flate2::write::DeflateDecoder<Stage>>),
+    Brotli(Box<brotli_decompressor::DecompressorWriter<Stage>>),
+    /// Placeholder of a step whose content was moved out (writes fail).
+    Taken,
+}
+
+impl Default for Stage {
+    fn default() -> Self {
+        Self {
+            kind: StageKind::Taken,
+            fed: 0,
+            limit: 0,
+            over: false,
+        }
+    }
+}
+
+impl std::fmt::Debug for Stage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let name = match self {
-            Self::Identity => "identity",
-            Self::Deflate => "deflate",
-            Self::Gzip(_) => "gzip",
-            Self::Zlib(_) => "zlib",
-            Self::RawDeflate(_) => "raw-deflate",
-            Self::Brotli(_) => "brotli",
-            Self::Stopped => "stopped",
+        let (name, next) = match &self.kind {
+            StageKind::Sink(_) => ("sink", None),
+            StageKind::Deflate(next) => ("deflate", Some(&**next)),
+            StageKind::Gzip(d) => ("gzip", Some(d.get_ref())),
+            StageKind::Zlib(d) => ("zlib", Some(d.get_ref())),
+            StageKind::RawDeflate(d) => ("raw-deflate", Some(d.get_ref())),
+            StageKind::Brotli(d) => ("brotli", Some(d.get_ref())),
+            StageKind::Taken => ("taken", None),
         };
-        f.write_str(name)
+        match next {
+            Some(next) => write!(f, "{name} > {next:?}"),
+            None => f.write_str(name),
+        }
+    }
+}
+
+impl Stage {
+    fn sink(sink: Sink) -> Self {
+        Self {
+            kind: StageKind::Sink(sink),
+            fed: 0,
+            limit: u64::MAX,
+            over: false,
+        }
+    }
+
+    /// A decoder of `coding` writing into `next`.
+    fn decoder(coding: Coding, next: Self, limit: u64) -> Self {
+        let kind = match coding {
+            Coding::Gzip => StageKind::Gzip(Box::new(flate2::write::MultiGzDecoder::new(next))),
+            Coding::Deflate => StageKind::Deflate(Box::new(next)),
+            Coding::Brotli => StageKind::Brotli(Box::new(
+                brotli_decompressor::DecompressorWriter::new(next, BROTLI_BUFFER),
+            )),
+        };
+        Self {
+            kind,
+            fed: 0,
+            limit,
+            over: false,
+        }
+    }
+
+    fn is_sink(&self) -> bool {
+        matches!(self.kind, StageKind::Sink(_))
+    }
+
+    fn next_mut(&mut self) -> Option<&mut Self> {
+        match &mut self.kind {
+            StageKind::Deflate(next) => Some(next),
+            StageKind::Gzip(d) => Some(d.get_mut()),
+            StageKind::Zlib(d) => Some(d.get_mut()),
+            StageKind::RawDeflate(d) => Some(d.get_mut()),
+            StageKind::Brotli(d) => Some(d.get_mut()),
+            StageKind::Sink(_) | StageKind::Taken => None,
+        }
+    }
+
+    fn sink_mut(&mut self) -> Option<&mut Sink> {
+        match &mut self.kind {
+            StageKind::Sink(sink) => Some(sink),
+            StageKind::Deflate(next) => next.sink_mut(),
+            StageKind::Gzip(d) => d.get_mut().sink_mut(),
+            StageKind::Zlib(d) => d.get_mut().sink_mut(),
+            StageKind::RawDeflate(d) => d.get_mut().sink_mut(),
+            StageKind::Brotli(d) => d.get_mut().sink_mut(),
+            StageKind::Taken => None,
+        }
+    }
+
+    /// Moves the sink out of the chain (the decoders are dropped).
+    fn into_sink(mut self) -> Option<Sink> {
+        match std::mem::replace(&mut self.kind, StageKind::Taken) {
+            StageKind::Sink(sink) => Some(sink),
+            StageKind::Deflate(next) => next.into_sink(),
+            StageKind::Gzip(mut d) => std::mem::take(d.get_mut()).into_sink(),
+            StageKind::Zlib(mut d) => std::mem::take(d.get_mut()).into_sink(),
+            StageKind::RawDeflate(mut d) => std::mem::take(d.get_mut()).into_sink(),
+            StageKind::Brotli(mut d) => std::mem::take(d.get_mut()).into_sink(),
+            StageKind::Taken => None,
+        }
+    }
+
+    /// A size bound was reached: the sink's (decoded body) or an intermediate decoder's.
+    fn truncated(&mut self) -> bool {
+        if let StageKind::Sink(sink) = &self.kind {
+            return sink.truncated;
+        }
+        self.over || self.next_mut().is_some_and(Self::truncated)
+    }
+
+    /// Most bytes produced by one decoder of the chain (written into the next step).
+    fn largest_output(&mut self) -> u64 {
+        if let StageKind::Sink(sink) = &self.kind {
+            return sink.total;
+        }
+        match self.next_mut() {
+            Some(next) => {
+                let produced = if next.is_sink() { 0 } else { next.fed };
+                produced.max(next.largest_output())
+            }
+            None => 0,
+        }
+    }
+
+    /// Flushes every decoder, outermost first (each one's output reaches the next).
+    fn try_finish(&mut self) -> io::Result<()> {
+        match &mut self.kind {
+            StageKind::Sink(_) => return Ok(()),
+            StageKind::Taken => return Err(io::Error::other("detached decoder")),
+            // A deflate stream that never started: an empty body.
+            StageKind::Deflate(_) => {}
+            StageKind::Gzip(d) => d.try_finish()?,
+            StageKind::Zlib(d) => d.try_finish()?,
+            StageKind::RawDeflate(d) => d.try_finish()?,
+            StageKind::Brotli(d) => d.close()?,
+        }
+        self.next_mut().map_or(Ok(()), Self::try_finish)
+    }
+
+    /// Chooses the deflate flavour from the first bytes of its stream.
+    fn start_deflate(&mut self, first: &[u8]) {
+        let StageKind::Deflate(next) = std::mem::replace(&mut self.kind, StageKind::Taken) else {
+            return;
+        };
+        let zlib = match first {
+            [cmf, flg, ..] => {
+                cmf & 0x0F == 8
+                    && cmf >> 4 <= 7
+                    && (u16::from(*cmf) << 8 | u16::from(*flg)) % 31 == 0
+            }
+            [cmf] => cmf & 0x0F == 8 && cmf >> 4 <= 7,
+            [] => false,
+        };
+        self.kind = if zlib {
+            StageKind::Zlib(Box::new(flate2::write::ZlibDecoder::new(*next)))
+        } else {
+            StageKind::RawDeflate(Box::new(flate2::write::DeflateDecoder::new(*next)))
+        };
+    }
+}
+
+impl Write for Stage {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if let StageKind::Sink(sink) = &mut self.kind {
+            return sink.write(buf);
+        }
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let room = self.limit.saturating_sub(self.fed);
+        if room == 0 {
+            self.over = true;
+            return Err(io::Error::other("decoded size limit reached"));
+        }
+        let accepted = buf.get(..take(room, buf.len())).unwrap_or_default();
+        if matches!(self.kind, StageKind::Deflate(_)) {
+            self.start_deflate(accepted);
+        }
+        let used = match &mut self.kind {
+            StageKind::Gzip(d) => d.write(accepted)?,
+            StageKind::Zlib(d) => d.write(accepted)?,
+            StageKind::RawDeflate(d) => d.write(accepted)?,
+            StageKind::Brotli(d) => d.write(accepted)?,
+            StageKind::Sink(_) | StageKind::Deflate(_) | StageKind::Taken => {
+                return Err(io::Error::other("detached decoder"));
+            }
+        };
+        self.fed = self.fed.saturating_add(used as u64);
+        Ok(used)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Coding {
-    Identity,
     Gzip,
     Deflate,
     Brotli,
+}
+
+/// The content codings to undo, from a `Content-Encoding` value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Codings {
+    /// Nothing to undo (absent, empty or `identity` only).
+    Identity,
+    /// In the order they were applied (the first one listed is undone last).
+    Decode(Vec<Coding>),
+    /// An unknown coding, or more than [`MAX_CODINGS`]: the body is kept as received.
     Unsupported,
 }
 
-/// The content coding to undo, from a `Content-Encoding` value. Only one coding is decoded;
-/// stacked codings are left encoded.
-fn coding(value: Option<&str>) -> Coding {
+fn codings(value: Option<&str>) -> Codings {
     let Some(value) = value else {
-        return Coding::Identity;
+        return Codings::Identity;
     };
-    let mut codings = value
+    let mut found = Vec::new();
+    for c in value
         .split(',')
         .map(str::trim)
-        .filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case("identity"));
-    let (Some(first), None) = (codings.next(), codings.next()) else {
-        return if value.split(',').all(|c| {
-            let c = c.trim();
-            c.is_empty() || c.eq_ignore_ascii_case("identity")
-        }) {
-            Coding::Identity
-        } else {
-            Coding::Unsupported
-        };
-    };
-    match first.to_ascii_lowercase().as_str() {
-        "gzip" | "x-gzip" => Coding::Gzip,
-        "deflate" => Coding::Deflate,
-        "br" => Coding::Brotli,
-        _ => Coding::Unsupported,
+        .filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case("identity"))
+    {
+        if found.len() >= MAX_CODINGS {
+            return Codings::Unsupported;
+        }
+        found.push(match c.to_ascii_lowercase().as_str() {
+            "gzip" | "x-gzip" => Coding::Gzip,
+            "deflate" => Coding::Deflate,
+            "br" => Coding::Brotli,
+            _ => return Codings::Unsupported,
+        });
+    }
+    if found.is_empty() {
+        Codings::Identity
+    } else {
+        Codings::Decode(found)
     }
 }
 
 /// Decodes a body and keeps the decoded bytes, within the limits of [`HttpConfig`].
 #[derive(Debug)]
 struct Collector {
-    decoder: Decoder,
-    /// The sink, while no decoder owns it (identity, before a deflate stream starts, stopped).
-    sink: Option<Sink>,
+    /// The content decoders, outermost first, ending in the sink; the sink alone when the body
+    /// is not decoded (identity, unsupported coding) or decoding stopped.
+    chain: Stage,
     /// Encoded bytes written so far.
     encoded: u64,
     /// Why decoding stopped, when it did.
     stopped: Option<BodyState>,
-    /// A decoder slot of [`Shared::decoders`] is held.
-    slot: bool,
-    /// A slot of [`Shared::brotli`] is held.
-    brotli_slot: bool,
+    /// Slots of [`Shared::decoders`] held (one per decoder of the chain).
+    slots: usize,
+    /// Slots of [`Shared::brotli`] held.
+    brotli_slots: usize,
 }
 
 struct Decoded {
@@ -544,64 +748,52 @@ impl Collector {
             ),
         };
         let mut c = Self {
-            decoder: Decoder::Identity,
-            sink: None,
+            chain: Stage::sink(sink),
             encoded: 0,
             stopped: None,
-            slot: false,
-            brotli_slot: false,
+            slots: 0,
+            brotli_slots: 0,
         };
-        let kind = coding(encoding);
-        if kind == Coding::Identity {
-            c.sink = Some(sink);
-            return c;
-        }
-        let no_brotli = kind == Coding::Brotli && shared.brotli >= config.max_brotli_decoders;
-        if kind == Coding::Unsupported || no_brotli || shared.decoders >= config.max_decoders {
-            // Kept as received.
-            c.sink = Some(sink);
+        let list = match codings(encoding) {
+            Codings::Identity => return c,
+            Codings::Decode(list) => list,
+            Codings::Unsupported => {
+                // Kept as received.
+                c.stopped = Some(BodyState::NotDecoded);
+                return c;
+            }
+        };
+        let brotli = list.iter().filter(|k| **k == Coding::Brotli).count();
+        let no_brotli = shared.brotli.saturating_add(brotli) > config.max_brotli_decoders;
+        if no_brotli || shared.decoders.saturating_add(list.len()) > config.max_decoders {
             c.stopped = Some(BodyState::NotDecoded);
             return c;
         }
-        shared.decoders = shared.decoders.saturating_add(1);
-        c.slot = true;
-        if kind == Coding::Brotli {
-            shared.brotli = shared.brotli.saturating_add(1);
-            c.brotli_slot = true;
+        shared.decoders = shared.decoders.saturating_add(list.len());
+        shared.brotli = shared.brotli.saturating_add(brotli);
+        c.slots = list.len();
+        c.brotli_slots = brotli;
+        // The first coding listed was applied first: its decoder is the last before the sink.
+        let last = list.len().saturating_sub(1);
+        for (i, coding) in list.into_iter().enumerate() {
+            let limit = if i == last {
+                u64::MAX
+            } else {
+                config.max_body_bytes
+            };
+            let next = std::mem::take(&mut c.chain);
+            c.chain = Stage::decoder(coding, next, limit);
         }
-        c.decoder = match kind {
-            Coding::Gzip => Decoder::Gzip(Box::new(flate2::write::MultiGzDecoder::new(sink))),
-            Coding::Brotli => Decoder::Brotli(Box::new(
-                brotli_decompressor::DecompressorWriter::new(sink, BROTLI_BUFFER),
-            )),
-            _ => {
-                c.sink = Some(sink);
-                Decoder::Deflate
-            }
-        };
         c
-    }
-
-    fn sink_mut(&mut self) -> Option<&mut Sink> {
-        match &mut self.decoder {
-            Decoder::Gzip(d) => Some(d.get_mut()),
-            Decoder::Zlib(d) => Some(d.get_mut()),
-            Decoder::RawDeflate(d) => Some(d.get_mut()),
-            Decoder::Brotli(d) => Some(d.get_mut()),
-            Decoder::Identity | Decoder::Deflate | Decoder::Stopped => self.sink.as_mut(),
-        }
     }
 
     fn write(&mut self, data: &[u8], shared: &mut Shared) {
         if data.is_empty() {
             return;
         }
-        if let Decoder::Deflate = self.decoder {
-            self.start_deflate(data);
-        }
         self.encoded = self.encoded.saturating_add(data.len() as u64);
         let available = shared.available();
-        let Some(sink) = self.sink_mut() else {
+        let Some(sink) = self.chain.sink_mut() else {
             return;
         };
         sink.allowance = available;
@@ -609,36 +801,30 @@ impl Collector {
         // Not decoded (identity, unsupported coding) or decoding stopped: raw bytes are only
         // counted while nothing went wrong.
         let raw_ok = self.stopped.is_none() || self.stopped == Some(BodyState::NotDecoded);
-        let result = match &mut self.decoder {
-            Decoder::Gzip(d) => d.write_all(data),
-            Decoder::Zlib(d) => d.write_all(data),
-            Decoder::RawDeflate(d) => d.write_all(data),
-            Decoder::Brotli(d) => d.write_all(data),
-            Decoder::Identity | Decoder::Stopped | Decoder::Deflate => match self.sink.as_mut() {
-                Some(sink) if raw_ok => sink.write_all(data),
-                _ => Ok(()),
-            },
+        let result = if self.chain.is_sink() && !raw_ok {
+            Ok(())
+        } else {
+            self.chain.write_all(data)
         };
-        let (added, total, truncated) = self
-            .sink_mut()
-            .map_or((0, 0, false), |s| (s.added, s.total, s.truncated));
+        let added = self.chain.sink_mut().map_or(0, |s| s.added);
         shared.retained = shared.retained.saturating_add(added);
         if result.is_err() {
-            self.stop(
-                if truncated {
-                    BodyState::Truncated
-                } else {
-                    BodyState::DecodeError
-                },
-                shared,
-            );
-        } else if total > RATIO_CHECK_MIN
-            && total
-                > self
-                    .encoded
-                    .saturating_mul(shared.config.max_decompression_ratio)
-        {
-            self.stop(BodyState::Bomb, shared);
+            let reason = if self.chain.truncated() {
+                BodyState::Truncated
+            } else {
+                BodyState::DecodeError
+            };
+            self.stop(reason, shared);
+        } else if !self.chain.is_sink() {
+            let produced = self.chain.largest_output();
+            if produced > RATIO_CHECK_MIN
+                && produced
+                    > self
+                        .encoded
+                        .saturating_mul(shared.config.max_decompression_ratio)
+            {
+                self.stop(BodyState::Bomb, shared);
+            }
         }
         self.settle(shared);
     }
@@ -648,7 +834,7 @@ impl Collector {
     /// stopped being kept whole (budget, size, gap) or being decoded (it cannot be an object).
     fn settle(&mut self, shared: &mut Shared) {
         let stopped = self.stopped.is_some();
-        let Some(sink) = self.sink_mut() else {
+        let Some(sink) = self.chain.sink_mut() else {
             return;
         };
         if sink.sniff && sink.data.len() >= SNIFF_BYTES {
@@ -669,94 +855,51 @@ impl Collector {
         }
     }
 
-    fn start_deflate(&mut self, first: &[u8]) {
-        let Some(sink) = self.sink.take() else {
-            self.decoder = Decoder::Stopped;
-            return;
-        };
-        let zlib = match first {
-            [cmf, flg, ..] => {
-                cmf & 0x0F == 8
-                    && cmf >> 4 <= 7
-                    && (u16::from(*cmf) << 8 | u16::from(*flg)) % 31 == 0
-            }
-            [cmf] => cmf & 0x0F == 8 && cmf >> 4 <= 7,
-            [] => false,
-        };
-        self.decoder = if zlib {
-            Decoder::Zlib(Box::new(flate2::write::ZlibDecoder::new(sink)))
-        } else {
-            Decoder::RawDeflate(Box::new(flate2::write::DeflateDecoder::new(sink)))
-        };
-    }
-
     /// Stops decoding for good and keeps the output produced so far.
     fn stop(&mut self, reason: BodyState, shared: &mut Shared) {
         if self.stopped.is_none() || self.stopped == Some(BodyState::NotDecoded) {
             self.stopped = Some(reason);
         }
-        let decoder = std::mem::replace(&mut self.decoder, Decoder::Stopped);
-        let sink = match decoder {
-            Decoder::Gzip(mut d) => Some(std::mem::take(d.get_mut())),
-            Decoder::Zlib(mut d) => Some(std::mem::take(d.get_mut())),
-            Decoder::RawDeflate(mut d) => Some(std::mem::take(d.get_mut())),
-            Decoder::Brotli(mut d) => Some(std::mem::take(d.get_mut())),
-            Decoder::Identity | Decoder::Deflate | Decoder::Stopped => None,
-        };
-        if let Some(sink) = sink {
-            self.sink = Some(sink);
+        if !self.chain.is_sink() {
+            let chain = std::mem::take(&mut self.chain);
+            self.chain = Stage::sink(chain.into_sink().unwrap_or_default());
         }
-        self.release_slot(shared);
+        self.release_slots(shared);
     }
 
-    fn release_slot(&mut self, shared: &mut Shared) {
-        if self.slot {
-            self.slot = false;
-            shared.decoders = shared.decoders.saturating_sub(1);
-        }
-        if self.brotli_slot {
-            self.brotli_slot = false;
-            shared.brotli = shared.brotli.saturating_sub(1);
-        }
+    fn release_slots(&mut self, shared: &mut Shared) {
+        shared.decoders = shared.decoders.saturating_sub(self.slots);
+        shared.brotli = shared.brotli.saturating_sub(self.brotli_slots);
+        self.slots = 0;
+        self.brotli_slots = 0;
     }
 
     /// Bytes are missing: a compressed stream cannot go on, raw bytes stop being kept.
     fn interrupt(&mut self, shared: &mut Shared) {
-        match self.decoder {
-            Decoder::Identity => {
-                if let Some(s) = self.sink.as_mut() {
-                    s.keep = false;
-                }
+        if self.chain.is_sink() {
+            if let Some(s) = self.chain.sink_mut() {
+                s.keep = false;
             }
-            Decoder::Stopped => {}
-            _ => {
-                let state = self.stopped.unwrap_or(BodyState::Incomplete);
-                self.stop(state, shared);
-                self.stopped = Some(state);
-            }
+        } else {
+            let state = self.stopped.unwrap_or(BodyState::Incomplete);
+            self.stop(state, shared);
+            self.stopped = Some(state);
         }
         self.settle(shared);
     }
 
-    /// Flushes the decoder. `complete_input`: every encoded byte was received.
+    /// Flushes the decoders. `complete_input`: every encoded byte was received.
     fn finish(&mut self, complete_input: bool, shared: &mut Shared) -> Decoded {
         let available = shared.available();
-        if let Some(s) = self.sink_mut() {
+        if let Some(s) = self.chain.sink_mut() {
             s.allowance = available;
             s.added = 0;
         }
-        let flushed = match &mut self.decoder {
-            Decoder::Gzip(d) => Some(d.try_finish()),
-            Decoder::Zlib(d) => Some(d.try_finish()),
-            Decoder::RawDeflate(d) => Some(d.try_finish()),
-            Decoder::Brotli(d) => Some(d.close()),
-            Decoder::Identity | Decoder::Deflate | Decoder::Stopped => None,
-        };
-        let added = self.sink_mut().map_or(0, |s| s.added);
+        let flushed = (!self.chain.is_sink()).then(|| self.chain.try_finish());
+        let added = self.chain.sink_mut().map_or(0, |s| s.added);
         shared.retained = shared.retained.saturating_add(added);
         if let Some(Err(_)) = flushed {
-            let truncated = self.sink_mut().is_some_and(|s| s.truncated);
-            let reason = match (truncated, complete_input) {
+            let reason = match (self.chain.truncated(), complete_input) {
                 (true, _) => BodyState::Truncated,
                 (false, true) => BodyState::DecodeError,
                 (false, false) => BodyState::Incomplete,
@@ -765,7 +908,9 @@ impl Collector {
         } else {
             self.stop(self.stopped.unwrap_or(BodyState::Complete), shared);
         }
-        let sink = self.sink.take().unwrap_or_default();
+        let sink = std::mem::take(&mut self.chain)
+            .into_sink()
+            .unwrap_or_default();
         shared.retained = shared.retained.saturating_sub(sink.data.len());
         let state = match self.stopped {
             Some(BodyState::Complete) => None,
@@ -938,8 +1083,11 @@ mod tests {
         let (f, _) = read_all(Framing::Length(4), Some("zstd"), b"abcd", 100);
         assert_eq!(f.state, BodyState::NotDecoded);
         assert_eq!(f.data, b"abcd");
-        let (f, _) = read_all(Framing::Length(4), Some("gzip, br"), b"abcd", 100);
+        let (f, _) = read_all(Framing::Length(4), Some("gzip, zstd"), b"abcd", 100);
         assert_eq!(f.state, BodyState::NotDecoded);
+        assert_eq!(f.data, b"abcd");
+        let (f, _) = read_all(Framing::Length(4), Some("gzip, br"), b"abcd", 100);
+        assert_eq!(f.state, BodyState::DecodeError);
         let (f, _) = read_all(Framing::Length(4), Some("identity"), b"abcd", 100);
         assert_eq!(f.state, BodyState::Complete);
     }
@@ -1059,11 +1207,100 @@ mod tests {
 
     #[test]
     fn coding_parser() {
-        assert_eq!(coding(None), Coding::Identity);
-        assert_eq!(coding(Some(" GZIP ")), Coding::Gzip);
-        assert_eq!(coding(Some("identity, br")), Coding::Brotli);
-        assert_eq!(coding(Some("identity,")), Coding::Identity);
-        assert_eq!(coding(Some("compress")), Coding::Unsupported);
+        use Coding::{Brotli, Deflate, Gzip};
+        assert_eq!(codings(None), Codings::Identity);
+        assert_eq!(codings(Some(" GZIP ")), Codings::Decode(vec![Gzip]));
+        assert_eq!(codings(Some("identity, br")), Codings::Decode(vec![Brotli]));
+        assert_eq!(codings(Some("identity,")), Codings::Identity);
+        assert_eq!(codings(Some("compress")), Codings::Unsupported);
+        assert_eq!(
+            codings(Some("deflate, gzip,br")),
+            Codings::Decode(vec![Deflate, Gzip, Brotli])
+        );
+        assert_eq!(codings(Some("gzip, gzip, gzip, gzip")), Codings::Unsupported);
+    }
+
+    #[test]
+    fn stacked_codings_are_undone_in_reverse_order() {
+        let text = b"Stacked content codings, applied one after the other. ".repeat(40);
+        let mut raw = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+        raw.write_all(&text).unwrap();
+        let deflated = raw.finish().unwrap();
+        // `deflate, gzip, br`: deflate applied first, brotli last (on the wire).
+        let wire = brotli(&gzip(&deflated));
+        for step in [1, 5, 4096] {
+            let (f, _) = read_all(
+                Framing::Length(wire.len() as u64),
+                Some("deflate, gzip, br"),
+                &wire,
+                step,
+            );
+            assert_eq!(f.state, BodyState::Complete, "step {step}");
+            assert_eq!(f.data, text);
+            assert_eq!(f.decoded_len, text.len() as u64);
+        }
+        // Listed in the wrong order: the outer stream is not brotli.
+        let (f, _) = read_all(
+            Framing::Length(wire.len() as u64),
+            Some("br, gzip"),
+            &wire,
+            100,
+        );
+        assert_eq!(f.state, BodyState::DecodeError);
+        // More codings than undone: kept as received.
+        let (f, _) = read_all(
+            Framing::Length(wire.len() as u64),
+            Some("gzip, gzip, gzip, br"),
+            &wire,
+            100,
+        );
+        assert_eq!(f.state, BodyState::NotDecoded);
+        assert_eq!(f.decoded_len, wire.len() as u64);
+    }
+
+    #[test]
+    fn a_bomb_inside_an_inner_coding_is_stopped() {
+        // The inner stream is 100 000 empty gzip members (about 2 MB that decode to nothing),
+        // the outer gzip of it is a few kilobytes: only the intermediate output is large.
+        let inner = gzip(b"").repeat(100_000);
+        let wire = gzip(&inner);
+        assert!(wire.len() * 250 < inner.len());
+        let mut sh = shared();
+        let mut r = open(Framing::Length(wire.len() as u64), Some("gzip, gzip"), &mut sh);
+        r.feed(&wire, &mut sh);
+        let f = r.finish(true, &mut sh);
+        assert_eq!(f.state, BodyState::Bomb);
+        assert_eq!((sh.decoders, sh.retained), (0, 0));
+        // Ratio check off: the intermediate stream is cut at the body limit.
+        let mut sh = bomb_config(1024 * 1024, u64::MAX);
+        let mut r = open(Framing::Length(wire.len() as u64), Some("gzip, gzip"), &mut sh);
+        r.feed(&wire, &mut sh);
+        let f = r.finish(true, &mut sh);
+        assert_eq!(f.state, BodyState::Truncated);
+        assert_eq!(f.decoded_len, 0);
+        // The same stream decodes completely when allowed.
+        let mut sh = bomb_config(64 * 1024 * 1024, u64::MAX);
+        let mut r = open(Framing::Length(wire.len() as u64), Some("gzip, gzip"), &mut sh);
+        r.feed(&wire, &mut sh);
+        assert_eq!(r.finish(true, &mut sh).state, BodyState::Complete);
+    }
+
+    #[test]
+    fn stacked_codings_take_one_decoder_slot_each() {
+        let mut sh = Shared::new(HttpConfig {
+            max_decoders: 2,
+            max_brotli_decoders: 1,
+            ..HttpConfig::default()
+        });
+        let a = open(Framing::Length(8), Some("gzip, br"), &mut sh);
+        assert_eq!((sh.decoders, sh.brotli), (2, 1));
+        let b = open(Framing::Length(8), Some("gzip"), &mut sh);
+        assert_eq!(b.finish(true, &mut sh).state, BodyState::Incomplete);
+        a.discard(&mut sh);
+        assert_eq!((sh.decoders, sh.brotli), (0, 0));
+        let c = open(Framing::Length(8), Some("br, br"), &mut sh);
+        assert_eq!(sh.brotli, 0, "two brotli decoders over the bound of one");
+        c.discard(&mut sh);
     }
 
     #[test]

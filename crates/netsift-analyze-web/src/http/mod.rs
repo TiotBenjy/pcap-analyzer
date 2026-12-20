@@ -9,8 +9,10 @@
 //!   emitted at the end of the connection; a response whose request was not captured is emitted
 //!   alone.
 //! - **Bodies** (`body`): `Content-Length`, `Transfer-Encoding: chunked` or until the close;
-//!   content codings gzip, deflate (zlib or raw) and brotli decoded incrementally. Decoding stops
-//!   at [`HttpConfig::max_body_bytes`] (`truncated`) or when the decompression ratio exceeds
+//!   content codings gzip, deflate (zlib or raw) and brotli decoded incrementally, stacked ones
+//!   (`Content-Encoding: gzip, br`) undone in reverse order, at most `body::MAX_CODINGS`. Decoding
+//!   stops at [`HttpConfig::max_body_bytes`] (`truncated`, also for the output of an
+//!   intermediate decoder) or when the decompression ratio of any decoder of the chain exceeds
 //!   [`HttpConfig::max_decompression_ratio`] (`bomb`). Decoded bytes are kept within a shard-wide
 //!   budget ([`HttpConfig::max_retained_bytes`]), only to inspect the body when it ends.
 //! - **Gaps** (lost segments): inside a body of known length the framing survives (the body is

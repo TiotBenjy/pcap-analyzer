@@ -118,7 +118,7 @@ export const sourcesFr: typeof sourcesEn = {
     format: 'Format',
     state: 'État',
   },
-  codecTitle: 'Compression : {{codec}}',
+  codecTitle: 'Compression\u00a0: {{codec}}',
   codec: {
     none: 'Aucune',
     gzip: 'gzip',
@@ -153,6 +153,9 @@ export const sourcesFr: typeof sourcesEn = {
   summaryOther_one: '{{count}} autre anomalie',
   summaryOther_other: '{{count}} autres anomalies',
 };
+
+/** Codec names, written the same in every language (i18n.test.ts). */
+export const names = ['gzip', 'zstd'];
 
 export const texts = defineTexts(
   {

@@ -331,8 +331,8 @@ describe('Sources view', () => {
     ]);
     await i18n.changeLanguage('fr');
     try {
-      expect(await within(chunkTable).findByTitle('Compression : Aucune')).toBeInTheDocument();
-      expect(within(chunkTable).getByTitle('Compression : Inconnue')).toBeInTheDocument();
+      expect(await within(chunkTable).findByTitle(/^Compression\s: Aucune$/)).toBeInTheDocument();
+      expect(within(chunkTable).getByTitle(/^Compression\s: Inconnue$/)).toBeInTheDocument();
     } finally {
       await i18n.changeLanguage('en');
     }

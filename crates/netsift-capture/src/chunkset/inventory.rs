@@ -234,6 +234,9 @@ const NOT_REGULAR: &str = "not a regular file";
 /// Reason of a symbolic link skipped by [`resolves_inside`].
 pub const LINK_OUTSIDE: &str = "symbolic link to a file outside the folder";
 
+/// Reason of an entry skipped because the system opens its name as a device (Windows `COM1.pcap`).
+pub const DEVICE_NAME: &str = "name reserved for a device";
+
 /// True when `path` resolves (all symbolic links followed) to a location inside
 /// `canonical_root`, itself canonical. An inventory or a folder watch reads only those: a link
 /// in a folder of captures must not make the application read a file elsewhere, out of the
@@ -291,6 +294,11 @@ impl Walk {
                 }
             };
             let path = item.path();
+            // Joined to the folder path, the name would open a device, not the entry.
+            if crate::path::opens_as_device(&item.file_name()) {
+                self.skip(path, DEVICE_NAME);
+                continue;
+            }
             let file_type = match item.file_type() {
                 Ok(t) => t,
                 Err(e) => {

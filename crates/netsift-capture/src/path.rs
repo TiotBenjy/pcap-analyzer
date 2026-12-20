@@ -103,9 +103,16 @@ pub fn is_device_path(text: &str) -> bool {
     }
 }
 
+/// True when this platform opens a file named `name`, joined to a plain folder path, as a device:
+/// on Windows, a reserved name ([`reserved_name`]), such as `COM1.pcap` created on a share from
+/// another system. A folder listing (inventory, folder watch) skips such entries.
+pub fn opens_as_device(name: &std::ffi::OsStr) -> bool {
+    cfg!(windows) && reserved_name(&name.to_string_lossy())
+}
+
 /// A device name Windows reserves in a plain path (`CON`, `NUL.txt`, `com1 .pcap`, `AUX.`...):
 /// with or without extension, case ignored, trailing spaces and dots ignored.
-fn reserved_name(c: &str) -> bool {
+pub fn reserved_name(c: &str) -> bool {
     let stem = c
         .split('.')
         .next()
@@ -277,6 +284,18 @@ mod tests {
         }
         assert!(is_device_path(r"\\.\pipe\x"));
         assert!(!is_device_path(r"\\server\share"));
+    }
+
+    #[test]
+    fn reserved_names_are_devices_on_windows_only() {
+        for name in ["COM1.pcap", "nul", "Con.txt", "LPT1 .pcapng", "AUX."] {
+            assert!(reserved_name(name), "{name}");
+            assert_eq!(opens_as_device(std::ffi::OsStr::new(name)), cfg!(windows));
+        }
+        for name in ["COM10.pcap", "console.pcap", "a.con", "capture.pcap"] {
+            assert!(!reserved_name(name), "{name}");
+            assert!(!opens_as_device(std::ffi::OsStr::new(name)));
+        }
     }
 
     #[test]

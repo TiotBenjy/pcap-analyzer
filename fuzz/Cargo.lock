@@ -739,6 +739,7 @@ dependencies = [
  "ruzstd",
  "sha2",
  "thiserror",
+ "tracing",
  "twox-hash",
 ]
 

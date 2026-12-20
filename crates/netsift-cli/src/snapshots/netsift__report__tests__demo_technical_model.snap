@@ -168,7 +168,7 @@ expression: report
     {
       "rule": "cleartext-credentials",
       "severity": "high",
-      "total": 61,
+      "total": 62,
       "evidence": [
         {
           "frame": null,
@@ -1488,7 +1488,7 @@ expression: report
     "documents": 50,
     "document_bytes": 4466814,
     "credentials": 75,
-    "plaintext_credentials": 61,
+    "plaintext_credentials": 62,
     "modules": [
       [
         "dns",
@@ -4063,7 +4063,7 @@ expression: report
   },
   "credentials": {
     "total": 75,
-    "plaintext": 61,
+    "plaintext": 62,
     "recoverable": 6,
     "by_protocol": [
       {
@@ -4557,6 +4557,20 @@ expression: report
         "seen": 1
       },
       {
+        "protocol": "mqtt",
+        "kind": "mqtt",
+        "state": "plaintext",
+        "client": "192.168.1.66:49235",
+        "server": "192.168.1.40:9001",
+        "username": "thermo-ws?x-amz-customauthorizer-name=plant&x-amz-customauthorizer-signature=<masked>&token=<masked>",
+        "domain": null,
+        "has_secret": true,
+        "secret": null,
+        "flow": 6690,
+        "first_ns": 1700000015295500000,
+        "seen": 1
+      },
+      {
         "protocol": "telnet",
         "kind": "telnet",
         "state": "plaintext",
@@ -4793,20 +4807,6 @@ expression: report
         "flow": 9292,
         "first_ns": 1700000036712000000,
         "seen": 1
-      },
-      {
-        "protocol": "ftp",
-        "kind": "ftp",
-        "state": "plaintext",
-        "client": "192.168.1.31:49792",
-        "server": "192.168.1.33:21",
-        "username": "user3",
-        "domain": null,
-        "has_secret": true,
-        "secret": null,
-        "flow": 10848,
-        "first_ns": 1700000041880500000,
-        "seen": 4
       }
     ]
   }

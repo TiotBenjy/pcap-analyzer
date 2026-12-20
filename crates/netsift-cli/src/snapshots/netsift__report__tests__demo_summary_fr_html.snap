@@ -108,13 +108,13 @@ h2.h1,h3.h2,h4.h3{break-after:avoid}
 </section>
 <section class="s1">
 <h2 class="h1" id="observed">Ce qui a été observé</h2>
-<ul><li>26 256 paquets (13,3 Mio) ont été capturés en 13 min 20 s.</li><li>79 machines y ont participé, dont 5 sur Internet (adresses publiques), dans 1 671 connexions.</li><li>L&#39;essentiel du trafic était du HTTP, SMB, TCP.</li><li>6 noms de domaine distincts ont été recherchés et 28 noms de serveurs distincts joints (web et connexions chiffrées).</li><li>50 documents (4,3 Mio) ont été extraits des transferts.</li><li>75 identifiants ont été vus, dont 61 avec un mot de passe en clair.</li><li>Protocoles analysés en détail : DNS, HTTP, TLS, SMB, Fichiers SMB, FTP, Documents, MQTT, MQTT-SN, IBM MQ, SIP, Telnet, ARP, Ethernet, SSDP.</li><li>3 anomalies des fichiers de capture (trous, fichiers manquants ou qui se chevauchent) ont été relevées : une partie du trafic peut manquer.</li></ul>
+<ul><li>26 256 paquets (13,3 Mio) ont été capturés en 13 min 20 s.</li><li>79 machines y ont participé, dont 5 sur Internet (adresses publiques), dans 1 671 connexions.</li><li>L&#39;essentiel du trafic était du HTTP, SMB, TCP.</li><li>6 noms de domaine distincts ont été recherchés et 28 noms de serveurs distincts joints (web et connexions chiffrées).</li><li>50 documents (4,3 Mio) ont été extraits des transferts.</li><li>75 identifiants ont été vus, dont 62 avec un mot de passe en clair.</li><li>Protocoles analysés en détail : DNS, HTTP, TLS, SMB, Fichiers SMB, FTP, Documents, MQTT, MQTT-SN, IBM MQ, SIP, Telnet, ARP, Ethernet, SSDP.</li><li>3 anomalies des fichiers de capture (trous, fichiers manquants ou qui se chevauchent) ont été relevées : une partie du trafic peut manquer.</li></ul>
 </section>
 <section class="s1">
 <h2 class="h1" id="risks">Risques</h2>
 <p>Les risques sont classés par gravité. Chacun provient d&#39;une règle explicite appliquée à la capture.</p>
 <article class="finding high compact">
-<div class="finding-head"><span class="badge high">Élevée</span><h4 class="finding-title">Identifiants transmis en clair</h4><span class="total">61 identifiants</span></div>
+<div class="finding-head"><span class="badge high">Élevée</span><h4 class="finding-title">Identifiants transmis en clair</h4><span class="total">62 identifiants</span></div>
 <p>Des mots de passe ont circulé sans chiffrement : toute personne sur le chemin réseau pouvait les lire.</p>
 </article>
 <article class="finding medium compact">

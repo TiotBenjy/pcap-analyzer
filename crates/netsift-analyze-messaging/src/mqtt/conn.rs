@@ -1031,13 +1031,23 @@ impl Conn {
         r.session_expiry = c.properties.session_expiry;
         r.auth_method = c.properties.auth_method.as_deref().map(clean);
         // A token sent as the user name is a secret (P7.1, ADR-057): kept apart, never listed.
+        // Secrets of the query of a user name are masked, the query read first for Credentials.
+        let mut name_query = None;
         match c.username.as_ref().map(|u| clean(&u.value)) {
             Some(token) if looks_like_token(&token) => {
                 r.username = None;
                 r.username_token = Some(token);
             }
-            name => {
-                r.username = name.map(mask_user_name);
+            Some(name) => {
+                let masked = mask_user_name(name.clone());
+                if masked != name {
+                    name_query = name.split_once('?').map(|(_, query)| query.to_owned());
+                }
+                r.username = Some(masked);
+                r.username_token = None;
+            }
+            None => {
+                r.username = None;
                 r.username_token = None;
             }
         }
@@ -1066,7 +1076,7 @@ impl Conn {
             *slot = c.properties.topic_alias_maximum.unwrap_or(0);
         }
         let encoding = rendered.map(|(_, e)| e);
-        self.credential = self.connect_credential(ts, encoding);
+        self.credential = self.connect_credential(ts, encoding, name_query);
         self.charge_connect(shared, out);
         if self.store_slot() {
             let mut row = self.base_row(seq, ts, dir, header);
@@ -1076,11 +1086,14 @@ impl Conn {
     }
 
     /// Credential of the CONNECT just read, when it carries a user name, a password or an
-    /// authentication method. `password_encoding`: how the password was rendered.
+    /// authentication method. `password_encoding`: how the password was rendered; `name_query`:
+    /// the query of a user name whose secrets were masked (AWS `IoT` custom authorizer), before
+    /// masking.
     fn connect_credential(
         &self,
         ts: i64,
         password_encoding: Option<&'static str>,
+        name_query: Option<String>,
     ) -> Option<Box<Credential>> {
         let r = &self.row;
         if r.username.is_none()
@@ -1104,15 +1117,25 @@ impl Conn {
         if let Some(m) = &r.auth_method {
             details.push(("auth_method".to_owned(), m.clone()));
         }
-        // The token of the user name is the secret when there is no password; with one, it stays
-        // in the connection detail only.
-        let secret = r.password.clone().or_else(|| r.username_token.clone());
+        // The token of the user name, or the query of a user name that carries secrets, is the
+        // secret when there is no password; with one, the token stays in the connection detail
+        // only and the query is masked everywhere.
         if r.username_token.is_some() {
             details.push(("username".to_owned(), "token".to_owned()));
         }
+        if name_query.is_some() {
+            details.push(("username".to_owned(), "query".to_owned()));
+        }
         if r.password.is_none() && r.username_token.is_some() {
             details.push(("secret_field".to_owned(), "username".to_owned()));
+        } else if r.password.is_none() && name_query.is_some() {
+            details.push(("secret_field".to_owned(), "username_query".to_owned()));
         }
+        let secret = r
+            .password
+            .clone()
+            .or_else(|| r.username_token.clone())
+            .or(name_query);
         Some(Box::new(Credential {
             source_protocol: "mqtt",
             kind: "mqtt",

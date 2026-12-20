@@ -213,7 +213,9 @@ ADR-032) : alias, accusés et compteurs n'ont besoin d'aucun état partagé.
   de la requête WebSocket (`ws_path`, `/mqtt?X-Amz-Signature=<masked>&token=<masked>`) et dans la partie après
   `?` d'un nom d'utilisateur (autorisateur personnalisé AWS IoT :
   `thermo?x-amz-customauthorizer-name=plant&x-amz-customauthorizer-signature=<masked>&token=<masked>`), aussi
-  dans l'identifiant émis.
+  dans le nom de l'identifiant émis. Sans mot de passe ni jeton, la query du nom, lue avant masquage, est le
+  secret de cet identifiant (état `plaintext`, détails `username` = `query` et `secret_field` =
+  `username_query`) ; avec un mot de passe, le secret reste le mot de passe.
 - Détails (non secrets) : `version`, `client_id`, `transport` (`tcp`, `ws`), `result` (`accepted`,
   `rejected`), `connack` (code et libellé), `auth_method`.
 - Repli des observations identiques par l'empreinte existante (un capteur qui se reconnecte toutes les

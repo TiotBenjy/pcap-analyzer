@@ -1293,11 +1293,28 @@ fn queries_of_the_websocket_path_and_of_the_user_name_are_masked() {
              &x-amz-customauthorizer-signature=<masked>&token=<masked>"
         )
     );
-    let shown = format!("{:?} {:?} {:?}", out.conns, out.creds, out.packets);
+    let shown = format!("{:?} {:?}", out.conns, out.packets);
     for secret in AUTHORIZER_SECRETS {
         assert!(!shown.contains(secret), "{secret}");
     }
-    for cred in &out.creds {
-        assert_eq!(cred.username, c.username);
+    // The query of the user name, read before masking, is the secret of the credential.
+    assert_eq!(out.creds.len(), 1);
+    let cred = &out.creds[0];
+    assert_eq!(cred.username, c.username);
+    assert_eq!(cred.secret_state, SecretState::Plaintext);
+    assert_eq!(
+        cred.secret.as_deref(),
+        Some(
+            "x-amz-customauthorizer-name=plant\
+             &x-amz-customauthorizer-signature=user-sig-7f3b&token=user-token-1a9c"
+        )
+    );
+    assert!(
+        cred.details
+            .contains(&("secret_field".to_owned(), "username_query".to_owned()))
+    );
+    let details = format!("{:?}", cred.details);
+    for secret in AUTHORIZER_SECRETS {
+        assert!(!details.contains(secret), "{secret}");
     }
 }

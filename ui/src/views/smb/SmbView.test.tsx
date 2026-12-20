@@ -187,3 +187,15 @@ it('searches the announcements and the authentications in the page', async () =>
   await user.type(screen.getByRole('searchbox', { name: 'Host, domain or account' }), 'ALICE');
   expect(await screen.findByText('alice')).toBeInTheDocument();
 });
+
+it('says when the loaded list is cut, so that the search is read on it only', async () => {
+  // Always one more page: the loading stops at its bound and says so.
+  let n = 0;
+  vi.mocked(smbApi.listSmbAnnounces).mockImplementation(() => {
+    n += 1;
+    return Promise.resolve({ items: [announce({ server_name: n === 1 ? 'FILESRV01' : `HOST${n}` })], next_cursor: 'more', total_estimate: 9_999 });
+  });
+  renderApp(`/sessions/${ID}/smb`);
+  await waitFor(() => expect(screen.getByText('FILESRV01')).toBeInTheDocument());
+  expect(await screen.findByText(/^Only the first \d+ announcements are loaded/)).toBeInTheDocument();
+});

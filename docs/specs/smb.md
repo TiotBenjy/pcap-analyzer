@@ -68,6 +68,11 @@ sont servis par les routes d'objets (`/objects?source=smb`) ; `ObjectItem.share`
 3. Deux onglets : « Annonces d'hôtes » (table : IP, nom annoncé, destination NetBIOS, OS, rôles en puces,
    commentaire) et « Authentifications » (table : client `Endpoint`, serveur `Endpoint`, protocole/dialecte,
    domaine, compte, station, type, horodatage ; badge « Chiffrée » à côté du dialecte ; lien vers Credentials).
+   Chaque onglet a une recherche dans l'en-tête de sa carte (P7.7), côté client sur la liste chargée, sans casse
+   (Unicode compris) : nom annoncé, adresse ou nom de la source, destination NetBIOS, OS et version, commentaire ;
+   client et serveur (adresse ou nom), dialecte, domaine, compte, station. Les listes sont chargées entières
+   jusqu'à la borne de `fetchAll` : au-delà, une note dit que seules les premières lignes sont chargées et lues
+   par la recherche, qui sinon annoncerait à tort « aucun résultat ».
 
 ## Améliorations par rapport à la référence
 

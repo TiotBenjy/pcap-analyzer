@@ -15,4 +15,13 @@ defineShots({
     },
   },
   'smb-range': { path: async (page) => rangedPath(page, 'smb') },
+  'smb-search': {
+    // A search typed in the card header (P7.7): the matching announcement stays.
+    path: sessionView('smb'),
+    check: async ({ page, D }) => {
+      await page.getByRole('searchbox', { name: D.views.smb.announce.search }).fill('windows');
+      const list = page.getByRole('table', { name: D.views.smb.announce.label }).or(page.getByRole('list', { name: D.views.smb.announce.label }));
+      await expect(list.getByText('FILESRV01').first()).toBeVisible();
+    },
+  },
 });

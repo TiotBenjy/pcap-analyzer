@@ -410,8 +410,10 @@ function AnnounceTable({ query }: { query: ListQuery<SmbAnnounceInfo> }) {
         </div>
       }>
       <Block query={query}>
-        {() => (
-          <DataTable
+        {(items) => (
+          <>
+            <TruncatedNote shown={query.data?.truncated === true} text={t('views.smb.announce.truncated', { count: items.length })} />
+            <DataTable
             columns={columns}
             data={shown}
             getRowId={(a) => `${a.source.ip}-${a.server_name}-${a.dst_name}`}
@@ -420,9 +422,23 @@ function AnnounceTable({ query }: { query: ListQuery<SmbAnnounceInfo> }) {
             emptyIcon={FolderTree}
             cards
           />
+          </>
         )}
       </Block>
     </Card>
+  );
+}
+
+/**
+ * The lists are loaded whole up to a bound (`fetchAll`) and searched in the page: past the bound,
+ * say so, or a search would claim that nothing matches.
+ */
+function TruncatedNote({ shown, text }: { shown: boolean; text: string }) {
+  if (!shown) return null;
+  return (
+    <p role="status" className="border-b border-line px-3 py-2 text-meta text-muted sm:px-4">
+      {text}
+    </p>
   );
 }
 
@@ -551,8 +567,10 @@ function AuthPanel({ query, sessionId, hasAuth }: { query: ListQuery<SmbAuthInfo
         </div>
       }>
         <Block query={query}>
-          {() => (
-            <DataTable
+          {(items) => (
+            <>
+              <TruncatedNote shown={query.data?.truncated === true} text={t('views.smb.auth.truncated', { count: items.length })} />
+              <DataTable
               columns={columns}
               data={shown}
               getRowId={(s) => String(s.flow_id)}
@@ -561,6 +579,7 @@ function AuthPanel({ query, sessionId, hasAuth }: { query: ListQuery<SmbAuthInfo
               emptyIcon={KeyRound}
               cards
             />
+            </>
           )}
         </Block>
       </Card>

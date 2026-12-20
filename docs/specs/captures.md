@@ -19,7 +19,8 @@ suivre l'import et vérifier la continuité des chunks.
   places sont gardées pour la première occurrence de chaque code, pour qu'un chunk plein d'horodatages qui reculent
   ne masque pas les autres types ; `warnings_found` les compte tous. `phase` vaut
   `reading`, `finishing` (dernières lignes écrites) puis `finalizing` (étapes de fin d'import : index, appariement
-  DNS, tables dérivées, index de recherche ; `step` nomme l'étape en cours, `steps_done` / `steps_total` les comptent).
+  DNS, tables dérivées, index de recherche, puis miniatures des images, `thumbnails`, sauf import annulé ou en échec ;
+  `step` nomme l'étape en cours, `steps_done` / `steps_total` les comptent).
 - `POST /api/v1/sessions/{id}/append { path, group_ids, recursive }` -> `{ session_id }` (202) : ajoute les
   nouveaux chunks d'un fichier ou d'un dossier à une session `ready` ou `incomplete` (ADR-040) ; les chunks
   déjà présents sont ignorés ; progression par le même flux SSE que l'import. Refus en 409

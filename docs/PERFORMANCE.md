@@ -46,7 +46,14 @@ BENCH_APPEND_SIZE=500M ./x.sh bench append
   niveau préalable de la session (migrations, étapes manquantes) n'est pas comptée. Il donne la durée de
   l'ajout, la lecture, la fin d'ajout, si les index ont été différés et chaque étape (incrémentale ou non).
 - **Plans** : `netsift bench sql --data-dir <dir> "<SQL>"...` donne la médiane et l'`EXPLAIN QUERY PLAN`
-  d'instructions sur une session (lecture seule, `--pragma` pour essayer un réglage).
+  d'instructions sur une session (lecture seule, `--pragma` pour essayer un réglage, `--exec` pour des
+  instructions exécutées une fois avant, en écriture).
+- **Étapes de fin d'import** : `netsift bench steps --data-dir <dir> [--step <id>]... [--opening] [--pragma ...]`
+  rejoue sur la session du banc les étapes choisies (toutes par défaut ; `indexes` supprime d'abord les index
+  secondaires) avec les réglages du writer, comme un import (`--opening` : comme une première ouverture, en une
+  transaction), et donne la durée et le CPU de chaque étape et le pic disque de la base (WAL, base + WAL, relevés
+  toutes les 20 ms). Avec `RUST_LOG=netsift_store_core::finalize=debug`, chaque partie d'une étape et chaque index
+  est chronométré dans le journal (`finalize::timed`).
 - Rapports : `.artifacts/bench/ingest-4cpu.md`, `ingest-all.md`, `queries.md`, `ui-overview.md`, `append.md`.
 
 ## Machine
@@ -610,14 +617,126 @@ Chaque résumé ouvre la base de sa session (vérification du schéma, `meta`, `
 3,5 ms par session, proportionnel au nombre de sessions et non à leur taille, depuis que la liste ne compte plus
 les flux (`count(*)` sur `flows`, proportionnel à la session, gardé pour la fin d'un import et l'Overview).
 L'onglet Captures charge au plus 5000 sessions (`SESSIONS_LIMIT`, avertissement au-delà) et recharge la liste
-toutes les quelques secondes pendant un import : environ 3,5 s par millier de sessions à chaque fois. Piste si
-un usage réel en approche : résumés mis en cache dans le catalogue, invalidés par l'état et la taille de la
-session.
+toutes les quelques secondes pendant un import : environ 3,5 s par millier de sessions à chaque fois. Résumés en
+cache depuis P7.6 (34 ms par millier de sessions inchangées).
 
 Écriture des objets extraits avec `fsync` du contenu avant le renommage, puis des dossiers en fin de shard (P7.2) :
 sur le disque de la machine, 500 blobs de 20 Kio en 729 ms contre 91 ms sans, 2000 en 3,00 s contre 196 ms,
 soit environ **1,4 ms par nouveau blob** et par shard (les shards écrivent en parallèle, un blob déjà présent
 n'est pas réécrit). Une capture riche en objets (10 000 nouveaux blobs) paie environ 14 s répartis sur les shards.
+
+## P7.6 : fin d'import, requêtes et suivis (2026-12-20, `perf/import-tail`)
+
+Même jeu (8 894 735 paquets), session régénérée dans le worktree (`./x.sh bench gen`), sans base GeoIP (pays
+inconnus, avant comme après). Machine très chargée par d'autres agents (charge de 10 à 30 sur 22 threads, jusqu'à
+80 par moments) : les durées d'un import entier ne se comparent pas d'un passage à l'autre, les gains ci-dessous
+viennent de passages appariés (`bench steps` sur la même session, `bench sql` qui alterne ancienne et nouvelle
+instruction dans le même processus, test `network::tests::timings` avec l'ancien puis le nouveau code).
+
+### Fin d'import (`bench steps`, toutes les étapes, comme un import, 211 index secondaires)
+
+| Étape | Avant | Après | Ce qui a changé |
+|---|---|---|---|
+| `indexes` | 25,2 à 25,7 s | 24,9 à 30,2 s (charge) | un index par transaction (pic disque, pas la durée) |
+| `dns` | 11,2 à 12,2 s | 7,7 à 7,8 s | voir ci-dessous |
+| `http` | 7,6 à 7,8 s | 4,3 s | index trigram reconstruits avec 64 Mio de termes en attente |
+| `network` | 2,7 à 6,5 s | 2,1 s | extrémités des conversations sommées en mémoire |
+| autres | 3,5 s | 3,3 s | |
+| total hors `indexes` | 24,5 s | 17,4 à 17,8 s | |
+
+Parties (journal `finalize::timed`, avant / après) :
+
+- DNS : `pair_id` de chaque message 3,7 / 1,5 à 1,7 s (les index sur `pair_id` sont supprimés pendant la mise à jour
+  puis reconstruits : un tri au lieu d'une entrée déplacée par ligne, `finalize::with_indexes_dropped`) ;
+  index trigram 4,5 à 4,9 / 2,4 à 3,5 s ; noms d'hôtes tirés des réponses 2,4 à 2,5 / 1,6 à 1,9 s (un seul
+  parcours, JSON décodé en Rust et paires dédoublonnées par lots de 100 000, au lieu d'une union de deux parcours
+  de `json_each` ; mêmes 257 402 paires).
+- Index trigram, passages alternés sur `dns_fts` : 4,6 à 5,1 s avec le tampon par défaut d'1 Mio, 2,4 s (un passage
+  à 4,0) avec 64 Mio, 2,9 à 4,1 s avec 16 Mio. L'option `hashsize` est retirée après la reconstruction
+  (`finalize::rebuild_search_index`) : les insertions des transactions suivantes gardent le défaut.
+- HTTP : `http_transactions_fts` 2,5 / 1,3 s, `http_headers_fts` 4,8 / 2,6 s.
+- Réseau : hôtes 2,9 à 3,6 / 1,2 s (79 210 hôtes tiennent dans un lot : un upsert par hôte au lieu d'un par
+  extrémité de conversation).
+
+**Pic disque** (base + WAL relevés toutes les 20 ms) : les index différés étaient construits dans une seule
+transaction, que le WAL ne peut pas recopier avant sa validation : 596 Mo de WAL au plus, 2 457 Mo pour la base et
+le WAL (étapes jouées comme une première ouverture, `--opening`, qui garde ce comportement). Le writer d'un import
+les construit maintenant un par transaction (`deferred::build_by_parts`), avec `journal_size_limit` de 128 Mio :
+167 Mo de WAL au plus, 2 026 à 2 029 Mo au total, soit environ **430 Mo de moins**. Un index en échec est laissé à
+l'étape `indexes`, qui le reprend comme avant.
+
+Import complet sur 4 cœurs (`BENCH_FULL=0 ./x.sh bench ingest`, charges différentes, seulement indicatif) :
+
+| Mesure | Avant (charge 29) | Après (charge 17 à 20) |
+|---|---|---|
+| durée totale | 224,3 s | 148,9 s |
+| lecture + analyse / fin d'import | 129,2 s / 95,1 s | 88,6 s / 60,3 s |
+| étapes | index 48,6, DNS 20,7, HTTP 13,3, réseau 5,0 s | index 29,8, DNS 13,6, HTTP 7,6, réseau 3,4 s |
+| pic mémoire (VmHWM) | 394 Mio | 476 Mio |
+| pic disque de la base | (non mesuré) | WAL 233 Mo, base + WAL 2 000 Mo |
+
+Le pic de mémoire résidente gagne environ 80 Mio, surtout le tampon de 64 Mio de la reconstruction trigram (bien
+sous la cible de 1,5 Gio).
+
+**Miniatures** : la génération des miniatures, après les étapes du store, est une étape nommée de la progression
+(`thumbnails`, la dernière, comptée dans `steps_total` ; « miniatures des images » / « image thumbnails » dans
+l'assistant), sauf pour un import annulé ou en échec.
+
+### Requêtes
+
+| Requête | Avant | Après | Changement |
+|---|---|---|---|
+| `/open-ports/stats?category=public` (passages appariés, charge 20) | 754 ms (458 + 296) | 458 ms | un seul parcours : comptes et total tirés des groupes (transport, port) |
+| `server_evidence_source` sans `flows_service` (17 550 ports ouverts des rôles, 844 000 flux) | un parcours de `flows` par port (des heures) | 0,6 s | migration 3700 : un parcours groupé joint aux ports |
+| même vue avec l'index (étape `servers`) | 1,2 à 1,5 s | 1,1 à 1,6 s | |
+| `GET /sessions?limit=1000` (1 000 sessions vides, test `sessions_list_cost`) | 3,5 s | 34 ms | résumés en cache |
+
+Les autres requêtes entre 150 et 300 ms ne sont pas réduites : sous la charge du moment le banc en donnait 12
+au-dessus de 300 ms, avant comme après, les mêmes vues (connexions filtrées par hôte ou protocole, statistiques
+HTTP, en-têtes HTTP, `/dns/messages?q=ab`), sans requête modifiée par la branche autre que celles du tableau.
+
+**Recherche courte** (`/dns/messages`, `/http/transactions`, `/http/headers` : moins de 3 caractères, ou index
+trigram pas encore construits) : `LIKE` ne plie la casse que des lettres ASCII, l'index trigram plie toutes les
+lettres (« FÉ » trouvait « café » à partir de 3 caractères, pas en dessous). Une recherche avec d'autres caractères
+utilise maintenant un motif `GLOB` avec une classe par lettre (`*[fF][éÉ]*`, `query::Contains`) ; une recherche
+ASCII garde `LIKE`, 2 à 3 fois plus rapide (compter les messages qui contiennent `ab` : 187 ms par `LIKE`, 457 ms
+par `GLOB`). Les autres recherches par `LIKE` (FTP, SSDP, Wi-Fi, MQTT, SIP, Telnet, objets, TLS) n'ont pas d'index
+trigram : leur pliage reste ASCII, comme `lower()`.
+
+### Autres suivis
+
+- Liste des sessions : les chiffres de chaque session prête ou incomplète sont gardés en mémoire avec son état et
+  la taille et la date de `session.db` et de son WAL, relus quand l'un d'eux change ou que la session est
+  supprimée (`sessions::SummaryCache`, 10 000 sessions au plus). Passages du test : 20,1 s (étapes jouées), 3,6 s
+  (fichiers changés par les étapes : relus), puis 34 ms.
+
+- Définitions d'index différées invalides : reconnues par le code d'erreur SQLite (`SQLITE_ERROR` d'une table ou
+  colonne absente) au lieu du texte du message ; un `SQLITE_BUSY`, une erreur d'E/S ou une base corrompue ne fait
+  plus sauter un index en silence.
+- Test « import sans étapes » (`upgrade_tests`) : la session est importée par un writer arrêté avant ses étapes
+  (`WriterConfig::run_steps`, réservé aux tests), au lieu de retoucher une base finie.
+- `lift` et `Credential` : un `Record` pèse 264 octets, fixés par `Credential` (256, non boxé) ; les shards sont
+  occupés à 30 à 40 % : rien à gagner. Un test borne la taille (288 octets) : un enregistrement qui grossit au-delà
+  boxe sa grande variante.
+- Migration 2400 à la première ouverture d'une session antérieure à P5.12 : ses 5 index coûtent environ 3,7 s sur
+  la session du banc (`flows_host_src` 1,4 s, `flows_host_dst` 1,0 s, `dns_messages_client` 0,7 s,
+  `http_transactions_client` 0,4 s, `tls_sessions_client` 0,2 s), proportionnels à la session.
+- Étape réseau au-delà de 2 M conversations (`network::tests::timings`, 1 987 707 conversations, 647 564 hôtes,
+  ancien puis nouveau code) : 29,5 / 26,3 s, dont hôtes 15,0 / 12,7 s (plusieurs lots de 200 000 adresses) et
+  repliage 11,4 / 12,4 s (inchangé : deux recherches par clé primaire par conversation).
+- Recherche `q` Telnet : toujours linéaire (252 ms pour 200 Mo de sessions, `docs/perf/telnet.md`), non traitée.
+- Rapports du banc : les dernières lignes en anglais (`bench sql`, `bench steps`, première ouverture) sont en
+  français.
+
+### Essayé, non retenu
+
+- `mmap_size` de 4 Gio pendant les index : 10 % de moins (23,4 / 21,2 s et 23,0 / 20,4 s, passages alternés),
+  mais les pages de la base lues par projection comptent dans la mémoire résidente (`VmHWM`), jusqu'à la taille
+  de la session : contraire à la borne mémoire.
+- Supprimer des index redondants : les seuls préfixes d'un autre index (`http_transactions_status`,
+  `dns_messages_pair_ts`) servent la pagination par keyset `(clé, id)`, que l'index plus long ne donne pas dans
+  l'ordre.
+- Tampon trigram de 16 Mio : entre les deux (voir plus haut), 64 Mio retenus.
 
 ## Mesures par vue ou fonction
 
@@ -644,24 +763,26 @@ complète sa page.
 
 ## Suivis restants (chiffres de la dernière mesure)
 
-1. **Fin d'import : 49,2 s** (44,5 s en P4.8), publiée mais pas réduite pour un import (un petit ajout n'en
-   paie plus qu'environ 5 s depuis P6.7) : index secondaires 22,3 s (environ
-   90 index, un tri chacun), DNS 12,1 s (appariement des requêtes de groupe, `dns_pairs`, reconstruction
-   trigram, noms d'hôtes ; à découper avec un chronométrage par sous-étape), FTS HTTP 7,7 s (1,3 M en-têtes),
-   réseau 2,7 s. Pistes : supprimer les index qu'aucune requête n'utilise, construire les index d'une table en
-   un parcours (non disponible dans SQLite), ne reconstruire que l'index trigram utile.
-2. **Writer pendant la lecture** (mesure du 2026-12-11) : `eth_pairs` 11,4 s, `tls_sessions` 7,3 s,
-   `conversations` 7,3 s (upsert avec union JSON des protocoles), `http_transactions` 6,1 s, `hosts` 6,0 s
-   (0,58 M upserts pour 79 k hôtes), commits 7,5 s. Non traité.
+1. **Fin d'import** (P7.6, `bench steps`) : index secondaires environ 25 s (211 index, un tri chacun), DNS 7,7 s,
+   HTTP 4,3 s, réseau 2,1 s, autres 3,3 s. Pistes : sortir les aperçus (`req_preview`, `resp_preview`) de
+   `http_transactions` dans une table à part, après P7.5 (aperçu de 64 Kio) : la table pèse 500 Mo pour 144 000
+   lignes et chacun de ses 14 index la relit entière (environ 190 ms par parcours, 4,6 s en tout) ; ne pas
+   construire dans l'étape `indexes` les deux index sur `pair_id` que l'étape `dns` reconstruit (environ 0,9 s) ;
+   index `flows_*` (1 à 1,5 s chacun pour 844 000 flux : tri de clés texte).
+2. **Writer pendant la lecture** (P7.6, charge 17 à 20) : `eth_pairs` 14,3 s, `tls_sessions` 11,5 s,
+   `http_transactions` 9,1 s, `conversations` 8,9 s (upsert avec union JSON des protocoles), `hosts` 8,1 s
+   (0,58 M upserts pour 79 k hôtes), commits 8,9 s ; writer occupé à 93 %. Non traité. Piste : sommer en mémoire,
+   par lots bornés, les upserts commutatifs (`eth_pairs`, `hosts`, `host_traffic`) comme l'étape réseau (P7.6).
 3. Requêtes entre 150 et 300 ms après P6.6b (aucune au-dessus) : sans plage, `/open-ports/stats?category=public`
-   296, `/dns/messages?q=ab` 260, `/connections?from=` 253, `/http/headers?q=curl` 202, `/connections?protocol=dns`
-   185, `/open-ports?q=ssh` 184, `/http/stats` 183, `/connections/stats` 151 ; sous plage, `/http/stats` 190 (24 h)
-   et 286 (6 jours), `/summary` 169 (6 jours). Pistes notées en P4.8 : `/open-ports/stats?category=public`
-   (comptes par (catégorie, transport, port) à stocker), `/dns/messages?q=ab` (recherche de moins de trois
-   caractères par `LIKE`), `/connections?from=` (sous-chaîne d'adresse ou de nom : parcours). `/http/stats` sous
-   plage large : totaux par nom d'en-tête (lignes, transactions) calculés en fin d'import, puis complément
-   (total moins l'extérieur) pour une plage qui contient la plupart de la session, environ 150 ms de moins à
-   6 jours pour `/http/stats` et `/http/headers/stats`.
+   296 (un parcours de moins depuis P7.6, environ 40 % de moins en passages appariés), `/dns/messages?q=ab` 260,
+   `/connections?from=` 253, `/http/headers?q=curl` 202, `/connections?protocol=dns` 185, `/open-ports?q=ssh` 184,
+   `/http/stats` 183, `/connections/stats` 151 ; sous plage, `/http/stats` 190 (24 h) et 286 (6 jours), `/summary`
+   169 (6 jours). Pistes notées en P4.8 : `/open-ports/stats?category=public` (comptes par (catégorie, transport,
+   port) à stocker), `/dns/messages?q=ab` (recherche de moins de trois caractères par `LIKE`), `/connections?from=`
+   (sous-chaîne d'adresse ou de nom : parcours). `/http/stats` sous plage large : totaux par nom d'en-tête (lignes,
+   transactions) calculés en fin d'import, puis complément (total moins l'extérieur) pour une plage qui contient la
+   plupart de la session, environ 150 ms de moins à 6 jours pour `/http/stats` et `/http/headers/stats`. À
+   remesurer sur une machine au repos (P7.6 n'a pu mesurer que sous charge).
 4. Affichage de l'Overview : 298 ms dans Chromium sans GPU (cible 500 ms atteinte) ; `setOption` à froid
    (environ 90 ms, indépendant du nombre de points) reste le plus gros poste ; mesure à refaire dans
    WebKitGTK (desktop).
@@ -689,3 +810,8 @@ complète sa page.
     d'adresses), `/ftp/stats` sur 1 M de sessions (environ 0,45 s), statistiques Pictures d'une plage de 100 000
     images (environ 0,5 s). Piste : compteurs par seau temporel (ADR-050), découpage des plages en seaux de SIP
     mis en commun dans `netsift-store-core`.
+11. Étape réseau au-delà de 2 M conversations (P7.6) : 26,3 s pour 1 987 707 conversations et 647 564 hôtes, dont
+    hôtes 12,7 s et repliage 12,4 s (deux recherches par clé primaire par conversation). Piste : lire les
+    conversations dans l'ordre des adresses source pour garder l'hôte source en mémoire.
+12. Non traités en P7.6 (jugés non simples) : plan Probe/Lookup de `/connections` choisi sur la catégorie seule
+    (P4.8) ; recherche `q` Telnet linéaire (`docs/perf/telnet.md`).

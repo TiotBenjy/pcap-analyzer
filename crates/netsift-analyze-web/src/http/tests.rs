@@ -819,3 +819,83 @@ fn http_mix_round_gives_every_method_and_status_class() {
     assert_eq!(page.message.body.mime_magic, Some("text/html"));
     assert!(txs.iter().any(|t| t.response.is_none()));
 }
+
+#[test]
+fn secrets_of_uris_and_forms_are_masked_but_credentials_kept() {
+    use netsift_fixtures::http_mix::{QUERY_SECRETS, secret_queries};
+    let mut sc = Scenario::new();
+    secret_queries(&mut sc);
+    let mut h = Harness {
+        http: HttpAnalyzer::new(&WebConfig::default()),
+        records: Vec::new(),
+        blobs: false,
+    };
+    let mut table = FlowTable::new(FlowConfig::default());
+    for (i, p) in sc.packets().iter().enumerate() {
+        let wire = u32::try_from(p.data.len()).unwrap();
+        table.process(p.ts_ns, 0, i as u64, p.linktype, wire, &p.data, &mut h);
+    }
+    table.finish(&mut h);
+    let mut txs = Vec::new();
+    let mut creds = Vec::new();
+    for r in h.records {
+        match r {
+            WebRecord::Http(t) => txs.push(*t),
+            WebRecord::Credential(c) => creds.push(c),
+            other => panic!("unexpected record {other:?}"),
+        }
+    }
+    txs.sort_by_key(|t| (t.ts_ns(), t.seq));
+    let uris: Vec<&str> = txs
+        .iter()
+        .map(|t| t.request.as_ref().unwrap().target.as_str())
+        .collect();
+    assert_eq!(
+        uris,
+        [
+            "/login?user=carol&password=<masked>&next=%2Fhome",
+            "/api/v2/report?API_KEY=<masked>&format=csv",
+            "/session?lang=fr",
+        ]
+    );
+    assert_eq!(
+        txs[0].query().as_deref(),
+        Some("user=carol&password=<masked>&next=%2Fhome")
+    );
+    assert_eq!(
+        txs[1].referer(),
+        Some("http://app.example.test/settings?pwd=<masked>")
+    );
+    let location = txs[2].response.as_ref().unwrap().message.header("location");
+    assert_eq!(
+        location,
+        Some("https://app.example.test/cb#access_token=<masked>&state=1")
+    );
+    let preview = txs[2]
+        .request
+        .as_ref()
+        .unwrap()
+        .message
+        .body
+        .preview
+        .as_deref();
+    assert_eq!(preview, Some("login=carol&passwd=<masked>"));
+    // Nothing of a secret is left anywhere in the transactions.
+    let shown = format!("{txs:?}");
+    for secret in QUERY_SECRETS {
+        assert!(!shown.contains(secret), "{secret} in the transactions");
+    }
+    // The login form credentials were read before the masking.
+    let mut found: Vec<(Option<&str>, Option<&str>)> = creds
+        .iter()
+        .map(|c| (c.username.as_deref(), c.secret.as_deref()))
+        .collect();
+    found.sort_unstable();
+    assert_eq!(
+        found,
+        [
+            (Some("carol"), Some("form-s3cret-9e4a")),
+            (Some("carol"), Some("q-hunter2-7c1d")),
+        ]
+    );
+}

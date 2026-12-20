@@ -364,6 +364,67 @@ fn unanswered(sc: &mut Scenario) {
     sc.advance(20 * NS_PER_MS);
 }
 
+/// Secrets sent by [`secret_queries`] in URIs and a form body: none may be stored with the
+/// transactions (P7.1). The first two are also emitted as login form credentials.
+pub const QUERY_SECRETS: &[&str] = &[
+    "q-hunter2-7c1d",
+    "form-s3cret-9e4a",
+    "tok-3f9b1c77a2",
+    "ref-pass-55e0",
+    "loc-token-a81f",
+];
+
+/// Requests whose URIs carry secrets (P7.1): a login by query string, an API key and an access
+/// token in the query, a `Referer` whose query holds a password, a form body posted with a query
+/// string, and a redirect whose `Location` fragment carries an access token. Secrets:
+/// [`QUERY_SECRETS`]. Client 192.168.1.23 and server 203.0.113.13, used by no other scenario.
+pub fn secret_queries(sc: &mut Scenario) {
+    let app = server([203, 0, 113, 13]);
+    let mut s = sc.tcp_open(client(23), app, &TcpOptions::new(80));
+    exchange(
+        &mut s,
+        &request(
+            "GET",
+            "app.example.test",
+            "/login?user=carol&password=q-hunter2-7c1d&next=%2Fhome",
+            FIREFOX,
+            "",
+            b"",
+        ),
+        &response("302 Found", "Location: /home\r\n", b""),
+    );
+    exchange(
+        &mut s,
+        &request(
+            "GET",
+            "app.example.test",
+            "/api/v2/report?API_KEY=tok-3f9b1c77a2&format=csv",
+            CURL,
+            "Referer: http://app.example.test/settings?pwd=ref-pass-55e0\r\n",
+            b"",
+        ),
+        &response("200 OK", "Content-Type: text/csv\r\n", b"a,b\n1,2\n"),
+    );
+    exchange(
+        &mut s,
+        &request(
+            "POST",
+            "app.example.test",
+            "/session?lang=fr",
+            FIREFOX,
+            "Content-Type: application/x-www-form-urlencoded\r\n",
+            b"login=carol&passwd=form-s3cret-9e4a",
+        ),
+        &response(
+            "302 Found",
+            "Location: https://app.example.test/cb#access_token=loc-token-a81f&state=1\r\n",
+            b"",
+        ),
+    );
+    s.close();
+    sc.advance(20 * NS_PER_MS);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

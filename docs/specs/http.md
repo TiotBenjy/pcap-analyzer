@@ -18,6 +18,19 @@ Analyseur `http` sur le flux TCP réassemblé (détection par contenu, pas seule
   (magic) et par en-tête, les deux conservés.
 - Émet `WebRecord::Credential` pour Authorization Basic et formulaires (champs `pass`, `pwd`, `password`...),
   utilisé par l'onglet Credentials.
+- Secrets des URI masqués **avant stockage** (P7.1, ADR-057, `http::redact`) : dans la cible de la requête
+  (`uri`, `query` et leur index FTS), dans les valeurs des en-têtes `Referer`, `Location` et
+  `Content-Location` (`http_headers`, `referer`), et dans l'aperçu d'un corps de requête
+  `application/x-www-form-urlencoded`, la valeur d'un paramètre sensible de la query ou du fragment devient
+  `<masked>` ; le nom du paramètre reste visible (`/login?user=bob&password=<masked>`), le chemin n'est jamais
+  touché. Paramètre sensible (nom décodé, sans casse) : égal à `access_key`, `accesskey`, `auth`,
+  `authorization`, `key`, `otp`, `pass`, `passphrase`, `pin`, `private_key`, `pw`, `pwd`, `pword`, `secret`,
+  `sid`, `sig` ou `ticket`, ou contenant `api-key`, `api_key`, `apikey`, `jwt`, `mot_de_passe`, `motdepasse`,
+  `passwd`, `passwort`, `password`, `secret`, `sessid`, `session`, `signature` ou `token`. Les identifiants
+  sont lus avant le masquage : un mot de passe passé en query ou en formulaire reste dans Credentials (masqué
+  par défaut dans l'UI). Les en-têtes `Authorization` et `Cookie` restent stockés tels quels, masqués par
+  défaut à l'affichage. Sessions importées avant P7.1 : rien n'est réécrit, il faut les réimporter pour
+  masquer leurs URI.
 - Réponse `101 Switching Protocols` : la transaction est gardée, la suite de la connexion n'est plus lue
   (tunnel). MQTT sur WebSocket est reconnu par l'analyseur `mqtt` (groupe `messaging`), qui lit lui-même
   l'ouverture WebSocket (ADR-044, `docs/specs/mqtt.md`).

@@ -26,13 +26,16 @@
 //! [`RecordSink::put_blob`] for the bodies selected by [`objects::selected`] (images and
 //! documents, by content, in responses), whose digest appears in `http_transactions` (P3.6,
 //! ADR-039). Credentials (`Authorization: Basic` / `NTLM`, login forms) are emitted by
-//! [`auth::inspect`] for the same view, as `WebRecord::Credential` (P3.7).
+//! [`auth::inspect`] for the same view, as `WebRecord::Credential` (P3.7). The secrets of the
+//! request target, of the URI headers and of a form body preview are then masked ([`redact`],
+//! P7.1, ADR-057): the stored transaction never holds them.
 
 pub(crate) mod auth;
 mod body;
 pub mod inspect;
 mod message;
 pub mod objects;
+pub mod redact;
 mod types;
 
 use std::collections::{HashMap, VecDeque};
@@ -604,12 +607,23 @@ impl FlowState {
         };
         inspect::inspect_message(&view, &mut body, &sh.config, out);
         auth::inspect(&view, &mut self.auth, out);
+        // Credentials are read: the secrets of the URIs and form bodies are masked before the
+        // transaction is stored (P7.1, ADR-057).
+        let form = role == Role::Request && redact::is_form(view.header("content-type"));
+        let mut headers = msg.headers;
+        redact::mask_headers(&mut headers);
+        if form
+            && let Some(preview) = body.preview.as_mut()
+            && let std::borrow::Cow::Owned(masked) = redact::mask_params(preview)
+        {
+            *preview = masked;
+        }
         let message = HttpMessage {
             ts_ns: msg.ts_ns,
             end_ts_ns: msg.end_ts_ns,
             frame: msg.frame,
             head_len: msg.head_len,
-            headers: msg.headers,
+            headers,
             body,
         };
         let finished = match msg.start {
@@ -619,7 +633,10 @@ impl FlowState {
                 minor_version,
             } => Finished::Request(HttpRequest {
                 method,
-                target,
+                target: match redact::mask_uri(&target) {
+                    std::borrow::Cow::Borrowed(_) => target,
+                    std::borrow::Cow::Owned(masked) => masked,
+                },
                 minor_version,
                 message,
             }),

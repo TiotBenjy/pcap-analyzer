@@ -62,7 +62,9 @@ sont servis par les routes d'objets (`/objects?source=smb`) ; `ObjectItem.share`
 1. Note « Fichiers » (seulement s'il y en a) : fichiers lus ou écrits, stockés, incomplets, liens vers Documents
    et Pictures ; sessions SMB3 chiffrées, contenu non analysé. Pour une session importée avant l'extraction
    (`files_analyzed` faux), la note dit que les fichiers n'ont pas été extraits et qu'il faut réimporter.
-2. Graphique « OS annoncés » (donut) à partir des Host Announcements.
+2. Graphique « OS annoncés » (donut) à partir des Host Announcements : sept systèmes au plus avec leur couleur, les
+   suivants regroupés en une part « Autres systèmes » grise ; au centre, le nombre d'hôtes distincts (`os_hosts`,
+   P6.13 : un hôte annoncé sous deux libellés, depuis deux adresses, est dans deux parts mais compté une fois).
 3. Deux onglets : « Annonces d'hôtes » (table : IP, nom annoncé, destination NetBIOS, OS, rôles en puces,
    commentaire) et « Authentifications » (table : client `Endpoint`, serveur `Endpoint`, protocole/dialecte,
    domaine, compte, station, type, horodatage ; badge « Chiffrée » à côté du dialecte ; lien vers Credentials).

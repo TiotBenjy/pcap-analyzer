@@ -6,6 +6,11 @@ import type { OsSlice } from "./OsSlice";
  */
 export type SmbStats = { os: Array<OsSlice>, 
 /**
+ * Distinct hosts behind `os` (a host announced under two labels is in two slices but
+ * counted once here): the total of the donut.
+ */
+os_hosts: number, 
+/**
  * Distinct announcing hosts.
  */
 announce_count: number, session_count: number, auth_count: number, 

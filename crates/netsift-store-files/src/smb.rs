@@ -510,6 +510,20 @@ pub fn os_distribution(
     )
 }
 
+/// Distinct hosts behind [`os_distribution`]: a host that announced two OS labels counts once
+/// here and once under each label there (the total in the middle of the donut).
+pub fn os_host_count(conn: &Connection, range: Option<TimeRange>) -> Result<u64> {
+    let a = and_overlap(range, "first_ts", "last_ts");
+    let n: i64 = query_row_ranged(
+        conn,
+        &format!("SELECT count(DISTINCT server_name) FROM smb_announces WHERE kind = 'host'{a}"),
+        &[],
+        range,
+        |r| r.get(0),
+    )?;
+    Ok(u64::try_from(n).unwrap_or(0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -581,6 +595,29 @@ mod tests {
                 ("Windows XP".to_owned(), 1),
             ]
         );
+        assert_eq!(os_host_count(&conn, None).unwrap(), 2);
+    }
+
+    #[test]
+    fn a_host_with_two_os_labels_counts_once_in_the_total() {
+        let conn = db();
+        announce(10, 1, "FILESRV", "Windows 7 / Server 2008 R2", "host")
+            .insert(&conn)
+            .unwrap();
+        // The same name from a second address (rows fold per address, name and destination).
+        announce(20, 2, "FILESRV", "Windows 10 / Server 2016+", "host")
+            .insert(&conn)
+            .unwrap();
+        announce(20, 3, "WORKGROUP", "Windows 10 / Server 2016+", "domain")
+            .insert(&conn)
+            .unwrap();
+        let labels: u64 = os_distribution(&conn, 10, None)
+            .unwrap()
+            .iter()
+            .map(|(_, n)| n)
+            .sum();
+        assert_eq!(labels, 2);
+        assert_eq!(os_host_count(&conn, None).unwrap(), 1);
     }
 
     #[test]

@@ -97,18 +97,6 @@ pub fn count(session: &Session, table: &str) -> netsift_store_core::Result<u64> 
 }
 
 impl Stats {
-    /// Opens the session ([`open_db`], upgrading a finished one) and reads its figures. Errors are
-    /// returned, never replaced by zeros: the caller tells an unreadable session (created by a
-    /// newer version, upgrade refused or failed) from an empty one.
-    pub fn read(
-        state: &AppState,
-        dir: PathBuf,
-        session_state: StoreState,
-    ) -> Result<Self, ApiError> {
-        let session = open_db(state, dir, session_state)?;
-        Ok(Self::of(&session)?)
-    }
-
     /// Figures of an already open session. A malformed `meta` value counts as absent; a failed
     /// query is an error. Reads `meta` and the small `chunks` and `anomalies` tables only: the
     /// sessions list calls it for every session (the flows are counted by [`Stats::flows`]).

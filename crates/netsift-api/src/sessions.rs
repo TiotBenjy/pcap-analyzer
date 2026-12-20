@@ -1,6 +1,7 @@
 //! Session routes: list, details, rename, delete, chunks and anomalies.
 
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 
 use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
@@ -65,16 +66,51 @@ fn open(state: &ServerState, id: &SessionId) -> Result<Session, ApiError> {
 /// be read (`SessionSummary::problem`). A session being imported may not have its database yet,
 /// and a failed one may never have had it: zero figures, no problem.
 fn summary_stats(state: &ServerState, info: &SessionInfo) -> (Stats, Option<String>) {
-    match Stats::read(state, session_dir(state, &info.id), info.state) {
+    let read = open_db(state, session_dir(state, &info.id), info.state).and_then(|s| Stats::of(&s));
+    match read {
         Ok(stats) => (stats, None),
         Err(e) => match info.state {
-            StoreState::Ready | StoreState::Incomplete => (Stats::default(), Some(e.problem().0)),
+            StoreState::Ready | StoreState::Incomplete => {
+                let (error, log) = ApiError::of_store(e);
+                if let Some(line) = log {
+                    log_once(&info.id, &line);
+                }
+                (Stats::default(), Some(error.problem().0))
+            }
             StoreState::Importing | StoreState::Failed => {
                 tracing::debug!("figures of a session not readable in its state: {e}");
                 (Stats::default(), None)
             }
         },
     }
+}
+
+/// Causes already logged at the error level, by session: the list is read every few seconds
+/// during an import, and an unreadable session would log its cause each time.
+static LOGGED: Mutex<Option<HashSet<(SessionId, String)>>> = Mutex::new(None);
+
+/// Bound of [`LOGGED`]: past it, the set starts again (a cause may then be logged once more).
+const LOGGED_MAX: usize = 1024;
+
+/// Logs why a session cannot be read: at the error level the first time for this session and
+/// cause (true), then at the debug level.
+fn log_once(id: &SessionId, line: &str) -> bool {
+    let first = {
+        let mut logged = LOGGED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let set = logged.get_or_insert_with(HashSet::new);
+        if set.len() >= LOGGED_MAX {
+            set.clear();
+        }
+        set.insert((id.clone(), line.to_owned()))
+    };
+    if first {
+        tracing::error!("session {id} cannot be read: {line}");
+    } else {
+        tracing::debug!("session {id} cannot be read: {line}");
+    }
+    first
 }
 
 pub(crate) fn summary(state: &ServerState, info: &SessionInfo) -> SessionSummary {
@@ -256,4 +292,21 @@ async fn anomalies(
     })
     .await
     .map(Json)
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+
+    #[test]
+    fn an_unreadable_session_logs_each_cause_once_at_the_error_level() {
+        let (a, b) = (SessionId::generate(), SessionId::generate());
+        assert!(log_once(&a, "store error: disk I/O error"));
+        assert!(!log_once(&a, "store error: disk I/O error"));
+        assert!(log_once(
+            &a,
+            "store error: database disk image is malformed"
+        ));
+        assert!(log_once(&b, "store error: disk I/O error"));
+    }
 }

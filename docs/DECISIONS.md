@@ -301,7 +301,7 @@ acceptée : la remplacer par une nouvelle qui la référence.
   - l'UI traduit ces types (`errors.sessionTooNew`, `errors.sessionUpgradeFailed`,
     `errors.sessionUpgradeNeeded`, `errors.sessionBusy`) ;
   - complément P7.2 : la liste et le détail d'une session `ready` ou `incomplete` qu'on ne peut pas lire portent
-    le type du problème dans `SessionSummary.problem` (au lieu de zéros silencieux, `Stats::read` propage ses
+    le type du problème dans `SessionSummary.problem` (au lieu de zéros silencieux, les chiffres propagent leurs
     erreurs) ; l'UI affiche un badge « Illisible » dans Captures et, sur chaque onglet, le message traduit au
     lieu d'appeler ses routes (`isViewable`) ; le flux d'événements d'une telle session se termine par
     `failed`. Les statistiques de Connections et Open Ports portent `analyzed` (règle des tables ci-dessus),

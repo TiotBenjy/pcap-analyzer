@@ -61,6 +61,7 @@ macro_rules! protocols {
 
 // REGISTRATION POINT: one line per protocol or target module, sorted.
 protocols! {
+    capture,
     credentials,
     dns,
     documents,

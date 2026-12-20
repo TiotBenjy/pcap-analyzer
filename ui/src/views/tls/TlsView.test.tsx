@@ -394,6 +394,12 @@ describe('TLS charts and formats', () => {
     const dark = buildMatrixOption(stats(), FORMAT, true) as typeof option;
     expect(dark.visualMap.inRange.color[0]).toBe('#172554');
     expect(option.visualMap.inRange.color[0]).toBe('#dbeafe');
+    const mixed = buildMatrixOption(
+      stats({ matrix: [...stats().matrix, { version: 0xfefd, suite: 5, count: 1 }] }),
+      FORMAT,
+      false,
+    ) as typeof option;
+    expect(mixed.xAxis.data).toEqual(['1.2', '1.3', 'D1.2']);
     const folded = buildMatrixOption(stats({ matrix: [{ version: null, suite: null, count: 2 }] }), FORMAT, false) as typeof option;
     expect(folded.xAxis.data).toEqual(['Other']);
     expect(option.series[0]?.data.map((d) => d.value)).toEqual([

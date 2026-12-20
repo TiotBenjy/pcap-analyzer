@@ -114,7 +114,9 @@ export function buildMatrixOption(stats: TlsStats, fmt: TlsChartFormat, dark: bo
     const lightText = dark ? !high : high;
     return [{ value: [x, y, c.count], label: { color: lightText ? '#ffffff' : '#172554' } }];
   });
-  const columnLabel = (v: number | null) => (v === null ? fmt.other : fmt.version(v).replace(/^TLS /, ''));
+  // `1.2` for TLS, `D1.2` for DTLS: short and still distinct when both are present.
+  const columnLabel = (v: number | null) =>
+    v === null ? fmt.other : fmt.version(v).replace(/^TLS /, '').replace(/^DTLS /, 'D');
   return {
     // `containLabel` ignores the labels of a top axis: the top margin holds them.
     grid: { left: 4, right: 12, top: 22, bottom: 4, containLabel: true },
@@ -131,7 +133,7 @@ export function buildMatrixOption(stats: TlsStats, fmt: TlsChartFormat, dark: bo
     xAxis: {
       type: 'category',
       position: 'top',
-      // Short labels (`1.2`): the card title names the axis, and four columns fit at 375 px.
+      // Short labels (`1.2`, `D1.2`): the card title names the axis, and four columns fit at 375 px.
       data: versions.map(columnLabel),
       splitArea: { show: false },
       axisTick: { show: false },

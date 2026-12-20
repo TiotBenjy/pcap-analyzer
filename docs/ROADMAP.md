@@ -755,39 +755,16 @@ phase 7 cite les points qu'elle traite ; un point traité est retiré d'ici à l
 
 Robustesse et sécurité :
 
-- Captures hostiles : l'inventaire d'un dossier suit un lien symbolique vers un fichier hors de la racine autorisée
-  (`fs/browse` est réglé ; vague 2.A, 2026-11-08) ; blobs écrits sans `fsync` (P3.3, 2026-11-08) ; l'API lit l'original
-  d'un objet avant de prendre le jeton du sémaphore de décodage (P3.6, 2026-11-09).
-- Secrets : URI gardées avec leur chaîne de requête (`?password=`) dans `http_transactions` et son FTS (masquer ou
-  assumer), test d'absence des secrets dans les journaux limité à l'import, pas aux routes de l'API (P3.7, 2026-11-14) ;
-  jeton passé en nom d'utilisateur MQTT affiché en clair (P5.15a, 2026-11-23) ; clé Digest SIP non token et mot de
-  passe d'URI coupé par une borne laissés en clair dans le brut (messages malformés, P5.6, 2026-11-23) ; `Debug`
-  dérivé de `Side.buf` et `Probe.data` d'IBM MQ (P5.17, 2026-12-06) ; fuites Telnet documentées (frappe anticipée,
-  invite absente ou non reconnue sans écho négocié, mot de passe tapé à `login:`, P5.9, 2026-11-23).
 - Bornes par shard au lieu de globales (ADR-023) : Telnet 32 Mio (P5.9, 2026-11-23), FTP sur une paire très chargée
-  (P5.8, 2026-11-23) ; budget mémoire global des lecteurs en fusion k-voies (64 x 32 Mio en zstd, P5.7, 2026-11-22) ;
-  pas de plafond disque global des bases de plages (P5.2b, 2026-11-22).
-- Lecture compressée (P5.7, 2026-11-22) : mot de bloc LZ4 `0x80000000` lu comme bloc vide ; `skip_leading_frames`
-  accepte un pcap non compressé précédé d'une trame ignorable ; taille de contenu zstd non comparée sans somme de
-  contrôle ; codec non exposé par l'API (`ChunkInfo.compressed` booléen, fichier sans suffixe connu) ; snapshot de
-  déterminisme des fixtures lié aux versions des encodeurs, à dire dans le test.
+  (P5.8, 2026-11-23) ; pas de plafond disque global des bases de plages (P5.2b, 2026-11-22).
 - Desktop : session restée `importing` si le writer dépasse `STOP_LIMIT` (récupérée au lancement suivant), démarrage
   refusé sur `catalog.db` corrompu sans réparation dans l'app, second lancement pendant l'arrêt de l'API (~15 s) qui
   quitte sans fenêtre (vague 2.B, 2026-11-08) ; arrêt pendant des constructions de plages en file (P5.2b, 2026-11-22).
 - GeoIP hors Unix : pas d'identifiant de fichier (inode 0), un remplacement externe de même taille et même date
   reste invisible pour `/server-info` (G1 et vague 2.B, 2026-11-08) ; pas de test d'une coupure en cours de corps
   d'un téléchargement (G1, 2026-11-08).
-- Sessions et API : `Stats::read` avale les erreurs ; `SessionGate` laisse passer une session au schéma trop récent ;
-  Connections et Open Ports vides au lieu de « non analysé » sur une session migrée ; messages d'erreur génériques
-  hors Overview (`fix/session-migrate-on-open`, 2026-11-08) ; identifiants de conversations instables après un import
-  interrompu, chemins UNC Windows, `OnceLock` du dossier temporaire en `--read-only` (P5.2b, 2026-11-22) ;
-  `useSessions` ignore `truncated` (liste coupée à 5 000 sans avertissement), coût de `GET /sessions?limit=1000` non
-  mesuré, trous et chevauchements publiés en fin de lecture seulement (vague 2.A, 2026-11-08) ; une borne de plage
-  seule acceptée par l'API mais pas par l'UI (P5.2a, 2026-11-22) ; objet classé sans blob jamais reclassé (P5.11,
-  2026-12-06).
-- Fixtures : `TsResolution::units_from_ns` multiplie sans contrôle (débordement au-delà de 10^-29 s) ; nommages
-  tcpdump `-W` et `-G` (vague 1.A, 2026-11-08) ; `netsift-store/tests/writer.rs` utilise `"link-local"` au lieu de
-  `link_local` (vague 2.A, 2026-11-08).
+- Sessions et API : chemins UNC Windows (P5.2b, 2026-11-22).
+- Fixtures : nommage tcpdump `-G` combiné à `-C` (vague 1.A, 2026-11-08).
 
 Performance hors vague 6.B :
 
@@ -882,31 +859,46 @@ Reprise de la section « Non planifié » ci-dessus, par vagues aux périmètres
 ADR-062 dans l'ordre des tâches, migrations par centaine (P7.1 3200, P7.2 3300, P7.3 3400, P7.4 3500, P7.5 3600,
 P7.6 3700).
 
-### Vague 7.A — Robustesse et secrets (parallèle)
+### Vague 7.A — Robustesse et secrets (parallèle) — terminée le 2026-12-20
 
-- [~] **P7.1** `fix/secret-masking` — Points « Secrets » du reliquat : chaîne de requête des URI HTTP (`?password=`)
+- [x] **P7.1** `fix/secret-masking` — Points « Secrets » du reliquat : chaîne de requête des URI HTTP (`?password=`)
       masquée dans `http_transactions` et son FTS (ou décision écrite de la garder), test d'absence des secrets dans
       les journaux étendu aux routes de l'API, jeton passé en nom d'utilisateur MQTT, clé Digest SIP non token et mot
       de passe d'URI coupé par une borne dans le brut, `Debug` d'IBM MQ (`Side.buf`, `Probe.data`) ; fuites Telnet
       documentées dans la spec.
-- [~] **P7.2** `fix/session-robustness` — Points « Sessions et API » du reliquat (sauf chemins UNC) : `Stats::read`,
+      Fusionnée le 2026-12-20 (ADR-057, migration 3200) : URI, en-têtes à URI, `ws_path` et autorisateur MQTT masqués
+      avant stockage par une règle partagée (`netsift_analyze_core::credential::uri`, noms par mot entier et camelCase,
+      userinfo, `;`), en-têtes porteurs de clé masqués dans l'UI, test des journaux étendu aux routes, Digest et URI SIP
+      malformés, `Debug` d'IBM MQ ; démo `mqtt-token` et `http-masked`. Limites écrites dans `docs/specs/http.md`.
+      Suivis dans P7.5 : aperçus JSON et formulaires sans `Content-Type`, réponses OAuth, `looks_like_token` sur l'hexa.
+- [x] **P7.2** `fix/session-robustness` — Points « Sessions et API » du reliquat (sauf chemins UNC) : `Stats::read`,
       `SessionGate` et schéma trop récent, Connections et Open Ports « non analysé » sur une session migrée, messages
       d'erreur des vues, identifiants de conversations après un import interrompu, `OnceLock` du dossier temporaire en
       `--read-only`, `useSessions` et `truncated`, coût de `GET /sessions?limit=1000`, borne de plage seule dans l'UI,
       objet classé sans blob reclassé ; plus blobs écrits avec `fsync` et sémaphore de décodage pris avant la lecture
       de l'original.
-- [~] **P7.3** `fix/capture-hardening` — Points « Lecture compressée » et « Fixtures » du reliquat, lien symbolique
+      Fusionnée le 2026-12-20 (migration 3300, compléments d'ADR-013 et ADR-030) : `SessionSummary.problem` et
+      `SessionProblemCard` (relecture automatique pour `session-busy`), « Non analysé » pour Connections et Open Ports,
+      `ErrorState` avec détails techniques repliés, identifiants négatifs stables (`absent_id`) des conversations
+      absentes, borne de plage seule refusée (400), liste tronquée signalée, blobs avec `fsync`. Suivis dans P7.4
+      (arrêt forcé `--read-only` pendant une construction de plage) et P7.6 (cache des résumés de sessions, 3,5 ms par
+      session).
+- [x] **P7.3** `fix/capture-hardening` — Points « Lecture compressée » et « Fixtures » du reliquat, lien symbolique
       suivi par l'inventaire d'un dossier, budget mémoire global des lecteurs en fusion k-voies, trous et
       chevauchements publiés pendant la lecture ; codec exposé par l'API et affiché dans Sources.
+      Fusionnée le 2026-12-20 (ADR-059, migration 3400) : `ChunkInfo.codec` remplace `compressed` (rupture d'API), codec
+      dans Sources et le rapport, liens confinés au dossier, budget global des lecteurs de la fusion k-voies (64 lecteurs,
+      256 Mio), tailles zstd vérifiées. Suivis : espace après l'ellipse de `MiddleTruncate` (P7.7) ; pas de chunk zstd dans
+      la démo et nommage `-G` + `-C` (P7.9).
 
-### Vague 7.B — Bornes, analyse et performance (parallèle, après 7.A)
+### Vague 7.B — Bornes, analyse et performance (parallèle, après 7.A) — en cours
 
-- [ ] **P7.4** `fix/global-bounds` — Bornes par shard de Telnet et FTP rendues globales (ADR-023), plafond disque des
+- [~] **P7.4** `fix/global-bounds` — Bornes par shard de Telnet et FTP rendues globales (ADR-023), plafond disque des
       bases de plages, points « Desktop » et « GeoIP hors Unix » du reliquat, chemins UNC Windows.
-- [ ] **P7.5** `feat/http-credentials` — Compléments HTTP (aperçu de 64 Kio, plusieurs `Content-Encoding`, compteurs
+- [~] **P7.5** `feat/http-credentials` — Compléments HTTP (aperçu de 64 Kio, plusieurs `Content-Encoding`, compteurs
       de méthodes sous recherche, connexion prise en cours) et Credentials (formulaires JSON, HTTP Digest, SASL
       NTLM/GSS dans LDAP et SMTP, littéraux IMAP, APOP, SNMP Set distinct). Après P7.1.
-- [ ] **P7.6** `perf/import-tail` — Points « Performance hors vague 6.B » du reliquat : fin d'import, requêtes entre
+- [~] **P7.6** `perf/import-tail` — Points « Performance hors vague 6.B » du reliquat : fin d'import, requêtes entre
       150 et 300 ms, phase des miniatures, repli `server_evidence_source`, pic disque du WAL, étape réseau au-delà de
       2 M conversations, coût de `lift`, migration 2400, recherche Telnet.
 
@@ -918,5 +910,7 @@ P7.6 3700).
       flux, MQTT sur WebSocket, SMB1, DHCPv6 et options, FTP `LPRT`/`LPSV`, SSDP, SIP, ARP, IBM MQ, libellés stockés,
       limites de Save PCAP.
 - [ ] **P7.9** `chore/tooling-followups` — Points « Outillage, release et dépendances » du reliquat (sauf le hook, réservé
-      à l'utilisateur) et campagnes de fuzz longues.
+      à l'utilisateur) et campagnes de fuzz longues. Tests instables vus pendant la vague 7.A : capture
+      `overview-import-range` (dialogue de progression encore ouvert après Échap, 1920 px), `netsift-engine::watch
+      stop_ends_the_watch_and_cancel_cancels_the_append`, `netsift-api-online outbound::tests::network_errors_never_carry_the_url`.
 

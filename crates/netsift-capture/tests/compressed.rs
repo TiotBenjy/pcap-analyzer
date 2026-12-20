@@ -597,17 +597,57 @@ fn zstd_sized_frame(
     content: &[u8],
     checksum: bool,
 ) -> Vec<u8> {
+    let field = if single_segment {
+        SizeField::One
+    } else {
+        SizeField::Eight
+    };
+    zstd_frame_with_size(field, single_segment, declared, content, checksum)
+}
+
+/// Width of the Frame_Content_Size field of a zstd frame header (RFC 8878, 3.1.1.1.1.1).
+#[derive(Debug, Clone, Copy)]
+enum SizeField {
+    /// Frame_Content_Size_flag 0 with Single_Segment_flag: one byte.
+    One,
+    /// Flag 1: two bytes holding the size minus 256.
+    Two,
+    /// Flag 2: four bytes.
+    Four,
+    /// Flag 3: eight bytes.
+    Eight,
+}
+
+/// A zstd frame of raw blocks declaring `declared` bytes in a size field of `field`, with a window
+/// of 1 MiB unless `single_segment` (`SizeField::One` requires it).
+fn zstd_frame_with_size(
+    field: SizeField,
+    single_segment: bool,
+    declared: u64,
+    content: &[u8],
+    checksum: bool,
+) -> Vec<u8> {
     let mut out = ZSTD_MAGIC.to_vec();
     let checksum_flag = if checksum { 0x04 } else { 0 };
-    if single_segment {
-        // Frame_Content_Size_flag 0 + Single_Segment_flag: 1-byte size, no window descriptor.
-        out.push(0x20 | checksum_flag);
-        out.push(u8::try_from(declared).unwrap());
-    } else {
-        // Frame_Content_Size_flag 3: 8-byte size; window of 1 MiB.
-        out.push(0xc0 | checksum_flag);
+    let segment_flag = if single_segment { 0x20 } else { 0 };
+    let size_flag: u8 = match field {
+        SizeField::One => {
+            assert!(single_segment, "a 1-byte size needs a single segment frame");
+            0
+        }
+        SizeField::Two => 1,
+        SizeField::Four => 2,
+        SizeField::Eight => 3,
+    };
+    out.push(size_flag << 6 | segment_flag | checksum_flag);
+    if !single_segment {
         out.push(10 << 3);
-        out.extend(declared.to_le_bytes());
+    }
+    match field {
+        SizeField::One => out.push(u8::try_from(declared).unwrap()),
+        SizeField::Two => out.extend(u16::try_from(declared - 256).unwrap().to_le_bytes()),
+        SizeField::Four => out.extend(u32::try_from(declared).unwrap().to_le_bytes()),
+        SizeField::Eight => out.extend(declared.to_le_bytes()),
     }
     let pieces: Vec<&[u8]> = if content.is_empty() {
         vec![&[]]
@@ -681,6 +721,50 @@ fn zstd_declared_content_size_is_checked() {
     let mut two = zstd_sized_frame(false, len, &raw, false);
     two.extend(zstd_sized_frame(false, 0, &[], false));
     assert_eq!(read_all(src(two).as_mut()), reference);
+}
+
+/// The 2-byte size field stores the size minus 256 and the 4-byte one the size itself: both are
+/// read back and checked, in frames with and without a window descriptor.
+#[test]
+fn zstd_content_size_fields_of_two_and_four_bytes() {
+    let raw = plain(&traffic()[..4], false);
+    let reference = read_all(src(raw.clone()).as_mut());
+    let len = u64::try_from(raw.len()).unwrap();
+    // A size the 2-byte field holds, larger than 256 so that the offset matters.
+    assert!((256 + 1..=65_535 + 256).contains(&len), "{len}");
+    for field in [SizeField::Two, SizeField::Four] {
+        for single_segment in [false, true] {
+            for checksum in [false, true] {
+                let case = format!("{field:?} single={single_segment} checksum={checksum}");
+                let frame = zstd_frame_with_size(field, single_segment, len, &raw, checksum);
+                assert_eq!(read_all(src(frame).as_mut()), reference, "{case}");
+                // Larger than the content: refused at the end of the frame. Smaller: refused as
+                // soon as more is decoded, here at open since the whole capture fits in the first
+                // read, or as an unknown format when the single segment window is too small.
+                for declared in [len + 1, len - 1] {
+                    let frame =
+                        zstd_frame_with_size(field, single_segment, declared, &raw, checksum);
+                    match from_reader(Cursor::new(frame)) {
+                        Err(CaptureError::UnknownFormat) => {
+                            assert!(single_segment && declared < len, "{case} {declared}");
+                        }
+                        Err(CaptureError::Malformed { reason, .. })
+                            if declared < len && reason.contains("content size mismatch") => {}
+                        Err(other) => panic!("{case} {declared}: {other:?}"),
+                        Ok(mut s) => {
+                            let (count, error) = read_until_error(s.as_mut());
+                            assert!(count <= reference.len(), "{case} {declared}");
+                            assert!(
+                                matches!(&error, Some(CaptureError::Malformed { reason, .. })
+                                    if reason.contains("content size mismatch")),
+                                "{case} {declared}: {error:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[test]

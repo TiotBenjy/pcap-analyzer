@@ -195,8 +195,9 @@ impl<R: Read> Read for EofTracker<R> {
 /// sizes verified.
 pub(crate) struct ZstdReader<R> {
     src: EofTracker<R>,
-    /// Decoder of the current frame; a new one per frame, so that the window of a frame is
-    /// allocated as data is decoded rather than reserved up front.
+    /// Decoder of the current frame, a new one per frame. ruzstd reserves the whole window
+    /// declared by the frame header (at most [`MAX_ZSTD_WINDOW`]) as soon as the frame starts;
+    /// dropping the decoder at the end of the frame frees it.
     frame: Option<FrameDecoder>,
     /// Content size declared by the header of the current frame, when it declares one.
     content_size: Option<u64>,

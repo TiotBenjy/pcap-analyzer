@@ -44,14 +44,15 @@ pub const DEFAULT_READER_MEMORY: u64 = 256 * 1024 * 1024;
 /// Worst-case memory of one open reader of a chunk compressed with `compression`: its read
 /// buffer plus, for compressed files, the history and block buffers its decoder may fill
 /// (zstd: [`crate::reader::MAX_ZSTD_WINDOW`] and a block; LZ4: a 4 MiB block, its decoded copy
-/// and 64 KiB of history; gzip: a 32 KiB window and the inflate state). The packet held in the
+/// and 64 KiB of history; gzip: the inflate state of `miniz_oxide`, about 43 KiB with its
+/// 32 KiB window, and the 32 KiB input buffer of `flate2`). The packet held in the
 /// merge heap is not counted: it is bounded by the packet size limit like any reader's.
 pub const fn reader_memory(compression: Compression) -> u64 {
     const KIB: u64 = 1024;
     const BUFFER: u64 = 256 * KIB;
     match compression {
         Compression::None => BUFFER,
-        Compression::Gzip => BUFFER + 64 * KIB,
+        Compression::Gzip => BUFFER + 96 * KIB,
         Compression::Zstd => BUFFER + crate::reader::MAX_ZSTD_WINDOW + 256 * KIB,
         Compression::Lz4 => BUFFER + 2 * 4 * 1024 * KIB + 64 * KIB,
     }

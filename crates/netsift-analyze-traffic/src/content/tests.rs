@@ -50,7 +50,8 @@ fn snmp(pdu: PduType) -> Vec<u8> {
     .encode()
 }
 
-/// Every protocol of ADR-056 on a port that does not identify it.
+/// Every protocol of ADR-056 on a port that does not identify it, and HTTP/2 with prior
+/// knowledge.
 fn off_port() -> Scenario {
     let (ws, mail) = (hosts::workstation(), mail_server());
     let mut sc = Scenario::new();
@@ -81,6 +82,7 @@ fn off_port() -> Scenario {
         0,
     );
     detection::sip_tcp(&mut sc, ws, mail, 5080);
+    detection::h2c(&mut sc, ws, mail, 8888);
     detection::sip_udp(&mut sc, (ws, 40_100), (mail, 5082));
     sc.udp(ws, mail, 40_200, 1161, &snmp(PduType::GetRequest));
     sc.udp(mail, ws, 1161, 40_200, &snmp(PduType::Response));
@@ -137,6 +139,7 @@ fn protocols_off_their_ports_are_recognized() {
         ((6, 1143), "imap"),
         ((6, 1389), "ldap"),
         ((6, 5080), "sip"),
+        ((6, 8888), "http"),
         ((17, 5082), "sip"),
         ((17, 1161), "snmp"),
     ];

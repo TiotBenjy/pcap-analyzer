@@ -12,7 +12,11 @@
 //! - **SIP** (the client speaks first): one complete message with every mandatory header
 //!   ([`netsift_dissect::sip::parse_strict`]);
 //! - **LDAP** (the client speaks first): a complete `LDAPMessage` request of exact BER lengths,
-//!   then a response of the matching type with the same message id ([`ldap`]).
+//!   then a response of the matching type with the same message id ([`ldap`]);
+//! - **HTTP/2 with prior knowledge** (`h2c`, RFC 9113 section 3.3; the client speaks first),
+//!   labeled HTTP: the exact client connection preface (`PRI * HTTP/2.0`...) followed by the
+//!   header of a `SETTINGS` frame, and a server whose first frame is a `SETTINGS` frame too (section
+//!   3.4). Frames are not decoded further.
 //!
 //! The decision is taken on the first bytes of the connection only (at most [`MAX_SNIFF`] per
 //! direction) and is final: a gap, a buffer full or a first byte that fits no protocol rejects
@@ -649,7 +653,54 @@ fn decide(speaker: &[u8], other: &[u8]) -> Decision {
     if speaker.first() == Some(&0x30) {
         return ldap::client_first(speaker, other);
     }
+    if speaker.first() == H2_PREFACE.first() {
+        return h2_client_first(speaker, other);
+    }
     sip_client_first(speaker)
+}
+
+/// Client connection preface of HTTP/2 (RFC 9113 section 3.4).
+const H2_PREFACE: &[u8; 24] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
+/// Size of an HTTP/2 frame header (section 4.1).
+const H2_FRAME_HEADER: usize = 9;
+/// Type of a `SETTINGS` frame (section 6.5).
+const H2_SETTINGS: u8 = 4;
+
+/// True when `header` is the header of a `SETTINGS` frame that is not an acknowledgement:
+/// stream 0, flags clear, a payload of whole settings (6 bytes each) within the default maximum
+/// frame size (section 4.2).
+fn h2_settings(header: &[u8]) -> bool {
+    let Some(&[l0, l1, l2, kind, flags, s0, s1, s2, s3]) = header.first_chunk::<H2_FRAME_HEADER>()
+    else {
+        return false;
+    };
+    let len = u32::from_be_bytes([0, l0, l1, l2]);
+    let stream = u32::from_be_bytes([s0, s1, s2, s3]) & 0x7FFF_FFFF;
+    kind == H2_SETTINGS && flags == 0 && stream == 0 && len % 6 == 0 && len <= 16_384
+}
+
+/// HTTP/2 with prior knowledge: the client preface and its `SETTINGS`, then the server's
+/// `SETTINGS`.
+fn h2_client_first(speaker: &[u8], other: &[u8]) -> Decision {
+    let start = H2_PREFACE.len() + H2_FRAME_HEADER;
+    let seen = speaker.len().min(H2_PREFACE.len());
+    if speaker.get(..seen) != H2_PREFACE.get(..seen) {
+        return sip_client_first(speaker);
+    }
+    if speaker.len() < start {
+        return Decision::Pending(Wake::Len(start));
+    }
+    if !h2_settings(speaker.get(H2_PREFACE.len()..).unwrap_or_default()) {
+        return Decision::No;
+    }
+    if other.len() < H2_FRAME_HEADER {
+        return Decision::Pending(Wake::Prefix(Side::Other, H2_FRAME_HEADER));
+    }
+    if h2_settings(other) {
+        Decision::Yes(AppProto::Http, false)
+    } else {
+        Decision::No
+    }
 }
 
 /// One complete SIP message, recognized strictly, from the first speaker.

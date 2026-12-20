@@ -265,7 +265,11 @@ texte nettoyé). Indice déclaratif, comme les user-agents SIP.
   connexion suivie prend, en plus de sa part fixe, l'état WebSocket (environ 4,5 Kio : décodeurs et tampon de
   démasquage) ; au-delà, ou à la borne de connexions, elle est comptée non suivie.
 - Limites : le premier segment du client doit contenir `GET ` en entier ; WebSocket sur HTTP/2 (RFC 8441) et
-  `wss` non reconnus.
+  `wss` non suivis. HTTP/2 en clair avec connaissance préalable (`h2c`) est reconnu par contenu hors des ports
+  connus (préface du client, `SETTINGS` des deux côtés, P7.8) et étiqueté `http` dans les flux et les ports, mais
+  ses trames ne sont pas décodées : l'ouverture d'un WebSocket y passe par un `CONNECT` étendu dont le
+  pseudo-en-tête `:protocol` est compressé en HPACK, hors périmètre. `wss` reste indiscernable d'un autre TLS
+  sans déchiffrement (exclu) : ni ALPN ni port IANA propres (8084 n'est qu'un usage de certains brokers).
 
 ### MQTT sur TLS (P5.15b)
 

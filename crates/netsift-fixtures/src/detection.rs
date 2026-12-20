@@ -160,6 +160,31 @@ pub fn sip_tcp(sc: &mut Scenario, client: Host, server: Host, server_port: u16) 
     }
 }
 
+/// HTTP/2 with prior knowledge (`h2c`, RFC 9113 section 3.3) to `server_port`: the client
+/// preface, its `SETTINGS` and a `HEADERS` frame, then the server's `SETTINGS`, its
+/// acknowledgement and a `HEADERS` frame (header blocks not HPACK-valid: never decoded).
+pub fn h2c(sc: &mut Scenario, client: Host, server: Host, server_port: u16) {
+    let frame = |kind: u8, flags: u8, stream: u32, payload: &[u8]| {
+        let len = u32::try_from(payload.len()).expect("short payload").to_be_bytes();
+        let mut f = vec![len[1], len[2], len[3], kind, flags];
+        f.extend(stream.to_be_bytes());
+        f.extend_from_slice(payload);
+        f
+    };
+    // SETTINGS_MAX_CONCURRENT_STREAMS (3) = 100.
+    let settings = frame(4, 0, 0, &[0, 3, 0, 0, 0, 100]);
+    let mut request = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+    request.extend(&settings);
+    request.extend(frame(1, 0x05, 1, &[0x82, 0x84, 0x86]));
+    let mut response = settings.clone();
+    response.extend(frame(4, 0x01, 0, &[]));
+    response.extend(frame(1, 0x05, 1, &[0x88]));
+    let mut s = sc.tcp_open(client, server, &TcpOptions::new(server_port));
+    s.client_send(&request);
+    s.server_send(&response);
+    s.close();
+}
+
 /// SIP over UDP between two ports that are not 5060: an `OPTIONS` and its `200 OK`.
 pub fn sip_udp(sc: &mut Scenario, client: (Host, u16), server: (Host, u16)) {
     let [request, response] = sip_pair("OPTIONS", client.0, server.0, "UDP", "udp1");

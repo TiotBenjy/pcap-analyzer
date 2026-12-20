@@ -1,10 +1,10 @@
 //! Conversions between store rows and contract DTOs (nanoseconds -> microseconds, ADR-008).
 
 use netsift_store_core::query::AnomalyEntry;
-use netsift_store_core::{AnomalyRow, ChunkRow, ChunkStatus};
+use netsift_store_core::{AnomalyRow, ChunkCodec as StoredCodec, ChunkRow, ChunkStatus};
 use serde_json::Value;
 
-use crate::contract::{AnomalyInfo, ChunkInfo, SessionState};
+use crate::contract::{AnomalyInfo, ChunkCodec, ChunkInfo, SessionState};
 
 /// Nanoseconds to microseconds (floor, also for dates before 1970).
 pub fn us(ns: i64) -> i64 {
@@ -43,7 +43,12 @@ pub fn chunk(row: ChunkRow) -> ChunkInfo {
         format: row
             .format
             .map_or_else(|| "unknown".to_owned(), |f| f.as_str().to_owned()),
-        compressed: row.compressed,
+        codec: row.codec.map(|c| match c {
+            StoredCodec::None => ChunkCodec::None,
+            StoredCodec::Gzip => ChunkCodec::Gzip,
+            StoredCodec::Zstd => ChunkCodec::Zstd,
+            StoredCodec::Lz4 => ChunkCodec::Lz4,
+        }),
         linktypes: row.linktypes,
         first_ts_us: row.first_ts.map(us),
         last_ts_us: row.last_ts.map(us),

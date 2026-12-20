@@ -323,6 +323,17 @@ pub enum ImportEvent {
     },
 }
 
+/// Compression of a chunk file, detected from its content (never from its name).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum ChunkCodec {
+    None,
+    Gzip,
+    Zstd,
+    Lz4,
+}
+
 /// Chunk of a session (sources tab and coverage timeline).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -334,7 +345,10 @@ pub struct ChunkInfo {
     pub path: String,
     /// `pcap`, `pcapng`.
     pub format: String,
-    pub compressed: bool,
+    /// Compression of the file; `null` when it is not known: file not recognized as a capture,
+    /// or compressed chunk of a session imported before the codec was recorded whose name has no
+    /// known suffix (`.gz`, `.zst`, `.lz4`).
+    pub codec: Option<ChunkCodec>,
     pub linktypes: Vec<u32>,
     pub first_ts_us: Option<i64>,
     pub last_ts_us: Option<i64>,

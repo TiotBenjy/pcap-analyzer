@@ -213,6 +213,7 @@ fn chunks_and_anomalies_are_paginated() {
             path: format!("/c/cap{id}.pcap"),
             format: None,
             compressed: false,
+            codec: None,
             linktypes: vec![1],
             snaplen: None,
             first_ts: None,

@@ -41,7 +41,15 @@ export const sourcesEn = {
     duration: 'Duration',
     packets: 'Packets',
     format: 'Format',
+    codec: 'Compression',
     state: 'State',
+  },
+  codec: {
+    none: 'None',
+    gzip: 'gzip',
+    zstd: 'zstd',
+    lz4: 'LZ4',
+    unknown: 'Unknown',
   },
   anomalyCol: {
     type: 'Type',
@@ -108,7 +116,15 @@ export const sourcesFr: typeof sourcesEn = {
     duration: 'Durée',
     packets: 'Paquets',
     format: 'Format',
+    codec: 'Compression',
     state: 'État',
+  },
+  codec: {
+    none: 'Aucune',
+    gzip: 'gzip',
+    zstd: 'zstd',
+    lz4: 'LZ4',
+    unknown: 'Inconnue',
   },
   anomalyCol: {
     type: 'Type',

@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use common::{flow, host, ts};
 use netsift_store::query::{anomalies_page, chunks_page, count_flows, get_meta};
 use netsift_store::{
-    AnomalyRow, ChunkFormat, ChunkRow, ChunkStatus, MetaRow, OpenMode, PageRequest, Session,
-    StoreError, StoreRecord, StoreWriter, WriterConfig,
+    AnomalyRow, ChunkCodec, ChunkFormat, ChunkRow, ChunkStatus, MetaRow, OpenMode, PageRequest,
+    Session, StoreError, StoreRecord, StoreWriter, WriterConfig,
 };
 use rusqlite::Connection;
 
@@ -95,6 +95,7 @@ fn finish_writes_every_record_type() {
         path: "/captures/cap_100000_20260101000000.pcapng.gz".into(),
         format: Some(ChunkFormat::PcapNg),
         compressed: true,
+        codec: Some(ChunkCodec::Zstd),
         linktypes: vec![1, 113],
         snaplen: Some(262_144),
         first_ts: Some(1_000),

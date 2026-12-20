@@ -46,8 +46,8 @@ pub use query::{EndpointInfo, Keyset, Page, PageRequest, keyset_page};
 pub use range::TimeRange;
 pub use ranges::RangeBuilder;
 pub use records::{
-    AnomalyRow, ChunkFormat, ChunkRow, ChunkStatus, FlowRow, HostRow, MetaRow, TimeseriesRow,
-    WriteRecord,
+    AnomalyRow, ChunkCodec, ChunkFormat, ChunkRow, ChunkStatus, FlowRow, HostRow, MetaRow,
+    TimeseriesRow, WriteRecord,
 };
 /// Connection type of the read queries (for callers that hold one without naming `rusqlite`).
 pub use rusqlite::Connection;

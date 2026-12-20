@@ -148,6 +148,33 @@ impl ChunkFormat {
     }
 }
 
+/// Compression of a chunk file, detected from its content (`netsift_capture::Compression`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChunkCodec {
+    None,
+    Gzip,
+    Zstd,
+    Lz4,
+}
+
+impl ChunkCodec {
+    /// Text stored in the database (`chunks.codec`, migration 3400).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Gzip => "gzip",
+            Self::Zstd => "zstd",
+            Self::Lz4 => "lz4",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        [Self::None, Self::Gzip, Self::Zstd, Self::Lz4]
+            .into_iter()
+            .find(|c| c.as_str() == s)
+    }
+}
+
 /// State of a chunk in the session (`docs/CHUNKED_CAPTURES.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChunkStatus {
@@ -190,6 +217,10 @@ pub struct ChunkRow {
     /// `None` when the file was not recognized.
     pub format: Option<ChunkFormat>,
     pub compressed: bool,
+    /// Compression detected from the content; `None` when the file was not recognized, or for a
+    /// compressed chunk of a session imported before migration 3400 whose name has no known
+    /// compression suffix.
+    pub codec: Option<ChunkCodec>,
     pub linktypes: Vec<u32>,
     pub snaplen: Option<u32>,
     pub first_ts: Option<i64>,
@@ -210,15 +241,15 @@ impl ChunkRow {
         let linktypes = serde_json::to_string(&self.linktypes)?;
         conn.prepare_cached(
             "INSERT INTO chunks (id, seq, path, format, compressed, linktypes, snaplen, first_ts, \
-             last_ts, packets, bytes, file_size, mtime_ns, head_hash, status) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) \
+             last_ts, packets, bytes, file_size, mtime_ns, head_hash, status, codec) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) \
              ON CONFLICT (id) DO UPDATE SET seq = excluded.seq, path = excluded.path, \
              format = excluded.format, compressed = excluded.compressed, \
              linktypes = excluded.linktypes, snaplen = excluded.snaplen, \
              first_ts = excluded.first_ts, last_ts = excluded.last_ts, \
              packets = excluded.packets, bytes = excluded.bytes, \
              file_size = excluded.file_size, mtime_ns = excluded.mtime_ns, \
-             head_hash = excluded.head_hash, status = excluded.status",
+             head_hash = excluded.head_hash, status = excluded.status, codec = excluded.codec",
         )?
         .execute(params![
             self.id,
@@ -236,6 +267,7 @@ impl ChunkRow {
             self.mtime_ns,
             self.head_hash,
             self.status.as_str(),
+            self.codec.map(ChunkCodec::as_str),
         ])?;
         Ok(())
     }
@@ -244,12 +276,14 @@ impl ChunkRow {
         let linktypes: String = r.get(5)?;
         let format: Option<String> = r.get(3)?;
         let status: String = r.get(14)?;
+        let codec: Option<String> = r.get(15)?;
         Ok(Self {
             id: r.get(0)?,
             seq: r.get(1)?,
             path: r.get(2)?,
             format: format.as_deref().and_then(ChunkFormat::parse),
             compressed: r.get(4)?,
+            codec: codec.as_deref().and_then(ChunkCodec::parse),
             linktypes: serde_json::from_str(&linktypes).map_err(|e| conversion(5, e))?,
             snaplen: r.get(6)?,
             first_ts: r.get(7)?,
@@ -532,7 +566,7 @@ pub const FLOW_COLUMNS: &str = "id, transport, src_ip, src_port, dst_ip, dst_por
 
 /// Columns of `chunks` in the order expected by [`ChunkRow::from_row`].
 pub const CHUNK_COLUMNS: &str = "id, seq, path, format, compressed, linktypes, snaplen, \
-    first_ts, last_ts, packets, bytes, file_size, mtime_ns, head_hash, status";
+    first_ts, last_ts, packets, bytes, file_size, mtime_ns, head_hash, status, codec";
 
 /// Error of a column that could not be converted (malformed text in a session).
 pub fn conversion(

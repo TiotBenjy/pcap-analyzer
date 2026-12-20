@@ -14,7 +14,7 @@ import { ErrorState } from '../../components/ErrorState';
 import { MiddleTruncate } from '../../components/MiddleTruncate';
 import { PageHeader } from '../../components/PageHeader';
 import { Skeleton } from '../../components/Skeleton';
-import { baseName, compressionSuffix, formatBytes, formatCount, formatSpan, sameLocalDay, timeZoneLabel } from '../../lib/format';
+import { baseName, formatBytes, formatCount, formatSpan, sameLocalDay, timeZoneLabel } from '../../lib/format';
 import { anomalyDetail, anomalyLabel, anomalySummary, anomalyWhere } from './anomalies';
 import { buildCoverage } from './coverage';
 import { CoverageTimeline } from './CoverageTimeline';
@@ -227,12 +227,21 @@ function ChunkTable({ query, oneDay }: TableProps<ChunkInfo>) {
         accessorFn: (c) => c.format,
         header: t('views.sources.col.format'),
         size: 80,
-        cell: ({ row }) => (
-          <span className="font-mono text-meta">
-            {row.original.format}
-            {compressionSuffix(row.original.path, row.original.compressed)}
-          </span>
-        ),
+        cell: ({ row }) => <span className="font-mono text-meta">{row.original.format}</span>,
+      },
+      {
+        id: 'codec',
+        accessorFn: (c) => c.codec ?? 'unknown',
+        header: t('views.sources.col.codec'),
+        size: 112,
+        cell: ({ row }) => {
+          const codec = row.original.codec;
+          return (
+            <span className={codec === 'gzip' || codec === 'zstd' || codec === 'lz4' ? 'text-meta' : 'text-meta text-muted'}>
+              {t(`views.sources.codec.${codec ?? 'unknown'}`)}
+            </span>
+          );
+        },
       },
     ],
     [t, oneDay, tsWidth],

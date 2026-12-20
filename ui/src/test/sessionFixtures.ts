@@ -45,7 +45,7 @@ export function chunks(n: number, skip: number[] = [], gapAfterSeq: number | nul
       seq,
       path: `/captures/office/ring_${String(seq).padStart(5, '0')}_20261108.pcapng`,
       format: 'pcapng',
-      compressed: false,
+      codec: 'none',
       linktypes: [1],
       first_ts_us: t,
       last_ts_us: t + 59_000_000,

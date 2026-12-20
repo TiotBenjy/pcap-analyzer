@@ -295,12 +295,40 @@ describe('Sources view', () => {
       'Packets',
       'Size',
       'Format',
+      'Compression',
     ]);
 
     const anomalyTable = screen.getByRole('table', { name: 'Anomalies' });
     expect(within(anomalyTable).getByText('1 missing file')).toBeInTheDocument();
     expect(within(anomalyTable).getByText('Number 5')).toBeInTheDocument();
     expect(within(anomalyTable).getByText('Time gap')).toBeInTheDocument();
+  });
+
+  it('shows the codec detected from the content, not the one of the name', async () => {
+    const [plain, zst, gz, unknown] = chunks(4);
+    if (plain === undefined || zst === undefined || gz === undefined || unknown === undefined) throw new Error('fixture');
+    m.listChunks.mockResolvedValue(
+      page([
+        plain,
+        { ...zst, path: '/captures/office/ring_00002_20261108.pcapng', codec: 'zstd' },
+        { ...gz, path: '/captures/office/ring_00003_20261108.pcapng.lz4', codec: 'gzip' },
+        { ...unknown, format: 'unknown', codec: null },
+      ]),
+    );
+    renderApp('/sessions/01JC0FFEE0000000000000000A/sources');
+    const chunkTable = await screen.findByRole('table', { name: 'Chunks of the session' });
+    const codecs = within(chunkTable)
+      .getAllByRole('row')
+      .slice(1)
+      .map((r) => r.lastElementChild?.textContent);
+    expect(codecs).toEqual(['None', 'zstd', 'gzip', 'Unknown']);
+    await i18n.changeLanguage('fr');
+    try {
+      expect(await within(chunkTable).findByText('Aucune')).toBeInTheDocument();
+      expect(within(chunkTable).getByText('Inconnue')).toBeInTheDocument();
+    } finally {
+      await i18n.changeLanguage('en');
+    }
   });
 
   it('shows the empty states of a session without chunks', async () => {

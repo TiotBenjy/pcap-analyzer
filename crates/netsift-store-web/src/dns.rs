@@ -1035,8 +1035,8 @@ enum Search {
     None,
     /// Trigram full-text index (3 characters or more).
     Fts(String),
-    /// Short text: plain `LIKE` on the indexed columns.
-    Like(String),
+    /// Short text: substring test ([`crate::query::Contains`]) on the indexed columns.
+    Like(crate::query::Contains),
 }
 
 impl DnsFilter {
@@ -1050,7 +1050,7 @@ impl DnsFilter {
     }
 
     /// Without the search index (`fts_ready` false: step `dns` not run, ADR-023), every search
-    /// uses `LIKE`.
+    /// uses a substring test folded like the index.
     fn search(&self, fts_ready: bool) -> Search {
         let Some(q) = self
             .search
@@ -1064,11 +1064,7 @@ impl DnsFilter {
             // A quoted FTS5 string: any character is literal inside.
             Search::Fts(format!("\"{}\"", q.replace('"', "\"\"")))
         } else {
-            let escaped = q
-                .replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_");
-            Search::Like(format!("%{escaped}%"))
+            Search::Like(crate::query::Contains::new(q))
         }
     }
 }
@@ -1079,12 +1075,8 @@ macro_rules! fts_cond {
         "m.id IN (SELECT rowid FROM dns_fts WHERE dns_fts MATCH ?)"
     };
 }
-macro_rules! like_cond {
-    () => {
-        "(m.qname LIKE ? ESCAPE '\\' OR m.client_ip LIKE ? ESCAPE '\\' \
-          OR m.server_ip LIKE ? ESCAPE '\\' OR m.answers_text LIKE ? ESCAPE '\\')"
-    };
-}
+/// Columns of the short search (`Search::Like`), on `dns_messages` aliased `m`.
+const LIKE_COLUMNS: [&str; 4] = ["m.qname", "m.client_ip", "m.server_ip", "m.answers_text"];
 
 /// Protocols stored in `dns_messages` (its `CHECK` constraint): selecting them all filters
 /// nothing.
@@ -1104,7 +1096,10 @@ fn push_search(c: &mut Conditions, search: &Search) {
     match search {
         Search::None => {}
         Search::Fts(q) => c.push(fts_cond!(), [Value::Text(q.clone())]),
-        Search::Like(q) => c.push(like_cond!(), [0, 1, 2, 3].map(|_| Value::Text(q.clone()))),
+        Search::Like(q) => {
+            let (sql, params) = q.any_of(&LIKE_COLUMNS);
+            c.push_owned(sql, params);
+        }
     }
 }
 

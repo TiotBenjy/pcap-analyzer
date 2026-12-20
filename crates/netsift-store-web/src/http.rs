@@ -28,7 +28,7 @@ pub const STATUS_CLASSES: [&str; 7] = ["1xx", "2xx", "3xx", "4xx", "5xx", "other
 pub const TOP: usize = 10;
 /// Status codes returned by [`stats`].
 pub const TOP_STATUSES: usize = 20;
-/// Searches shorter than this use `LIKE` (the trigram index needs three characters).
+/// Searches shorter than this use a substring test (the trigram index needs three characters).
 const MIN_FTS_CHARS: usize = 3;
 /// Longest search text accepted.
 pub const MAX_QUERY_CHARS: usize = 256;
@@ -414,10 +414,14 @@ fn finalize_since(conn: &Connection, base: &crate::append::AppendBase) -> Result
     Ok(())
 }
 
-/// A text search as (FTS5 phrase, LIKE pattern): one of them is used, depending on its length.
-/// Without the search indexes (`fts_ready` false: step `http` not run, ADR-023), every search
-/// uses `LIKE`: slower, same matches.
-fn search(q: Option<&str>, fts_ready: bool) -> Result<(Option<String>, Option<String>)> {
+/// A text search as (FTS5 phrase, substring test): one of them is used, depending on its
+/// length. Without the search indexes (`fts_ready` false: step `http` not run, ADR-023), every
+/// search uses the substring test ([`crate::query::Contains`], case folded like the trigram
+/// index): slower, same matches.
+fn search(
+    q: Option<&str>,
+    fts_ready: bool,
+) -> Result<(Option<String>, Option<crate::query::Contains>)> {
     let Some(q) = q.map(str::trim).filter(|q| !q.is_empty()) else {
         return Ok((None, None));
     };
@@ -430,14 +434,7 @@ fn search(q: Option<&str>, fts_ready: bool) -> Result<(Option<String>, Option<St
     if fts_ready && q.chars().count() >= MIN_FTS_CHARS {
         Ok((Some(format!("\"{}\"", q.replace('"', "\"\""))), None))
     } else {
-        let escaped: String = q
-            .chars()
-            .flat_map(|c| match c {
-                '\\' | '%' | '_' => vec!['\\', c],
-                c => vec![c],
-            })
-            .collect();
-        Ok((None, Some(format!("%{escaped}%"))))
+        Ok((None, Some(crate::query::Contains::new(q))))
     }
 }
 
@@ -460,8 +457,8 @@ fn conditions(filter: &HttpFilter, fts_ready: bool) -> Result<Conditions> {
 }
 
 fn conditions_with(filter: &HttpFilter, fts_ready: bool, plan: RangePlan) -> Result<Conditions> {
-    let (fts, like) = search(filter.q.as_deref(), fts_ready)?;
-    let (hfts, hlike) = search(filter.header_q.as_deref(), fts_ready)?;
+    let (fts, text) = search(filter.q.as_deref(), fts_ready)?;
+    let (hfts, htext) = search(filter.header_q.as_deref(), fts_ready)?;
     let mut c = Conditions::new();
     match (filter.range, plan) {
         (Some(r), RangePlan::Index) => r.push_point(&mut c, "t.ts"),
@@ -503,12 +500,9 @@ fn conditions_with(filter: &HttpFilter, fts_ready: bool, plan: RangePlan) -> Res
             [Value::Text(fts)],
         );
     }
-    if let Some(like) = like {
-        c.push(
-            "t.host LIKE ? ESCAPE '\\' OR t.uri LIKE ? ESCAPE '\\' \
-             OR t.user_agent LIKE ? ESCAPE '\\'",
-            [0, 1, 2].map(|_| Value::Text(like.clone())),
-        );
+    if let Some(text) = text {
+        let (sql, params) = text.any_of(&["t.host", "t.uri", "t.user_agent"]);
+        c.push_owned(sql, params);
     }
     let mut headers = Conditions::new();
     if let Some(name) = filter
@@ -525,11 +519,9 @@ fn conditions_with(filter: &HttpFilter, fts_ready: bool, plan: RangePlan) -> Res
             [Value::Text(hfts)],
         );
     }
-    if let Some(hlike) = hlike {
-        headers.push(
-            "h.name LIKE ? ESCAPE '\\' OR h.value LIKE ? ESCAPE '\\'",
-            [Value::Text(hlike.clone()), Value::Text(hlike)],
-        );
+    if let Some(htext) = htext {
+        let (sql, params) = htext.any_of(&["h.name", "h.value"]);
+        headers.push_owned(sql, params);
     }
     // Correlated: the headers of each transaction are read by its index, so a page stops at its
     // last row instead of collecting every matching header first.

@@ -646,6 +646,19 @@ fn an_unfinalized_session_is_finalized_at_opening() {
     let session = Session::open_finished(dir.path(), Upgrade::Refuse, STEPS).unwrap();
     assert_eq!(pair_count(&session), 0);
     assert!(!crate::finalize::steps_complete(session.conn(), STEPS).unwrap());
+    // Without the search index, a pattern folded like it (rows not paired yet).
+    let found = |q: &str| {
+        let filter = DnsFilter {
+            search: Some(q.to_owned()),
+            ..DnsFilter::default()
+        };
+        messages_page(session.conn(), None, &filter, &PageRequest::first(10))
+            .unwrap()
+            .1
+    };
+    assert!(found("wpad") > 0);
+    assert_eq!(found("WPAD"), found("wpad"));
+    assert_eq!(found("wPa"), found("wpad"));
     drop(session);
 
     let session = Session::open_finished(dir.path(), Upgrade::Apply, STEPS).unwrap();

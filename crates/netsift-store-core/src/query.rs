@@ -119,6 +119,105 @@ pub fn text(v: Option<&str>) -> Value {
     v.map_or(Value::Null, |s| Value::Text(s.to_owned()))
 }
 
+/// Substring test of a search that cannot go through a trigram index (fewer than three
+/// characters, index not built), folded like that index (P7.6): `LIKE` for an ASCII search (it
+/// folds ASCII letters, and is 2 to 3 times faster than a `GLOB` with classes), else a `GLOB`
+/// pattern with a class of the case forms of each letter ([`glob_contains`]): `LIKE` would miss
+/// `café` for `FÉ`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Contains {
+    glob: bool,
+    pattern: String,
+}
+
+impl Contains {
+    pub fn new(q: &str) -> Self {
+        if q.is_ascii() {
+            let escaped: String = q
+                .chars()
+                .flat_map(|c| match c {
+                    '\\' | '%' | '_' => vec!['\\', c],
+                    c => vec![c],
+                })
+                .collect();
+            Self {
+                glob: false,
+                pattern: format!("%{escaped}%"),
+            }
+        } else {
+            Self {
+                glob: true,
+                pattern: glob_contains(q),
+            }
+        }
+    }
+
+    /// The pattern, bound to each `?` of [`Contains::any_of`].
+    pub fn pattern(&self) -> &str {
+        &self.pattern
+    }
+
+    /// Condition true when one of `columns` (constant names of the caller) contains the search,
+    /// and its parameters.
+    pub fn any_of(&self, columns: &[&str]) -> (String, Vec<Value>) {
+        let test = if self.glob {
+            "GLOB ?"
+        } else {
+            "LIKE ? ESCAPE '\\'"
+        };
+        let sql = columns
+            .iter()
+            .map(|c| format!("{c} {test}"))
+            .collect::<Vec<_>>()
+            .join(" OR ");
+        (
+            sql,
+            columns
+                .iter()
+                .map(|_| Value::Text(self.pattern.clone()))
+                .collect(),
+        )
+    }
+}
+
+/// `GLOB` pattern that matches any text containing `q`, case-insensitively for every character
+/// with a one-character upper or lower case (`ab` -> `*[aA][bB]*`, `é` -> `*[éÉ]*`).
+pub fn glob_contains(q: &str) -> String {
+    // The case form of a character, if it is one character (`ß` -> `SS` has no class).
+    fn single(mut forms: impl Iterator<Item = char>) -> Option<char> {
+        let c = forms.next()?;
+        forms.next().is_none().then_some(c)
+    }
+    let mut out = String::with_capacity(q.len().saturating_mul(4).saturating_add(2));
+    out.push('*');
+    for c in q.chars() {
+        let mut forms = vec![c];
+        for other in [single(c.to_lowercase()), single(c.to_uppercase())]
+            .into_iter()
+            .flatten()
+        {
+            if !forms.contains(&other) {
+                forms.push(other);
+            }
+        }
+        match (forms.as_slice(), c) {
+            (_, '*' | '?' | '[') => {
+                out.push('[');
+                out.push(c);
+                out.push(']');
+            }
+            ([only], _) => out.push(*only),
+            (many, _) => {
+                out.push('[');
+                out.extend(many);
+                out.push(']');
+            }
+        }
+    }
+    out.push('*');
+    out
+}
+
 /// Description of a keyset-paginated query.
 ///
 /// Every SQL fragment is a constant (or chosen from a whitelist by the caller), the filter
@@ -491,6 +590,40 @@ pub fn conversation_flows_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn glob_patterns_fold_every_letter_and_quote_wildcards() {
+        assert_eq!(glob_contains("ab"), "*[aA][bB]*");
+        assert_eq!(glob_contains("É1"), "*[Éé]1*");
+        assert_eq!(glob_contains("ß"), "*ß*");
+        assert_eq!(glob_contains("*?[]"), "*[*][?][[]]*");
+        let conn = Connection::open_in_memory().unwrap();
+        let found = |text: &str, q: &str| -> bool {
+            conn.query_row(
+                "SELECT ?1 GLOB ?2",
+                rusqlite::params![text, glob_contains(q)],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert!(found("Café.example", "FÉ"));
+        assert!(found("ÉCOLE", "éc"));
+        assert!(found("a*b", "*"));
+        assert!(!found("ab", "*"));
+        assert!(found("x[1]", "[1"));
+        assert!(!found("abc", "?"));
+        let like = Contains::new("a_%");
+        assert_eq!(like.pattern(), "%a\\_\\%%");
+        assert_eq!(
+            like.any_of(&["x", "y"]).0,
+            "x LIKE ? ESCAPE '\\' OR y LIKE ? ESCAPE '\\'"
+        );
+        let glob = Contains::new("é");
+        assert_eq!(
+            (glob.any_of(&["x"]).0.as_str(), glob.pattern()),
+            ("x GLOB ?", "*[éÉ]*")
+        );
+    }
 
     #[test]
     fn cursor_round_trip() {

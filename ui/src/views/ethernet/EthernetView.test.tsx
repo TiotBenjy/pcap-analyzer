@@ -201,8 +201,8 @@ describe('EthernetView', () => {
     expect(ethApi.listMacs).toHaveBeenCalledWith(ID, { sort: 'frames' }, null, expect.anything(), range);
     expect(ethApi.listMacPairs).toHaveBeenCalledWith(ID, { sort: 'frames' }, null, expect.anything(), range);
     // Wide: a second line in the counter headers (VLANs, addresses, pairs); no card note.
-    expect(screen.getAllByText('Whole session').length).toBeGreaterThanOrEqual(7);
-    expect(screen.queryByText('In a time range, frames and bytes are those of the whole session.')).not.toBeInTheDocument();
+    expect(screen.getAllByText('Whole session').length).toBeGreaterThanOrEqual(11);
+    expect(screen.queryByText('In a time range, frames, bytes and dates are those of the whole session.')).not.toBeInTheDocument();
     // The EtherTypes card title carries the same mention, on its own line.
     expect(screen.getByRole('heading', { name: /^EtherTypes\s*Whole session$/ })).toBeInTheDocument();
     // The counter columns of 100 px widen so that the second line is not cut at 768 px; EtherTypes
@@ -211,6 +211,10 @@ describe('EthernetView', () => {
     expect(within(pairs).getByRole('columnheader', { name: /Frames\s*Whole session/ })).toHaveStyle({ width: '112px' });
     expect(within(pairs).getByRole('columnheader', { name: /Bytes\s*Whole session/ })).toHaveStyle({ width: '112px' });
     expect(within(pairs).getByRole('columnheader', { name: 'EtherTypes' })).toHaveStyle({ width: '106px' });
+    // Dates of the rows are folded too: their headers carry the same mention.
+    expect(within(pairs).getByRole('columnheader', { name: /Last seen\s*Whole session/ })).toBeInTheDocument();
+    const vlans = screen.getByRole('table', { name: 'VLAN stacks' });
+    expect(within(vlans).getByRole('columnheader', { name: /First seen\s*Whole session/ })).toBeInTheDocument();
   });
 
   it('says when the session has no Ethernet frame', async () => {
@@ -226,7 +230,7 @@ describe('EthernetView', () => {
     setViewportWide(false);
     renderApp(`/sessions/${ID}/ethernet?from_us=${T0}&to_us=${T0 + 59_999_999}`);
     await screen.findByRole('list', { name: 'MAC addresses' });
-    expect(screen.getAllByText('In a time range, frames and bytes are those of the whole session.')).toHaveLength(3);
+    expect(screen.getAllByText('In a time range, frames, bytes and dates are those of the whole session.')).toHaveLength(3);
   });
 
   it('shows the addresses as cards on narrow screens', async () => {

@@ -52,7 +52,19 @@ quelle que soit la quantité de données. Les captures de `docs/reference/` serv
   (réservées, non spécifiées, hôtes regroupés) — couleur et forme de nœud définies une seule fois
   (`ADDRESS_CATEGORIES`), une seule légende (`components/AddressLegend.tsx`) dans Connections et Network.
 - Parties sans couleur attitrée (systèmes d'exploitation, valeurs de la capture) : `rankColor(i)`, la palette dans
-  son ordre, jamais recyclée ; à partir de la huitième partie, le gris « Autres ».
+  son ordre, jamais recyclée ; au-delà de sept parties, les suivantes sont regroupées en **une seule** partie
+  « Autres » grise (donut des systèmes de SMB).
+- Dans un même graphique, deux séries ou parts n'ont **jamais la même couleur** (deux pastilles identiques sous
+  deux noms) :
+  - les membres d'une famille de teinte sont tracés en **une seule série** nommée d'après eux (« TLS, QUIC »,
+    « DHCP, SNMP », « Autres TCP, Autres UDP ») : graphique de trafic de l'Overview (`familySeries`) ; un filtre
+    (liste de protocoles) peut lister les membres séparément, avec la pastille de leur famille ;
+  - les parts d'un donut passent par `distinctColors` : une part dont la couleur est déjà prise reçoit la
+    première couleur de la palette que le graphique n'utilise pas (méthodes DELETE et CONNECT, « Sans
+    ServerHello » et versions regroupées de TLS) ; le gris reste à une seule part.
+- Couleurs par catégorie d'une vue (méthodes et classes de statut HTTP, versions TLS) : dans `palette.ts` aussi
+  (`HTTP_METHOD_COLORS`, `HTTP_STATUS_COLORS`, `tlsVersionColor`), jamais dans la vue ; les classes de statut
+  restent à au moins 15 d'écart (OKLab x 100) deux à deux, succès en vert.
 - Couleur des barres (`BarList`) : une barre n'a de teinte que si sa ligne est une catégorie de la palette
   (protocole, catégorie d'adresse, sens d'une paire, classe de statut HTTP, méthode HTTP). Un classement d'une
   seule série (noms, ports, constructeurs, EtherTypes, pays, suites, agents) garde le gris neutre par défaut de
@@ -64,7 +76,7 @@ quelle que soit la quantité de données. Les captures de `docs/reference/` serv
 
 | Besoin | Graphique | Règles |
 |---|---|---|
-| Part de ≤ 5 catégories | donut | libellés dans la légende, pas sur le graphique ; total au centre (nombre et unité) |
+| Part de ≤ 5 catégories | donut | libellés dans la légende, pas sur le graphique ; total au centre, nombre et unité accordée (`DonutTotal`, tous les donuts : DNS, HTTP, TLS, SMB) ; le total compte des entités distinctes (hôtes), pas la somme des parts si une entité peut être dans deux parts |
 | Part de > 5 catégories | barres horizontales (`BarList`, HTML) | top 10 + « Autres », libellé tronqué + infobulle, valeur toujours entière |
 | Évolution temporelle | aires empilées / lignes | ≤ 2 000 points, zoom par brush, échelle lin/log |
 | Deux dimensions croisées | heatmap | (remplace les nuages de bulles) |
@@ -179,6 +191,10 @@ Une vue n'invente pas de composant visuel ad hoc s'il en existe un. En particuli
   texte qui l'entoure, sans la forcer : dans une colonne (de `DataTable` ou d'une `ExpandableList` en colonnes),
   la couleur des valeurs ; dans une ligne de détails secondaire (`text-muted`), celle de la ligne ;
 - `StatCard` : libellé, valeur et indication tronqués avec leur texte entier en infobulle.
+- Infobulle d'un `Badge` : une ligne, ses retours à la ligne marqués comme tout caractère de contrôle (ADR-048) ;
+  `multilineTitle` seulement pour une infobulle composée par la vue (Open Ports), jamais pour un texte de la capture.
+- Liste vide sous une recherche ou un filtre : la mention dit qu'aucun élément ne correspond (« Aucun serveur DNS ne
+  correspond à la recherche ou aux catégories »), jamais qu'aucun n'a été détecté.
 - sous une plage horaire, la mention d'une valeur repliée à l'import (compteurs, première et dernière vue) a
   **une seule forme** : « Session entière » (majuscule initiale), en texte estompé, à part de la valeur, jamais
   entre parenthèses ni fondue dans un libellé (`components/WholeSession.tsx`). Colonne : `WholeSessionHeader`

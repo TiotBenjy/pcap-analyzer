@@ -21,6 +21,8 @@ export function SegmentedControl<T extends string>({
   const name = useId();
   return (
     <fieldset className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+      {/* A fixed 112 px box (a longer label wraps inside it), then the 16 px column gap of the
+          fieldset: the control starts at 128 px, like the values of the About list in Settings. */}
       <legend className={hideLabel ? 'sr-only' : 'float-left w-28 shrink-0 text-muted'}>{label}</legend>
       <div className="inline-flex max-w-full flex-wrap rounded-md border border-line p-0.5">
         {options.map((o) => (

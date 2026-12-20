@@ -18,6 +18,12 @@ interface BadgeProps {
   tone?: BadgeTone;
   className?: string;
   title?: string;
+  /**
+   * The tooltip is built by the view from several lines (Open Ports: port, service, period): its
+   * line feeds are kept. Never for a title taken from the capture, whose line feeds stay marked
+   * like any other control character (ADR-048).
+   */
+  multilineTitle?: boolean;
 }
 
 /** Counters only get tabular figures: in text labels they would set hyphens in fixed width. */
@@ -29,11 +35,10 @@ function isNumeric(children: ReactNode): boolean {
  * Small neutral label or counter. Semantic tones color the text only, never large fills. A text
  * label may come from the capture (a dialect, a target): shown through `CaptureText`.
  */
-export function Badge({ children, tone = 'neutral', className, title }: BadgeProps) {
+export function Badge({ children, tone = 'neutral', className, title, multilineTitle = false }: BadgeProps) {
   return (
     <span
-      // A tooltip may hold several lines (period, notes): line feeds are kept, other marks shown.
-      title={title === undefined ? undefined : visibleText(title, { multiline: true })}
+      title={title === undefined ? undefined : visibleText(title, { multiline: multilineTitle })}
       className={cn(
         'inline-flex h-5 shrink-0 items-center rounded-md px-1.5 text-meta font-medium whitespace-nowrap',
         isNumeric(children) && 'num',

@@ -23,6 +23,9 @@ Vue d'ensemble d'une session : volume de trafic dans le temps par protocole, ré
      (avec Tout / Aucun), Dézoomer, Plage… et Toute la session (plage temporelle, `time-filter.md`) ;
    - aires empilées, axe Y en unités IEC, axe X horodaté (format adapté à la durée), brush de zoom
      (dataZoom inside + slider fin) ; infobulle listant les protocoles du bucket triés par valeur ;
+   - une aire par famille de couleur (P6.13) : les protocoles sélectionnés d'une même teinte (TLS, QUIC et SSH ;
+     DHCP, SNMP et gestion 802.11 ; Autres TCP et Autres UDP) sont additionnés en une aire nommée d'après eux, pour
+     que deux aires n'aient jamais la même couleur ; le sélecteur garde un choix par protocole ;
    - sous 640 px : légende masquée au profit du sélecteur, hauteur 240 px.
 3. Grille des modules (1/2/3/4 colonnes) : une carte par onglet (icône lucide, titre, description d'une ligne,
    compteur). Compteur à 0 -> carte estompée et non cliquable. Les onglets de phase 5 n'apparaissent pas tant

@@ -327,7 +327,7 @@ function useCounterHeader(ranged: boolean): (label: string) => string | (() => R
   return (label) => wholeSessionHeader(label, ranged && wide);
 }
 
-/** Under a range, below 768 px: the frames and bytes of the rows are those of the whole session. */
+/** Under a range, below 768 px: the frames, bytes and dates of the rows are those of the whole session. */
 function CountersNote({ ranged, className }: { ranged: boolean; className?: string }) {
   const { t } = useTranslation();
   const wide = useMediaQuery(MD_QUERY);
@@ -389,14 +389,14 @@ function VlanCard({ vlans, ranged, oneDay, onSelect }: { vlans: VlanInfo[]; rang
       {
         id: 'first',
         accessorFn: (v) => v.first_ts_us,
-        header: t('views.ethernet.vlans.firstSeen'),
+        header: counter(t('views.ethernet.vlans.firstSeen')),
         size: oneDay ? 130 : 170,
         cell: ({ row }) => <Timestamp us={row.original.first_ts_us} withDate={!oneDay} />,
       },
       {
         id: 'last',
         accessorFn: (v) => v.last_ts_us,
-        header: t('views.ethernet.vlans.lastSeen'),
+        header: counter(t('views.ethernet.vlans.lastSeen')),
         size: oneDay ? 130 : 170,
         cell: ({ row }) => <Timestamp us={row.original.last_ts_us} withDate={!oneDay} />,
       },
@@ -600,7 +600,7 @@ function MacsCard({ sessionId, enabled, ranged, oneDay, vendor, onClearVendor, v
       {
         id: 'last',
         accessorFn: (m) => m.last_ts_us,
-        header: t('views.ethernet.macs.col.lastSeen'),
+        header: counter(t('views.ethernet.macs.col.lastSeen')),
         size: oneDay ? 130 : 170,
         cell: ({ row }) => <Timestamp us={row.original.last_ts_us} withDate={!oneDay} />,
       },
@@ -799,7 +799,7 @@ function PairsCard({
       {
         id: 'last',
         accessorFn: (p) => p.last_ts_us,
-        header: t('views.ethernet.pairs.col.lastSeen'),
+        header: counter(t('views.ethernet.pairs.col.lastSeen')),
         size: oneDay ? 130 : 170,
         cell: ({ row }) => <Timestamp us={row.original.last_ts_us} withDate={!oneDay} />,
       },

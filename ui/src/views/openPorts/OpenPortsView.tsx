@@ -162,7 +162,7 @@ function PortBadge({ port }: { port: OpenPortInfo }) {
     ...(ranged ? [t('timeRange.wholeSession')] : []),
   ].join('\n');
   return (
-    <Badge tone={mismatch ? 'warning' : 'neutral'} title={title} className="font-mono">
+    <Badge tone={mismatch ? 'warning' : 'neutral'} title={title} multilineTitle className="font-mono">
       {name === null ? portLabel(port) : `${portLabel(port)} ${name}`}
     </Badge>
   );

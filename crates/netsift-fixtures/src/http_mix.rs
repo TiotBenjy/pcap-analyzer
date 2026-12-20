@@ -448,6 +448,88 @@ pub fn secret_queries(sc: &mut Scenario) {
     sc.advance(20 * NS_PER_MS);
 }
 
+/// Secrets of [`secret_bodies`] (fake values).
+pub const BODY_SECRETS: &[&str] = &[
+    "cs-body-1f2e",
+    "js-at-4c5d",
+    "jf-pw-7a8b",
+    "xml-pw-2b3c",
+    "gql-pw-6d7e",
+    "plain-pw-8f9a",
+];
+
+/// Bodies whose secrets are read by their shape or their markup, whatever their declared type
+/// (P7.5): an OAuth client-credentials grant answered by a JSON token sent as `text/javascript`,
+/// JSON posted with a form type, a SOAP password, a GraphQL login and a `text/plain` note with a
+/// loose `password=` pair. Secrets: [`BODY_SECRETS`]. Client 192.168.1.24 and server
+/// 203.0.113.14, used by no other scenario.
+pub fn secret_bodies(sc: &mut Scenario) {
+    let app = server([203, 0, 113, 14]);
+    let mut s = sc.tcp_open(client(24), app, &TcpOptions::new(80));
+    let post = |target: &str, content_type: &str, body: &[u8]| {
+        request(
+            "POST",
+            "api.example.test",
+            target,
+            CURL,
+            &format!("Content-Type: {content_type}\r\n"),
+            body,
+        )
+    };
+    let ok = response("200 OK", "Content-Type: text/html\r\n", b"<p>ok</p>");
+    exchange(
+        &mut s,
+        &post(
+            "/oauth/token",
+            "application/x-www-form-urlencoded",
+            b"grant_type=client_credentials&client_id=reports&client_secret=cs-body-1f2e",
+        ),
+        &response(
+            "200 OK",
+            "Content-Type: text/javascript\r\n",
+            br#"{"access_token":"js-at-4c5d","token_type":"Bearer","expires_in":300}"#,
+        ),
+    );
+    exchange(
+        &mut s,
+        &post(
+            "/api/login",
+            "application/x-www-form-urlencoded",
+            br#"{"user":"erin","password":"jf-pw-7a8b"}"#,
+        ),
+        &ok,
+    );
+    exchange(
+        &mut s,
+        &post(
+            "/soap/auth",
+            "text/xml; charset=utf-8",
+            b"<Envelope><Body><Login><User>erin</User><Password>xml-pw-2b3c</Password></Login></Body></Envelope>",
+        ),
+        &ok,
+    );
+    exchange(
+        &mut s,
+        &post(
+            "/graphql",
+            "application/graphql",
+            br#"mutation { login(user: "erin", password: "gql-pw-6d7e") { ok } }"#,
+        ),
+        &ok,
+    );
+    exchange(
+        &mut s,
+        &post(
+            "/notes",
+            "text/plain",
+            b"reminder for erin\r\nuser=erin password=plain-pw-8f9a\r\n",
+        ),
+        &ok,
+    );
+    s.close();
+    sc.advance(20 * NS_PER_MS);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

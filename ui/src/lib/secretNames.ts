@@ -19,6 +19,9 @@ const SECRET_NAMES = new Set([
   'ticket',
 ]);
 
+/** Names that describe a token without holding one (OAuth 2.0 token responses), `-` read as `_`. */
+const NOT_SECRET_NAMES = new Set(['expires_in', 'scope', 'token_type']);
+
 /** Words that name a password or a one-time code. */
 const SECRET_WORDS = new Set([
   'newpass',
@@ -93,6 +96,7 @@ function words(name: string): string[] {
 export function isSecretName(name: string): boolean {
   const trimmed = name.trim();
   const lower = trimmed.toLowerCase();
+  if (NOT_SECRET_NAMES.has(lower.replaceAll('-', '_'))) return false;
   if (SECRET_NAMES.has(lower) || SECRET_PARTS.some((p) => lower.includes(p))) return true;
   const ws = words(trimmed);
   return ws.some(

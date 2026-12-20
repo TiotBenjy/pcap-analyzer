@@ -4,11 +4,13 @@
 //! Sensitive: never logged, masked in the UI (see `docs/specs/credentials.md`).
 //!
 //! - [`json`]: secrets of JSON bodies masked before storage, and their fields.
+//! - [`markup`]: secrets of XML, GraphQL and free text bodies masked before storage.
 //! - [`text`]: bounded line splitting, bounded strings, base64.
 //! - [`token`]: tokens sent where a user name is expected.
 //! - [`uri`]: secrets of URIs and parameter lists masked before storage.
 
 pub mod json;
+pub mod markup;
 pub mod text;
 pub mod token;
 pub mod uri;

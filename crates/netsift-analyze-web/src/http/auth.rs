@@ -5,9 +5,9 @@
 //! - `Authorization` / `Proxy-Authorization: NTLM` or `Negotiate` with an NTLMSSP AUTHENTICATE,
 //!   paired with the CHALLENGE of the previous `WWW-Authenticate` / `Proxy-Authenticate` on the
 //!   same connection: hashcat 5500 / 5600 line, as for SMB;
-//! - `Authorization` / `Proxy-Authorization: Digest` (RFC 7616): user, realm, nonce and URI, the
-//!   response as the secret (`http-digest`, challenge-response material shown as captured, without
-//!   any offline-recovery line);
+//! - `Authorization` / `Proxy-Authorization: Digest` (RFC 7616): user, realm, algorithm, qop and
+//!   URI (`http-digest`, metadata only like SIP Digest: neither the response nor the nonces are
+//!   kept);
 //! - login forms: `application/x-www-form-urlencoded` request bodies (or bodies of that shape sent
 //!   without type or as `text/plain`), JSON request bodies, and query strings, holding a
 //!   password-like field (and usually a user-like one);
@@ -17,6 +17,7 @@
 //! The secrets are never logged ([`crate::Credential`]'s `Debug` redacts them).
 
 use super::inspect::{MessageView, Role};
+use super::redact::BodyShape;
 use crate::analyzer::RecordSink;
 use crate::record::{Credential, SecretState, WebRecord};
 use netsift_analyze_core::credential::json;
@@ -193,8 +194,9 @@ fn authorization(
     Some(cred)
 }
 
-/// `Digest` credentials (RFC 7616): `username`, `realm`, `nonce`, `uri` and `response`; the
-/// response is the secret (masked by the UI like the others), no recovery line is formatted.
+/// `Digest` credentials (RFC 7616), like SIP Digest (`docs/specs/sip.md`): the identity only
+/// (`metadata-only`): user, realm, algorithm, qop and URI (masked like the request target). The
+/// response, the nonces and the counter are not kept anywhere: no secret, no recovery material.
 fn digest(view: &MessageView<'_>, header: &str, params: &str) -> Option<Credential> {
     let params = digest_params(params);
     let get = |name: &str| {
@@ -204,24 +206,19 @@ fn digest(view: &MessageView<'_>, header: &str, params: &str) -> Option<Credenti
             .map(|(_, v)| v.as_str())
             .filter(|v| !v.is_empty())
     };
-    let user = get("username");
-    let response = get("response");
-    if user.is_none() && response.is_none() {
-        return None;
-    }
-    let mut cred = base(view, "http-digest", SecretState::Recoverable);
-    cred.username = user.map(|u| clip(u, MAX_IDENTITY));
-    cred.domain = get("realm").map(|r| clip(r, MAX_IDENTITY));
-    cred.secret = response.map(|r| clip(r, MAX_SECRET));
+    let user = get("username")?;
+    let mut cred = base(view, "http-digest", SecretState::MetadataOnly);
+    cred.username = Some(clip(user, MAX_IDENTITY));
     cred.details.push(("header".to_owned(), header.to_owned()));
+    if let Some(realm) = get("realm") {
+        cred.details
+            .push(("realm".to_owned(), clip(realm, MAX_IDENTITY)));
+    }
     if let Some(alg) = get("algorithm") {
         cred.details.push(("algorithm".to_owned(), clip(alg, 32)));
     }
     if let Some(qop) = get("qop") {
         cred.details.push(("qop".to_owned(), clip(qop, 32)));
-    }
-    if let Some(nonce) = get("nonce") {
-        cred.details.push(("nonce".to_owned(), clip(nonce, 256)));
     }
     if let Some(uri) = get("uri") {
         // The URI may hold the secrets of a query, masked like the request target.
@@ -280,23 +277,48 @@ fn media(view: &MessageView<'_>) -> Option<String> {
     view.header("content-type").and_then(super::media_type)
 }
 
+/// Bytes of a body read for credentials (its start: a login or a token response is small).
+const MAX_BODY_TEXT: usize = 64 * 1024;
+/// Leading blanks skipped before the first byte of a body is looked at.
+const MAX_LEADING_BLANKS: usize = 1024;
+
+/// The start of the body as text and its shape ([`super::redact::body_shape`], the reading of
+/// the masking), when it may be JSON or a form: the first byte is checked before anything is
+/// copied, at most [`MAX_BODY_TEXT`] bytes are.
+fn body_text(view: &MessageView<'_>) -> Option<(BodyShape, String)> {
+    let content_type = view.header("content-type");
+    let head = view
+        .body
+        .get(..view.body.len().min(MAX_LEADING_BLANKS))
+        .unwrap_or_default();
+    let first = *head.iter().find(|b| !b.is_ascii_whitespace())?;
+    let typed = super::redact::is_form(content_type)
+        || media(view)
+            .as_deref()
+            .is_some_and(super::redact::is_json_media);
+    let may_be = matches!(first, b'{' | b'[')
+        || first.is_ascii_alphanumeric()
+        || b"_-.%+*~".contains(&first);
+    if !typed && !may_be {
+        return None;
+    }
+    let cut = view
+        .body
+        .get(..view.body.len().min(MAX_BODY_TEXT))
+        .unwrap_or_default();
+    let text = String::from_utf8_lossy(cut).into_owned();
+    let shape = super::redact::body_shape(content_type, &text);
+    Some((shape, text))
+}
+
 /// Login form credentials of a request: its urlencoded or JSON body, then its query string.
 fn forms(view: &MessageView<'_>) -> Vec<Credential> {
     let mut found = Vec::new();
-    let media = media(view);
-    let untyped = media.as_deref().is_none_or(|m| m == "text/plain");
-    if !view.body.is_empty() {
-        let body = String::from_utf8_lossy(view.body);
-        let urlencoded = super::redact::is_form(view.header("content-type"))
-            || (untyped && super::redact::looks_like_form(&body));
-        let json = media.as_deref().is_some_and(super::redact::is_json_media)
-            || (untyped && super::redact::looks_like_json(&body));
-        let cred = if urlencoded {
-            form_credential(view, &body, "body")
-        } else if json {
-            json_credential(view, &body)
-        } else {
-            None
+    if let Some((shape, body)) = body_text(view) {
+        let cred = match shape {
+            BodyShape::Form => form_credential(view, body.trim_end(), "body"),
+            BodyShape::Json => json_credential(view, &body),
+            _ => None,
         };
         found.extend(cred);
     }
@@ -339,12 +361,10 @@ fn oauth_tokens(view: &MessageView<'_>) -> Vec<Credential> {
     if view.body.is_empty() || !view.status.is_some_and(|s| (200..300).contains(&s)) {
         return Vec::new();
     }
-    let body = String::from_utf8_lossy(view.body);
-    let media = media(view);
-    let fields: Vec<(String, String)> = if super::redact::is_form(view.header("content-type"))
-        || (media.as_deref().is_none_or(|m| m == "text/plain")
-            && super::redact::looks_like_form(&body))
-    {
+    let Some((shape, body)) = body_text(view) else {
+        return Vec::new();
+    };
+    let fields: Vec<(String, String)> = if shape == BodyShape::Form {
         body.trim_end()
             .split('&')
             .take(MAX_FIELDS)
@@ -353,9 +373,7 @@ fn oauth_tokens(view: &MessageView<'_>) -> Vec<Credential> {
                 Some((url_decode(k, 128), url_decode(v, MAX_SECRET)))
             })
             .collect()
-    } else if media.as_deref().is_some_and(super::redact::is_json_media)
-        || super::redact::looks_like_json(&body)
-    {
+    } else if shape == BodyShape::Json {
         // Top-level members only: a token response is a flat object.
         json::fields(&body, MAX_JSON_FIELDS)
             .into_iter()

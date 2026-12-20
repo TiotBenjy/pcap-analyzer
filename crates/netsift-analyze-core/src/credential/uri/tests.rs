@@ -338,3 +338,17 @@ fn form_bodies_are_recognized_by_their_shape() {
         assert!(!looks_like_form(text), "{text}");
     }
 }
+
+#[test]
+fn token_descriptions_are_not_secrets() {
+    for name in ["token_type", "Token-Type", "expires_in", "scope"] {
+        assert!(!is_sensitive_param(name), "{name}");
+    }
+    for name in ["access_token", "token", "id_token", "refresh_token"] {
+        assert!(is_sensitive_param(name), "{name}");
+    }
+    assert_eq!(
+        mask_params("access_token=a&token_type=bearer&expires_in=60"),
+        "access_token=<masked>&token_type=bearer&expires_in=60"
+    );
+}

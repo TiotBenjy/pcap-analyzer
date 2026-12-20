@@ -3,8 +3,8 @@
 //!
 //! A body preview is the start of a body: its JSON may be cut anywhere, or not be JSON at all.
 //! The scanner here never fails: it walks the text once, tolerates a cut string, a missing
-//! bracket or stray characters, and keeps at most [`MAX_DEPTH`] levels of nesting (deeper
-//! containers are still walked, under the sensitivity of the deepest kept level).
+//! bracket or stray characters, and keeps at most [`MAX_DEPTH`] levels of nesting: every value
+//! of a deeper container is masked (its keys are not tracked).
 //!
 //! A value is masked when its key is sensitive by the shared rule of the URI parameters
 //! ([`super::uri::is_sensitive_param`]: passwords, tokens, keys, secrets, sessions...), at any
@@ -181,10 +181,10 @@ fn scan(text: &str, mut on: impl FnMut(&Scalar<'_>)) {
                     let raw = text.get(i + 1..end).unwrap_or_default();
                     let raw = raw.strip_suffix('"').unwrap_or(raw);
                     if let Some(top) = stack.last_mut() {
-                        top.key = unescape(raw, MAX_KEY);
+                        top.key = key_text(raw);
                     }
                 } else {
-                    report(&stack, i, end, true, &mut on);
+                    report(&stack, hidden > 0, i, end, true, &mut on);
                 }
                 i = end;
             }
@@ -204,7 +204,7 @@ fn scan(text: &str, mut on: impl FnMut(&Scalar<'_>)) {
                 let end = (end..=bytes.len())
                     .find(|e| text.is_char_boundary(*e))
                     .unwrap_or(bytes.len());
-                report(&stack, i, end, false, &mut on);
+                report(&stack, hidden > 0, i, end, false, &mut on);
                 i = end;
             }
         }
@@ -220,8 +220,25 @@ fn value_context(stack: &[Level]) -> (String, bool) {
     }
 }
 
+/// The text of a key for the comparison: decoded, at most [`MAX_KEY`] characters; a longer key
+/// keeps its start and its end (the name rule compares both, like a long parameter name).
+fn key_text(raw: &str) -> String {
+    let head = unescape(raw, MAX_KEY);
+    if raw.chars().nth(MAX_KEY).is_none() {
+        return head;
+    }
+    let half = MAX_KEY / 2;
+    let start = raw.char_indices().rev().nth(half - 1).map_or(0, |(i, _)| i);
+    let tail = unescape(raw.get(start..).unwrap_or_default(), half);
+    let mut key: String = head.chars().take(half).collect();
+    key.push_str(&tail);
+    key
+}
+
+/// Calls `on` for a scalar; `deep` when it lies in a container beyond [`MAX_DEPTH`] (masked).
 fn report(
     stack: &[Level],
+    deep: bool,
     start: usize,
     end: usize,
     string: bool,
@@ -237,7 +254,7 @@ fn report(
         start,
         end,
         string,
-        masked: top.masked || sensitive,
+        masked: deep || top.masked || sensitive,
         depth: stack.len(),
     });
 }
@@ -329,7 +346,7 @@ mod tests {
         let text = r#"{"access_token":"eyJhbGciOi.x.y","token_type":"Bearer","expires_in":3600,"refresh_token":"r-1","id_token":"i-1","scope":"openid"}"#;
         assert_eq!(
             mask_json(text),
-            r#"{"access_token":"<masked>","token_type":"<masked>","expires_in":3600,"refresh_token":"<masked>","id_token":"<masked>","scope":"openid"}"#
+            r#"{"access_token":"<masked>","token_type":"Bearer","expires_in":3600,"refresh_token":"<masked>","id_token":"<masked>","scope":"openid"}"#
         );
     }
 
@@ -366,12 +383,35 @@ mod tests {
         let mut text = "[".repeat(10_000);
         text.push_str(r#"{"password":"deep"}"#);
         text.push_str(&"]".repeat(10_000));
-        // The sensitivity of a hidden level is not tracked: nothing panics, memory stays bounded.
-        let _ = mask_json(&text);
+        // Hidden levels are not tracked: everything in them is masked, memory stays bounded.
+        let masked = mask_json(&text);
+        assert!(
+            !masked.contains("deep"),
+            "{}",
+            masked.get(9_990..10_040).unwrap_or_default()
+        );
+        let mut text = "[".repeat(MAX_DEPTH);
+        text.push_str(r#"{"password":"x1"}"#);
+        assert!(!mask_json(&text).contains("x1"));
+        // At the deepest kept level, a harmless value stays visible.
+        let mut text = "[".repeat(MAX_DEPTH - 1);
+        text.push_str(r#"{"name":"visible"}"#);
+        assert!(mask_json(&text).contains("visible"));
         let mut text = r#"{"token":"#.to_owned();
         text.push_str(&"[".repeat(1000));
         text.push_str(r#""t""#);
         assert_eq!(mask_json(&text).matches(MASK).count(), 1);
+    }
+
+    #[test]
+    fn long_keys_are_compared_by_their_start_and_their_end() {
+        let key = format!("{}_password", "x".repeat(1000));
+        let text = format!(r#"{{"{key}":"s1","{}":"s2"}}"#, "y".repeat(1000));
+        let masked = mask_json(&text);
+        assert!(!masked.contains("s1"));
+        assert!(masked.contains("s2"));
+        let key = format!("password_{}", "é".repeat(500));
+        assert!(!mask_json(&format!(r#"{{"{key}":"s3"}}"#)).contains("s3"));
     }
 
     #[test]

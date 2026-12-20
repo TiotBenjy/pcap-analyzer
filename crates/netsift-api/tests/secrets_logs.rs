@@ -1,5 +1,5 @@
 //! No secret reaches the logs when the API serves it (P7.1): a session holding the secrets of
-//! every emitter (credentials showcase, HTTP queries and forms, MQTT passwords and tokens sent as
+//! every emitter (credentials showcase, HTTP queries, forms and bodies, MQTT passwords and tokens sent as
 //! user names, SIP Digest and malformed messages, Telnet, FTP, IBM MQ) is imported, then every
 //! route that lists or details sensitive data is called, error paths and a report that prints
 //! the credentials included, with a `tracing` subscriber capturing every level of every target.
@@ -54,6 +54,8 @@ fn scenario() -> Scenario {
     sc.advance(NS_PER_SEC);
     http_mix::secret_queries(&mut sc);
     sc.advance(NS_PER_SEC);
+    http_mix::secret_bodies(&mut sc);
+    sc.advance(NS_PER_SEC);
     mqtt::mqtt_showcase(&mut sc);
     sc.advance(NS_PER_SEC);
     mqtt::token_sessions(
@@ -86,6 +88,7 @@ fn fixture_secrets() -> Vec<String> {
     use netsift_fixtures::{credentials, http_mix, mqtt, mqtt_ws, sip};
     let mut out: Vec<String> = http_mix::QUERY_SECRETS
         .iter()
+        .chain(http_mix::BODY_SECRETS)
         .chain(credentials::CHALLENGE_SECRETS)
         .chain(sip::MALFORMED_SECRETS)
         .chain(mqtt_ws::AUTHORIZER_SECRETS)
@@ -355,6 +358,19 @@ fn assert_not_stored_in_clear(catalog: &Catalog, id: &str) {
             assert_eq!(found, 0, "a fixture secret is stored in {table}.{column}");
         }
     }
+    // The Digest response is no credential secret either (identity only, like SIP Digest).
+    let found: i64 = session
+        .conn()
+        .query_row(
+            "SELECT count(*) FROM credentials WHERE instr(coalesce(secret, ''), ?1) > 0",
+            [netsift_fixtures::credentials::DIGEST_RESPONSE],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        found, 0,
+        "the Digest response is stored as a credential secret"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

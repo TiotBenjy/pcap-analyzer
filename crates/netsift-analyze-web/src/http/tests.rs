@@ -324,6 +324,71 @@ fn previews_keep_the_first_64_kib() {
 }
 
 #[test]
+fn previews_beyond_4_kib_take_from_the_import_budget() {
+    let page = "<p>".to_owned() + &"0123456789abcdef".repeat(1024);
+    let mut sc = Scenario::new();
+    for _ in 0..3 {
+        let mut s = sc.tcp_open(hosts::workstation(), hosts::web_server(), &opts(80));
+        s.client_send(&request("GET", "/page", "", b""));
+        s.server_send(&response(
+            "200 OK",
+            "Content-Type: text/html\r\n",
+            page.as_bytes(),
+        ));
+        s.close();
+    }
+    // Room for one preview beyond its first 4 KiB, not two.
+    let budget = (page.len() - BASE_PREVIEW_BYTES) as u64 + 100;
+    let config = HttpConfig {
+        max_preview_total: budget,
+        preview_budget: std::sync::Arc::new(netsift_analyze_core::bounds::ByteBudget::new(budget)),
+        ..HttpConfig::default()
+    };
+    let txs = run_with(sc.packets(), config, false);
+    let lens: Vec<usize> = txs
+        .iter()
+        .map(|t| {
+            t.response
+                .as_ref()
+                .unwrap()
+                .message
+                .body
+                .preview
+                .as_ref()
+                .unwrap()
+                .len()
+        })
+        .collect();
+    assert_eq!(lens, [page.len(), BASE_PREVIEW_BYTES, BASE_PREVIEW_BYTES]);
+}
+
+#[test]
+fn a_small_compressed_body_gets_a_preview_bounded_by_its_wire_size() {
+    // 128 KiB of text compressed to a few hundred bytes: the preview is at most 64 times that.
+    let text = "a".repeat(128 * 1024);
+    let gz = gzip(text.as_bytes());
+    let mut sc = Scenario::new();
+    let mut s = sc.tcp_open(hosts::workstation(), hosts::web_server(), &opts(80));
+    s.client_send(&request("GET", "/z", "", b""));
+    s.server_send(&response(
+        "200 OK",
+        "Content-Type: text/plain\r\nContent-Encoding: gzip\r\n",
+        &gz,
+    ));
+    s.close();
+    let txs = run(sc.packets());
+    let b = &txs[0].response.as_ref().unwrap().message.body;
+    assert_eq!(b.decoded_len, text.len() as u64);
+    let len = b.preview.as_ref().unwrap().len() as u64;
+    assert!(
+        len <= (b.wire_len * MAX_PREVIEW_RATIO).max(BASE_PREVIEW_BYTES as u64),
+        "{len} for {}",
+        b.wire_len
+    );
+    assert!(len < 64 * 1024, "{len}");
+}
+
+#[test]
 fn request_without_response_and_truncated_response() {
     let mut sc = Scenario::new();
     // The server never answers.
@@ -950,4 +1015,55 @@ fn secrets_of_uris_and_forms_are_masked_but_credentials_kept() {
             (Some("carol"), Some("q-hunter2-7c1d")),
         ]
     );
+}
+
+#[test]
+fn secrets_of_bodies_are_masked_by_shape_and_markup() {
+    use netsift_fixtures::http_mix::{BODY_SECRETS, secret_bodies};
+    let mut sc = Scenario::new();
+    secret_bodies(&mut sc);
+    let mut h = Harness {
+        http: HttpAnalyzer::new(&WebConfig::default()),
+        records: Vec::new(),
+        blobs: false,
+    };
+    let mut table = FlowTable::new(FlowConfig::default());
+    for (i, p) in sc.packets().iter().enumerate() {
+        let wire = u32::try_from(p.data.len()).unwrap();
+        table.process(p.ts_ns, 0, i as u64, p.linktype, wire, &p.data, &mut h);
+    }
+    table.finish(&mut h);
+    let mut txs = Vec::new();
+    let mut creds = Vec::new();
+    for r in h.records {
+        match r {
+            WebRecord::Http(t) => txs.push(*t),
+            WebRecord::Credential(c) => creds.push(c),
+            other => panic!("unexpected record {other:?}"),
+        }
+    }
+    txs.sort_by_key(|t| (t.ts_ns(), t.seq));
+    let previews: Vec<(Option<String>, Option<String>)> = txs
+        .iter()
+        .map(|t| {
+            let body = |m: Option<&HttpMessage>| m.and_then(|m| m.body.preview.clone());
+            (
+                body(t.request.as_ref().map(|r| &r.message)),
+                body(t.response.as_ref().map(|r| &r.message)),
+            )
+        })
+        .collect();
+    insta::assert_debug_snapshot!(previews);
+    let shown = format!("{txs:?}");
+    for secret in BODY_SECRETS {
+        assert!(!shown.contains(secret), "{secret} in the transactions");
+    }
+    // The token sent as a script and the JSON posted as a form are credentials, read before the
+    // masking (a client secret without a user name is not a login form).
+    let mut found: Vec<(&str, Option<&str>)> = creds
+        .iter()
+        .map(|c| (c.kind, c.secret.as_deref()))
+        .collect();
+    found.sort_unstable();
+    insta::assert_debug_snapshot!(found);
 }

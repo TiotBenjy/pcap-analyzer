@@ -14,8 +14,13 @@ Analyseur `http` sur le flux TCP réassemblé (détection par contenu, pas seule
   emplacement de décodeur partagé par codage ; chaque étage intermédiaire borné à la taille de corps maximale),
   corps décompressé borné à 64 Mio, ratio de décompression borné contre les bombes (sur la plus grande sortie
   de la chaîne), requête sans réponse.
-- Aperçu des corps (`req_preview`, `resp_preview`) : 64 premiers Kio du corps décodé (4 Kio avant P7.5), pris
-  dans le budget global des corps retenus (ADR-023).
+- Aperçu des corps (`req_preview`, `resp_preview`) : premiers octets du corps décodé, pris dans le budget global
+  des corps retenus (ADR-023). 4 Kio au plus avant P7.5 ; depuis, jusqu'à 64 Kio, bornés sur disque de deux façons :
+  - par corps : `min(64 Kio, max(4 Kio, 64 × taille du corps sur le fil))`, pour qu'un petit corps compressé
+    ne donne pas un aperçu de 64 Kio ;
+  - par import : les octets au-delà des 4 premiers Kio de chaque aperçu sont pris dans un budget de session
+    (`max_preview_total`, 1 Gio par défaut) partagé entre les shards (ADR-023, `HttpConfig::for_import`) ; une
+    fois épuisé, les aperçus suivants sont coupés à 4 Kio (sur une limite de caractère).
 - Connexion prise en cours de route (ni SYN ni SYN-ACK vus) : le flux est orienté par son premier paquet, puis
   l'analyseur réoriente la connexion si le premier message lu est une réponse (`HTTP/1.x` envoyé par le côté
   pris pour le client) ; client et serveur des transactions sont alors ceux du contenu.
@@ -24,9 +29,9 @@ Analyseur `http` sur le flux TCP réassemblé (détection par contenu, pas seule
 - `http_headers` : (transaction, direction, ordre, nom, valeur) + FTS sur nom/valeur.
 - Corps de réponse et de requête -> `objects` (blob SHA-256) si taille ≤ borne ; type MIME par **contenu**
   (magic) et par en-tête, les deux conservés.
-- Émet `WebRecord::Credential` pour Authorization Basic et Digest (secret = `response`, défi-réponse sans
-  ligne de récupération), formulaires (champs `pass`, `pwd`, `password`...) en `x-www-form-urlencoded`, en JSON
-  (clés imbriquées) ou reconnus à leur forme sans `Content-Type`, et jetons d'une réponse OAuth 2.0 2xx
+- Émet `WebRecord::Credential` pour Authorization Basic et Digest (identité seule, `metadata-only` comme SIP
+  Digest : ni `response` ni nonces conservés), formulaires (champs `pass`, `pwd`, `password`...) en `x-www-form-urlencoded`, en JSON
+  (clés imbriquées) ou reconnus à leur forme quel que soit le type déclaré (64 premiers Kio du corps), et jetons d'une réponse OAuth 2.0 2xx
   (`access_token`, `refresh_token`, `id_token`), utilisés par l'onglet Credentials (`docs/specs/credentials.md`).
 - Secrets des URI masqués **avant stockage** (P7.1, ADR-057, `netsift_analyze_core::credential::uri`, appliqué
   par `http::redact`) : dans la cible de la requête (`uri`, `query` et leur index FTS), dans les valeurs des
@@ -34,7 +39,7 @@ Analyseur `http` sur le flux TCP réassemblé (détection par contenu, pas seule
   `//` ou `sip:` (`Refresh`, `Link`, `X-Original-URL`, `X-Rewrite-URL`, `Destination`...), sauf
   `Authorization`, `Proxy-Authorization`, `Cookie` et `Set-Cookie` (`http_headers`, `referer`, et leur index
   FTS), et dans l'aperçu d'un corps de requête ou de réponse en formulaire (`application/x-www-form-urlencoded`,
-  ou sans type, ou `text/plain`, reconnu à sa forme : une ligne de paires `nom=valeur` séparées par `&`), sont
+  ou reconnu à sa forme quel que soit le type déclaré : une ligne de paires `nom=valeur` séparées par `&`), sont
   masqués :
   - le mot de passe de **chaque** URI à autorité du texte (après chaque `://`, et un `//` en tête) : les
     informations d'utilisateur vont jusqu'au dernier `@` avant le prochain `?`, `#`, blanc, `<`, `>`, `"` ou
@@ -51,7 +56,9 @@ Analyseur `http` sur le flux TCP réassemblé (détection par contenu, pas seule
     un paramètre. Dans la valeur d'un en-tête seulement, une valeur s'arrête aussi à un blanc, `<`, `>` ou `"`
     (URI entourée de texte : `<https://h/a?token=<masked>>; rel=next`).
 
-  Paramètre sensible (nom décodé ; un nom de plus de 128 octets est comparé par son début et par sa fin) :
+  Paramètre sensible (nom décodé ; un nom de plus de 128 octets est comparé par son début et par sa fin ;
+  `token_type`, `expires_in` et `scope`, qui décrivent un jeton sans en être un, ne le sont jamais, `-` lu
+  comme `_`) :
   - égal, sans casse, à `access_key`, `accesskey`, `auth`, `authorization`, `code` (code d'autorisation OAuth à
     usage unique d'une redirection), `key`, `private_key`, `sid`, `sig` ou `ticket` ;
   - ou dont un mot vaut `newpass`, `newpwd`, `oldpass`, `oldpwd`, `otp`, `pass`, `passcode`, `pin`, `pincode`,
@@ -66,12 +73,27 @@ Analyseur `http` sur le flux TCP réassemblé (détection par contenu, pas seule
     `secret`, `senha`, `sessid`, `session`, `signature`, `sifre`, `şifre`, `token`, `wachtwoord` ou `пароль`
     (mêmes langues que les invites de Telnet).
 
-  Dans l'aperçu d'un corps JSON (type `application/json`, `+json`, ou corps sans type ou `text/plain` qui commence par `{` ou
-  `[`), la valeur de chaque clé sensible (même règle de noms, à toute profondeur) est remplacée par
+  L'aperçu est lu selon sa forme, avant son type déclaré (même lecture que les identifiants, `redact::body_shape`) :
+  GraphQL par son type, puis JSON s'il commence par `{` ou `[` (quel que soit le type : jeton envoyé en
+  `text/javascript` ou `text/html`, JSON posté avec un type de formulaire) ou par un type JSON, puis formulaire
+  par son type ou sa forme, puis XML (`application/xml`, `text/xml`, `+xml` comme SOAP, `application/graphql`, ou
+  corps sans type ou `text/plain` qui commence par `<`), enfin texte libre (sans type ou `text/plain`). Un autre
+  type (HTML, CSV...) qui n'a ni la forme JSON ni celle d'un formulaire est laissé tel quel.
+
+  Dans l'aperçu d'un corps JSON, la valeur de chaque clé sensible (même règle de noms, à toute profondeur) est remplacée par
   `"<masked>"` ; une valeur composée (objet, tableau) d'une clé sensible est masquée en entier. Le parcours est
   borné (64 niveaux, au-delà tout est masqué) et tolérant : un JSON tronqué par la borne de l'aperçu ou invalide
   est masqué jusqu'où il peut être lu, une chaîne coupée d'une clé sensible est masquée jusqu'à la fin. Les jetons
-  d'une réponse OAuth (`access_token`, `refresh_token`, `id_token`) sont ainsi masqués dans l'aperçu.
+  d'une réponse OAuth (`access_token`, `refresh_token`, `id_token`) sont ainsi masqués dans l'aperçu. Une clé de plus
+  de 256 caractères est comparée par ses 128 premiers et ses 128 derniers.
+
+  Dans l'aperçu XML, SOAP ou GraphQL, et dans celui d'un texte libre (`netsift_analyze_core::credential::markup`,
+  une passe linéaire bornée, même règle de noms, préfixe d'espace de noms ignoré) : le texte d'un élément au nom
+  sensible jusqu'au `<` suivant (`<wsse:Password Type="...">x</wsse:Password>`), et une valeur entre guillemets
+  après un nom sensible et `=` ou `:` (attribut `password="x"`, argument GraphQL `password: "x"`). Dans un texte
+  libre s'y ajoutent les paires `nom=valeur` au nom sensible, où qu'elles commencent (après un blanc, `&`, `?`,
+  `;` ou `,`) : la valeur est masquée jusqu'au `&` suivant ou la fin de la ligne ; une valeur qui commence comme
+  du JSON (`data={"password":...}`) a ses clés sensibles masquées.
 
   La même règle, sans les jetons ni les clés (`is_password_name`), désigne le champ de mot de passe d'un
   formulaire de connexion lu pour Credentials (`userPwd`, `adminPass`, `pswd`...). Les identifiants sont lus

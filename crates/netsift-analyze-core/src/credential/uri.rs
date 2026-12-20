@@ -100,6 +100,10 @@ const SECRET_PARTS: &[&str] = &[
     "token",
 ];
 
+/// Names that describe a token without holding one (OAuth 2.0 token responses, RFC 6749 5.1):
+/// never sensitive, compared without case, `_` and `-` alike.
+const NOT_SECRET_NAMES: &[&str] = &["expires_in", "scope", "token_type"];
+
 /// Bytes of a parameter name decoded for the comparison, at its start and at its end.
 const MAX_NAME: usize = 128;
 
@@ -110,10 +114,14 @@ const HEADER_VALUE_END: &[char] = &[' ', '\t', '<', '>', '"'];
 
 /// True when a parameter named `name` (as sent, percent-encoded or not) holds a secret: a
 /// password ([`is_password_name`]), a token, a key, a signature, a session... A name longer than
-/// [`MAX_NAME`] is compared by its start and by its end.
+/// [`MAX_NAME`] is compared by its start and by its end. [`NOT_SECRET_NAMES`] (`token_type`,
+/// `expires_in`, `scope`) are not.
 pub fn is_sensitive_param(name: &str) -> bool {
     by_head_and_tail(name, |n| {
         let lower = n.trim().to_lowercase();
+        if NOT_SECRET_NAMES.contains(&lower.replace('-', "_").as_str()) {
+            return false;
+        }
         SECRET_NAMES.contains(&lower.as_str())
             || SECRET_PARTS.iter().any(|p| lower.contains(p))
             || names_password(n)

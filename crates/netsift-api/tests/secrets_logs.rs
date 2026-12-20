@@ -48,7 +48,7 @@ impl Write for Captured {
 
 /// Every fixture that carries a secret, one after the other.
 fn scenario() -> Scenario {
-    use netsift_fixtures::{credentials, ftp, http_mix, ibm_mq, mqtt, sip, telnet};
+    use netsift_fixtures::{credentials, ftp, http_mix, ibm_mq, mqtt, mqtt_ws, sip, telnet};
     let mut sc = Scenario::new();
     credentials::credentials_showcase(&mut sc);
     sc.advance(NS_PER_SEC);
@@ -61,6 +61,12 @@ fn scenario() -> Scenario {
         mqtt::mqtt_hosts::sensor(),
         mqtt::mqtt_hosts::broker(),
         "tk-pass-fixture",
+    );
+    sc.advance(NS_PER_SEC);
+    mqtt_ws::authorizer_ws(
+        &mut sc,
+        mqtt_ws::ws_hosts::device(),
+        mqtt::mqtt_hosts::broker(),
     );
     sc.advance(NS_PER_SEC);
     sip::sip_showcase(&mut sc);
@@ -77,10 +83,11 @@ fn scenario() -> Scenario {
 
 /// Secrets of the fixtures that must never be stored nor logged in clear.
 fn fixture_secrets() -> Vec<String> {
-    use netsift_fixtures::{http_mix, mqtt, sip};
+    use netsift_fixtures::{http_mix, mqtt, mqtt_ws, sip};
     let mut out: Vec<String> = http_mix::QUERY_SECRETS
         .iter()
         .chain(sip::MALFORMED_SECRETS)
+        .chain(mqtt_ws::AUTHORIZER_SECRETS)
         .map(|s| (*s).to_owned())
         .collect();
     out.push(mqtt::USERNAME_JWT.to_owned());
@@ -265,11 +272,22 @@ async fn serve_lists_and_details(api: &Api) {
 
 /// Error paths, with secrets in the request (searches, unknown entries, bad filters).
 async fn serve_errors(api: &Api, secrets: &[String]) {
-    for (i, secret) in secrets.iter().take(8).enumerate() {
-        let enc = secret.bytes().fold(String::new(), |mut s, b| {
+    // Percent-encoded, and as they are when they need no encoding.
+    let encoded = secrets.iter().take(8).map(|secret| {
+        secret.bytes().fold(String::new(), |mut s, b| {
             let _ = write!(s, "%{b:02X}");
             s
-        });
+        })
+    });
+    let plain = secrets
+        .iter()
+        .chain(&fixture_secrets())
+        .filter(|s| s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+        .take(8)
+        .cloned()
+        .collect::<Vec<_>>();
+    assert!(plain.len() >= 4, "{} plain secrets", plain.len());
+    for (i, enc) in encoded.chain(plain).enumerate() {
         for rel in [
             format!("credentials?q={enc}"),
             format!("credentials/{enc}"),
@@ -318,6 +336,7 @@ fn assert_not_stored_in_clear(catalog: &Catalog, id: &str) {
         ("http_transactions", "req_preview"),
         ("http_headers", "value"),
         ("mqtt_connections", "username"),
+        ("mqtt_connections", "ws_path"),
         ("sip_messages", "raw"),
         ("credentials", "username"),
         ("credentials", "details"),

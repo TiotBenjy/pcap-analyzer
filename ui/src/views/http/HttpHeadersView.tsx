@@ -184,6 +184,7 @@ function HeadersDetail({ sessionId, id, highlight }: { sessionId: string; id: nu
   if (query.isError)
     return (
       <ErrorState
+        error={query.error}
         message={t('views.http.detailError')}
         onRetry={() => {
           void query.refetch();
@@ -234,6 +235,7 @@ function HeaderList({ sessionId, query, highlight }: { sessionId: string; query:
   if (query.isError)
     return (
       <ErrorState
+        error={query.error}
         message={t('views.http.loadError')}
         onRetry={() => {
           void query.refetch();

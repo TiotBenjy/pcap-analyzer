@@ -150,6 +150,7 @@ function HostDetail({ sessionId, node, resolveNames }: { sessionId: string; node
       </dl>
       {detail.isError ? (
         <ErrorState
+          error={detail.error}
           message={t('views.network.panel.loadError')}
           onRetry={() => {
             void detail.refetch();

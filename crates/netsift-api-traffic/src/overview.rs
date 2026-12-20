@@ -330,7 +330,7 @@ fn build_summary(
     let (info, session) = open_ready(state, id)?;
     let range = range.resolve(&session)?;
     let conn = session.conn();
-    let stats = Stats::of(&session);
+    let stats = Stats::of(&session)?;
     let (bytes, ts_packets) = traffic::traffic_totals(conn)?;
     // Each table is counted once: `flows` (core schema) comes with the stats, the others are
     // counted on first use (module registry, host figure).

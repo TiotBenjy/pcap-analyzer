@@ -170,6 +170,7 @@ export function ReviewStep({ kind, path, appendTo = null, onBack }: ReviewStepPr
           </div>
         ) : scan.isError ? (
           <ErrorState
+            error={scan.error}
             message={t('views.import.scanError', { message: describeError(t, scan.error).message })}
             onRetry={() => {
               void scan.refetch();

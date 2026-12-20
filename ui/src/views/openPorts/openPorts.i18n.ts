@@ -6,6 +6,8 @@ import { defineTexts } from '../../i18n/types';
 
 export const openPortsEn = {
   subtitle: 'Services seen answering in the capture',
+  notAnalyzedTitle: 'Not analyzed',
+  notAnalyzedText: 'This session was imported before open ports were analyzed. Import the capture again to list them.',
   filters: {
     private: 'Private',
     public: 'Public',
@@ -52,6 +54,8 @@ export const openPortsEn = {
 
 export const openPortsFr: typeof openPortsEn = {
   subtitle: 'Services vus en écoute dans la capture',
+  notAnalyzedTitle: 'Non analysé',
+  notAnalyzedText: "Cette session a été importée avant l'analyse des ports ouverts. Importez de nouveau la capture pour les lister.",
   filters: {
     private: 'Privé',
     public: 'Public',

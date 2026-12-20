@@ -6,8 +6,9 @@ import type { useSession } from '../../api/sessionQueries';
 import { Card } from '../../components/Card';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
+import { SessionProblemCard } from '../../components/SessionProblemCard';
 
-/** Importing, failed or unreadable session: the block replacing the view content, else `null`. */
+/** Importing, failed or unreadable session (or one this server cannot read): the block replacing the view content, else `null`. */
 export function useSessionGate(session: ReturnType<typeof useSession>): ReactNode {
   const { t } = useTranslation();
   const back = (
@@ -19,6 +20,7 @@ export function useSessionGate(session: ReturnType<typeof useSession>): ReactNod
     return (
       <Card>
         <ErrorState
+          error={session.error}
           message={t('views.http.loadError')}
           onRetry={() => {
             void session.refetch();
@@ -36,6 +38,15 @@ export function useSessionGate(session: ReturnType<typeof useSession>): ReactNod
           action={back}
         />
       </Card>
+    );
+  if (session.data?.problem !== undefined)
+    return (
+      <SessionProblemCard
+        problem={session.data.problem}
+        onRetry={() => {
+          void session.refetch();
+        }}
+      />
     );
   if (session.data?.state === 'failed')
     return (

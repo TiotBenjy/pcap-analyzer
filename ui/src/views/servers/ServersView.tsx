@@ -136,7 +136,7 @@ export default function ServersView() {
               <Skeleton height={32} className="w-24" />
             </div>
           ) : query.isError || data === undefined ? (
-            <ErrorState message={t('views.servers.loadError')} onRetry={() => void query.refetch()} />
+            <ErrorState error={query.error} message={t('views.servers.loadError')} onRetry={() => void query.refetch()} />
           ) : !data.analyzed ? (
             <EmptyState icon={Server} title={t('views.servers.notRunTitle')} description={t('views.servers.notRunText')} />
           ) : (

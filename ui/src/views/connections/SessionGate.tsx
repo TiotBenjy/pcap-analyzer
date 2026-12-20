@@ -6,16 +6,17 @@ import type { SessionSummary } from '../../api/types/SessionSummary';
 import { Card } from '../../components/Card';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
+import { SessionProblemCard } from '../../components/SessionProblemCard';
 
 interface SessionGateProps {
-  session: { data?: SessionSummary | undefined; isError: boolean; refetch: () => unknown };
+  session: { data?: SessionSummary | undefined; isError: boolean; error: unknown; refetch: () => unknown };
   /** The analysis blocks, rendered once the session can be read. */
   children: ReactNode;
 }
 
 /**
- * Shared states of the analysis views: session error, import in progress, failed import; the
- * blocks otherwise (each with its own loading, empty and error states).
+ * Shared states of the analysis views: session error, import in progress, session this server
+ * cannot read, failed import; the blocks otherwise (each with its own loading, empty and error states).
  */
 export function SessionGate({ session, children }: SessionGateProps) {
   const { t } = useTranslation();
@@ -24,6 +25,7 @@ export function SessionGate({ session, children }: SessionGateProps) {
     return (
       <Card>
         <ErrorState
+          error={session.error}
           message={t('views.overview.loadError')}
           onRetry={() => {
             void session.refetch();
@@ -47,6 +49,17 @@ export function SessionGate({ session, children }: SessionGateProps) {
           action={capturesLink}
         />
       </Card>
+    );
+  }
+  const problem = session.data?.problem;
+  if (problem !== undefined) {
+    return (
+      <SessionProblemCard
+        problem={problem}
+        onRetry={() => {
+          void session.refetch();
+        }}
+      />
     );
   }
   if (state === 'failed') {

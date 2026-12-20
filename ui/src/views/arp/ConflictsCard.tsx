@@ -21,7 +21,7 @@ const STRONG_SIGNS: ReadonlySet<ArpSign> = new Set<ArpSign>(['unsolicited', 'mul
 const CONFIRM_STEPS = ['owner', 'table', 'gateway', 'host'] as const;
 
 interface ConflictsCardProps {
-  query: { data?: ArpConflicts | undefined; isPending: boolean; isError: boolean; refetch: () => unknown };
+  query: { data?: ArpConflicts | undefined; isPending: boolean; isError: boolean; error: unknown; refetch: () => unknown };
   /** Unsolicited replies of the session or range (a note when there is no conflict). */
   unsolicited: number;
   onShowMessages: (ip: string) => void;
@@ -35,7 +35,7 @@ export function ConflictsCard({ query, unsolicited, onShowMessages, onShowUnsoli
   let body;
   if (query.isPending) body = <Skeleton height={160} />;
   else if (query.isError || query.data === undefined)
-    body = <ErrorState message={t('views.arp.loadError')} onRetry={() => void query.refetch()} />;
+    body = <ErrorState error={query.error} message={t('views.arp.loadError')} onRetry={() => void query.refetch()} />;
   else {
     const { items, total } = query.data;
     body = (

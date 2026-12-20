@@ -69,6 +69,7 @@ export function TransfersCard({ sessionId, enabled, oneDay }: TransfersCardProps
   else if (query.isError)
     body = (
       <ErrorState
+        error={query.error}
         message={t('views.ftp.loadError')}
         onRetry={() => {
           void query.refetch();

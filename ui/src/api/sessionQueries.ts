@@ -57,12 +57,21 @@ export function isLive(s: SessionSummary): boolean {
   return s.state === 'importing' || s.watch?.active === true;
 }
 
+/** Sessions listed by Captures at most, most recent first. */
+export const SESSIONS_LIMIT = 5000;
+
+/** The sessions list: `truncated` when the server has more than {@link SESSIONS_LIMIT}. */
+export interface SessionList {
+  items: SessionSummary[];
+  truncated: boolean;
+}
+
 export function useSessions() {
   return useQuery({
     queryKey: sessionKeys.list(),
-    queryFn: async ({ signal }) => (await fetchAll((p) => listSessions(p, signal), 5000)).items,
+    queryFn: ({ signal }): Promise<SessionList> => fetchAll((p) => listSessions(p, signal), SESSIONS_LIMIT),
     // Keep the list fresh while an import or a folder watch runs (state, packets, sizes change).
-    refetchInterval: (q) => (q.state.data?.some(isLive) === true ? LIVE_REFRESH_MS : false),
+    refetchInterval: (q) => (q.state.data?.items.some(isLive) === true ? LIVE_REFRESH_MS : false),
   });
 }
 
@@ -98,8 +107,8 @@ export function useRenameSession() {
     mutationFn: ({ id, name }: { id: string; name: string }) => renameSession(id, name),
     onSuccess: (updated: SessionSummary) => {
       qc.setQueryData(sessionKeys.detail(updated.id), updated);
-      qc.setQueryData<SessionSummary[]>(sessionKeys.list(), (old) =>
-        old?.map((s) => (s.id === updated.id ? updated : s)),
+      qc.setQueryData<SessionList>(sessionKeys.list(), (old) =>
+        old === undefined ? old : { ...old, items: old.items.map((s) => (s.id === updated.id ? updated : s)) },
       );
     },
   });
@@ -132,7 +141,9 @@ export function useDeleteSession() {
   return useMutation({
     mutationFn: (id: string) => deleteSession(id),
     onSuccess: (_void, id) => {
-      qc.setQueryData<SessionSummary[]>(sessionKeys.list(), (old) => old?.filter((s) => s.id !== id));
+      qc.setQueryData<SessionList>(sessionKeys.list(), (old) =>
+        old === undefined ? old : { ...old, items: old.items.filter((s) => s.id !== id) },
+      );
       qc.removeQueries({ queryKey: sessionKeys.detail(id) });
     },
   });

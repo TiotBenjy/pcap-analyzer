@@ -30,4 +30,11 @@ source_bytes: number, packets: number, chunk_count: number, anomaly_count: numbe
  * Folder watch of the session (ADR-041), absent when none was started since the server
  * started (or after it was stopped).
  */
-watch?: WatchInfo, };
+watch?: WatchInfo, 
+/**
+ * Problem type (`urn:netsift:problem:<kind>`, as in the error responses) of a finished
+ * session (`ready`, `incomplete`) whose database this server cannot read: `session-too-new`,
+ * `session-upgrade-needed`, `session-upgrade-failed`, `session-busy` or `internal`. Its
+ * figures are then zero and its data routes answer that problem. Absent otherwise.
+ */
+problem?: string, };

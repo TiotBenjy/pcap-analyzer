@@ -44,6 +44,7 @@ export function TlsTab({ sessionId, enabled, oneDay }: { sessionId: string; enab
   else if (query.isError)
     body = (
       <ErrorState
+        error={query.error}
         message={t('views.ibmMq.loadError')}
         onRetry={() => {
           void query.refetch();

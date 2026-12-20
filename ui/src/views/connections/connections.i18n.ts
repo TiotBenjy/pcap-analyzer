@@ -6,6 +6,8 @@ import { defineTexts } from '../../i18n/types';
 
 export const connectionsEn = {
   subtitle: 'Traffic between hosts and where it comes from',
+  notAnalyzedTitle: 'Not analyzed',
+  notAnalyzedText: 'This session was imported before connections were analyzed. Import the capture again to list them.',
   countries: {
     sources: 'Download sources',
     sourcesHint: 'Bytes sent, by country of the sending host',
@@ -62,6 +64,8 @@ export const connectionsEn = {
 
 export const connectionsFr: typeof connectionsEn = {
   subtitle: "Trafic entre les hôtes et sa provenance",
+  notAnalyzedTitle: 'Non analysé',
+  notAnalyzedText: "Cette session a été importée avant l'analyse des connexions. Importez de nouveau la capture pour les lister.",
   countries: {
     sources: 'Pays émetteurs',
     sourcesHint: "Octets envoyés, par pays de l'hôte émetteur",

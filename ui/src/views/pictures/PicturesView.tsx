@@ -56,6 +56,7 @@ export default function PicturesView() {
   if (pictures.isError || stats.isError) {
     body = (
       <ErrorState
+        error={stats.error ?? pictures.error}
         message={t('views.pictures.loadError')}
         onRetry={() => {
           void stats.refetch();

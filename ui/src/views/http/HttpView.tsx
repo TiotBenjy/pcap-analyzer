@@ -339,6 +339,7 @@ export function TransactionList({ sessionId, query, oneDay }: { sessionId: strin
   if (query.isError)
     return (
       <ErrorState
+        error={query.error}
         message={t('views.http.loadError')}
         onRetry={() => {
           void query.refetch();

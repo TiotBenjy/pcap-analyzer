@@ -53,6 +53,7 @@ export default function TelnetView() {
     content = (
       <Card>
         <ErrorState
+          error={stats.error}
           message={t('views.telnet.loadError')}
           onRetry={() => {
             void stats.refetch();
@@ -163,6 +164,7 @@ function SessionsCard({ sessionId, enabled, oneDay, ranged }: SessionsCardProps)
   else if (query.isError)
     body = (
       <ErrorState
+        error={query.error}
         message={t('views.telnet.loadError')}
         onRetry={() => {
           void query.refetch();
@@ -370,6 +372,7 @@ function SessionDetail({ sessionId, session: s }: { sessionId: string; session: 
           <Skeleton height={160} />
         ) : detail.isError ? (
           <ErrorState
+            error={detail.error}
             message={t('views.telnet.detail.loadError')}
             onRetry={() => {
               void detail.refetch();

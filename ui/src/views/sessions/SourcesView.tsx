@@ -56,6 +56,7 @@ export default function SourcesView() {
   else if (chunks.isError)
     timeline = (
       <ErrorState
+        error={chunks.error}
         message={t('views.sources.loadError')}
         onRetry={() => {
           void chunks.refetch();
@@ -108,6 +109,7 @@ export default function SourcesView() {
 interface ListQuery<T> {
   isPending: boolean;
   isError: boolean;
+  error: unknown;
   data: { items: T[]; truncated: boolean } | undefined;
   refetch: () => Promise<unknown>;
 }
@@ -125,6 +127,7 @@ function QueryBlock<T>({ query, children }: { query: ListQuery<T>; children: (it
   if (query.isError || query.data === undefined)
     return (
       <ErrorState
+        error={query.error}
         message={t('views.sources.loadError')}
         onRetry={() => {
           void query.refetch();

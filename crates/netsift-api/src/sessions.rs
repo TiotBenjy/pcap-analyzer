@@ -61,8 +61,24 @@ fn open(state: &ServerState, id: &SessionId) -> Result<Session, ApiError> {
     Ok(open_db(state, dir, info.state)?)
 }
 
+/// Figures of a session for its summary, and the problem type of a finished session that cannot
+/// be read (`SessionSummary::problem`). A session being imported may not have its database yet,
+/// and a failed one may never have had it: zero figures, no problem.
+fn summary_stats(state: &ServerState, info: &SessionInfo) -> (Stats, Option<String>) {
+    match Stats::read(state, session_dir(state, &info.id), info.state) {
+        Ok(stats) => (stats, None),
+        Err(e) => match info.state {
+            StoreState::Ready | StoreState::Incomplete => (Stats::default(), Some(e.problem().0)),
+            StoreState::Importing | StoreState::Failed => {
+                tracing::debug!("figures of a session not readable in its state: {e}");
+                (Stats::default(), None)
+            }
+        },
+    }
+}
+
 pub(crate) fn summary(state: &ServerState, info: &SessionInfo) -> SessionSummary {
-    let stats = Stats::read(state, session_dir(state, &info.id), info.state);
+    let (stats, problem) = summary_stats(state, info);
     let live = state.imports.live_progress(&info.id);
     SessionSummary {
         id: info.id.to_string(),
@@ -82,6 +98,7 @@ pub(crate) fn summary(state: &ServerState, info: &SessionInfo) -> SessionSummary
         chunk_count: stats.chunks,
         anomaly_count: stats.anomalies,
         watch: state.watches.info(&info.id),
+        problem,
     }
 }
 
@@ -199,8 +216,8 @@ async fn delete(
     .await
 }
 
-fn total(session: &Session, table: &str) -> u64 {
-    u64::from(count(session, table))
+fn total(session: &Session, table: &str) -> Result<u64, ApiError> {
+    Ok(count(session, table)?)
 }
 
 async fn chunks(
@@ -215,7 +232,7 @@ async fn chunks(
         Ok(Page {
             items: page.items.into_iter().map(convert::chunk).collect(),
             next_cursor: page.next_cursor,
-            total_estimate: Some(total(&session, "chunks")),
+            total_estimate: Some(total(&session, "chunks")?),
         })
     })
     .await
@@ -234,7 +251,7 @@ async fn anomalies(
         Ok(Page {
             items: page.items.into_iter().map(convert::anomaly).collect(),
             next_cursor: page.next_cursor,
-            total_estimate: Some(total(&session, "anomalies")),
+            total_estimate: Some(total(&session, "anomalies")?),
         })
     })
     .await

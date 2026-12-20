@@ -38,6 +38,7 @@ export function MessagesPanel({ sessionId, pair, filter, wide }: MessagesPanelPr
   if (messages.isError) {
     return (
       <ErrorState
+        error={messages.error}
         message={t('views.dns.loadError')}
         onRetry={() => {
           void messages.refetch();

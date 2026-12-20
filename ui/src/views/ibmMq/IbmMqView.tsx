@@ -110,6 +110,7 @@ export default function IbmMqView() {
     content = (
       <Card>
         <ErrorState
+          error={stats.error}
           message={t('views.ibmMq.loadError')}
           onRetry={() => {
             void stats.refetch();
@@ -362,6 +363,7 @@ function SignalsCard({ sessionId, enabled, onShow }: { sessionId: string; enable
     return (
       <Card title={t('views.ibmMq.signals.title')}>
         <ErrorState
+          error={signals.error}
           message={t('views.ibmMq.loadError')}
           onRetry={() => {
             void signals.refetch();

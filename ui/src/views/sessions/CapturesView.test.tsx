@@ -147,6 +147,39 @@ describe('Captures view', () => {
     expect(m.stopWatch).not.toHaveBeenCalled();
   });
 
+  it('marks a session the server cannot read', async () => {
+    m.listSessions.mockResolvedValue(page([session({ packets: 0, problem: 'urn:netsift:problem:session-too-new' })]));
+    renderApp('/captures');
+    const table = await screen.findByRole('table', { name: 'Sessions' });
+    expect(within(table).getByText('Unreadable')).toHaveAttribute(
+      'title',
+      'This session was created by a newer version of NetSift. Update the application to open it.',
+    );
+    expect(within(table).queryByText('Ready')).not.toBeInTheDocument();
+  });
+
+  it('warns when the list stops at its limit', async () => {
+    m.listSessions.mockImplementation((params) =>
+      Promise.resolve({
+        items: Array.from({ length: params?.limit ?? 1000 }, (_, i) => session({ id: `S${params?.cursor ?? ''}-${i}` })),
+        next_cursor: `${params?.cursor ?? ''}x`,
+        total_estimate: 9000,
+      }),
+    );
+    renderApp('/captures');
+    expect(
+      await screen.findByText('Only the 5,000 most recent sessions are listed. Delete older sessions to see the others.'),
+    ).toBeInTheDocument();
+    expect(m.listSessions).toHaveBeenCalledTimes(5);
+  });
+
+  it('shows no truncation note for a complete list', async () => {
+    m.listSessions.mockResolvedValue(page([session()]));
+    renderApp('/captures');
+    await screen.findByRole('table', { name: 'Sessions' });
+    expect(screen.queryByText(/most recent sessions are listed/)).not.toBeInTheDocument();
+  });
+
   it('shows no watch panel without watches', async () => {
     m.listSessions.mockResolvedValue(page([session()]));
     renderApp('/captures');

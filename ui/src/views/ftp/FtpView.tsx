@@ -31,6 +31,7 @@ export default function FtpView() {
     content = (
       <Card>
         <ErrorState
+          error={stats.error}
           message={t('views.ftp.loadError')}
           onRetry={() => {
             void stats.refetch();

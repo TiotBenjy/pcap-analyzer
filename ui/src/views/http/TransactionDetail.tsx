@@ -243,6 +243,7 @@ export function TransactionDetail({ sessionId, id }: { sessionId: string; id: nu
   else if (query.isError)
     body = (
       <ErrorState
+        error={query.error}
         message={t('views.http.detailError')}
         onRetry={() => {
           void query.refetch();

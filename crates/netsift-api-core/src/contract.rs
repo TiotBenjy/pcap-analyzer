@@ -82,6 +82,13 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub watch: Option<WatchInfo>,
+    /// Problem type (`urn:netsift:problem:<kind>`, as in the error responses) of a finished
+    /// session (`ready`, `incomplete`) whose database this server cannot read: `session-too-new`,
+    /// `session-upgrade-needed`, `session-upgrade-failed`, `session-busy` or `internal`. Its
+    /// figures are then zero and its data routes answer that problem. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub problem: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

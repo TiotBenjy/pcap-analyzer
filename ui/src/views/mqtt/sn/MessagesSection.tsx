@@ -89,6 +89,7 @@ export function MessagesSection({
   else if (query.isError)
     body = (
       <ErrorState
+        error={query.error}
         message={t('views.mqtt.sn.loadError')}
         onRetry={() => {
           void query.refetch();

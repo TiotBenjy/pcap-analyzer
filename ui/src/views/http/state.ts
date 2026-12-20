@@ -3,16 +3,16 @@ import { useSession } from '../../api/sessionQueries';
 import type { HttpCount } from '../../api/types/HttpCount';
 import type { FilterOption } from '../../components/FilterBar';
 import { sameLocalDay } from '../../lib/format';
+import { isViewable } from '../connections/session';
 
 /** Session state of an HTTP view: data can be requested only when the session is ready. */
 export function useViewableSession(sessionId: string) {
   const session = useSession(sessionId);
-  const state = session.data?.state;
   const first = session.data?.first_ts_us ?? null;
   const last = session.data?.last_ts_us ?? null;
   return {
     session,
-    viewable: state === 'ready' || state === 'incomplete',
+    viewable: isViewable(session.data),
     /** The whole capture fits in one local day: times are shown without the date. */
     oneDay: first !== null && last !== null && sameLocalDay(first, last),
   };

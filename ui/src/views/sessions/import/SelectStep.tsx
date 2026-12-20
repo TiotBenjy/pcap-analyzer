@@ -150,6 +150,7 @@ function BrowserSelect({ kind, onPick, onKindChange }: SelectStepProps) {
       {listing.isError && data === undefined ? (
         <div className="flex flex-col gap-4">
           <ErrorState
+            error={listing.error}
             message={t('views.import.browseError')}
             onRetry={() => {
               void listing.refetch();

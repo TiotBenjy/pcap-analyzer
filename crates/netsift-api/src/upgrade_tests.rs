@@ -85,6 +85,20 @@ impl Env {
         (status, kind, serde_json::from_slice(&bytes).unwrap())
     }
 
+    /// Body of a successful answer as text (event streams).
+    async fn text(&self, uri: &str) -> String {
+        let req = Request::get(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .body(Body::empty())
+            .unwrap();
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(res.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
     /// Imports a small DNS capture (blocking ingest, like `netsift ingest`).
     fn import(&self) -> SessionId {
         let path = self.captures.join("dns.pcap");
@@ -279,6 +293,14 @@ async fn an_older_session_is_upgraded_with_its_new_modules_not_run() {
     let id = env.import();
     let (status, _, before) = env.get(&format!("/api/v1/sessions/{id}/summary")).await;
     assert_eq!(status, StatusCode::OK, "{before}");
+    for path in ["connections/stats", "open-ports/stats"] {
+        let (status, _, json) = env.get(&format!("/api/v1/sessions/{id}/{path}")).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {json}");
+        assert_eq!(json["analyzed"], true, "{path}: {json}");
+    }
+    let (status, _, json) = env.get(&format!("/api/v1/sessions/{id}")).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert!(json.get("problem").is_none(), "{json}");
     env.tamper(&id, BEFORE_0400);
     assert!(env.outdated(&id));
 
@@ -300,9 +322,14 @@ async fn an_older_session_is_upgraded_with_its_new_modules_not_run() {
     ] {
         assert_eq!(summary[field], before[field], "{field}");
     }
-    // The views of these modules answer too.
+    // The views of these modules answer too, as not analyzed rather than empty.
     let (status, _, json) = env.get(&format!("/api/v1/sessions/{id}/timeseries")).await;
     assert_eq!(status, StatusCode::OK, "{json}");
+    for path in ["connections/stats", "open-ports/stats"] {
+        let (status, _, json) = env.get(&format!("/api/v1/sessions/{id}/{path}")).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {json}");
+        assert_eq!(json["analyzed"], false, "{path}: {json}");
+    }
 }
 
 #[tokio::test]
@@ -422,8 +449,13 @@ async fn a_read_only_server_refuses_to_upgrade() {
             (StatusCode::CONFLICT, "session-upgrade-needed"),
         );
     }
+    // The session itself is listed, with the problem its views answer.
     let (status, _, json) = env.get(&format!("/api/v1/sessions/{id}")).await;
     assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(
+        json["problem"],
+        "urn:netsift:problem:session-upgrade-needed"
+    );
     assert!(env.outdated(&id), "never written by a read-only server");
 }
 
@@ -442,9 +474,22 @@ async fn a_newer_session_is_a_409_problem() {
                 (StatusCode::CONFLICT, "session-too-new"),
             );
         }
-        // Listing still works (figures unavailable).
+        // Listing still works: figures unavailable, the problem stated (the UI explains it
+        // instead of opening the views).
         let (status, _, json) = env.get(&format!("/api/v1/sessions/{id}")).await;
         assert_eq!(status, StatusCode::OK, "{json}");
+        assert_eq!(json["problem"], "urn:netsift:problem:session-too-new");
+        assert_eq!(json["packets"], 0);
+        let (status, _, json) = env.get("/api/v1/sessions").await;
+        assert_eq!(status, StatusCode::OK, "{json}");
+        assert_eq!(
+            json["items"][0]["problem"],
+            "urn:netsift:problem:session-too-new"
+        );
+        // The end of the import, asked again, is that problem rather than zero figures.
+        let events = env.text(&format!("/api/v1/sessions/{id}/events")).await;
+        assert!(events.contains("event: failed"), "{events}");
+        assert!(events.contains("newer version of NetSift"), "{events}");
     }
 }
 
@@ -466,6 +511,10 @@ async fn a_failed_upgrade_is_an_explicit_problem() {
     }
     let (status, _, json) = env.get(&format!("/api/v1/sessions/{id}")).await;
     assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(
+        json["problem"],
+        "urn:netsift:problem:session-upgrade-failed"
+    );
 }
 
 #[tokio::test]
@@ -494,6 +543,8 @@ async fn a_session_being_imported_is_never_upgraded() {
     let (status, _, json) = env.get(&format!("/api/v1/sessions/{id}")).await;
     assert_eq!(status, StatusCode::OK, "{json}");
     assert_eq!(json["state"], "importing");
+    // Not readable yet is the normal state of an import: no problem.
+    assert!(json.get("problem").is_none(), "{json}");
     assert!(env.outdated(&id), "not migrated while importing");
 }
 

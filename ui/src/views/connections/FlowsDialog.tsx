@@ -73,6 +73,7 @@ function FlowList({ sessionId, conversationId }: { sessionId: string; conversati
   if (flows.isError) {
     return (
       <ErrorState
+        error={flows.error}
         message={t('views.exportPcap.flows.loadError')}
         onRetry={() => {
           void flows.refetch();

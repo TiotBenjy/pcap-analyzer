@@ -99,6 +99,7 @@ export default function SipView() {
     content = (
       <Card>
         <ErrorState
+          error={stats.error}
           message={t('views.sip.loadError')}
           onRetry={() => {
             void stats.refetch();
@@ -471,6 +472,7 @@ function DialogsCard({ sessionId, enabled, oneDay, onShowMessages }: DialogsCard
   else if (query.isError)
     body = (
       <ErrorState
+        error={query.error}
         message={t('views.sip.loadError')}
         onRetry={() => {
           void query.refetch();
@@ -778,6 +780,7 @@ function MessageList({ sessionId, params, enabled, oneDay }: MessageListProps) {
   if (query.isError)
     return (
       <ErrorState
+        error={query.error}
         message={t('views.sip.loadError')}
         onRetry={() => {
           void query.refetch();

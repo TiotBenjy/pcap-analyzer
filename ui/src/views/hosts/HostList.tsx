@@ -253,6 +253,7 @@ export function HostList({ sessionId }: { sessionId: string }) {
         >
           {list.isError ? (
             <ErrorState
+              error={list.error}
               message={t('views.hosts.list.loadError')}
               onRetry={() => {
                 void list.refetch();

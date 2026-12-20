@@ -77,6 +77,7 @@ export default function EthernetView() {
     content = (
       <Card>
         <ErrorState
+          error={stats.error}
           message={t('views.ethernet.loadError')}
           onRetry={() => {
             void stats.refetch();
@@ -425,6 +426,7 @@ interface ListQuery<T> {
   data: { pages: Page<T>[] } | undefined;
   isPending: boolean;
   isError: boolean;
+  error: unknown;
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
   fetchNextPage: () => Promise<unknown>;
@@ -437,6 +439,7 @@ function PagedTable<T>({ query, children }: { query: ListQuery<T>; children: (it
   if (query.isError)
     return (
       <ErrorState
+        error={query.error}
         message={t('views.ethernet.loadError')}
         onRetry={() => {
           void query.refetch();

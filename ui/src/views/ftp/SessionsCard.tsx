@@ -69,6 +69,7 @@ export function SessionsCard({ sessionId, enabled, oneDay }: SessionsCardProps) 
   else if (query.isError)
     body = (
       <ErrorState
+        error={query.error}
         message={t('views.ftp.loadError')}
         onRetry={() => {
           void query.refetch();
@@ -262,6 +263,7 @@ function SessionDetail({ sessionId, session: s, oneDay }: { sessionId: string; s
       )}
       {detail.isError && (
         <ErrorState
+          error={detail.error}
           message={t('views.ftp.detail.error')}
           onRetry={() => {
             void detail.refetch();

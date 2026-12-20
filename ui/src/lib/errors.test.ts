@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../api/client';
 import i18n from '../i18n';
-import { describeError } from './errors';
+import { describeError, sessionProblemMessage } from './errors';
 
 const t = i18n.t.bind(i18n);
 const urn = (kind: string) => `urn:netsift:problem:${kind}`;
@@ -59,6 +59,23 @@ describe('describeError', () => {
     expect(describeError(t, new ApiError(503, urn('session-busy'), 'x')).message).toBe(
       'This session is being upgraded. Try again in a moment.',
     );
-    expect(describeError(t, new ApiError(500, urn('internal'), 'Internal error')).message).toBe('Something went wrong');
+    expect(describeError(t, new ApiError(500, urn('internal'), 'Internal error'))).toEqual({
+      message: 'Internal error: the application log has the details.',
+      detail: null,
+    });
+    expect(describeError(t, new ApiError(500, 'http', 'Internal Server Error')).message).toBe('Something went wrong');
+  });
+});
+
+describe('sessionProblemMessage', () => {
+  it('explains why the server cannot read a session, nothing without problem', () => {
+    expect(sessionProblemMessage(t, undefined)).toBeNull();
+    expect(sessionProblemMessage(t, urn('session-too-new'))).toBe(
+      'This session was created by a newer version of NetSift. Update the application to open it.',
+    );
+    expect(sessionProblemMessage(t, urn('session-upgrade-needed'))).toBe(
+      'This session must be upgraded to this version, which a read-only server cannot do.',
+    );
+    expect(sessionProblemMessage(t, urn('internal'))).toBe('This session cannot be read. The application log has the details.');
   });
 });

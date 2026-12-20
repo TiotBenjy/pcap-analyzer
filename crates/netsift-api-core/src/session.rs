@@ -77,7 +77,7 @@ pub fn open_ready(state: &AppState, id: &SessionId) -> Result<(SessionInfo, Sess
     Ok((info, session))
 }
 
-/// Figures of a session database (zero when it cannot be opened).
+/// Figures of a session database.
 #[derive(Debug, Default)]
 pub struct Stats {
     pub packets: u64,
@@ -89,44 +89,51 @@ pub struct Stats {
     pub duration_ms: Option<u64>,
 }
 
-/// Rows of `table` (0 when it cannot be counted).
-pub fn count(session: &Session, table: &str) -> u32 {
-    session
+/// Rows of `table`.
+pub fn count(session: &Session, table: &str) -> netsift_store_core::Result<u64> {
+    let n: i64 = session
         .conn()
-        .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| {
-            r.get::<_, i64>(0)
-        })
-        .ok()
-        .and_then(|n| u32::try_from(n).ok())
-        .unwrap_or(0)
+        .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
+    Ok(u64::try_from(n).unwrap_or(0))
 }
 
 impl Stats {
-    pub fn read(state: &AppState, dir: PathBuf, session_state: StoreState) -> Self {
-        open_db(state, dir, session_state).map_or_else(|_| Self::default(), |s| Self::of(&s))
+    /// Opens the session ([`open_db`], upgrading a finished one) and reads its figures. Errors are
+    /// returned, never replaced by zeros: the caller tells an unreadable session (created by a
+    /// newer version, upgrade refused or failed) from an empty one.
+    pub fn read(
+        state: &AppState,
+        dir: PathBuf,
+        session_state: StoreState,
+    ) -> Result<Self, ApiError> {
+        let session = open_db(state, dir, session_state)?;
+        Ok(Self::of(&session)?)
     }
 
-    /// Figures of an already open session.
-    pub fn of(session: &Session) -> Self {
+    /// Figures of an already open session. A malformed `meta` value counts as absent; a failed
+    /// query is an error.
+    pub fn of(session: &Session) -> netsift_store_core::Result<Self> {
         let conn = session.conn();
-        let meta = |key: &str| get_meta(conn, key).ok().flatten();
-        let meta_i64 = |key: &str| meta(key).and_then(|v| v.parse::<i64>().ok());
+        let meta = |key: &str| get_meta(conn, key);
+        let parsed = |key: &str| -> netsift_store_core::Result<Option<i64>> {
+            Ok(meta(key)?.and_then(|v| v.parse::<i64>().ok()))
+        };
         // Written at the end of the import; during it, the chunk rows give the period.
-        let (chunk_first, chunk_last) = conn
-            .query_row("SELECT min(first_ts), max(last_ts) FROM chunks", [], |r| {
+        let (chunk_first, chunk_last) =
+            conn.query_row("SELECT min(first_ts), max(last_ts) FROM chunks", [], |r| {
                 Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?))
-            })
-            .unwrap_or((None, None));
-        Self {
-            packets: meta("stats.packets")
+            })?;
+        let small = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
+        Ok(Self {
+            packets: meta("stats.packets")?
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0),
-            first_ts: meta_i64("stats.first_ts").or(chunk_first),
-            last_ts: meta_i64("stats.last_ts").or(chunk_last),
-            chunks: count(session, "chunks"),
-            anomalies: count(session, "anomalies"),
-            flows: netsift_store_core::query::count_flows(conn).unwrap_or(0),
-            duration_ms: meta("stats.duration_ms").and_then(|v| v.parse().ok()),
-        }
+            first_ts: parsed("stats.first_ts")?.or(chunk_first),
+            last_ts: parsed("stats.last_ts")?.or(chunk_last),
+            chunks: small(count(session, "chunks")?),
+            anomalies: small(count(session, "anomalies")?),
+            flows: netsift_store_core::query::count_flows(conn)?,
+            duration_ms: meta("stats.duration_ms")?.and_then(|v| v.parse().ok()),
+        })
     }
 }

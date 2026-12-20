@@ -14,6 +14,7 @@ import { Chart } from '../../components/Chart';
 import { DonutTotal } from '../../components/DonutTotal';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
+import { SessionProblemCard } from '../../components/SessionProblemCard';
 import { FilterBar, type FilterOption } from '../../components/FilterBar';
 import { PageHeader } from '../../components/PageHeader';
 import { formatCount, formatLatency } from '../../lib/format';
@@ -22,6 +23,7 @@ import { type ChartEntry, DONUT_CENTER_Y, donutOption, entryBars, withOther } fr
 import { protocolColor, protocolLabel, rcodeLabel } from './dnsFormat';
 import { PairsList } from './PairsList';
 import { ServerMap } from './ServerMap';
+import { isViewable } from '../connections/session';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -36,7 +38,7 @@ export default function DnsView() {
   const { sessionId } = route.useParams();
   const session = useSession(sessionId);
   const state = session.data?.state;
-  const viewable = state === 'ready' || state === 'incomplete';
+  const viewable = isViewable(session.data);
   const stats = useDnsStats(sessionId, viewable);
 
   const [hidden, setHidden] = useState<ReadonlySet<DnsProtocol>>(new Set());
@@ -66,6 +68,7 @@ export default function DnsView() {
     content = (
       <Card>
         <ErrorState
+          error={session.error}
           message={t('views.dns.loadError')}
           onRetry={() => {
             void session.refetch();
@@ -84,6 +87,8 @@ export default function DnsView() {
         />
       </Card>
     );
+  } else if (session.data?.problem !== undefined) {
+    content = <SessionProblemCard problem={session.data.problem} onRetry={() => void session.refetch()} />;
   } else if (state === 'failed') {
     content = (
       <Card>

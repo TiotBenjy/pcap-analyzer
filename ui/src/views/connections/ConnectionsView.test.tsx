@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../api/client';
 import * as connectionsApi from '../../api/connections';
 import * as exportsApi from '../../api/exports';
 import * as api from '../../api/sessions';
@@ -37,6 +38,7 @@ const ep = (ip: string, category: Endpoint['category'], country: string | null =
 
 function stats(): ConnectionStats {
   return {
+    analyzed: true,
     sources: {
       countries: [
         { country: 'FR', bytes: 6_000, hosts: 2 },
@@ -186,6 +188,7 @@ describe('Connections view', () => {
 
   it('shows explicit empty states for a session without traffic', async () => {
     vi.mocked(connectionsApi.getConnectionStats).mockResolvedValue({
+      analyzed: true,
       sources: { countries: [], unknown: { bytes: 0, hosts: 0 }, local: { bytes: 0, hosts: 0 }, total_bytes: 0 },
       destinations: { countries: [], unknown: { bytes: 0, hosts: 0 }, local: { bytes: 0, hosts: 0 }, total_bytes: 0 },
     });
@@ -203,6 +206,37 @@ describe('Connections view', () => {
     expect(await screen.findByText('Import in progress')).toBeInTheDocument();
     expect(connectionsApi.getConnectionStats).not.toHaveBeenCalled();
     expect(connectionsApi.listConversations).not.toHaveBeenCalled();
+  });
+
+  it('presents a session imported before the view as not analyzed', async () => {
+    vi.mocked(connectionsApi.getConnectionStats).mockResolvedValue({ ...stats(), analyzed: false });
+    renderApp(`/sessions/${ID}/connections`);
+    expect(await screen.findByText('Not analyzed')).toBeInTheDocument();
+    expect(
+      screen.getByText('This session was imported before connections were analyzed. Import the capture again to list them.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Download sources')).not.toBeInTheDocument();
+  });
+
+  it('explains a session created by a newer version without calling the connection routes', async () => {
+    vi.mocked(api.getSession).mockResolvedValue(session({ problem: 'urn:netsift:problem:session-too-new' }));
+    renderApp(`/sessions/${ID}/connections`);
+    expect(
+      await screen.findByText('This session was created by a newer version of NetSift. Update the application to open it.'),
+    ).toBeInTheDocument();
+    expect(connectionsApi.getConnectionStats).not.toHaveBeenCalled();
+    expect(connectionsApi.listConversations).not.toHaveBeenCalled();
+  });
+
+  it('gives the translated reason and the detail of a refused request', async () => {
+    vi.mocked(connectionsApi.getConnectionStats).mockRejectedValue(
+      new ApiError(400, 'urn:netsift:problem:bad-request', 'range: too wide', 'range: too wide'),
+    );
+    renderApp(`/sessions/${ID}/connections`);
+    const alerts = await screen.findAllByText('The countries could not be loaded');
+    expect(alerts.length).toBeGreaterThan(0);
+    expect(screen.getAllByText('The request was refused as invalid').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('range: too wide').length).toBeGreaterThan(0);
   });
 
   it('lists the flows of a conversation and saves one as PCAP', async () => {

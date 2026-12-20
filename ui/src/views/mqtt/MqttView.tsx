@@ -132,6 +132,7 @@ export default function MqttView() {
     content = (
       <Card>
         <ErrorState
+          error={stats.error ?? snStats.error}
           message={t('views.mqtt.loadError')}
           onRetry={() => {
             void stats.refetch();
@@ -490,6 +491,7 @@ function SignalsCard({
     return (
       <Card title={t('views.mqtt.signals.title')}>
         <ErrorState
+          error={signals.error ?? snSignals.error}
           message={t('views.mqtt.loadError')}
           onRetry={() => {
             void signals.refetch();

@@ -26,6 +26,7 @@ export function ServerMap({ sessionId, enabled }: { sessionId: string; enabled: 
     return (
       <Card title={t('views.dns.map.title')}>
         <ErrorState
+          error={servers.error}
           message={t('views.dns.loadError')}
           onRetry={() => {
             void servers.refetch();

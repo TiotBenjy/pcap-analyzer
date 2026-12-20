@@ -1,10 +1,10 @@
 import { useNavigate } from '@tanstack/react-router';
 import type { ColumnDef } from '@tanstack/react-table';
-import { Activity, ArrowRight, File, FolderOpen, FolderPlus, Lock, Pencil, Trash2 } from 'lucide-react';
+import { Activity, ArrowRight, File, FolderOpen, FolderPlus, Lock, Pencil, Trash2, TriangleAlert } from 'lucide-react';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useServerInfo } from '../../api/queries';
-import { useSessions } from '../../api/sessionQueries';
+import { SESSIONS_LIMIT, useSessions } from '../../api/sessionQueries';
 import type { SessionSummary } from '../../api/types/SessionSummary';
 import {
   isActive,
@@ -88,13 +88,14 @@ export default function CapturesView() {
   } else if (sessions.isError) {
     body = (
       <ErrorState
+        error={sessions.error}
         message={t('views.captures.loadError')}
         onRetry={() => {
           void sessions.refetch();
         }}
       />
     );
-  } else if (sessions.data.length === 0) {
+  } else if (sessions.data.items.length === 0) {
     body = (
       <EmptyState
         icon={FolderOpen}
@@ -106,7 +107,7 @@ export default function CapturesView() {
   } else {
     body = (
       <SessionList
-        sessions={sessions.data}
+        sessions={sessions.data.items}
         readOnly={readOnly}
         onRename={onRename}
         onDelete={onDelete}
@@ -123,10 +124,16 @@ export default function CapturesView() {
       <PageHeader
         title={t('nav.items.captures')}
         subtitle={t('views.captures.subtitle')}
-        {...(sessions.data === undefined ? {} : { count: <Badge>{formatCount(sessions.data.length)}</Badge> })}
+        {...(sessions.data === undefined ? {} : { count: <Badge>{formatCount(sessions.data.items.length)}</Badge> })}
         actions={importButtons}
       />
-      {sessions.data !== undefined && <WatchPanel sessions={sessions.data} readOnly={readOnly} />}
+      {sessions.data !== undefined && <WatchPanel sessions={sessions.data.items} readOnly={readOnly} />}
+      {sessions.data?.truncated === true && (
+        <p role="status" className="-mt-2 flex min-w-0 items-start gap-1.5 text-meta text-warning">
+          <TriangleAlert aria-hidden size={14} strokeWidth={1.75} className="mt-px shrink-0" />
+          <span className="min-w-0">{t('views.captures.truncated', { formatted: formatCount(SESSIONS_LIMIT) })}</span>
+        </p>
+      )}
       {readOnly && (
         <p data-testid="read-only-note" className="-mt-2 flex min-w-0 items-start gap-1.5 text-meta text-muted">
           <Lock aria-hidden size={14} strokeWidth={1.75} className="mt-px shrink-0" />
@@ -239,7 +246,9 @@ function SessionTable({ sessions, readOnly, onRename, onDelete }: ListProps) {
         accessorFn: (s) => s.state,
         header: t('views.captures.col.state'),
         size: 116,
-        cell: ({ row }) => <SessionStateBadge state={row.original.state} detail={row.original.state_detail} />,
+        cell: ({ row }) => (
+          <SessionStateBadge state={row.original.state} detail={row.original.state_detail} problem={row.original.problem} />
+        ),
       },
       {
         id: 'anomalies',
@@ -303,7 +312,7 @@ function SessionCards({ sessions, readOnly, onRename, onDelete }: ListProps) {
             >
               <CaptureText value={s.name} />
             </button>
-            <SessionStateBadge state={s.state} detail={s.state_detail} />
+            <SessionStateBadge state={s.state} detail={s.state_detail} problem={s.problem} />
           </div>
           <Period session={s} />
           <dl className="grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-x-4 gap-y-1 text-table">

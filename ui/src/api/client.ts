@@ -14,12 +14,15 @@ export interface ApiEndpoint {
 export class ApiError extends Error {
   readonly status: number;
   readonly kind: string;
+  /** `detail` of the problem document, when the server sent one (fixed texts, never paths). */
+  readonly detail: string | null;
 
-  constructor(status: number, kind: string, message: string) {
+  constructor(status: number, kind: string, message: string, detail: string | null = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.kind = kind;
+    this.detail = detail;
   }
 }
 
@@ -69,7 +72,8 @@ export async function errorFromResponse(res: Response): Promise<ApiError> {
   } catch {
     /* not a problem document */
   }
-  return new ApiError(res.status, problem.type ?? 'http', problem.detail ?? problem.title ?? res.statusText);
+  const detail = typeof problem.detail === 'string' && problem.detail.trim() !== '' ? problem.detail : null;
+  return new ApiError(res.status, problem.type ?? 'http', detail ?? problem.title ?? res.statusText, detail);
 }
 
 /** Sends a request with the bearer token (desktop) and maps failures to `ApiError`. */

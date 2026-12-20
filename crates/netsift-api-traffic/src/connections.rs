@@ -350,6 +350,9 @@ impl CountrySide {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
 pub struct ConnectionStats {
+    /// False for a session imported before the Connections view (its tables were created empty
+    /// by an upgrade, ADR-013): not analyzed, re-import it.
+    pub analyzed: bool,
     pub sources: CountrySide,
     pub destinations: CountrySide,
 }
@@ -366,6 +369,7 @@ async fn stats(
         let conn = view.conn();
         let (sent, received) = store::country_traffic_both(conn)?;
         Ok(ConnectionStats {
+            analyzed: netsift_store_core::query::table_analyzed(conn, "conversations")?,
             sources: CountrySide::of(sent),
             destinations: CountrySide::of(received),
         })

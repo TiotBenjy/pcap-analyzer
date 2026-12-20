@@ -70,6 +70,7 @@ export default function ReportsView() {
             </div>
           ) : reports.isError ? (
             <ErrorState
+              error={reports.error}
               message={t('views.reports.list.loadError')}
               onRetry={() => {
                 void reports.refetch();

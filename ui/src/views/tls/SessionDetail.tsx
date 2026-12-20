@@ -44,6 +44,7 @@ export function SessionDetail({ sessionId, item, onClose }: SessionDetailProps) 
   else if (detail.isError)
     body = (
       <ErrorState
+        error={detail.error}
         message={t('views.tls.detail.loadError')}
         onRetry={() => {
           void detail.refetch();

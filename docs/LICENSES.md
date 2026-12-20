@@ -32,7 +32,11 @@ la main :
    (`apps/desktop`) pour les quatre cibles des bundles (Linux x86_64, Windows x86_64, macOS arm64 et
    x86_64), sans dépendances de développement ni de build, crates `netsift-*` exclues
    (`publish = false`). Hors ligne : `cargo fetch` puis `cargo about generate --frozen --fail`
-   (aucun appel à clearlydefined.io ni aux dépôts git des crates). Pour une crate en double licence,
+   (aucun appel à clearlydefined.io ni aux dépôts git des crates). Les crates exécutées seulement à la
+   compilation (macros procédurales comme `serde_derive`, et crates qu'elles seules utilisent, comme `syn` 2)
+   ne sont pas dans les binaires : `cargo tree --edges normal,no-proc-macro` sur les quatre cibles donne
+   la liste des crates liées, les autres sont nommées à part dans `THIRD_PARTY_LICENSES` (« Build tools,
+   not included », sans texte) et absentes de la liste de l'interface. Pour une crate en double licence,
    le texte reproduit est celui de la première licence acceptée dans l'ordre d'`about.toml` (MIT
    en général). `ring` a une clarification épinglée par empreinte (`LICENSE`, `LICENSE-BoringSSL`,
    `LICENSE-other-bits`) : une nouvelle version fait échouer la génération jusqu'à relecture de ses
@@ -42,6 +46,10 @@ la main :
    `ui/package-lock.json` et, dans `ui/node_modules` (après `npm ci`), leurs fichiers `LICENSE*`,
    `COPYING*`, `licenses/*` (code tiers intégré) et `NOTICE`. Un paquet sans fichier de licence reçoit
    le texte de référence de sa licence (marqué comme tel). Une licence hors liste fait échouer.
+   Le code de paquets de développement que le build copie dans le bundle est listé avec la partie concernée
+   (`BUNDLED_DEV_CODE`, même script) : le preflight de Tailwind (`tailwindcss`, styles de base) et le polyfill
+   `modulepreload` et l'aide de préchargement de Vite (`vite`, licence de Vite seule, sans celles de ses
+   propres dépendances embarquées) ; `(npm package, <partie> only)` dans `THIRD_PARTY_LICENSES`.
 3. **Polices** : `EMBEDDED_FONTS` (même script) liste les polices embarquées dans le binaire Rust, IBM Plex Sans
    et Mono pour les rapports PDF (ADR-046), avec leur version amont et leur licence (OFL-1.1, texte lu dans
    `crates/netsift-report/fonts/OFL.txt`) ; « Police embarquée » dans l'interface, `embedded font` dans
@@ -51,9 +59,9 @@ la main :
    (Apache-2.0, section 4 d) : tout fichier dont le nom contient « notice » ;
 5. pour chaque paquet sous MPL-2.0 (licence retenue), `THIRD_PARTY_LICENSES` indique où obtenir son
    code source à cette version (crates.io ou npmjs.com), comme l'exige la MPL-2.0 (section 3.2) pour
-   une distribution sous forme exécutable. Aujourd'hui : `cssparser` 0.37.0, `cssparser-macros`
-   0.7.1, `dtoa-short` 0.3.5, `option-ext` 0.2.0 et `selectors` 0.38.0 (Rust, tirés par Tauri et
-   `dirs`) ; aucun paquet npm.
+   une distribution sous forme exécutable. Aujourd'hui : `option-ext` 0.2.0 (Rust, tiré par `dirs`) ;
+   aucun paquet npm. `cssparser`, `cssparser-macros`, `dtoa-short` et `selectors` (MPL-2.0 aussi) ne
+   servent qu'à la macro `tauri-macros` à la compilation : nommés parmi les outils de build, non livrés.
 
 La partie npm dépend de la plateforme : les paquets optionnels propres à un système (binaires
 natifs) ne sont installés, donc listés, que sur ce système. La liste de référence se génère donc

@@ -1,13 +1,16 @@
 // Third-party licenses of the shipped application: the Rust crates of the desktop binary
 // (cargo-about JSON, about.toml), the npm packages of the UI bundle (production entries of
 // ui/package-lock.json, texts read from ui/node_modules) and the fonts embedded in the binary
-// (`EMBEDDED_FONTS`, PDF reports). Writes, or checks with `--check`:
+// (`EMBEDDED_FONTS`, PDF reports), plus the code that development packages copy into the bundle
+// (`BUNDLED_DEV_CODE`). Crates that only run at build time (procedural macros and what only they use,
+// absent from `--shipped`) are named apart, without texts. Writes, or checks with `--check`:
 //   - ui/src/views/settings/licenses/third-party-licenses.json  (Settings > About, lazy-loaded)
 //   - THIRD_PARTY_LICENSES (repository root, cited by NOTICE, shipped in every bundle)
 // Run by scripts/ct/licenses.sh (`./x.sh licenses [--check]`), never by the application: no
 // network access, deterministic output (no date, no version, no absolute path).
 //
-//   node --experimental-strip-types ui/scripts/third-party-licenses.ts --cargo <about.json> [--check]
+//   node --experimental-strip-types ui/scripts/third-party-licenses.ts --cargo <about.json> \
+//     --shipped <crates.txt> [--check]
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -32,6 +35,8 @@ export interface ThirdPartyPackage {
   texts: number[];
   /** No license file in the package: the reference text of the license is reproduced. */
   reference?: true;
+  /** Only this part of the package is included (code a development package copies into the bundle). */
+  part?: string;
 }
 
 export interface ThirdPartyLicenses {
@@ -50,6 +55,21 @@ export const NPM_EXTRA_LICENSES = ['0BSD', 'Unlicense', 'OFL-1.1'];
 export const EMBEDDED_FONTS: readonly { name: string; version: string; license: string; file: string }[] = [
   { name: 'IBM Plex Mono', version: '2.5.0', license: 'OFL-1.1', file: 'crates/netsift-report/fonts/OFL.txt' },
   { name: 'IBM Plex Sans', version: '1.3.6', license: 'OFL-1.1', file: 'crates/netsift-report/fonts/OFL.txt' },
+];
+
+/**
+ * Code of development packages (absent from the production entries of package-lock.json) that the
+ * build copies into the UI bundle, with the part concerned. `until`: the license file goes on with
+ * the licenses of the package's own bundled dependencies, not shipped by us; cut there.
+ */
+export const BUNDLED_DEV_CODE: readonly { name: string; part: string; file: string; until?: string }[] = [
+  { name: 'tailwindcss', part: 'preflight.css (base styles)', file: 'LICENSE' },
+  {
+    name: 'vite',
+    part: 'modulepreload polyfill and preload helper',
+    file: 'LICENSE.md',
+    until: '# Licenses of bundled dependencies',
+  },
 ];
 
 /** Upstream of the embedded fonts. */
@@ -175,6 +195,14 @@ interface RawPackage {
   license: string;
   texts: LicenseText[];
   reference?: true;
+  part?: string;
+}
+
+/** A crate that only runs at build time: named, not shipped. */
+export interface BuildOnlyCrate {
+  name: string;
+  version: string;
+  declared: string;
 }
 
 /** NOTICE, NOTICES.md, THIRDPARTYNOTICES...: any file whose name says it holds notices. */
@@ -228,6 +256,34 @@ export function cargoPackages(about: CargoAboutJson, accepted: readonly string[]
     };
   });
 }
+
+/**
+ * Separates the crates linked into the binaries (`shipped`: `name@version` from `cargo tree` without
+ * procedural macros, scripts/ct/licenses.sh) from those that only run when NetSift is compiled.
+ */
+export function splitBuildOnly(
+  crates: readonly RawPackage[],
+  shipped: ReadonlySet<string>,
+): { shipped: RawPackage[]; buildOnly: BuildOnlyCrate[] } {
+  const out: RawPackage[] = [];
+  const buildOnly: BuildOnlyCrate[] = [];
+  for (const c of crates) {
+    if (shipped.has(`${c.name}@${c.version}`)) out.push(c);
+    else buildOnly.push({ name: c.name, version: c.version, declared: c.declared });
+  }
+  if (out.length === 0 && crates.length > 0) throw new Error('no shipped crate: is the --shipped list empty?');
+  buildOnly.sort((a, b) => collator.compare(a.name, b.name) || collator.compare(a.version, b.version));
+  return { shipped: out, buildOnly };
+}
+
+/** `name@version` lines of the `--shipped` file (blank lines ignored). */
+export const parseShipped = (text: string): Set<string> =>
+  new Set(
+    text
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l !== ''),
+  );
 
 /** The embedded fonts, their license text read from the repository. */
 export function fontPackages(root: string): RawPackage[] {
@@ -310,6 +366,41 @@ export function npmPackages(
 }
 
 /**
+ * `BUNDLED_DEV_CODE`: each development package with the part copied into the bundle, its license
+ * file (cut at `until`). A package that is also a production entry is already listed whole.
+ */
+export function bundledDevPackages(
+  uiDir: string,
+  accepted: readonly string[],
+  production: readonly RawPackage[],
+): RawPackage[] {
+  const lock = JSON.parse(readFileSync(join(uiDir, 'package-lock.json'), 'utf8')) as PackageLock;
+  return BUNDLED_DEV_CODE.filter((b) => !production.some((p) => p.name === b.name)).map((b) => {
+    const entry = lock.packages[`node_modules/${b.name}`];
+    if (entry === undefined) throw new Error(`${b.name}: not in package-lock.json (BUNDLED_DEV_CODE is stale)`);
+    const declared = normalizeExpression(entry.license ?? '');
+    const chosen = chooseLicenses(declared, accepted);
+    if (chosen === null) throw new Error(`${b.name} ${entry.version ?? ''}: license not accepted: ${declared}`);
+    const dir = join(uiDir, 'node_modules', b.name);
+    let text = readFileSync(join(dir, b.file), 'utf8');
+    if (b.until !== undefined) {
+      const end = text.indexOf(b.until);
+      if (end < 0) throw new Error(`${b.name}: "${b.until}" not found in ${b.file}`);
+      text = text.slice(0, end);
+    }
+    return {
+      name: b.name,
+      version: entry.version ?? '',
+      source: 'npm' as const,
+      declared,
+      license: chosen.join(' AND '),
+      texts: [{ title: b.file, text: normalizeText(text) }, ...noticeFiles(dir)],
+      part: b.part,
+    };
+  });
+}
+
+/**
  * Reference texts by license id: the texts cargo-about synthesized from the SPDX list for crates
  * without a license file (no copyright line), used for npm packages in the same situation.
  */
@@ -356,6 +447,7 @@ export function assemble(raw: RawPackage[]): ThirdPartyLicenses {
       license: p.license,
       texts: ids,
       ...(p.reference === true ? { reference: true as const } : {}),
+      ...(p.part === undefined ? {} : { part: p.part }),
     };
   });
   return { packages, texts };
@@ -379,7 +471,7 @@ export function sourceUrl(p: Pick<ThirdPartyPackage, 'name' | 'version' | 'sourc
 const SOURCE_REQUIRED = /\bMPL-2\.0\b/;
 
 /** Plain-text licenses and notices shipped next to the binaries (THIRD_PARTY_LICENSES). */
-export function noticesText(data: ThirdPartyLicenses): string {
+export function noticesText(data: ThirdPartyLicenses, buildOnly: readonly BuildOnlyCrate[] = []): string {
   const out: string[] = [];
   const rule = '='.repeat(78);
   out.push(
@@ -406,7 +498,21 @@ export function noticesText(data: ThirdPartyLicenses): string {
   );
   for (const p of data.packages) {
     const refs = p.texts.map((i) => `[${String(i + 1)}]`).join(' ');
-    out.push(`${p.name} ${p.version} (${SOURCE_LABEL[p.source]}) - ${p.declared} - ${refs}`);
+    const kind = p.part === undefined ? SOURCE_LABEL[p.source] : `${SOURCE_LABEL[p.source]}, ${p.part} only`;
+    out.push(`${p.name} ${p.version} (${kind}) - ${p.declared} - ${refs}`);
+  }
+  if (buildOnly.length > 0) {
+    out.push(
+      '',
+      rule,
+      `Build tools, not included (${String(buildOnly.length)})`,
+      rule,
+      '',
+      'These Rust crates (procedural macros, and crates only they use) run when NetSift is',
+      'compiled; they are not part of the binaries:',
+      '',
+      ...buildOnly.map((c) => `${c.name} ${c.version} - ${c.declared}`),
+    );
   }
   const mpl = data.packages.filter((p) => SOURCE_REQUIRED.test(p.license));
   if (mpl.length > 0) {
@@ -436,24 +542,32 @@ export const OUTPUT_JSON = 'ui/src/views/settings/licenses/third-party-licenses.
 export const OUTPUT_TXT = 'THIRD_PARTY_LICENSES';
 
 function main(argv: string[]): number {
-  const cargoIdx = argv.indexOf('--cargo');
-  const cargoPath = cargoIdx >= 0 ? argv[cargoIdx + 1] : undefined;
+  const arg = (name: string) => {
+    const i = argv.indexOf(name);
+    return i >= 0 ? argv[i + 1] : undefined;
+  };
+  const cargoPath = arg('--cargo');
+  const shippedPath = arg('--shipped');
   const check = argv.includes('--check');
-  if (cargoPath === undefined) {
-    console.error('usage: third-party-licenses.ts --cargo <cargo-about.json> [--check]');
+  if (cargoPath === undefined || shippedPath === undefined) {
+    console.error('usage: third-party-licenses.ts --cargo <cargo-about.json> --shipped <crates.txt> [--check]');
     return 2;
   }
   const accepted = acceptedFromAboutToml(readFileSync(join(ROOT, 'about.toml'), 'utf8'));
   const about = JSON.parse(readFileSync(cargoPath, 'utf8')) as CargoAboutJson;
+  const crates = splitBuildOnly(cargoPackages(about, accepted), parseShipped(readFileSync(shippedPath, 'utf8')));
+  const npmAccepted = [...accepted, ...NPM_EXTRA_LICENSES];
+  const npm = npmPackages(join(ROOT, 'ui'), npmAccepted, referenceTexts(about));
   const data = assemble([
-    ...cargoPackages(about, accepted),
-    ...npmPackages(join(ROOT, 'ui'), [...accepted, ...NPM_EXTRA_LICENSES], referenceTexts(about)),
+    ...crates.shipped,
+    ...npm,
+    ...bundledDevPackages(join(ROOT, 'ui'), npmAccepted, npm),
     ...fontPackages(ROOT),
   ]);
   const outputs: [string, string][] = [
     // Indented: a dependency change shows as a few changed lines, not one rewritten 400 KB line.
     [OUTPUT_JSON, `${JSON.stringify(data, null, 1)}\n`],
-    [OUTPUT_TXT, noticesText(data)],
+    [OUTPUT_TXT, noticesText(data, crates.buildOnly)],
   ];
   let stale = 0;
   for (const [file, content] of outputs) {
@@ -472,7 +586,7 @@ function main(argv: string[]): number {
   const counts = { cargo: 0, npm: 0, font: 0 };
   for (const p of data.packages) counts[p.source] += 1;
   console.warn(
-    `licenses: ${String(counts.cargo)} crates, ${String(counts.npm)} npm packages, ${String(counts.font)} fonts, ${String(data.texts.length)} texts${check && stale === 0 ? ', up to date' : ''}`,
+    `licenses: ${String(counts.cargo)} crates (${String(crates.buildOnly.length)} build-only apart), ${String(counts.npm)} npm packages, ${String(counts.font)} fonts, ${String(data.texts.length)} texts${check && stale === 0 ? ', up to date' : ''}`,
   );
   return stale === 0 ? 0 : 1;
 }

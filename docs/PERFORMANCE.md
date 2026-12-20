@@ -594,6 +594,31 @@ Le reste de la fin d'ajout (2,9 s à 27,5 Mo) : statistiques des chunks, point d
 Ce qui reste proportionnel à la session : les étapes globales (environ 5 s ici) et, pour un ajout de plus du
 quart de la session, la reconstruction des index.
 
+## P7.2 : robustesse des sessions (2026-12-20, `fix/session-robustness`)
+
+Liste des sessions (`GET /sessions?limit=1000`, test ignoré `sessions_list_cost` de `netsift-api`) : 1000
+sessions vides marquées prêtes dans le dossier temporaire du conteneur (2,9 Gio sur disque, environ 3 Mio par
+session vide). Machine chargée par d'autres agents.
+
+| Passage | Durée |
+|---|---|
+| premier (chaque session joue ses étapes de fin d'import) | 31,6 s |
+| deuxième | 3,6 s |
+| troisième | 3,5 s |
+
+Chaque résumé ouvre la base de sa session (vérification du schéma, `meta`, `chunks`, `anomalies`) : environ
+3,5 ms par session, proportionnel au nombre de sessions et non à leur taille, depuis que la liste ne compte plus
+les flux (`count(*)` sur `flows`, proportionnel à la session, gardé pour la fin d'un import et l'Overview).
+L'onglet Captures charge au plus 5000 sessions (`SESSIONS_LIMIT`, avertissement au-delà) et recharge la liste
+toutes les quelques secondes pendant un import : environ 3,5 s par millier de sessions à chaque fois. Piste si
+un usage réel en approche : résumés mis en cache dans le catalogue, invalidés par l'état et la taille de la
+session.
+
+Écriture des objets extraits avec `fsync` du contenu avant le renommage, puis des dossiers en fin de shard (P7.2) :
+sur le disque de la machine, 500 blobs de 20 Kio en 729 ms contre 91 ms sans, 2000 en 3,00 s contre 196 ms,
+soit environ **1,4 ms par nouveau blob** et par shard (les shards écrivent en parallèle, un blob déjà présent
+n'est pas réécrit). Une capture riche en objets (10 000 nouveaux blobs) paie environ 14 s répartis sur les shards.
+
 ## Mesures par vue ou fonction
 
 Les mesures propres à une vue, un protocole ou une fonction sont dans `docs/perf/<sujet>.md`, une page

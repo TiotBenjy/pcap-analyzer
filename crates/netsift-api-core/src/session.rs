@@ -85,7 +85,6 @@ pub struct Stats {
     pub last_ts: Option<i64>,
     pub chunks: u32,
     pub anomalies: u32,
-    pub flows: u64,
     pub duration_ms: Option<u64>,
 }
 
@@ -111,7 +110,8 @@ impl Stats {
     }
 
     /// Figures of an already open session. A malformed `meta` value counts as absent; a failed
-    /// query is an error.
+    /// query is an error. Reads `meta` and the small `chunks` and `anomalies` tables only: the
+    /// sessions list calls it for every session (the flows are counted by [`Stats::flows`]).
     pub fn of(session: &Session) -> netsift_store_core::Result<Self> {
         let conn = session.conn();
         let meta = |key: &str| get_meta(conn, key);
@@ -132,8 +132,12 @@ impl Stats {
             last_ts: parsed("stats.last_ts")?.or(chunk_last),
             chunks: small(count(session, "chunks")?),
             anomalies: small(count(session, "anomalies")?),
-            flows: netsift_store_core::query::count_flows(conn)?,
             duration_ms: meta("stats.duration_ms")?.and_then(|v| v.parse().ok()),
         })
+    }
+
+    /// Flows of a session (a count over the `flows` table: proportional to its size).
+    pub fn flows(session: &Session) -> netsift_store_core::Result<u64> {
+        netsift_store_core::query::count_flows(session.conn())
     }
 }

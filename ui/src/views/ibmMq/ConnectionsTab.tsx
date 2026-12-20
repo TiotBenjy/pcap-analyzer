@@ -19,7 +19,7 @@ import { SearchInput } from '../../components/SearchInput';
 import { SecretValue } from '../../components/SecretValue';
 import { Skeleton } from '../../components/Skeleton';
 import { Timestamp } from '../../components/Timestamp';
-import { WholeSessionHeader } from '../../components/WholeSession';
+import { WholeSessionHeader, WholeSessionValue } from '../../components/WholeSession';
 import {
   formatByteCount,
   formatBytes,
@@ -223,7 +223,7 @@ function ConnectionRow({ connection: c, oneDay, ranged }: { connection: MqConnec
   const identity = [c.qmgr, c.user, c.appl_name].filter((v) => v !== null && v !== '');
   return (
     <span className={`flex min-w-0 flex-col gap-1 ${ROW_GRID}`}>
-      <Timestamp us={c.first_ts_us} withDate={!oneDay} className="hidden text-meta text-muted md:block" />
+      <Timestamp us={c.first_ts_us} withDate={!oneDay} className="hidden text-meta md:block" />
       <Pair client={c.client} server={c.server} port={c.server_port} />
       <span className="flex min-w-0 flex-col gap-0.5">
         <span className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -239,13 +239,9 @@ function ConnectionRow({ connection: c, oneDay, ranged }: { connection: MqConnec
       {/* Narrow screens: start, then messages and duration (whole connection under a range). */}
       <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-meta text-muted md:hidden">
         <Timestamp us={c.first_ts_us} withDate={!oneDay} />
-        <span className="num" title={messagesTitle}>
-          {ranged
-            ? t('timeRange.wholeSessionColumn', {
-                label: `${messages}, ${duration}`,
-              })
-            : `${messages}, ${duration}`}
-        </span>
+        <WholeSessionValue ranged={ranged} className="num" title={messagesTitle}>
+          {`${messages}, ${duration}`}
+        </WholeSessionValue>
       </span>
       <span className="hidden min-w-0 flex-col items-end text-meta md:flex" title={messagesTitle}>
         <span className="num text-right">{messages}</span>
@@ -517,7 +513,7 @@ function OperationLine({ op, start, conversations }: { op: MqOperationInfo; star
         onClick={() => {
           setOpen(!open);
         }}
-        className="flex w-full min-w-0 items-start gap-1 text-left hover:bg-subtle"
+        className="flex w-full min-w-0 items-start gap-1 text-left hover:bg-subtle/50"
       >
         <ChevronRight aria-hidden size={14} strokeWidth={1.75} className={`mt-0.5 shrink-0 text-faint ${open ? 'rotate-90' : ''}`} />
         <span className="min-w-0">{line}</span>

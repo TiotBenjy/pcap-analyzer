@@ -122,9 +122,11 @@ describe('EmptyState and Badge', () => {
 describe('StatCard', () => {
   it('shows the value with its full title, or a placeholder while loading', () => {
     const { rerender } = render(<StatCard label="Packets" value={null} />);
-    expect(screen.queryByTestId('truncatable')).toBeNull();
+    // The label is truncated in a narrow card, with its full text on hover.
+    expect(screen.getByTestId('truncatable')).toHaveAttribute('title', 'Packets');
     rerender(<StatCard label="Packets" value="1.2 MiB" title="1,258,291 B" hint="Link: Ethernet" />);
-    const [value, hint] = screen.getAllByTestId('truncatable');
+    const [label, value, hint] = screen.getAllByTestId('truncatable');
+    expect(label).toHaveClass('truncate');
     expect(value).toHaveAttribute('title', '1,258,291 B');
     // The hint wraps on two lines at most and keeps its full text on hover.
     expect(hint).toHaveTextContent('Link: Ethernet');

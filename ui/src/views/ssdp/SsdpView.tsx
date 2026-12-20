@@ -10,7 +10,6 @@ import type { SsdpKind } from '../../api/types/SsdpKind';
 import type { SsdpMessageInfo } from '../../api/types/SsdpMessageInfo';
 import type { SsdpStats } from '../../api/types/SsdpStats';
 import { useViewRange } from '../../app/timeRange';
-import { CATEGORICAL } from '../../charts/palette';
 import { Badge } from '../../components/Badge';
 import { type BarItem, BarList } from '../../components/BarList';
 import { Button } from '../../components/Button';
@@ -27,7 +26,7 @@ import { SegmentedControl } from '../../components/SegmentedControl';
 import { Skeleton } from '../../components/Skeleton';
 import { StatCard } from '../../components/StatCard';
 import { Timestamp } from '../../components/Timestamp';
-import { WholeSessionHeader } from '../../components/WholeSession';
+import { WholeSessionHeader, WholeSessionValue } from '../../components/WholeSession';
 import { formatCount, formatTimestamp } from '../../lib/format';
 import { SessionGate } from '../connections/SessionGate';
 import { ExpandableList } from '../../components/ExpandableList';
@@ -258,13 +257,12 @@ interface RankingsProps {
 function Rankings({ stats, onTarget, onSender }: RankingsProps) {
   const { t } = useTranslation();
   const loading = stats === undefined;
-  const named = (items: SsdpStats['targets'] | undefined, color: string, mono: boolean): BarItem[] =>
+  const named = (items: SsdpStats['targets'] | undefined, mono: boolean): BarItem[] =>
     (items ?? []).map((x) => ({
       key: x.name,
       label: x.name,
       value: x.count,
       valueText: formatCount(x.count),
-      color,
       mono,
       truncate: mono ? 'middle' : 'end',
     }));
@@ -275,7 +273,6 @@ function Rankings({ stats, onTarget, onSender }: RankingsProps) {
     lead: x.address.country === null ? undefined : <Flag country={x.address.country} />,
     value: x.count,
     valueText: formatCount(x.count),
-    color: CATEGORICAL[2],
     mono: true,
   }));
   return (
@@ -283,7 +280,7 @@ function Rankings({ stats, onTarget, onSender }: RankingsProps) {
       <Card title={t('views.ssdp.rank.targets')}>
         <BarList
           ariaLabel={t('views.ssdp.rank.targetsLabel')}
-          items={named(stats?.targets, CATEGORICAL[0], true)}
+          items={named(stats?.targets, true)}
           loading={loading}
           emptyText={t('views.ssdp.rank.empty')}
           onSelect={onTarget}
@@ -293,7 +290,7 @@ function Rankings({ stats, onTarget, onSender }: RankingsProps) {
       <Card title={t('views.ssdp.rank.software')}>
         <BarList
           ariaLabel={t('views.ssdp.rank.softwareLabel')}
-          items={named(stats?.software, CATEGORICAL[1], false)}
+          items={named(stats?.software, false)}
           loading={loading}
           emptyText={t('views.ssdp.rank.empty')}
         />
@@ -431,9 +428,11 @@ function DeviceRow({ device: d, oneDay, ranged }: { device: SsdpDeviceInfo; oneD
         {d.server === '' ? '-' : <CaptureText value={d.server} />}
       </span>
       {/* Narrow screens: the count on its own line, so that the device name keeps the width. */}
-      <span className="num text-meta text-muted md:hidden">{ranged ? t('timeRange.wholeSessionColumn', { label: count }) : count}</span>
+      <WholeSessionValue ranged={ranged} className="num text-meta text-muted md:hidden">
+        {count}
+      </WholeSessionValue>
       <span className="num hidden text-right md:block">{formatCount(d.message_count)}</span>
-      <Timestamp us={d.last_ts_us} withDate={!oneDay} className="hidden text-meta text-muted xl:block" />
+      <Timestamp us={d.last_ts_us} withDate={!oneDay} className="hidden text-meta xl:block" />
     </span>
   );
 }
@@ -616,7 +615,7 @@ function kindLabel(t: TFunction, m: SsdpMessageInfo): string {
 
 function KindBadge({ message: m }: { message: SsdpMessageInfo }) {
   const { t } = useTranslation();
-  const tone = m.kind === 'invalid' ? 'warning' : m.nts === 'byebye' ? 'neutral' : 'accent';
+  const tone = m.kind === 'invalid' ? 'warning' : 'neutral';
   return (
     <Badge tone={tone} className="max-w-full min-w-0 overflow-hidden">
       <span className="truncate">
@@ -646,7 +645,7 @@ function MessageRow({ message: m, oneDay }: { message: SsdpMessageInfo; oneDay: 
   return (
     <span className={`flex min-w-0 flex-col gap-1 ${MESSAGE_GRID}`}>
       <span className="flex min-w-0 items-center justify-between gap-2 md:contents">
-        <Timestamp us={m.ts_us} withDate={!oneDay} className="order-2 shrink-0 text-meta text-muted md:order-none" />
+        <Timestamp us={m.ts_us} withDate={!oneDay} className="order-2 shrink-0 text-meta text-muted md:order-none md:text-fg" />
         <span className="order-1 min-w-0 md:order-none">
           <KindBadge message={m} />
         </span>

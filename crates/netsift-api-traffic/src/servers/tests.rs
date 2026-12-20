@@ -265,6 +265,28 @@ async fn role_category_and_limit_filters() {
             .all(|r| r["total"] == 0)
     );
 
+    // The search keeps the servers whose address starts with the text (or whose names hold it).
+    let (_, ntp) = env.get(&format!("{base}?role=ntp")).await;
+    let ntp_ip = role(&ntp, "ntp")["servers"][0]["endpoint"]["ip"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (status, json) = env.get(&format!("{base}?q={ntp_ip}")).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(role(&json, "ntp")["total"], 1, "{json}");
+    assert_eq!(role(&json, "dns")["total"], 0, "{json}");
+    let (_, json) = env.get(&format!("{base}?q=no-such-server")).await;
+    assert!(
+        json["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["total"] == 0)
+    );
+    let long = "x".repeat(257);
+    let (status, _) = env.get(&format!("{base}?q={long}")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
     // The limit bounds the listed servers, not the total.
     let (_, json) = env.get(&format!("{base}?role=dns&limit=0")).await;
     let dns = role(&json, "dns");
@@ -509,6 +531,13 @@ async fn brokers_and_signals_follow_a_partial_range() {
     );
     assert_eq!(role(&json, "ibm_mq")["total"], 0, "{json}");
     assert_eq!(json["signals_total"], 0, "{json}");
+    // The connection spans the range: its dates, and the server's, are cut to the range (never a
+    // "last seen" after its end).
+    let (first, last) = period(&json, "mqtt", "192.168.1.40", "mqtt_connection");
+    assert_eq!((first, last), (mid, mid + 1), "{json}");
+    let server = &role(&json, "mqtt")["servers"][0];
+    assert_eq!(server["first_ts_us"], mid, "{json}");
+    assert_eq!(server["last_ts_us"], mid + 1, "{json}");
 
     // Inside the IBM MQ connection.
     let mid = mq_first + (mq_last - mq_first) / 2;

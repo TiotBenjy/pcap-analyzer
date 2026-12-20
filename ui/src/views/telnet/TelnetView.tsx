@@ -20,7 +20,7 @@ import { SecretValue } from '../../components/SecretValue';
 import { Skeleton } from '../../components/Skeleton';
 import { StatCard } from '../../components/StatCard';
 import { Timestamp } from '../../components/Timestamp';
-import { WholeSessionHeader } from '../../components/WholeSession';
+import { WholeSessionHeader, WholeSessionValue } from '../../components/WholeSession';
 import { formatBytes, formatCount, formatSpan, formatTimestamp } from '../../lib/format';
 import { useDebounced } from '../../lib/useDebounced';
 import { SessionGate } from '../connections/SessionGate';
@@ -291,11 +291,11 @@ function SessionRow({ session: s, oneDay, ranged }: { session: TelnetSessionInfo
       {/* Narrow screens: start, then duration and bytes (folded: whole session under a range). */}
       <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-meta text-muted md:hidden">
         <Timestamp us={s.first_ts_us} withDate={!oneDay} />
-        <span className="num" title={bytesTitle}>
-          {ranged ? t('timeRange.wholeSessionColumn', { label: `${duration}, ${bytes}` }) : `${duration}, ${bytes}`}
-        </span>
+        <WholeSessionValue ranged={ranged} className="num" title={bytesTitle}>
+          {`${duration}, ${bytes}`}
+        </WholeSessionValue>
       </span>
-      <Timestamp us={s.first_ts_us} withDate={!oneDay} className="hidden text-meta text-muted md:block" />
+      <Timestamp us={s.first_ts_us} withDate={!oneDay} className="hidden text-meta md:block" />
       <span className="num hidden text-right text-meta text-muted xl:block">{duration}</span>
       <span className="num hidden text-right md:block" title={bytesTitle}>
         {bytes}

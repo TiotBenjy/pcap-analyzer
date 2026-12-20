@@ -71,6 +71,8 @@ function stats(overrides: Partial<SmbStats> = {}): SmbStats {
       { label: 'Windows 10 / Server 2016+', count: 2 },
       { label: 'Windows XP', count: 1 },
     ],
+    // One host announced under both labels: three slices of hosts, two distinct hosts.
+    os_hosts: 2,
     announce_count: 3,
     session_count: 1,
     auth_count: 1,
@@ -99,6 +101,8 @@ it('shows the OS legend and the announcements with endpoints and roles', async (
   const legend = screen.getByTestId('os-legend');
   expect(within(legend).getByText('Windows 10 / Server 2016+')).toBeInTheDocument();
   expect(within(legend).getByText('Windows XP')).toBeInTheDocument();
+  // The total counts distinct hosts, not the sum of the slices.
+  expect(screen.getByTestId('donut-total')).toHaveTextContent(/^2hosts$/);
   expect(screen.getAllByText(/Master browser/).length).toBeGreaterThan(0);
   // The announcing address is rendered through the shared Endpoint component.
   expect(screen.getAllByText('192.168.1.50').length).toBeGreaterThan(0);

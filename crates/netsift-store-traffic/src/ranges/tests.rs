@@ -161,6 +161,40 @@ fn a_build_derives_the_tables_of_the_range() {
 }
 
 #[test]
+fn server_evidence_dates_stay_within_the_range() {
+    let env = env();
+    let cache = RangeCache::new(BUILDER);
+    let view = cache
+        .open(&env.session, &env.dir, range(50, 150), &CancelFlag::new())
+        .unwrap();
+    let conn = view.conn();
+    let dates = |conn: &Connection| -> (i64, i64) {
+        conn.query_row(
+            "SELECT first_ts, last_ts FROM server_evidence
+             WHERE kind = 'open_port' AND example = '53/udp'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+    };
+    // The DNS port, open from 10 s to 1 000 s: its span within the range, never after its end.
+    assert_eq!(dates(conn), (50 * S, 150 * S - 1));
+    // A range holding the whole span keeps it.
+    let wide = cache
+        .open(&env.session, &env.dir, range(5, 1_500), &CancelFlag::new())
+        .unwrap();
+    assert_eq!(dates(wide.conn()), (10 * S, 1_000 * S + 5));
+    // The session keeps the dates of the whole session.
+    assert_eq!(
+        count(
+            env.session.conn(),
+            "SELECT max(last_ts) FROM server_evidence WHERE kind = 'open_port'"
+        ),
+        1_000 * S + 5
+    );
+}
+
+#[test]
 fn a_range_covering_the_session_rebuilds_the_session_tables() {
     let env = env();
     let cache = RangeCache::new(BUILDER);

@@ -2,15 +2,17 @@
 //!
 //! | Method | Path | Response |
 //! |---|---|---|
-//! | GET | `/sessions/{id}/servers?role&category&limit&from_us&to_us` | [`ServersOverview`] |
+//! | GET | `/sessions/{id}/servers?role&category&limit&q&from_us&to_us` | [`ServersOverview`] |
 //!
 //! Roles are derived at read time (`netsift_store_traffic::servers`, ADR-017). Every role is listed, in
 //! a fixed order, even without server; `limit` bounds the servers listed per role (strongest
 //! evidence first, bounded per role in SQL after the category filter), `total` gives how many
-//! there are. A session upgraded after its import is not
+//! there are. `q` (at most 256 bytes, else 400) keeps the servers whose address starts with it or
+//! one of whose names contains it, case-insensitively, before the limit; it does not filter
+//! `signals`. A session upgraded after its import is not
 //! analyzed (`analyzed: false`, no server), ADR-013; a role whose analyzer was added after the
 //! import (MQTT, IBM MQ) has `analyzed: false` alone. `signals` lists what deserves a check on the
-//! servers (rogue DHCP servers, ADR-053), after the same role and category filters. Like the other views: 404 for an unknown
+//! servers (rogue DHCP servers, ADR-053), after the same role and category filters (not `q`). Like the other views: 404 for an unknown
 //! session, 409 while importing or failed. Under a time range (ADR-030) the evidence is derived from
 //! the records of the range (range database, `netsift_api_core::range::open_view`).
 
@@ -257,6 +259,8 @@ struct ServersQuery {
     category: Option<String>,
     /// Servers listed per role: default 50, clamped to `1..=500`.
     limit: Option<u32>,
+    /// Only the servers whose address starts with this text or whose names contain it.
+    q: Option<String>,
 }
 
 /// Address category label of a server, as `Endpoint::new` computes it.
@@ -408,6 +412,16 @@ async fn list(
         ],
     };
     let categories = parse_categories(query.category.as_deref())?;
+    let search = query
+        .q
+        .map(|t| t.trim().to_owned())
+        .filter(|t| !t.is_empty());
+    if search
+        .as_ref()
+        .is_some_and(|t| t.len() > store::MAX_SEARCH_LEN)
+    {
+        return Err(ApiError::BadRequest("q: too long".to_owned()));
+    }
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT) as usize;
     let (params, cancel) = (range.params, range.flag());
     blocking(&state, move |s| {
@@ -431,6 +445,7 @@ async fn list(
             role,
             categories: categories.as_deref(),
             limit: u32::try_from(limit).unwrap_or(MAX_LIMIT),
+            search: search.as_deref(),
         };
         let found = store::evidence(conn, &q)?;
         let found_signals = store::signals(conn, role, categories.as_deref(), store::MAX_SIGNALS)?;

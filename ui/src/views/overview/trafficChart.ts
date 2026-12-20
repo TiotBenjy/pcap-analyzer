@@ -55,6 +55,40 @@ export function visibleSeries(data: TrafficSeries, selected: ReadonlySet<Traffic
   return data.series.filter((s) => selected.has(s.protocol));
 }
 
+/** One drawn series: the selected protocols of a color family, values summed bucket by bucket. */
+export interface FamilySeries {
+  /** Names of the members, in the server's order (`DHCP, SNMP`). */
+  name: string;
+  color: string;
+  values: number[];
+}
+
+/**
+ * Selected series folded by color family (docs/UI_GUIDELINES.md): two series of one chart never
+ * share a color, so the members of a family (TLS, QUIC and SSH; DHCP and SNMP; other TCP and other
+ * UDP) are drawn as one series named after them, at the place of the first one.
+ */
+export function familySeries(
+  visible: readonly ProtocolSeries[],
+  valuesOf: (s: ProtocolSeries) => readonly number[],
+  points: number,
+  name: (p: TrafficProtocol) => string,
+): FamilySeries[] {
+  const byColor = new Map<string, { names: string[]; values: number[] }>();
+  for (const s of visible) {
+    const color = colorFor(s.protocol);
+    let family = byColor.get(color);
+    if (family === undefined) {
+      family = { names: [], values: new Array<number>(points).fill(0) };
+      byColor.set(color, family);
+    }
+    family.names.push(name(s.protocol));
+    const values = valuesOf(s);
+    for (let i = 0; i < points; i++) family.values[i] = (family.values[i] ?? 0) + (values[i] ?? 0);
+  }
+  return [...byColor].map(([color, f]) => ({ name: f.names.join(', '), color, values: f.values }));
+}
+
 /** Multipliers of a byte axis step, within one IEC unit (1 B, 2 B, 5 B... 500 KiB, 1 MiB...). */
 const BYTE_STEPS = [1, 2, 5, 10, 20, 50, 100, 200, 500] as const;
 const Y_TICKS = 4;
@@ -135,12 +169,10 @@ export function buildTrafficOption(input: TrafficChartInput): EChartsCoreOption 
   const valuesOf = (s: ProtocolSeries) => (metric === 'bytes' ? s.bytes : s.packets) ?? [];
   const bytes = metric === 'bytes';
   // Round byte ticks; packets keep ECharts' decimal ticks. A log byte axis has a tick per unit.
-  const byteTicks = bytes && !log ? byteAxis(stackedPeak(visible.map(valuesOf), data.points)) : null;
+  const families = familySeries(visible, valuesOf, data.points, format.protocol);
+  const byteTicks = bytes && !log ? byteAxis(stackedPeak(families.map((f) => f.values), data.points)) : null;
 
-  const series = visible.map((s) => {
-    const values = valuesOf(s);
-    const name = format.protocol(s.protocol);
-    const color = colorFor(s.protocol);
+  const series = families.map(({ name, color, values }) => {
     return {
       type: 'line',
       name,
@@ -184,7 +216,16 @@ export function buildTrafficOption(input: TrafficChartInput): EChartsCoreOption 
             itemWidth: 10,
             itemHeight: 10,
             ...(legend === 'right'
-              ? { orient: 'vertical', right: 0, top: 'middle', width: LEGEND_WIDTH - 16 }
+              ? {
+                  orient: 'vertical',
+                  right: 0,
+                  top: 'middle',
+                  width: LEGEND_WIDTH - 16,
+                  // A family name ("Other TCP, Other UDP") stays within the reserved width; the
+                  // tooltip names it whole.
+                  textStyle: { width: LEGEND_WIDTH - 32, overflow: 'truncate' },
+                  tooltip: { show: true },
+                }
               : { orient: 'horizontal', left: 'center', bottom: 0 }),
           },
         }),

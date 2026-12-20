@@ -1,5 +1,4 @@
 import type { OpenPortStats } from '../../api/types/OpenPortStats';
-import { CATEGORICAL } from '../../charts/palette';
 import type { BarItem } from '../../components/BarList';
 import { labelled } from '../../lib/format';
 import { barLabel } from './services';
@@ -24,7 +23,6 @@ export function portBars(stats: OpenPortStats, format: PortsFormat): BarItem[] {
       mono: true,
       value: p.hosts,
       valueText: format.count(p.hosts),
-      color: CATEGORICAL[0],
     };
   });
 }

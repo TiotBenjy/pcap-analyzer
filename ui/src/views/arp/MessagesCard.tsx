@@ -29,7 +29,7 @@ const UNSOLICITED = 'unsolicited';
 const KIND_TONES: Record<ArpKind, BadgeTone> = {
   request: 'neutral',
   reply: 'neutral',
-  gratuitous: 'accent',
+  gratuitous: 'neutral',
   probe: 'neutral',
   other: 'neutral',
 };

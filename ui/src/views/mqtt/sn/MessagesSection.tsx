@@ -173,7 +173,7 @@ function MessageRow({ message: m, oneDay }: { message: MqttSnMessageInfo; oneDay
   const figures = `${m.qos === null ? '' : `${t('views.mqtt.sn.msg.qos', { qos: m.qos })}, `}${formatByteCount(m.payload?.len ?? m.size)}`;
   return (
     <span className={`flex min-w-0 flex-col gap-1 ${ROW_GRID}`}>
-      <Timestamp us={m.ts_us} withDate={!oneDay} className="hidden text-meta text-muted md:block" />
+      <Timestamp us={m.ts_us} withDate={!oneDay} className="hidden text-meta md:block" />
       <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-meta">
         <span className="text-muted">{t(`views.mqtt.sn.msg.${m.dir}`)}</span>
         {m.peer?.client_id === null || m.peer === null ? (

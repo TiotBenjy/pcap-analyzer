@@ -28,7 +28,7 @@ export const macAddressFr: typeof macAddressEn = {
   local: 'Locale',
   localTitle: "Adresse administrée localement\u00a0: non enregistrée auprès de l'IEEE, aléatoire possible",
   noVendor: 'Sans constructeur',
-  localVendor: 'Administrées localement',
+  localVendor: 'Administrée localement',
   group: {
     ipv4_multicast: 'Multicast IPv4',
     ipv6_multicast: 'Multicast IPv6',

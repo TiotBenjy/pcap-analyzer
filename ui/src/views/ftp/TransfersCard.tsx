@@ -200,7 +200,7 @@ function TransferHeader({ compact }: { compact: boolean }) {
 function DirectionBadge({ transfer: x }: { transfer: FtpTransferInfo }) {
   const { t } = useTranslation();
   return (
-    <Badge tone={x.direction === 'upload' ? 'accent' : 'neutral'} className="max-w-full min-w-0 overflow-hidden">
+    <Badge className="max-w-full min-w-0 overflow-hidden">
       <span className="truncate">{t(`views.ftp.transfers.badge.${x.direction}`)}</span>
     </Badge>
   );
@@ -227,7 +227,7 @@ function TransferRow({ transfer: x, oneDay, compact }: { transfer: FtpTransferIn
   return (
     <span className={cn('flex min-w-0 flex-col gap-1', compact ? COMPACT_GRID : TRANSFER_GRID)}>
       <span className="flex min-w-0 items-center justify-between gap-2 md:contents">
-        <Timestamp us={x.ts_us} withDate={!oneDay} className="order-2 shrink-0 text-meta text-muted md:order-none" />
+        <Timestamp us={x.ts_us} withDate={!oneDay} className="order-2 shrink-0 text-meta text-muted md:order-none md:text-fg" />
         <span className="order-1 min-w-0 md:order-none">
           <DirectionBadge transfer={x} />
         </span>

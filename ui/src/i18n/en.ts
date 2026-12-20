@@ -364,6 +364,10 @@ export const en = {
     unspecified: 'Unspecified',
     reserved: 'Reserved',
   },
+  addressLegend: {
+    label: 'Address categories',
+    other: 'Other',
+  },
   anomalies: {
     codes: {
       missing_sequence: 'Missing files',

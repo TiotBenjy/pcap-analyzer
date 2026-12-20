@@ -367,6 +367,10 @@ export const fr: Dictionary = {
     unspecified: 'Non spécifiée',
     reserved: 'Réservée',
   },
+  addressLegend: {
+    label: "Catégories d'adresses",
+    other: 'Autres',
+  },
   anomalies: {
     codes: {
       missing_sequence: 'Fichiers manquants',

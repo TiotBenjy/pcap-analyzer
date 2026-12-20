@@ -1,6 +1,7 @@
 import { BarChart3 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { NEUTRAL } from '../charts/palette';
 import { cn } from '../lib/cn';
 import { visibleText } from '../lib/visibleText';
 import { CaptureText } from './CaptureText';
@@ -34,7 +35,10 @@ export interface BarItem {
   detail?: string;
   /** Element before the label (flag, status dot). */
   lead?: ReactNode;
-  /** Bar color (CSS color); the accent by default. */
+  /**
+   * Bar color (CSS color) when the row is a category of the palette (protocol, address category,
+   * status class, direction); the neutral grey of rankings by default (docs/UI_GUIDELINES.md).
+   */
   color?: string;
   /** Stacked parts of the bar instead of a single one (their sum is the value). */
   segments?: readonly BarSegment[];
@@ -107,7 +111,7 @@ export function BarList({
     <ol aria-label={ariaLabel} className={cn('flex min-w-0 flex-col gap-1', className)}>
       {items.map((item) => {
         const title = visibleText(item.title ?? item.label);
-        const segments = item.segments ?? [{ value: item.value, color: item.color ?? 'var(--color-accent)' }];
+        const segments = item.segments ?? [{ value: item.value, color: item.color ?? NEUTRAL }];
         const content = (
           <>
             <span className="flex min-w-0 items-center gap-2">

@@ -155,6 +155,7 @@ describe('Open Ports view', () => {
     const table = await screen.findByRole('table', { name: 'Hosts with open ports' });
     expect(connectionsApi.listOpenPorts).toHaveBeenCalledWith(ID, expect.anything(), null, expect.anything(), range);
     expect(connectionsApi.getOpenPortStats).toHaveBeenCalledWith(ID, undefined, expect.anything(), range);
-    expect(within(table).getByText('22 ssh').getAttribute('title')).toContain('(whole session)');
+    // The period of the port, then the one form of the mention on its own line.
+    expect(within(table).getByText('22 ssh').getAttribute('title')).toMatch(/\nWhole session$/);
   });
 });

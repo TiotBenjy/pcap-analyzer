@@ -156,6 +156,7 @@ fn all(conn: &Connection, role: Option<&str>) -> Vec<EvidenceEntry> {
         role,
         categories: None,
         limit: 1000,
+        search: None,
     };
     evidence(conn, &q).unwrap().entries
 }
@@ -260,6 +261,7 @@ fn many_servers_of_one_role_never_hide_another_role() {
         role: None,
         categories: None,
         limit: 50,
+        search: None,
     };
     materialize_roles(&conn).unwrap();
     let got = evidence(&conn, &q).unwrap();
@@ -269,6 +271,48 @@ fn many_servers_of_one_role_never_hide_another_role() {
     );
     assert_eq!(got.entries.iter().filter(|e| e.role == "http").count(), 50);
     assert!(got.entries.iter().any(|e| e.role == "dhcp"));
+}
+
+#[test]
+fn the_search_keeps_the_servers_by_address_prefix_or_name() {
+    let conn = db();
+    conn.execute_batch(
+        "INSERT INTO hosts (ip, names, category, first_ts, last_ts) VALUES
+             ('198.51.100.1', '[\"Web.Example.test\"]', 'public', 0, 1),
+             ('198.51.100.2', '[]', 'public', 0, 1),
+             ('192.168.1.80', '[\"intranet.corp\"]', 'private', 0, 1);
+         INSERT INTO http_transactions (flow_id, seq, client_ip, client_port, server_ip,
+             server_port, ts, end_ts, method_group, status_key, status_class, resp_ts) VALUES
+             (1, 0, '10.0.0.1', 1, '198.51.100.1', 80, 1, 1, 'GET', 200, '2xx', 1),
+             (2, 0, '10.0.0.1', 1, '198.51.100.2', 80, 3, 3, 'GET', 200, '2xx', 3),
+             (3, 0, '10.0.0.1', 1, '192.168.1.80', 80, 5, 5, 'GET', 200, '2xx', 5);",
+    )
+    .unwrap();
+    materialize_roles(&conn).unwrap();
+    let found = |search: &str| -> (Vec<String>, Vec<(String, u64)>) {
+        let q = EvidenceQuery {
+            role: None,
+            categories: None,
+            limit: 50,
+            search: Some(search),
+        };
+        let got = evidence(&conn, &q).unwrap();
+        let mut ips: Vec<String> = got.entries.iter().map(|e| e.ip.to_string()).collect();
+        ips.sort();
+        (ips, got.totals)
+    };
+    // A prefix of the address, not any substring of it.
+    assert_eq!(found("198.51").0, ["198.51.100.1", "198.51.100.2"]);
+    assert_eq!(found("51.100").0, Vec::<String>::new());
+    // A part of a name, any case; the total of the role counts the matching servers only.
+    assert_eq!(
+        found("EXAMPLE"),
+        (
+            vec!["198.51.100.1".to_owned()],
+            vec![("http".to_owned(), 1)]
+        )
+    );
+    assert_eq!(found("corp").0, ["192.168.1.80"]);
 }
 
 #[test]
@@ -293,6 +337,7 @@ fn the_category_filter_applies_before_the_limit() {
         role: Some("http"),
         categories: Some(&private),
         limit: 1,
+        search: None,
     };
     materialize_roles(&conn).unwrap();
     let got = evidence(&conn, &q).unwrap();
@@ -478,6 +523,7 @@ fn stored_ranks_read_the_same_evidence_as_ranking_at_read_time() {
                 role,
                 categories: None,
                 limit,
+                search: None,
             };
             let want = ranking_evidence(&conn, &q, limit).unwrap();
             let got = ranked_evidence(&conn, role, limit).unwrap();
@@ -500,6 +546,7 @@ fn stored_ranks_read_the_same_evidence_as_ranking_at_read_time() {
         role: None,
         categories: None,
         limit: 5,
+        search: None,
     };
     assert_eq!(
         evidence(&conn, &q).unwrap(),

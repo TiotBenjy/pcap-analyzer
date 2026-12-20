@@ -1,4 +1,4 @@
-import { Download, Waypoints } from 'lucide-react';
+import { ArrowRight, Download, Waypoints } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useConversationFlows, useSessionExports, useStartExport } from '../../api/exportQueries';
 import { useServerInfo } from '../../api/queries';
@@ -9,13 +9,13 @@ import { Badge } from '../../components/Badge';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
 import { EmptyState } from '../../components/EmptyState';
+import { Endpoint } from '../../components/Endpoint';
 import { ErrorNote } from '../../components/ErrorNote';
 import { ErrorState } from '../../components/ErrorState';
 import { Skeleton } from '../../components/Skeleton';
 import { formatBytes, formatDuration, formatTimestamp } from '../../lib/format';
 import { ExportStatus } from '../exports/ExportStatus';
 import { Timestamp } from '../../components/Timestamp';
-import { CaptureText } from '../../components/CaptureText';
 
 interface FlowsDialogProps {
   sessionId: string;
@@ -32,7 +32,6 @@ const TRANSPORTS = {
   58: 'icmpv6',
 } as const satisfies Record<number, string>;
 
-const endpointName = (c: ConversationInfo, side: 'src' | 'dst') => c[side].names[0] ?? c[side].ip;
 
 /** Flows of one conversation, each with its Save PCAP action and the state of its export. */
 export function FlowsDialog({ sessionId, conversation, onClose }: FlowsDialogProps) {
@@ -46,14 +45,14 @@ export function FlowsDialog({ sessionId, conversation, onClose }: FlowsDialogPro
       {...(conversation === null
         ? {}
         : {
+            // The two hosts as everywhere (`Endpoint`: flag, name or address, full text on hover);
+            // plain text in the dialog, the host page is one click away in the table.
             description: (
-              <span className="break-all">
-                <CaptureText
-                  value={t('views.exportPcap.flows.description', {
-                    from: endpointName(conversation, 'src'),
-                    to: endpointName(conversation, 'dst'),
-                  })}
-                />
+              <span className="flex min-w-0 flex-wrap items-center gap-x-1.5">
+                <Endpoint endpoint={conversation.src} link={false} />
+                <ArrowRight aria-hidden size={14} strokeWidth={1.75} className="shrink-0 text-faint" />
+                <span className="sr-only">{t('views.exportPcap.flows.to')}</span>
+                <Endpoint endpoint={conversation.dst} link={false} />
               </span>
             ),
           })}

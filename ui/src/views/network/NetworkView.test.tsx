@@ -148,8 +148,11 @@ describe('Network view', () => {
       { mode: 'hosts', protocols: undefined, ipv6: true, includeOrphans: false, expand: null },
       expect.anything(), null,
     );
-    // The legend names the address categories.
-    expect(within(screen.getByRole('list', { name: 'Node colors' })).getByText('LAN')).toBeInTheDocument();
+    // The legend names the address categories, as in Connections (one shared legend).
+    const legend = screen.getByRole('list', { name: 'Address categories' });
+    for (const c of ['LAN', 'Public', 'Broadcast', 'Multicast', 'Link-local', 'Loopback', 'CGNAT', 'Other']) {
+      expect(within(legend).getByText(c)).toBeInTheDocument();
+    }
   });
 
   it('reloads the graph with the protocol, orphan and mode controls', async () => {
@@ -174,13 +177,16 @@ describe('Network view', () => {
     await waitFor(() => {
       expect(networkApi.getNetworkGraph).toHaveBeenLastCalledWith(ID, expect.objectContaining({ protocols: [] }), expect.anything(), null);
     });
-    const orphans = screen.getByRole('switch', { name: /^Hide orphans/ });
+    // Orphans and IPv6 sit with the protocol toggles: inline from 768 px, in the "Filters" menu below.
+    const inline = within(screen.getByTestId('filterbar-inline'));
+    expect(within(screen.getByTestId('filterbar-menu')).getByRole('switch', { name: 'Show IPv6' })).toBeInTheDocument();
+    const orphans = inline.getByRole('switch', { name: /^Hide orphans/ });
     expect(orphans).toHaveTextContent('3');
     await user.click(orphans);
     await waitFor(() => {
       expect(networkApi.getNetworkGraph).toHaveBeenLastCalledWith(ID, expect.objectContaining({ includeOrphans: true }), expect.anything(), null);
     });
-    await user.click(screen.getByRole('switch', { name: 'Show IPv6' }));
+    await user.click(inline.getByRole('switch', { name: 'Show IPv6' }));
     await waitFor(() => {
       expect(networkApi.getNetworkGraph).toHaveBeenLastCalledWith(ID, expect.objectContaining({ ipv6: false }), expect.anything(), null);
     });

@@ -14,7 +14,6 @@ import type { SipMessageKind } from '../../api/types/SipMessageKind';
 import type { SipScannerInfo } from '../../api/types/SipScannerInfo';
 import type { SipStats } from '../../api/types/SipStats';
 import { useViewRange } from '../../app/timeRange';
-import { CATEGORICAL } from '../../charts/palette';
 import { Badge, type BadgeTone } from '../../components/Badge';
 import { type BarItem, BarList } from '../../components/BarList';
 import { Button } from '../../components/Button';
@@ -307,12 +306,11 @@ function Rankings({ stats, onMethod, onAgent }: RankingsProps) {
     label: x.name,
     value: x.count,
     valueText: formatCount(x.count),
-    color: CATEGORICAL[0],
     mono: true,
   }));
   const statuses: BarItem[] = (stats?.statuses ?? []).map((x) => {
     const label = x.reason === '' ? String(x.status) : `${x.status} ${x.reason}`;
-    return { key: String(x.status), label, value: x.count, valueText: formatCount(x.count), color: CATEGORICAL[1] };
+    return { key: String(x.status), label, value: x.count, valueText: formatCount(x.count) };
   });
   const agents: BarItem[] = (stats?.top_user_agents ?? []).map((x) => ({
     key: x.name,
@@ -320,7 +318,8 @@ function Rankings({ stats, onMethod, onAgent }: RankingsProps) {
     ...(x.scanner === null ? {} : { detail: t('views.sip.rank.scannerTag'), title: `${x.name} (${x.scanner})` }),
     value: x.count,
     valueText: formatCount(x.count),
-    color: x.scanner === null ? CATEGORICAL[2] : CATEGORICAL[4],
+    // A scanner is a state, named by its tag: the warning color, never a hue of the palette.
+    ...(x.scanner === null ? {} : { color: 'var(--color-warning)' }),
   }));
   return (
     <div className="grid items-start gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))]">
@@ -425,7 +424,7 @@ function ScannerRow({ scanner: s, oneDay, onShowMessages }: { scanner: SipScanne
         <span className="num">{t('views.sip.scanners.targets', { count: s.targets })}</span>
         <span className="flex items-center gap-1.5">
           <span>{t('views.sip.scanners.col.lastSeen')}</span>
-          <Timestamp us={s.last_ts_us} withDate={!oneDay} className="text-fg" />
+          <Timestamp us={s.last_ts_us} withDate={!oneDay} />
         </span>
       </span>
       <span className="shrink-0">
@@ -580,7 +579,7 @@ function DialogRow({ dialog: d, oneDay, ranged }: { dialog: SipDialogInfo; oneDa
   return (
     <span className={`flex min-w-0 flex-col gap-1 ${DIALOG_GRID}`}>
       <span className="flex min-w-0 items-center justify-between gap-2 md:contents">
-        <Timestamp us={d.first_ts_us} withDate={!oneDay} className="order-2 shrink-0 text-meta text-muted md:order-none" />
+        <Timestamp us={d.first_ts_us} withDate={!oneDay} className="order-2 shrink-0 text-meta text-muted md:order-none md:text-fg" />
         <span className="order-1 flex min-w-0 items-center gap-1.5 md:order-none">
           <Clip value={from} className="font-medium" />
           <ArrowRight aria-hidden size={14} strokeWidth={1.75} className="shrink-0 text-faint" />
@@ -819,7 +818,8 @@ function messageLabel(m: SipMessageInfo): string {
 }
 
 function MessageBadge({ message: m }: { message: SipMessageInfo }) {
-  let tone: BadgeTone = 'accent';
+  // Neutral by default: the accent marks active elements only, a badge carries a state or nothing.
+  let tone: BadgeTone = 'neutral';
   if (m.scanner !== null) tone = 'warning';
   else if (m.kind === 'response') tone = (m.status ?? 0) >= 400 ? 'danger' : 'neutral';
   return (
@@ -853,7 +853,7 @@ function MessageRow({ message: m, oneDay }: { message: SipMessageInfo; oneDay: b
   return (
     <span className={`flex min-w-0 flex-col gap-1 ${MESSAGE_GRID}`}>
       <span className="flex min-w-0 items-center justify-between gap-2 md:contents">
-        <Timestamp us={m.ts_us} withDate={!oneDay} className="order-2 shrink-0 text-meta text-muted md:order-none" />
+        <Timestamp us={m.ts_us} withDate={!oneDay} className="order-2 shrink-0 text-meta text-muted md:order-none md:text-fg" />
         <span className="order-1 min-w-0 md:order-none">
           <MessageBadge message={m} />
         </span>

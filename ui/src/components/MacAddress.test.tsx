@@ -29,6 +29,12 @@ describe('MacAddress', () => {
     expect(screen.getByText('Local')).toBeInTheDocument();
     expect(screen.getByText('Locally administered')).toBeInTheDocument();
   });
+
+  it('names a single locally administered address in the singular in French', async () => {
+    await i18n.changeLanguage('fr');
+    render(<MacAddress address={address({ mac: '02:00:5e:10:00:10', local: true, vendor: null })} withVendor />);
+    expect(screen.getByText('Administrée localement')).toBeInTheDocument();
+  });
 });
 
 describe('MacText', () => {

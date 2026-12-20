@@ -33,6 +33,8 @@ import { Endpoint } from '../../components/Endpoint';
 import { ErrorState } from '../../components/ErrorState';
 import { MultiSelect } from '../../components/MultiSelect';
 import { PageHeader } from '../../components/PageHeader';
+import { SearchInput } from '../../components/SearchInput';
+import { useDebounced } from '../../lib/useDebounced';
 import { Skeleton } from '../../components/Skeleton';
 import { cn } from '../../lib/cn';
 import { formatCount } from '../../lib/format';
@@ -84,11 +86,18 @@ export default function ServersView() {
   const viewable = isViewable(session.data);
   const [categories, setCategories] = useState<ReadonlySet<AddressCategory>>(() => new Set(ADDRESS_CATEGORY_ORDER));
   const allCategories = categories.size === ADDRESS_CATEGORY_ORDER.length;
+  const [search, setSearch] = useState('');
+  const q = useDebounced(search.trim());
   const filters = useMemo(
-    () => (allCategories ? {} : { categories: ADDRESS_CATEGORY_ORDER.filter((c) => categories.has(c)) }),
-    [allCategories, categories],
+    () => ({
+      ...(allCategories ? {} : { categories: ADDRESS_CATEGORY_ORDER.filter((c) => categories.has(c)) }),
+      ...(q === '' ? {} : { q }),
+    }),
+    [allCategories, categories, q],
   );
   const query = useServers(sessionId, filters, viewable);
+  // A search or a category filter: an empty role says that nothing matches, not that nothing was seen.
+  const filtered = q !== '' || !allCategories;
   const data = query.data;
   const total = data === undefined ? null : data.roles.reduce((n, r) => n + r.total, 0);
 
@@ -108,12 +117,15 @@ export default function ServersView() {
         <Card
           title={t('views.servers.rolesTitle')}
           filters={
-            <MultiSelect
-              label={t('views.servers.categories')}
-              options={categoryOptions}
-              selected={categories}
-              onChange={setCategories}
-            />
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <SearchInput value={search} onChange={setSearch} placeholder={t('views.servers.search')} />
+              <MultiSelect
+                label={t('views.servers.categories')}
+                options={categoryOptions}
+                selected={categories}
+                onChange={setCategories}
+              />
+            </div>
           }
         >
           {query.isPending ? (
@@ -128,13 +140,16 @@ export default function ServersView() {
           ) : !data.analyzed ? (
             <EmptyState icon={Server} title={t('views.servers.notRunTitle')} description={t('views.servers.notRunText')} />
           ) : (
-            <RoleBadges roles={data.roles} labels={roleLabels} />
+            <div className="flex flex-col gap-3">
+              <RoleBadges roles={data.roles} labels={roleLabels} />
+              {filtered && total === 0 && <p className="text-meta text-muted">{t('views.servers.noMatch')}</p>}
+            </div>
           )}
         </Card>
         {data?.analyzed === true && data.signals.length > 0 && (
           <SignalsCard signals={data.signals} total={data.signals_total} labels={roleLabels} />
         )}
-        {data?.analyzed === true && <RoleGrid roles={data.roles} labels={roleLabels} signals={data.signals} />}
+        {data?.analyzed === true && <RoleGrid roles={data.roles} labels={roleLabels} signals={data.signals} filtered={filtered} />}
       </SessionGate>
     </div>
   );
@@ -172,10 +187,12 @@ function RoleGrid({
   roles,
   labels,
   signals,
+  filtered,
 }: {
   roles: readonly RoleServers[];
   labels: Record<ServerRole, string>;
   signals: readonly ServerSignal[];
+  filtered: boolean;
 }) {
   const byAddress = useMemo(() => rolesByAddress(roles), [roles]);
   const signaled = useMemo(() => new Set(signals.map((s) => serverKey(s.role, s.endpoint.ip))), [signals]);
@@ -183,13 +200,13 @@ function RoleGrid({
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
       {ordered.map((r) => (
-        <RoleCard key={r.role} role={r} labels={labels} byAddress={byAddress} signaled={signaled} />
+        <RoleCard key={r.role} role={r} labels={labels} byAddress={byAddress} signaled={signaled} filtered={filtered} />
       ))}
     </div>
   );
 }
 
-function RoleCard({ role, labels, byAddress, signaled }: ServerListProps) {
+function RoleCard({ role, labels, byAddress, signaled, filtered }: ServerListProps & { filtered: boolean }) {
   const { t } = useTranslation();
   const wide = useMediaQuery(MD_QUERY);
   const Icon = ROLE_ICONS[role.role];
@@ -219,7 +236,7 @@ function RoleCard({ role, labels, byAddress, signaled }: ServerListProps) {
             description={t('views.servers.roleNotRunText', { role: label })}
           />
         ) : empty ? (
-          <EmptyState icon={Icon} title={t('views.servers.empty', { role: label })} />
+          <EmptyState icon={Icon} title={t(filtered ? 'views.servers.emptyFiltered' : 'views.servers.empty', { role: label })} />
         ) : wide ? (
           <ServerTable role={role} labels={labels} byAddress={byAddress} signaled={signaled} />
         ) : (
@@ -425,7 +442,8 @@ function EvidenceTable({ server }: { server: RoleServer }) {
       <thead>
         <tr className="text-left text-meta text-muted">
           <th scope="col" className="w-[30%] py-1 pr-3 font-medium">{t('views.servers.evidence')}</th>
-          <th scope="col" className="w-20 py-1 pr-3 text-right font-medium">{t('views.servers.count')}</th>
+          {/* Wide enough for "Session entière" on one line under a range. */}
+          <th scope="col" className="w-28 py-1 pr-3 text-right font-medium">{t('views.servers.count')}</th>
           <th scope="col" className="w-20 py-1 pr-3 text-right font-medium">{t('views.servers.clients')}</th>
           <th scope="col" className="hidden w-44 py-1 pr-3 font-medium lg:table-cell">{t('views.servers.firstSeen')}</th>
           <th scope="col" className="w-44 py-1 pr-3 font-medium">{t('views.servers.lastSeen')}</th>

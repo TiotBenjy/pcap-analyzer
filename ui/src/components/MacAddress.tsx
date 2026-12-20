@@ -11,24 +11,28 @@ type RegistryKey = keyof (typeof macAddressEn)['registry'];
 const isGroup = (g: string): g is GroupKey => g === 'ipv4_multicast' || g === 'ipv6_multicast' || g === 'ieee8021_reserved';
 const isRegistry = (r: string): r is RegistryKey => r === 'ma-l' || r === 'ma-m' || r === 'ma-s';
 
-/** Class badge of an address: broadcast, well-known group, multicast or locally administered. */
-export function MacClassBadge({ address }: { address: MacAddressDto }) {
+/**
+ * Class badge of an address: broadcast, well-known group, multicast or locally administered.
+ * `className`: `-my-0.5` beside a line of 16 px (the badge is 20 px high), so that a row with a
+ * badge is not taller than the others.
+ */
+export function MacClassBadge({ address, className }: { address: MacAddressDto; className?: string }) {
   const { t } = useTranslation();
-  if (address.kind === 'broadcast') return <Badge>{t('macAddress.broadcast')}</Badge>;
+  if (address.kind === 'broadcast') return <Badge {...(className === undefined ? {} : { className })}>{t('macAddress.broadcast')}</Badge>;
   if (address.kind === 'multicast') {
     const label =
       address.group !== null && isGroup(address.group)
         ? t(`macAddress.group.${address.group}`)
         : t('macAddress.multicast');
     return (
-      <Badge title={label} className="max-w-full min-w-0 overflow-hidden">
+      <Badge title={label} className={cn('max-w-full min-w-0 overflow-hidden', className)}>
         <span className="truncate">{label}</span>
       </Badge>
     );
   }
   if (address.local)
     return (
-      <Badge tone="warning" title={t('macAddress.localTitle')}>
+      <Badge tone="warning" title={t('macAddress.localTitle')} {...(className === undefined ? {} : { className })}>
         {t('macAddress.local')}
       </Badge>
     );
@@ -70,7 +74,8 @@ export function MacAddress({ address, withVendor = false, copy = false }: MacAdd
     <span className={cn('flex min-w-0 flex-col', withVendor && 'py-1')}>
       <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
         <span className="shrink-0 font-mono text-meta">{address.mac}</span>
-        <MacClassBadge address={address} />
+        {/* Within the 16 px line of the address: rows with and without a badge keep one height. */}
+        <MacClassBadge address={address} className="-my-0.5" />
         {copy && <CopyButton value={address.mac} name={t('macAddress.copy')} className="-my-1.5 ml-auto" />}
       </span>
       {withVendor && <VendorName address={address} small />}

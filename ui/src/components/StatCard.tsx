@@ -22,7 +22,9 @@ export function StatCard({ label, value, title, hint, icon: Icon, tone = 'neutra
     <div className="flex min-w-0 flex-col gap-1 rounded-lg border border-line bg-surface px-3 py-2.5 sm:px-4 sm:py-3">
       <div className="flex min-w-0 items-center gap-1.5 text-meta text-muted">
         {Icon !== undefined && <Icon aria-hidden size={16} strokeWidth={1.75} className="shrink-0 text-faint" />}
-        <span className="truncate">{label}</span>
+        <span data-testid="truncatable" title={label} className="min-w-0 truncate">
+          {label}
+        </span>
       </div>
       {value === null ? (
         <div aria-hidden className="h-7 w-20 animate-pulse rounded-md bg-subtle" />

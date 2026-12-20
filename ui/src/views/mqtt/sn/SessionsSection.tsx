@@ -20,7 +20,7 @@ import { ExpandableList } from '../../../components/ExpandableList';
 import { SearchInput } from '../../../components/SearchInput';
 import { Skeleton } from '../../../components/Skeleton';
 import { Timestamp } from '../../../components/Timestamp';
-import { WholeSessionHeader } from '../../../components/WholeSession';
+import { WholeSessionHeader, WholeSessionValue } from '../../../components/WholeSession';
 import { formatByteCount, formatCount, formatFixedDuration, formatLatency, formatNumber, formatTimestamp } from '../../../lib/format';
 import { useDebounced } from '../../../lib/useDebounced';
 import { ClientId, ListLoading } from '../ConnectionsTab';
@@ -243,7 +243,7 @@ function SessionRow({ session: s, oneDay, ranged }: { session: MqttSnSessionInfo
   const duration = formatFixedDuration(Math.max(0, s.last_ts_us - s.first_ts_us) / 1e6);
   return (
     <span className={`flex min-w-0 flex-col gap-1 ${ROW_GRID}`}>
-      <Timestamp us={s.first_ts_us} withDate={!oneDay} className="hidden text-meta text-muted md:block" />
+      <Timestamp us={s.first_ts_us} withDate={!oneDay} className="hidden text-meta md:block" />
       <ClientEnd session={s} />
       <span className="flex min-w-0 flex-wrap items-center gap-1.5">
         <ClientIdText id={s.client_id} />
@@ -251,11 +251,9 @@ function SessionRow({ session: s, oneDay, ranged }: { session: MqttSnSessionInfo
       </span>
       <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-meta text-muted md:hidden">
         <Timestamp us={s.first_ts_us} withDate={!oneDay} />
-        <span className="num" title={title}>
-          {ranged
-            ? t('timeRange.wholeSessionColumn', { label: `${published}, ${sleeps}, ${duration}` })
-            : `${published}, ${sleeps}, ${duration}`}
-        </span>
+        <WholeSessionValue ranged={ranged} className="num" title={title}>
+          {`${published}, ${sleeps}, ${duration}`}
+        </WholeSessionValue>
       </span>
       <span className="hidden min-w-0 flex-col items-end text-meta md:flex xl:hidden" title={title}>
         <span className="num text-right">{published}</span>
@@ -667,7 +665,7 @@ function MessageLine({ message: m, start }: { message: MqttSnMessageInfo; start:
         onClick={() => {
           setOpen(!open);
         }}
-        className="flex w-full min-w-0 items-start gap-1 text-left hover:bg-subtle"
+        className="flex w-full min-w-0 items-start gap-1 text-left hover:bg-subtle/50"
       >
         <ChevronRight aria-hidden size={14} strokeWidth={1.75} className={`mt-0.5 shrink-0 text-faint ${open ? 'rotate-90' : ''}`} />
         <span className="min-w-0">{line}</span>

@@ -113,7 +113,7 @@ export function AppShell() {
           {/* Backdrop: pointer-only dismissal (keyboard users have Escape and the close button). */}
           <div
             aria-hidden
-            className="absolute inset-0 bg-zinc-950/40"
+            className="absolute inset-0 bg-overlay"
             onClick={() => {
               setDrawerOpen(false);
             }}

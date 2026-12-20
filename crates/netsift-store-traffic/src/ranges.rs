@@ -28,7 +28,8 @@ pub const RANGE_TABLES: &[&str] = build::COPIED;
 pub const BUILDER: RangeBuilder = RangeBuilder {
     // Bumped when the build changes what it writes: older range databases are no longer used.
     // 2: MQTT and IBM MQ roles, DHCP signals (P6.9).
-    version: 2,
+    // 3: first and last activity of the server evidence cut to the range (P6.13).
+    version: 3,
     build: build::build,
 };
 

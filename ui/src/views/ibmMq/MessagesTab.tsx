@@ -156,7 +156,7 @@ function MessageRow({ op, oneDay }: { op: MqOperationInfo; oneDay: boolean }) {
   const dir = m === null ? '' : t(`views.ibmMq.messages.dirs.${m.dir}`);
   return (
     <span className={`flex min-w-0 flex-col gap-1 ${ROW_GRID}`}>
-      <Timestamp us={op.ts_us} withDate={!oneDay} className="hidden text-meta text-muted md:block" />
+      <Timestamp us={op.ts_us} withDate={!oneDay} className="hidden text-meta md:block" />
       <span className="hidden text-meta text-muted xl:block">{dir}</span>
       <span className="flex min-w-0 flex-wrap items-center gap-x-2">
         <MiddleTruncate text={queue} className={`min-w-0 font-mono ${op.object_name === null ? 'text-muted italic' : ''}`} />

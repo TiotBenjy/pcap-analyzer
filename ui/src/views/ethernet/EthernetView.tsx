@@ -21,7 +21,7 @@ import type { MacInfo } from '../../api/types/MacInfo';
 import type { MacPairInfo } from '../../api/types/MacPairInfo';
 import type { Page } from '../../api/types/Page';
 import type { VlanInfo } from '../../api/types/VlanInfo';
-import { CATEGORICAL, OTHER_COLOR } from '../../charts/palette';
+import { OTHER_COLOR } from '../../charts/palette';
 import { Badge } from '../../components/Badge';
 import { type BarItem, BarList } from '../../components/BarList';
 import { Button } from '../../components/Button';
@@ -44,6 +44,7 @@ import { SessionGate } from '../connections/SessionGate';
 import { useDebounced } from '../../lib/useDebounced';
 import { FilterChip } from '../../components/FilterChip';
 import { MacAddress, VendorName } from '../../components/MacAddress';
+import { WholeSessionHeader } from '../../components/WholeSession';
 import { wholeSessionHeader } from '../../components/wholeSessionHeader';
 
 const route = getRouteApi('/sessions/$sessionId');
@@ -233,7 +234,7 @@ function VendorsCard({
           title: `${label}\n${t('views.ethernet.vendors.addresses', { count: v.count })}`,
           value: v.count,
           valueText: formatCount(v.count),
-          color: v.kind === 'named' ? CATEGORICAL[0] : OTHER_COLOR,
+          ...(v.kind === 'named' ? {} : { color: OTHER_COLOR }),
           muted: v.kind !== 'named',
           active: v.key === active,
         };
@@ -294,7 +295,6 @@ function EtherTypesCard({
           value: e.frames,
           valueText: formatCount(e.frames),
           ...(code !== '' && code !== name ? { detail: code } : {}),
-          color: CATEGORICAL[1],
           muted: e.ethertype.kind === 'unknown',
           active: e.ethertype.value === active,
         };
@@ -303,7 +303,7 @@ function EtherTypesCard({
   );
   const title = t('views.ethernet.ethertypes.title');
   return (
-    <Card title={ranged ? t('timeRange.wholeSessionColumn', { label: title }) : title}>
+    <Card title={<WholeSessionHeader label={title} ranged={ranged} className="text-meta" />}>
       <BarList
         items={items}
         ariaLabel={t('views.ethernet.ethertypes.label')}
@@ -327,7 +327,7 @@ function useCounterHeader(ranged: boolean): (label: string) => string | (() => R
   return (label) => wholeSessionHeader(label, ranged && wide);
 }
 
-/** Under a range, below 768 px: the frames and bytes of the rows are those of the whole session. */
+/** Under a range, below 768 px: the frames, bytes and dates of the rows are those of the whole session. */
 function CountersNote({ ranged, className }: { ranged: boolean; className?: string }) {
   const { t } = useTranslation();
   const wide = useMediaQuery(MD_QUERY);
@@ -389,14 +389,14 @@ function VlanCard({ vlans, ranged, oneDay, onSelect }: { vlans: VlanInfo[]; rang
       {
         id: 'first',
         accessorFn: (v) => v.first_ts_us,
-        header: t('views.ethernet.vlans.firstSeen'),
+        header: counter(t('views.ethernet.vlans.firstSeen')),
         size: oneDay ? 130 : 170,
         cell: ({ row }) => <Timestamp us={row.original.first_ts_us} withDate={!oneDay} />,
       },
       {
         id: 'last',
         accessorFn: (v) => v.last_ts_us,
-        header: t('views.ethernet.vlans.lastSeen'),
+        header: counter(t('views.ethernet.vlans.lastSeen')),
         size: oneDay ? 130 : 170,
         cell: ({ row }) => <Timestamp us={row.original.last_ts_us} withDate={!oneDay} />,
       },
@@ -600,7 +600,7 @@ function MacsCard({ sessionId, enabled, ranged, oneDay, vendor, onClearVendor, v
       {
         id: 'last',
         accessorFn: (m) => m.last_ts_us,
-        header: t('views.ethernet.macs.col.lastSeen'),
+        header: counter(t('views.ethernet.macs.col.lastSeen')),
         size: oneDay ? 130 : 170,
         cell: ({ row }) => <Timestamp us={row.original.last_ts_us} withDate={!oneDay} />,
       },
@@ -799,7 +799,7 @@ function PairsCard({
       {
         id: 'last',
         accessorFn: (p) => p.last_ts_us,
-        header: t('views.ethernet.pairs.col.lastSeen'),
+        header: counter(t('views.ethernet.pairs.col.lastSeen')),
         size: oneDay ? 130 : 170,
         cell: ({ row }) => <Timestamp us={row.original.last_ts_us} withDate={!oneDay} />,
       },

@@ -24,6 +24,8 @@
   --ns-success: var(--color-emerald-600);
   --ns-warning: var(--color-amber-600);
   --ns-danger: var(--color-red-600);
+  /* Backdrop of dialogs and of the navigation drawer. */
+  --ns-overlay: color-mix(in oklab, var(--color-zinc-950) 40%, transparent);
   color-scheme: light;
 }
 
@@ -40,6 +42,8 @@
   --ns-success: var(--color-emerald-500);
   --ns-warning: var(--color-amber-500);
   --ns-danger: var(--color-red-500);
+  /* Darker than the app background (zinc-950), so that the page visibly recedes. */
+  --ns-overlay: color-mix(in oklab, black 65%, transparent);
   color-scheme: dark;
 }
 
@@ -59,6 +63,7 @@
   --color-success: var(--ns-success);
   --color-warning: var(--ns-warning);
   --color-danger: var(--ns-danger);
+  --color-overlay: var(--ns-overlay);
 }
 
 @theme {

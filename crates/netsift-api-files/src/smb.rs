@@ -149,6 +149,9 @@ pub struct OsSlice {
 #[ts(export)]
 pub struct SmbStats {
     pub os: Vec<OsSlice>,
+    /// Distinct hosts behind `os` (a host announced under two labels is in two slices but
+    /// counted once here): the total of the donut.
+    pub os_hosts: u64,
     /// Distinct announcing hosts.
     pub announce_count: u64,
     pub session_count: u64,
@@ -225,6 +228,7 @@ async fn stats(
         let files = smb::file_counts(conn, range)?;
         Ok(SmbStats {
             os,
+            os_hosts: smb::os_host_count(conn, range)?,
             announce_count: smb::count_announces(conn, range)?,
             session_count: smb::count_sessions(conn, false, range)?,
             auth_count: smb::count_sessions(conn, true, range)?,

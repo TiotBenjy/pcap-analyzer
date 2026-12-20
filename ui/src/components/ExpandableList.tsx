@@ -115,8 +115,9 @@ export function ExpandableList<T>({
             toggle(key);
           }}
           className={cn(
-            'flex w-full min-w-0 items-start gap-2 px-3 py-2 text-left hover:bg-subtle focus-visible:bg-subtle',
-            expanded && 'bg-subtle',
+            // Half-tone row backgrounds: the pill of a neutral Badge (bg-subtle) stays visible on them.
+            'flex w-full min-w-0 items-start gap-2 px-3 py-2 text-left hover:bg-subtle/50 focus-visible:bg-subtle/50',
+            expanded && 'bg-subtle/50',
           )}
         >
           <ChevronRight

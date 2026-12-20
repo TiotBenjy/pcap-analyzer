@@ -9,13 +9,14 @@ import { useTlsSessions, useTlsStats } from '../../api/tlsQueries';
 import type { TlsSessionItem } from '../../api/types/TlsSessionItem';
 import type { TlsStats } from '../../api/types/TlsStats';
 import type { ChartEvents } from '../../charts/EChartsRenderer';
-import { CATEGORICAL, OTHER_COLOR } from '../../charts/palette';
+import { OTHER_COLOR } from '../../charts/palette';
 import { CHART_HEIGHT } from '../../charts/sizes';
 import { Badge } from '../../components/Badge';
 import { type BarItem, BarList } from '../../components/BarList';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { Chart } from '../../components/Chart';
+import { DonutTotal } from '../../components/DonutTotal';
 import { DataTable } from '../../components/DataTable';
 import { EmptyState } from '../../components/EmptyState';
 import { Endpoint } from '../../components/Endpoint';
@@ -41,6 +42,8 @@ import {
   suiteRowLabel,
   type TlsChartFormat,
   versionOfPie,
+  VERSIONS_CENTER_Y,
+  versionsTotal,
 } from './tlsCharts';
 import { isWeakness, suiteLabel, versionLabel, versionTone } from './tlsFormat';
 import { Timestamp } from '../../components/Timestamp';
@@ -248,6 +251,7 @@ function SessionsPanel({ sessionId, stats, oneDay }: PanelProps) {
   const wideTable = useMediaQuery(WIDE_TABLE_QUERY);
 
   const versionsOption = useMemo(() => buildVersionsOption(stats, fmt), [stats, fmt]);
+  const versionCount = versionsTotal(stats);
   const suiteItems = useMemo<BarItem[]>(() => {
     const total = stats.suites.reduce((n, x) => n + x.count, 0);
     return stats.suites.map((x) => {
@@ -259,7 +263,7 @@ function SessionsPanel({ sessionId, stats, oneDay }: PanelProps) {
         lead: x.weak === null ? <span aria-hidden className="inline-block size-2 shrink-0" /> : <WeakDot weak={x.weak} />,
         value: x.count,
         valueText: fmt.count(x.count),
-        color: x.suite === null ? OTHER_COLOR : CATEGORICAL[1],
+        ...(x.suite === null ? { color: OTHER_COLOR } : {}),
         mono: true,
         truncate: 'middle',
         muted: x.suite === null,
@@ -337,12 +341,21 @@ function SessionsPanel({ sessionId, stats, oneDay }: PanelProps) {
     <div className="flex flex-col gap-4">
       <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))]">
         <Card title={t('views.tls.charts.versions')}>
-          <Chart
-            option={versionsOption}
-            height={CHART_HEIGHT.donut}
-            ariaLabel={t('views.tls.charts.versionsLabel')}
-            onEvents={pieEvents}
-          />
+          <div className="relative">
+            <Chart
+              option={versionsOption}
+              height={CHART_HEIGHT.donut}
+              ariaLabel={t('views.tls.charts.versionsLabel')}
+              onEvents={pieEvents}
+            />
+            {versionCount > 0 && (
+              <DonutTotal
+                value={versionCount}
+                unit={t('views.tls.charts.sessionsUnit', { count: versionCount })}
+                top={`${VERSIONS_CENTER_Y}%`}
+              />
+            )}
+          </div>
         </Card>
         <Card title={t('views.tls.charts.suites')}>
           <div className="flex flex-col gap-2">
@@ -578,15 +591,21 @@ function useSessionColumns(oneDay: boolean, wide: boolean): ColumnDef<TlsSession
   }, [t, oneDay, wide]);
 }
 
-/** Column widths below `WIDE_TABLE_QUERY` (about 1000 px in all). */
+/**
+ * Column widths below `WIDE_TABLE_QUERY`: 970 px in all with the time of a one-day capture, so that
+ * the table fits a 1280 px window beside the sidebar, last cell padding included, and the
+ * certificate keeps room for its name beside an issue badge ("Self-signed", "Auto-signé").
+ */
 const NARROW_SIZES: Readonly<Record<string, number>> = {
-  server: 160,
-  sni: 130,
+  server: 150,
+  sni: 120,
+  // Room for a whole "TLS 1.2" badge.
   version: 80,
   suite: 150,
-  ja3: 100,
-  ja4: 140,
-  certificate: 150,
+  // Hashes are truncated with a copy button anyway: they give their room to the certificate.
+  ja3: 80,
+  ja4: 112,
+  certificate: 190,
 };
 
 function CertificateCell({ item }: { item: TlsSessionItem }) {

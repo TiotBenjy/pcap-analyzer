@@ -26,7 +26,7 @@ import { SegmentedControl } from '../../components/SegmentedControl';
 import { Skeleton } from '../../components/Skeleton';
 import { StatCard } from '../../components/StatCard';
 import { formatCount, formatPercent, sameLocalDay } from '../../lib/format';
-import { useMediaQuery } from '../../lib/useMediaQuery';
+import { MD_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
 import { useTheme } from '../../theme/theme';
 import { CertificatesPanel } from './CertificatesPanel';
 import { IssueBadges, MonoValue, SuiteName, WeakDot } from './parts';
@@ -169,6 +169,45 @@ function StatBand({ stats }: { stats: TlsStats }) {
       />
       <StatCard icon={FileKey} label={t('views.tls.stat.certificates')} value={formatCount(stats.certificates)} />
     </section>
+  );
+}
+
+interface VersionFilterProps {
+  value: string;
+  options: readonly { value: string; label: string }[];
+  onChange: (value: string) => void;
+}
+
+/**
+ * Version filter: segmented from 768 px; below, a native list on a line of its own, like the suite
+ * list (four or five segments do not fit on one line of a phone).
+ */
+function VersionFilter({ value, options, onChange }: VersionFilterProps) {
+  const { t } = useTranslation();
+  const wide = useMediaQuery(MD_QUERY);
+  const id = useId();
+  if (wide) return <SegmentedControl hideLabel label={t('views.tls.filters.version')} value={value} options={options} onChange={onChange} />;
+  return (
+    <>
+      <label htmlFor={id} className="sr-only">
+        {t('views.tls.filters.version')}
+      </label>
+      <select
+        id={id}
+        data-testid="tls-version-select"
+        value={value}
+        onChange={(e) => {
+          onChange(e.target.value);
+        }}
+        className="h-8 w-full min-w-0 rounded-md border border-line bg-surface px-2 text-body"
+      >
+        {options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </>
   );
 }
 
@@ -356,9 +395,7 @@ function SessionsPanel({ sessionId, stats, oneDay }: PanelProps) {
               onSearch={setSearch}
               searchPlaceholder={t('views.tls.filters.search')}
             />
-            <SegmentedControl
-              hideLabel
-              label={t('views.tls.filters.version')}
+            <VersionFilter
               value={version === undefined ? ANY : String(version)}
               options={[
                 { value: ANY, label: t('views.tls.filters.anyVersion') },

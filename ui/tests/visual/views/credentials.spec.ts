@@ -1,5 +1,6 @@
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { DEMO_SECRETS } from '../support/demoSecrets';
+import { mockNotAnalyzed } from '../support/sessionProblemMocks';
 import { defineShots, inspectLayout, pattern, rangedPath, scrollMain, sessionView, type ShotContext } from '../support/shots';
 
 async function credentialsData({ page, D }: ShotContext) {
@@ -40,6 +41,24 @@ async function protocolCards(ctx: ShotContext, protocol: string, kinds: readonly
 
 /** Protocol badges of the filtered captures (written as in the view, not translated). */
 const PROTOCOL_LABELS: Record<string, string> = { http: 'HTTP', ldap: 'LDAP', smtp: 'SMTP', snmp: 'SNMP' };
+
+/** The routes of the view answer as for a session without any credential. */
+async function mockNoCredentials(page: Page): Promise<void> {
+  await page.route(
+    (url) => /\/credentials(\/stats|\/paths)?$/.test(url.pathname),
+    async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith('/paths')) return route.fulfill({ json: { paths: [], others: 0 } });
+      if (path.endsWith('/credentials')) return route.fulfill({ json: { items: [], next_cursor: null, total_estimate: 0 } });
+      const res = await route.fetch();
+      const body = (await res.json()) as Record<string, unknown>;
+      return route.fulfill({
+        response: res,
+        json: { ...body, total: 0, plaintext: 0, recoverable: 0, metadata_only: 0, handshakes: 0, hashcat_modes: [], protocols: [] },
+      });
+    },
+  );
+}
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -93,6 +112,26 @@ defineShots(
       check: async (ctx) => {
         const k = ctx.D.views.credentials.kind;
         await protocolCards(ctx, 'http', [k['http-digest'], k['oauth-token']]);
+        // A Digest identity keeps no secret: the grey "Metadata only" badge of its state.
+        const list = ctx.page.getByRole('list', { name: ctx.D.views.credentials.list.label, exact: true });
+        await expect(list.getByText(ctx.D.views.credentials.state['metadata-only'], { exact: true }).first()).toBeVisible();
+      },
+    },
+    'credentials-empty': {
+      // A session without any credential (P7.7): the empty states of the paths and of the list.
+      path: sessionView('credentials'),
+      mock: mockNoCredentials,
+      check: async ({ page, D }) => {
+        await expect(page.getByText(D.views.credentials.list.empty, { exact: true })).toBeVisible();
+        await expect(page.getByText(D.views.credentials.paths.empty, { exact: true })).toBeVisible();
+      },
+    },
+    'credentials-not-analyzed': {
+      // A session imported before the credentials tables (ADR-013): not analyzed, not empty.
+      path: sessionView('credentials'),
+      mock: (page) => mockNotAnalyzed(page, 'credentials'),
+      check: async ({ page, D }) => {
+        await expect(page.getByText(D.views.credentials.notAnalyzedTitle, { exact: true })).toBeVisible();
       },
     },
     'credentials-ldap': { path: sessionView('credentials'), check: async (ctx) => protocolCards(ctx, 'ldap') },

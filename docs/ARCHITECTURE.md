@@ -261,12 +261,12 @@ jusqu'à un réimport (ADR-013).
   Windows n'a pas de console (ADR-012).
 - Instance unique : un second lancement ramène la fenêtre existante au premier plan et quitte ; lancé pendant
   l'arrêt de l'instance précédente (`<données>/desktop-stopping`), il attend d'abord sa fin (ADR-012).
-- Catalogue endommagé : le dialogue natif de démarrage propose de le mettre de côté (`catalog.db.damaged-*`) et
-  de le reconstruire à partir des dossiers `sessions/`, lus seulement (`netsift_api::rebuild_catalog`, ADR-012).
+- Catalogue endommagé : le dialogue natif de démarrage propose de le reconstruire à partir des dossiers `sessions/`,
+  lus seulement, puis de mettre l'ancien de côté (`catalog.db.damaged-*`) (`netsift_api::rebuild_catalog`, ADR-012).
 - Fermeture (fenêtre ou Cmd+Q sous macOS) : si un import, une surveillance de dossier, un export PCAP ou un
   rapport tourne, un dialogue natif demande confirmation (ADR-047).
   À la sortie, l'API arrête les surveillances de dossiers, annule les imports, les exports et les rapports, et
-  attend leur fin pendant au plus `STOP_LIMIT` (environ 15 s) ; les sessions annulées passent `incomplete`, les
+  attend leur fin pendant au plus `STOP_LIMIT` (16 s) ; les sessions annulées passent `incomplete`, les
   exports et rapports annulés ne laissent aucun fichier.
 - Plugins : `dialog` (choix de dossier ou de fichier, `nativePicker()` côté UI ; enregistrement d'un
   installateur de mise à jour, `nativeSavePicker()`), `opener` (limité au dossier `<données>/exports`).

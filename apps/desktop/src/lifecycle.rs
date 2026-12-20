@@ -161,15 +161,13 @@ impl CloseGate {
 }
 
 /// File of the data folder that says an instance is stopping (its API may run for up to
-/// `STOP_LIMIT`): written at exit, removed once the API stopped.
+/// `STOP_LIMIT`): written, empty, as soon as the instance is to quit, removed once the API stopped.
 pub const STOPPING_MARKER: &str = "desktop-stopping";
 
-/// Marks the data folder as used by an instance that is stopping (best effort).
+/// Marks the data folder as used by an instance that is stopping (best effort; again when
+/// already marked: the age of the mark is that of the last request).
 pub fn mark_stopping(data_dir: &Path) {
-    let _ = std::fs::write(
-        data_dir.join(STOPPING_MARKER),
-        std::process::id().to_string(),
-    );
+    let _ = std::fs::write(data_dir.join(STOPPING_MARKER), b"");
 }
 
 /// Removes the mark of [`mark_stopping`].

@@ -175,7 +175,7 @@ fn on_close_requested(window: &tauri::Window, api: &tauri::CloseRequestApi) {
         return;
     };
     match desktop.close.request(desktop.api.busy()) {
-        CloseDecision::Close => {}
+        CloseDecision::Close => mark_stopping(),
         CloseDecision::Wait => api.prevent_close(),
         CloseDecision::Ask => {
             api.prevent_close();
@@ -194,12 +194,21 @@ fn on_exit_requested(app: &AppHandle, api: &ExitRequestApi) {
         return;
     }
     match desktop.close.request(desktop.api.busy()) {
-        CloseDecision::Close => {}
+        CloseDecision::Close => mark_stopping(),
         CloseDecision::Wait => api.prevent_exit(),
         CloseDecision::Ask => {
             api.prevent_exit();
             ask_quit(app);
         }
+    }
+}
+
+/// Marks the data folder as used by this instance until its API stopped
+/// ([`lifecycle::mark_stopping`]), from the moment it is to quit: a launch meanwhile, while the
+/// window closes or the API stops, waits for the end of this instance instead of quitting.
+fn mark_stopping() {
+    if let Ok(dir) = paths::data_dir(dirs::data_local_dir()) {
+        lifecycle::mark_stopping(&dir);
     }
 }
 
@@ -224,6 +233,7 @@ fn ask_quit(app: &AppHandle) {
         .show(move |quit| {
             handle.state::<Desktop>().close.answer(quit);
             if quit {
+                mark_stopping();
                 handle.exit(0);
             }
         });
@@ -299,7 +309,8 @@ fn main() -> Result<()> {
         RunEvent::ExitRequested { api, .. } => on_exit_requested(app, &api),
         RunEvent::Exit => {
             if let Some(desktop) = app.try_state::<Desktop>() {
-                // A launch meanwhile waits for the end of this instance instead of quitting.
+                // A launch meanwhile waits for the end of this instance instead of quitting (marked
+                // already when the quit was decided; again for an exit that did not ask).
                 let data_dir = paths::data_dir(dirs::data_local_dir()).ok();
                 if let Some(dir) = &data_dir {
                     lifecycle::mark_stopping(dir);

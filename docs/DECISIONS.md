@@ -216,26 +216,30 @@ acceptée : la remplacer par une nouvelle qui la référence.
     commande `set_ui_language`. Le dialogue est natif et non dans l'UI, pour qu'une webview figée
     n'empêche jamais de quitter ;
   - arrêt à `RunEvent::Exit` : signal d'arrêt de l'API, puis attente bornée par `STOP_LIMIT`
-    (`SHUTDOWN_GRACE` + `IMPORT_GRACE` + `RANGE_GRACE` + 2 s). Les imports annulés passent `incomplete`. Au-delà
+    (`SHUTDOWN_GRACE` + `IMPORT_GRACE` + `RANGE_GRACE` + 2 s, soit 16 s). Les imports annulés passent `incomplete`. Au-delà
     du délai, le processus quitte et la session restée `importing` est récupérée au démarrage suivant (vérifié
     en P7.4 et gardé : la marquer `incomplete` à la sortie écrirait dans le catalogue pendant que le writer de
     l'import écrit encore la session, et la fin d'un ajout interrompu, `append::end`, demande la session
     fermée ; `recover_interrupted` fait les deux avant que l'API serve, au lancement suivant). Les
     constructions de bases de plages en cours ou en file sont interrompues par le même signal (ADR-030) ;
-  - lancement pendant l'arrêt (P7.4) : pendant l'arrêt de l'API, l'instance écrit `<données>/desktop-stopping`
-    (PID) et le supprime une fois l'API arrêtée. Un lancement qui trouve ce fichier attend sa disparition
+  - lancement pendant l'arrêt (P7.4) : dès que la fermeture est décidée (fenêtre fermée sans confirmation à
+    demander, « Quitter » confirmé, demande de sortie acceptée), l'instance écrit le fichier vide
+    `<données>/desktop-stopping`, et le supprime une fois l'API arrêtée. Un lancement qui trouve ce fichier attend sa disparition
     (au plus `STOP_LIMIT` + 5 s, puis 0,5 s pour la fin du processus) avant le plugin d'instance unique, qui
     sinon passerait la main à une instance sans fenêtre et quitterait sans rien montrer ; un fichier plus
     vieux que `STOP_LIMIT` + 30 s (instance tuée pendant l'arrêt) est ignoré et supprimé ;
   - catalogue endommagé (P7.4) : si `recover_interrupted` échoue parce que `catalog.db` n'est pas un
     catalogue lisible (`SQLITE_CORRUPT`, `SQLITE_NOTADB`, autre base : `catalog_repair::is_damaged`), un dialogue
     natif propose « Reconstruire la liste » ou « Quitter ». La reconstruction (`netsift_api::rebuild_catalog`)
-    renomme le catalogue et ses `-wal` / `-shm` en `catalog.db.damaged-<secondes>` (jamais supprimés), crée un
-    catalogue neuf et y inscrit chaque dossier `sessions/<id>/` sous son identifiant, d'après le `meta` de sa
+    construit d'abord un catalogue neuf dans `<données>/catalog.rebuild/` en y inscrivant chaque dossier
+    `sessions/<id>/` sous son identifiant, d'après le `meta` de sa
     base, lue seulement : nom par défaut de l'import (étiquette du groupe, sinon nom de la source), source,
     état ; une session sans fin d'import enregistrée ou avec un ajout en cours revient `importing` et
     `recover_interrupted` la marque `incomplete` juste après. Perdus : noms donnés par l'utilisateur, sources
-    des ajouts, texte de l'état. Un dossier dont la base est illisible est laissé tel quel et journalisé. Une
+    des ajouts, texte de l'état. Un dossier dont la base est illisible est laissé tel quel et journalisé.
+    Ensuite seulement, le catalogue endommagé et ses `-wal` / `-shm` (ceux-ci d'abord) sont renommés en
+    `catalog.db.damaged-<secondes>` (jamais supprimés) et le neuf prend sa place : une reconstruction qui échoue
+    laisse le catalogue endommagé en place, jamais un catalogue partiel pris pour sain. Une
     erreur d'E/S (droits, disque plein) n'est pas proposée à la reconstruction ;
   - GeoIP : la copie de `<données>/geoip/` est prioritaire (mise à jour sans réinstaller), sinon la base du
     bundle (`bundle.resources` -> `geoip/`). `release.yml` la télécharge (`scripts/ci/geoip.sh`, mois

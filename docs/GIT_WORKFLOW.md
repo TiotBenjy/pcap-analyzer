@@ -239,8 +239,10 @@ Relance après un échec partiel : si `main` contient déjà la release (fusion
 `merge(chore/release-X.Y.Z)` ou commit `chore(release): vX.Y.Z`), le script refuse de fusionner une
 seconde fois et affiche les commandes de création et de push du tag (avec le titre passé à cette
 relance) ; si le tag existe en local
-seulement, il affiche `git push origin vX.Y.Z` ; s'il existe sur `origin`, la version est publiée et
-le script refuse. Dernier garde-fou : une branche de release sans aucun changement (`CHANGELOG.md`
+seulement (aussi avec `--dry-run`), il affiche son commit, dit s'il est la fusion de la release sur `main` (sinon
+un avertissement : autre commit, hors de `main`, release non fusionnée), demande de le vérifier
+(`git show --stat vX.Y.Z`) et ne donne `git push origin vX.Y.Z` qu'ensuite, avec la commande pour le supprimer ;
+s'il existe sur `origin`, la version est publiée et le script refuse. Dernier garde-fou : une branche de release sans aucun changement (`CHANGELOG.md`
 identique) n'est jamais commitée. Suivi dans tous les cas : `scripts/release-status.sh vX.Y.Z --wait`.
 
 ### Ce que fait la CI (`release.yml`)

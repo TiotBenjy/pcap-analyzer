@@ -189,6 +189,42 @@ release_merged() {
   echo "$found"
 }
 
+# local_tag_report ROOT TAG VERSION : message d'un tag présent en local seulement (créé à la main,
+# ou par une exécution interrompue avant son push). Il peut désigner un autre commit que la release :
+# son commit est affiché, comparé à la fusion de la release sur main, et le push n'est proposé
+# qu'après vérification (rien n'est poussé ici).
+local_tag_report() {
+  local root="$1" tag="$2" version="$3" q commit merged expected=0
+  q="$(shell_quote "$root")"
+  commit="$(git -C "$root" rev-parse -q --verify "refs/tags/$tag^{commit}")" || {
+    echo "le tag $tag existe en local mais ne désigne aucun commit : le supprimer (git -C $q tag -d $tag)"
+    return 0
+  }
+  merged="$(release_merged "$root" "$version")"
+  echo "le tag $tag existe en local mais pas sur origin. Il désigne :"
+  echo "  $(git -C "$root" log -1 --format='%h %s (%cs)' "$commit")"
+  if [[ -n "$merged" && "$commit" == "$merged" ]]; then
+    echo "  = la fusion de la release $version sur main."
+    expected=1
+  elif [[ -n "$merged" ]]; then
+    echo "  ATTENTION : la release $version est fusionnée sur main en ${merged:0:12}, pas sur ce commit."
+  elif ! git -C "$root" merge-base --is-ancestor "$commit" main 2>/dev/null; then
+    echo "  ATTENTION : ce commit n'est pas sur main."
+  else
+    echo "  ATTENTION : main ne contient pas la release $version (aucune fusion chore/release-$version)."
+  fi
+  echo "Vérifier ce commit avant tout push : git -C $q show --stat $tag"
+  if [[ "$expected" == 0 ]]; then
+    echo "Tag probablement erroné : le supprimer (git -C $q tag -d $tag) puis relancer scripts/release.sh."
+    echo "S'il est malgré tout le bon, pousser le tag (publie la release) :"
+  else
+    echo "S'il est le bon, pousser le tag (publie la release) :"
+  fi
+  echo "  git -C $q push origin $tag"
+  echo "  scripts/release-status.sh $tag --wait"
+  [[ "$expected" == 0 ]] || echo "Sinon, le supprimer (git -C $q tag -d $tag) puis relancer scripts/release.sh."
+}
+
 # Remplace la version de [workspace.package] dans un Cargo.toml (fichier modifié sur place).
 set_workspace_version() {
   local file="$1" version="$2"
@@ -275,8 +311,9 @@ main() {
     absent) ;;
     *) die "impossible d'interroger les tags d'origin (git ls-remote)" ;;
   esac
-  git -C "$root" rev-parse -q --verify "refs/tags/$tag" >/dev/null \
-    && die "le tag $tag existe en local mais pas sur origin. Pour terminer :"$'\n'"  git -C $qroot push origin $tag"$'\n'"  scripts/release-status.sh $tag --wait"
+  if git -C "$root" rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+    die "$(local_tag_report "$root" "$tag" "$version")"
+  fi
   # Relance après un échec partiel (fusion faite, tag non créé) : jamais de seconde fusion.
   local merged
   merged="$(release_merged "$root" "$version")"
@@ -352,8 +389,7 @@ main() {
         fi ;;
       tag)
         if git -C "$root" rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-          echo "release: le tag $tag existe en local, pas sur origin. Pour terminer :" >&2
-          echo "  git -C $qroot push origin $tag" >&2
+          echo "release: $(local_tag_report "$root" "$tag" "${tag#v}")" >&2
         else
           echo "release: main est fusionné, tag non créé. Pour terminer :" >&2
           echo "  $(tag_command "$root" "$tag" main "$title") && git -C $qroot push origin $tag" >&2

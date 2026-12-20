@@ -1,6 +1,5 @@
 ---
 source: crates/netsift-cli/src/report.rs
-assertion_line: 284
 expression: report
 ---
 {

@@ -550,8 +550,8 @@ pub fn rule(lang: Lang, id: RuleId) -> (&'static str, &'static str, &'static str
             ),
             tr(
                 lang,
-                "Authentication exchanges (such as NTLM) were captured: an attacker could try to recover the passwords from them.",
-                "Des échanges d'authentification (NTLM par exemple) ont été capturés : un attaquant pourrait tenter d'en retrouver les mots de passe.",
+                "Authentication exchanges (NTLM, Digest...) were captured: an attacker could try to recover the passwords from them.",
+                "Des échanges d'authentification (NTLM, Digest…) ont été capturés : on peut tenter d'en retrouver les mots de passe.",
             ),
             tr(
                 lang,

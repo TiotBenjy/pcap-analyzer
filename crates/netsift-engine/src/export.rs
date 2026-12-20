@@ -79,6 +79,11 @@ const MAX_FRAGMENT_KEYS: usize = 4096;
 /// beyond, a fragment that arrives before its first fragment is left out.
 const MAX_HELD_PACKETS: usize = 4096;
 const MAX_HELD_BYTES: usize = 16 * 1024 * 1024;
+/// Bytes of every packet waiting in a flow export's queue (held fragments and the packets behind
+/// them, [`QUEUED_OVERHEAD`] each): beyond, the held fragment at the front is left out.
+const MAX_QUEUE_BYTES: usize = 16 * 1024 * 1024;
+/// Cost of a queued packet besides its bytes.
+const QUEUED_OVERHEAD: usize = 64;
 /// Minimum time between two progress callbacks.
 const PROGRESS_EVERY: Duration = Duration::from_millis(200);
 /// Write buffer of the output file.
@@ -555,6 +560,13 @@ struct FlowFilter {
     held: HashMap<FragKey, usize>,
     held_packets: usize,
     held_bytes: usize,
+    /// Cost of everything in `queue` (see [`MAX_QUEUE_BYTES`]).
+    queue_bytes: usize,
+}
+
+/// Cost of a queued packet in [`FlowFilter::queue_bytes`].
+fn queued_cost(packet: &RawPacket) -> usize {
+    packet.data.len().saturating_add(QUEUED_OVERHEAD)
 }
 
 impl FlowFilter {
@@ -571,6 +583,7 @@ impl FlowFilter {
             held: HashMap::new(),
             held_packets: 0,
             held_bytes: 0,
+            queue_bytes: 0,
         }
     }
 
@@ -587,7 +600,11 @@ impl FlowFilter {
         self.expire(packet.ts_ns);
         match self.classify(&packet) {
             Verdict::Skip => {}
-            Verdict::Take => self.queue.push_back(Queued { packet, held: None }),
+            Verdict::Take => {
+                self.queue_bytes = self.queue_bytes.saturating_add(queued_cost(&packet));
+                self.queue.push_back(Queued { packet, held: None });
+                self.relieve();
+            }
             Verdict::Hold(key, last) => {
                 if self.held_packets >= MAX_HELD_PACKETS
                     || self.held_bytes.saturating_add(packet.data.len()) > MAX_HELD_BYTES
@@ -596,6 +613,7 @@ impl FlowFilter {
                 }
                 self.held_packets += 1;
                 self.held_bytes = self.held_bytes.saturating_add(packet.data.len());
+                self.queue_bytes = self.queue_bytes.saturating_add(queued_cost(&packet));
                 *self.held.entry(key).or_default() += 1;
                 self.queue.push_back(Queued {
                     packet,
@@ -605,10 +623,34 @@ impl FlowFilter {
         }
     }
 
+    /// Past [`MAX_QUEUE_BYTES`], the held fragments at the front are left out (as if their first
+    /// fragment never matched) so that the packets behind them can be written.
+    fn relieve(&mut self) {
+        while self.queue_bytes > MAX_QUEUE_BYTES {
+            let Some(Queued {
+                held: Some((key, _)),
+                ..
+            }) = self.queue.front()
+            else {
+                return;
+            };
+            let key = *key;
+            if !self.unhold(key, false) {
+                self.pop();
+            }
+        }
+    }
+
+    fn pop(&mut self) -> Option<Queued> {
+        let q = self.queue.pop_front()?;
+        self.queue_bytes = self.queue_bytes.saturating_sub(queued_cost(&q.packet));
+        Some(q)
+    }
+
     /// The next packet to write, in read order, if no held fragment is before it.
     fn ready(&mut self) -> Option<RawPacket> {
         if self.queue.front().is_some_and(|q| q.held.is_none()) {
-            self.queue.pop_front().map(|q| q.packet)
+            self.pop().map(|q| q.packet)
         } else {
             None
         }
@@ -617,6 +659,7 @@ impl FlowFilter {
     /// End of the read: the fragments still held are not the flow's.
     fn finish(&mut self) {
         self.queue.retain(|q| q.held.is_none());
+        self.queue_bytes = self.queue.iter().map(|q| queued_cost(&q.packet)).sum();
         self.held.clear();
         self.held_packets = 0;
         self.held_bytes = 0;
@@ -635,7 +678,7 @@ impl FlowFilter {
             }
             let key = *key;
             if !self.unhold(key, false) {
-                self.queue.pop_front();
+                self.pop();
             }
         }
     }
@@ -647,11 +690,14 @@ impl FlowFilter {
             return false;
         }
         let mut completed = false;
-        let (mut packets, mut bytes) = (0usize, 0usize);
+        let (mut packets, mut bytes, mut dropped) = (0usize, 0usize, 0usize);
         self.queue.retain_mut(|q| match q.held {
             Some((k, last)) if k == key => {
                 packets += 1;
                 bytes = bytes.saturating_add(q.packet.data.len());
+                if !keep {
+                    dropped = dropped.saturating_add(queued_cost(&q.packet));
+                }
                 completed |= last;
                 q.held = None;
                 keep
@@ -660,6 +706,7 @@ impl FlowFilter {
         });
         self.held_packets = self.held_packets.saturating_sub(packets);
         self.held_bytes = self.held_bytes.saturating_sub(bytes);
+        self.queue_bytes = self.queue_bytes.saturating_sub(dropped);
         if keep && completed {
             self.fragments.remove(&key);
         }
@@ -834,6 +881,61 @@ mod tests {
         for n in 0..v6.len() {
             let _ = quoted_tuple(&Transport::Icmpv6(icmp(1)), &v6[..n]);
         }
+    }
+
+    /// An orphan fragment of the flow's hosts followed by many packets of the flow: the queue
+    /// stays bounded, the fragment is left out and every packet is written, in order.
+    #[test]
+    fn a_held_fragment_does_not_hold_the_queue_unbounded() {
+        use netsift_fixtures::craft::{self, FragSpec};
+        use netsift_fixtures::scenarios::hosts;
+        let (ws, srv) = (hosts::workstation(), hosts::tls_server());
+        let whole = craft::udp_frame(&ws, &srv, 6100, 7100, &[1u8; 300]);
+        let payload = craft::ip_payload(&whole).unwrap().to_vec();
+        let tail = craft::fragment_frames(&whole, 0x5151, &FragSpec::even(&payload, 128))
+            .pop()
+            .unwrap();
+        let raw = |i: i64, data: &[u8]| RawPacket {
+            ts_ns: i,
+            chunk_id: 0,
+            offset: 0,
+            linktype: 1,
+            orig_len: u32::try_from(data.len()).unwrap(),
+            snaplen: 0,
+            data: data.to_vec().into(),
+        };
+        let mut filter = FlowFilter {
+            proto: 17,
+            a: (ws.ip, 6100),
+            b: (srv.ip, 7100),
+            first_ts: 0,
+            last_ts: i64::MAX / 2,
+            strict_start: false,
+            fragments: HashSet::new(),
+            queue: VecDeque::new(),
+            held: HashMap::new(),
+            held_packets: 0,
+            held_bytes: 0,
+            queue_bytes: 0,
+        };
+        filter.offer(raw(0, &tail));
+        let packet = craft::udp_frame(&ws, &srv, 6100, 7100, &[2u8; 1400]);
+        let (mut written, mut peak) = (0usize, 0usize);
+        for i in 1..20_000 {
+            filter.offer(raw(i, &packet));
+            peak = peak.max(filter.queue_bytes);
+            while let Some(p) = filter.ready() {
+                assert_eq!(p.data.len(), packet.len());
+                written += 1;
+            }
+        }
+        filter.finish();
+        while filter.ready().is_some() {
+            written += 1;
+        }
+        assert_eq!(written, 19_999);
+        assert!(peak <= MAX_QUEUE_BYTES + packet.len() + QUEUED_OVERHEAD, "{peak}");
+        assert_eq!((filter.queue_bytes, filter.held_packets), (0, 0));
     }
 
     #[test]

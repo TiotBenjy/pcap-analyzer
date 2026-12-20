@@ -50,7 +50,9 @@ de l'import (chunks fusionnés, doublons écartés).
   flux. Un fragment entre les deux hôtes du flux arrivé avant son premier fragment (P7.8) est retenu,
   avec les paquets du flux lus après lui, jusqu'à ce premier fragment : inclus à sa place dans l'ordre
   de lecture s'il est du flux, écarté sinon ; retenu 30 s au plus, 4 096 fragments et 16 Mio à la fois
-  au plus (au-delà, un tel fragment n'est pas inclus).
+  au plus (au-delà, un tel fragment n'est pas inclus). La file d'attente entière (fragments retenus et
+  paquets lus derrière eux) est bornée à 16 Mio : au-delà, le fragment retenu en tête est écarté et les
+  paquets qui le suivent sont écrits.
 - Erreurs ICMP (P7.8) : une erreur `ICMPv4` (destination injoignable, source quench, redirection, délai
   dépassé, problème de paramètre) ou `ICMPv6` (types 1 à 4) dont le datagramme cité a le protocole et
   les extrémités du flux, dans un sens ou l'autre, est incluse jusqu'à 5 s après le dernier paquet du

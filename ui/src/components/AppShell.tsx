@@ -144,7 +144,8 @@ export function AppShell() {
           >
             <Menu aria-hidden size={20} strokeWidth={1.75} />
           </Button>
-          <span className="min-w-0 truncate font-medium lg:hidden">
+          {/* Gives way first (the page title repeats it): the range chip and the import figure stay whole. */}
+          <span className="min-w-0 shrink-[100] truncate font-medium lg:hidden">
             {current === undefined ? t('app.name') : t(`nav.items.${current.id}`)}
           </span>
           <div className="ml-auto flex min-w-0 items-center gap-1">

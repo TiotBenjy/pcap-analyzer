@@ -50,7 +50,11 @@ export function ImportIndicator() {
       aria-label={label}
       title={wide ? t('views.import.indicatorLabel') : label}
       data-testid="import-indicator"
-      className="inline-flex h-8 min-w-0 shrink items-center gap-1.5 rounded-md px-2 text-meta font-medium text-muted hover:bg-subtle hover:text-fg"
+      // Compact, the figure is never cut: the view name of the header gives way instead.
+      className={cn(
+        'inline-flex h-8 items-center gap-1.5 rounded-md px-2 text-meta font-medium text-muted hover:bg-subtle hover:text-fg',
+        wide ? 'min-w-0 shrink' : 'shrink-0',
+      )}
     >
       <Icon
         aria-hidden

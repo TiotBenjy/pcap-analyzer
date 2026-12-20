@@ -101,18 +101,23 @@ Points de rupture : `sm` 640, `md` 768, `lg` 1024, `xl` 1280, `2xl` 1536.
 - Tableaux : en-tête collant, virtualisés (TanStack Virtual) au-delà de 200 lignes, colonnes
   redimensionnables ; sous 768 px, cartes empilées (`DataTable cards` : colonnes `meta.card` `title` et
   `action` sur la première ligne, `block` sur une ligne à elle sans libellé visible (badges, bannières), les
-  autres en paires courtes « libellé valeur » qui se partagent les lignes, `hidden` omises), sinon défilement
+  autres en paires courtes « libellé valeur » qui se partagent les lignes, `hidden` omises ; une paire ou un bloc
+  sans valeur est omis de sa carte, valeur vide ou `meta.empty`), sinon défilement
   horizontal **à l'intérieur** du conteneur du tableau (la page elle-même ne défile jamais horizontalement),
-  signalé sous le tableau tant que des colonnes sont hors de vue (« Faire défiler sur le côté… »).
+  signalé sous le tableau tant que des colonnes sont hors de vue (« Faire défiler sur le côté… » ; pas pour un
+  dépassement de 12 px au plus, qui ne cache que la marge de la dernière cellule).
   Le point de rupture est `MD_QUERY` (`lib/useMediaQuery.ts`), jamais redéfini dans une vue. Un tableau dont les
-  lignes se déplient (DNS, Servers) reste fait main : il suit la largeur de sa carte (`useElementWidth`, seuil où
-  ses colonnes tiennent), comme les chemins de Credentials.
+  lignes se déplient (DNS, Servers) reste fait main : les paires DNS suivent la largeur de leur carte
+  (`useElementWidth`, seuil où leurs colonnes tiennent), comme les chemins de Credentials ; Servers passe en cartes
+  sous `MD_QUERY`, comme `DataTable`.
 - **Pas de tri sous `md` en mode cartes** : une carte n'a pas d'en-tête de colonne ; les cartes gardent l'ordre de
   l'API (ou du contrôle de tri de la vue, dans `actions`, valable pour les deux modes). Une liste paginée par le
   serveur (« Charger la suite ») ne trie pas non plus ses colonnes côté client (`enableSorting: false`).
 - **Pas de défilement imbriqué sous 768 px** : une liste de cartes (`DataTable cards` non virtualisée,
   `ExpandableList`) s'écoule dans la page, pages suivantes sur demande (« Charger la suite ») ; à partir de 768 px,
-  seule une liste longue défile dans son panneau (une `ExpandableList` complète d'au plus 25 lignes s'écoule aussi).
+  seule une liste longue défile dans son panneau (une `ExpandableList` complète d'au plus 25 lignes s'écoule aussi ;
+  un `DataTable flow`, liste paginée par le serveur avec « Charger la suite » dessous, s'écoule tant qu'il n'est
+  pas virtualisé, Open Ports).
   À toute largeur, le détail déplié d'une ligne n'est jamais une zone à hauteur fixe avec sa propre barre : un texte
   brut borné (message SSDP, SIP) passe à la ligne en entier (`whitespace-pre-wrap`), une sous-liste montre une
   première page puis « Charger la suite » ou « Tout afficher » (transactions d'une paire DNS, détails MQTT).

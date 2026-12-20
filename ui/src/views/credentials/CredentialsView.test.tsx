@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import * as credApi from '../../api/credentials';
 import * as api from '../../api/sessions';
@@ -218,6 +218,51 @@ it('refuses an export above the server bound instead of truncating it', async ()
   const dialog = await screen.findByRole('dialog');
   expect(within(dialog).getByText(/12,345 entries match, more than the 10,000/)).toBeInTheDocument();
   expect(within(dialog).getByRole('button', { name: 'Export' })).toBeDisabled();
+});
+
+it('reads the paths as a table only when their card is wide enough (760 px)', async () => {
+  // Every observed element reports the width given to `resize`.
+  const observers: { cb: ResizeObserverCallback; els: Element[] }[] = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      private entry: { cb: ResizeObserverCallback; els: Element[] };
+      constructor(cb: ResizeObserverCallback) {
+        this.entry = { cb, els: [] };
+        observers.push(this.entry);
+      }
+      observe(el: Element) {
+        this.entry.els.push(el);
+      }
+      unobserve() {
+        /* not needed */
+      }
+      disconnect() {
+        this.entry.els = [];
+      }
+    },
+  );
+  const resize = (width: number) => {
+    act(() => {
+      for (const o of observers) {
+        const entries = o.els.map((target) => ({ target, contentRect: { width } }) as unknown as ResizeObserverEntry);
+        if (entries.length > 0) o.cb(entries, {} as ResizeObserver);
+      }
+    });
+  };
+  try {
+    renderApp(`/sessions/${ID}/credentials`);
+    // Wide window (from 768 px), card not measured yet: the table.
+    expect(await screen.findByRole('table', { name: 'Credential paths' })).toBeInTheDocument();
+    resize(759);
+    expect(screen.queryByRole('table', { name: 'Credential paths' })).not.toBeInTheDocument();
+    const list = screen.getByRole('list', { name: 'Credential paths' });
+    expect(within(list).getByText('192.168.1.21')).toBeInTheDocument();
+    resize(760);
+    expect(screen.getByRole('table', { name: 'Credential paths' })).toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('moves the filters into a menu on narrow screens and shows names next to addresses', async () => {

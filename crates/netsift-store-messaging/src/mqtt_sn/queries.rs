@@ -616,7 +616,7 @@ pub fn session_detail(conn: &Connection, id: i64) -> Result<Option<SessionDetail
              AND topic_type = 'normal' AND topic IS NULL AND topic_id IS NOT NULL \
              ORDER BY topic_id LIMIT ?2",
         )?
-        .query_map(params![id, MAX_UNKNOWN_IDS], |r| r.get(0))?
+        .query_map(params![id, MAX_UNKNOWN_IDS], |r| r.get::<_, u16>(0))?
         .collect::<rusqlite::Result<Vec<u16>>>()?;
     let subscriptions = conn
         .prepare(
@@ -1393,7 +1393,7 @@ fn gateways_of(
                  AND mtype IN (0, 2) AND gw_add IS NULL AND gw_id IS NOT NULL ORDER BY gw_id \
                  LIMIT 4",
             )?
-            .query_map(params![ip_text, port], |r| r.get(0))?
+            .query_map(params![ip_text, port], |r| r.get::<_, u8>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let advertise_duration: Option<u16> = conn
             .query_row(

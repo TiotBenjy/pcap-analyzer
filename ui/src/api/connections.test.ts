@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { listConversations, protocolName } from './connections';
+import { CONVERSATION_PROTOCOLS, listConversations, protocolName } from './connections';
 
 const fetchMock = vi.fn<typeof fetch>();
 
@@ -37,4 +39,13 @@ it('names the protocols for the filter', () => {
   expect(protocolName('ibm_mq')).toBe('IBM MQ');
   expect(protocolName('mqtt_sn')).toBe('MQTT-SN');
   expect(protocolName('dns')).toBe('DNS');
+});
+
+it('offers every protocol label of the analyzers, in their order', () => {
+  // `as_str` of `netsift_analyze_core::classify`: the labels stored with the conversations.
+  const source = readFileSync(resolve(process.cwd(), '../crates/netsift-analyze-core/src/classify.rs'), 'utf8');
+  const body = /fn as_str\(self\)[^{]*\{([\s\S]*?)\n {4}\}/.exec(source)?.[1] ?? '';
+  const labels = [...body.matchAll(/=> "([a-z0-9_]+)"/g)].map((m) => m[1]);
+  // A non-IP frame makes no conversation between two addresses.
+  expect(labels.filter((l) => l !== 'non_ip')).toEqual([...CONVERSATION_PROTOCOLS]);
 });

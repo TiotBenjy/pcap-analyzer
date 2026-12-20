@@ -423,7 +423,8 @@ function ConversationsCard({ sessionId, enabled }: { sessionId: string; enabled:
         header: t('views.connections.table.protocols'),
         size: 150,
         cell: ({ row }) => {
-          const text = row.original.protocols.join(', ');
+          // Labels of `classify.rs` by their display name (`ibm_mq` -> `IBM MQ`).
+          const text = row.original.protocols.map(protocolName).join(', ');
           return (
             <span data-testid="truncatable" title={visibleText(text)} className="block truncate">
               <CaptureText value={text} />
@@ -466,6 +467,28 @@ function ConversationsCard({ sessionId, enabled }: { sessionId: string; enabled:
           {total !== null && <Badge>{formatCount(total)}</Badge>}
         </span>
       }
+      actions={
+        <>
+          <label htmlFor={sortId} className="sr-only">
+            {t('views.connections.table.sort')}
+          </label>
+          {/* An order, not a filter: at the right of the title (docs/UI_GUIDELINES.md). */}
+          <select
+            id={sortId}
+            value={sort}
+            onChange={(e) => {
+              setSort(e.target.value as ConversationSort);
+            }}
+            className="h-8 min-w-0 rounded-md border border-line bg-surface px-2 text-body"
+          >
+            {CONVERSATION_SORTS.map((o) => (
+              <option key={o} value={o}>
+                {t(`views.connections.table.sorts.${o}`)}
+              </option>
+            ))}
+          </select>
+        </>
+      }
       filters={
         <div role="search" className="flex min-w-0 flex-wrap items-center gap-2">
           <SearchInput placeholder={t('views.connections.table.fromFilter')} value={from} onChange={setFrom} className="min-w-48 flex-1 basis-48 sm:max-w-56" />
@@ -493,24 +516,8 @@ function ConversationsCard({ sessionId, enabled }: { sessionId: string; enabled:
             options={categoryOptions}
             selected={categories}
             onChange={setCategories}
+            className="w-full sm:w-auto"
           />
-          <label htmlFor={sortId} className="sr-only">
-            {t('views.connections.table.sort')}
-          </label>
-          <select
-            id={sortId}
-            value={sort}
-            onChange={(e) => {
-              setSort(e.target.value as ConversationSort);
-            }}
-            className={SELECT_CLASS}
-          >
-            {CONVERSATION_SORTS.map((o) => (
-              <option key={o} value={o}>
-                {t(`views.connections.table.sorts.${o}`)}
-              </option>
-            ))}
-          </select>
         </div>
       }
       flush

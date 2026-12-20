@@ -118,6 +118,61 @@ impl FinalizeReport {
     }
 }
 
+/// Memory of the terms an FTS5 table holds before writing them as a segment, while
+/// [`rebuild_search_index`] runs (FTS5 option `hashsize`, 1 MiB by default).
+pub const REBUILD_HASH_SIZE: i64 = 64 * 1024 * 1024;
+
+/// Rebuilds the FTS5 index `table` (external content) from its content table, in the
+/// transaction of the caller, with [`REBUILD_HASH_SIZE`] of pending terms instead of 1 MiB:
+/// fewer and larger segments to write and merge (P7.6: 2.4 s instead of 4.8 s for `dns_fts` on the
+/// bench). The option is removed afterwards, so that the inserts of later transactions keep the
+/// default.
+pub fn rebuild_search_index(conn: &Connection, table: &str) -> Result<()> {
+    let quoted = format!("\"{}\"", table.replace('"', "\"\""));
+    conn.execute(
+        &format!("INSERT INTO {quoted} ({quoted}, rank) VALUES ('hashsize', ?1)"),
+        [REBUILD_HASH_SIZE],
+    )?;
+    conn.execute(
+        &format!("INSERT INTO {quoted} ({quoted}) VALUES ('rebuild')"),
+        [],
+    )?;
+    let config = format!("\"{}\"", format!("{table}_config").replace('"', "\"\""));
+    conn.execute(&format!("DELETE FROM {config} WHERE k = 'hashsize'"), [])?;
+    Ok(())
+}
+
+/// Runs `run` with the indexes of `table` that hold one of `columns` dropped, then creates them
+/// again from their definitions, in the transaction of the caller (P7.6): for a step that writes
+/// those columns on most rows, one sort per index instead of moving an entry of each index for
+/// every row written. Nothing is dropped when `run` fails: the transaction is rolled back.
+pub fn with_indexes_dropped<T>(
+    conn: &Connection,
+    table: &str,
+    columns: &[&str],
+    run: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let columns = serde_json::to_string(columns)?;
+    let defs: Vec<(String, String)> = conn
+        .prepare(
+            "SELECT m.name, m.sql FROM sqlite_master m \
+             WHERE m.type = 'index' AND m.tbl_name = ?1 AND m.sql IS NOT NULL \
+             AND EXISTS (SELECT 1 FROM pragma_index_xinfo(m.name) x \
+                         WHERE x.name IN (SELECT value FROM json_each(?2))) \
+             ORDER BY m.name",
+        )?
+        .query_map(params![table, columns], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (name, _) in &defs {
+        conn.execute_batch(&format!("DROP INDEX \"{}\"", name.replace('"', "\"\"")))?;
+    }
+    let out = run()?;
+    for (_, sql) in &defs {
+        conn.execute_batch(sql)?;
+    }
+    Ok(out)
+}
+
 /// Markers of the steps done (`id:version`), from `meta`.
 pub fn finalizers_done(conn: &Connection) -> Result<Vec<String>> {
     let value: Option<String> = conn
@@ -665,5 +720,89 @@ mod tests {
         }];
         assert_eq!(run_steps(conn, &v2, &mut |_| {}).unwrap().ran, vec!["step"]);
         assert_eq!(meta(conn, MARKER_KEY).as_deref(), Some("step:2"));
+    }
+
+    #[test]
+    fn a_search_index_is_rebuilt_without_keeping_its_larger_hash() {
+        let (_dir, session) = session();
+        let conn = session.conn();
+        conn.execute_batch(
+            "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
+             CREATE VIRTUAL TABLE notes_fts USING fts5 (
+                 body, content = 'notes', content_rowid = 'id', tokenize = 'trigram');
+             INSERT INTO notes (body) VALUES ('example.com'), ('other.net'), ('Example.org');",
+        )
+        .unwrap();
+        rebuild_search_index(conn, "notes_fts").unwrap();
+        let ids: Vec<i64> = conn
+            .prepare("SELECT rowid FROM notes_fts WHERE notes_fts MATCH '\"xampl\"' ORDER BY rowid")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(ids, [1, 3]);
+        let options: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM notes_fts_config WHERE k = 'hashsize'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(options, 0);
+        conn.execute(
+            "INSERT INTO notes_fts (notes_fts) VALUES ('integrity-check')",
+            [],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn indexes_dropped_for_a_step_are_created_again_as_they_were() {
+        let (_dir, session) = session();
+        let conn = session.conn();
+        conn.execute_batch(
+            "CREATE TABLE t (id INTEGER PRIMARY KEY, a INTEGER, b INTEGER, c INTEGER);
+             CREATE INDEX t_a ON t (a, c);
+             CREATE INDEX t_b ON t (b) WHERE b IS NOT NULL;
+             CREATE INDEX t_c ON t (c);
+             INSERT INTO t (a, b, c) VALUES (1, NULL, 3), (2, NULL, 4);",
+        )
+        .unwrap();
+        let schema = |conn: &Connection| -> Vec<(String, String)> {
+            conn.prepare(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 't' \
+                 ORDER BY name",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+        };
+        let before = schema(conn);
+        let seen = with_indexes_dropped(conn, "t", &["b", "c"], || {
+            let left: Vec<String> = schema(conn).into_iter().map(|(n, _)| n).collect();
+            conn.execute("UPDATE t SET b = a * 10", [])?;
+            Ok(left)
+        })
+        .unwrap();
+        // `t_a` holds `c`, `t_b` and `t_c` hold `b` and `c`: none is left while the step runs.
+        assert!(seen.is_empty(), "{seen:?}");
+        assert_eq!(schema(conn), before);
+        let b: i64 = conn
+            .query_row("SELECT b FROM t INDEXED BY t_b WHERE b = 20", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(b, 20);
+        // A failing step leaves the caller to roll back: nothing to restore here.
+        let failed = with_indexes_dropped(conn, "t", &["a"], || -> Result<()> {
+            Err(StoreError::InvalidValue {
+                field: "test",
+                reason: "failing step",
+            })
+        });
+        assert!(failed.is_err());
     }
 }

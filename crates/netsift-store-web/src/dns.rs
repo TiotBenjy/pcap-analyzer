@@ -176,11 +176,12 @@ pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
 /// Idempotent.
 pub(crate) fn finalize(conn: &Connection) -> Result<()> {
     use crate::finalize::timed;
-    timed("dns", "pairing", || pair_pending(conn, pair_window(conn)?, None))?;
+    timed("dns", "pairing", || {
+        pair_pending(conn, pair_window(conn)?, None)
+    })?;
     timed("dns", "pairs", || build_pairs(conn))?;
     timed("dns", "search index", || {
-        conn.execute("INSERT INTO dns_fts (dns_fts) VALUES ('rebuild')", [])?;
-        Ok(())
+        crate::finalize::rebuild_search_index(conn, "dns_fts")
     })?;
     timed("dns", "host names", || {
         feed_host_names(conn, &Resolved::All)
@@ -389,23 +390,38 @@ fn pair_one(
 }
 
 fn build_pairs(conn: &Connection) -> Result<()> {
-    conn.execute_batch(
-        "DELETE FROM dns_pairs;
-         INSERT INTO dns_pairs (id, proto, client_ip, server_ip, messages, errors, names, \
-                                first_ts, last_ts)
-         SELECT row_number() OVER (ORDER BY proto, client_ip, server_ip), proto, client_ip,
-                server_ip, count(*), sum(is_error), count(DISTINCT nullif(qname, '')),
-                min(ts), max(ts)
-         FROM dns_messages GROUP BY proto, client_ip, server_ip;
-         UPDATE dns_messages SET pair_id = (
-             SELECT p.id FROM dns_pairs p WHERE p.proto = dns_messages.proto
-             AND p.client_ip = dns_messages.client_ip AND p.server_ip = dns_messages.server_ip);",
-    )?;
-    conn.execute(
-        &format!("UPDATE dns_pairs SET top_names = {TOP_NAMES_SQL}"),
-        [i64::try_from(TOP_NAMES).unwrap_or(5)],
-    )?;
-    Ok(())
+    use crate::finalize::timed;
+    timed("dns", "pairs: rows", || {
+        conn.execute_batch(
+            "DELETE FROM dns_pairs;
+             INSERT INTO dns_pairs (id, proto, client_ip, server_ip, messages, errors, names, \
+                                    first_ts, last_ts)
+             SELECT row_number() OVER (ORDER BY proto, client_ip, server_ip), proto, client_ip,
+                    server_ip, count(*), sum(is_error), count(DISTINCT nullif(qname, '')),
+                    min(ts), max(ts)
+             FROM dns_messages GROUP BY proto, client_ip, server_ip;",
+        )?;
+        Ok(())
+    })?;
+    // Every message gets its pair: the indexes on `pair_id` are built after them.
+    timed("dns", "pairs: messages", || {
+        crate::finalize::with_indexes_dropped(conn, "dns_messages", &["pair_id"], || {
+            conn.execute_batch(
+                "UPDATE dns_messages SET pair_id = (
+                     SELECT p.id FROM dns_pairs p WHERE p.proto = dns_messages.proto
+                     AND p.client_ip = dns_messages.client_ip
+                     AND p.server_ip = dns_messages.server_ip);",
+            )?;
+            Ok(())
+        })
+    })?;
+    timed("dns", "pairs: names", || {
+        conn.execute(
+            &format!("UPDATE dns_pairs SET top_names = {TOP_NAMES_SQL}"),
+            [i64::try_from(TOP_NAMES).unwrap_or(5)],
+        )?;
+        Ok(())
+    })
 }
 
 /// The [`TOP_NAMES`] most frequent names of the pair `dns_pairs.id` (`?1`: their number).
@@ -482,27 +498,98 @@ enum Resolved {
     Since { messages: i64, hosts: i64 },
 }
 
+/// Hosts loaded in memory by [`add_resolved`] to test the addresses of the answers; beyond, each
+/// address is looked up in its table.
+const MAX_LOADED_HOSTS: i64 = 1_000_000;
+
+/// Addresses that [`add_resolved`] keeps: those of a table (`hosts`, or `temp.dns_new_hosts`).
+enum Kept<'c> {
+    Loaded(std::collections::HashSet<String>),
+    LookedUp(rusqlite::Statement<'c>),
+}
+
+impl<'c> Kept<'c> {
+    fn of(conn: &'c Connection, table: &str) -> Result<Self> {
+        let n: i64 = conn.query_row(
+            &format!("SELECT count(*) FROM (SELECT 1 FROM {table} LIMIT ?1)"),
+            [MAX_LOADED_HOSTS + 1],
+            |r| r.get(0),
+        )?;
+        if n > MAX_LOADED_HOSTS {
+            return Ok(Self::LookedUp(conn.prepare(&format!(
+                "SELECT EXISTS (SELECT 1 FROM {table} WHERE ip = ?1)"
+            ))?));
+        }
+        let ips = conn
+            .prepare(&format!("SELECT ip FROM {table}"))?
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Self::Loaded(ips))
+    }
+
+    fn contains(&mut self, ip: &str) -> Result<bool> {
+        Ok(match self {
+            Self::Loaded(ips) => ips.contains(ip),
+            Self::LookedUp(stmt) => stmt.query_row([ip], |r| r.get(0))?,
+        })
+    }
+}
+
 /// Adds to `temp.dns_resolved` the pairs (address, name) of the A, AAAA and NB answers of the
 /// messages that match `scope` (SQL condition on `m`): owner names, and query names of the A and
-/// AAAA queries; with `new_hosts`, only those of the addresses of `temp.dns_new_hosts`.
-fn resolved_sql(scope: &str, new_hosts: bool) -> String {
-    let only = if new_hosts {
-        " WHERE ip IN (SELECT ip FROM temp.dns_new_hosts)"
-    } else {
-        ""
+/// AAAA queries; only those of the addresses of `kept` (`hosts`, or `temp.dns_new_hosts`).
+/// The answers are read in one pass and decoded here (P7.6: two passes of `json_each` before,
+/// whose `json_extract` calls were most of the step `dns` after the pairs).
+fn add_resolved(conn: &Connection, scope: &str, kept: &str) -> Result<()> {
+    let mut kept = Kept::of(conn, kept)?;
+    let mut insert =
+        conn.prepare("INSERT OR IGNORE INTO temp.dns_resolved (ip, name) VALUES (?1, ?2)")?;
+    // Pairs deduplicated here and written in key order, a batch at a time (bounded memory).
+    let mut batch: std::collections::BTreeSet<(String, String)> = std::collections::BTreeSet::new();
+    let mut flush = |batch: &mut std::collections::BTreeSet<(String, String)>| -> Result<()> {
+        for (ip, name) in std::mem::take(batch) {
+            insert.execute(params![ip, name])?;
+        }
+        Ok(())
     };
-    format!(
-        "INSERT OR IGNORE INTO temp.dns_resolved (ip, name) SELECT ip, name FROM (
-             SELECT json_extract(a.value, '$.v') AS ip, json_extract(a.value, '$.n') AS name
-             FROM dns_messages m, json_each(m.answers) a
-             WHERE {scope} AND json_extract(a.value, '$.t') IN ('A', 'AAAA', 'NB')
-             UNION
-             SELECT json_extract(a.value, '$.v'), m.qname
-             FROM dns_messages m, json_each(m.answers) a
-             WHERE {scope} AND m.qtype IN ('A', 'AAAA')
-               AND json_extract(a.value, '$.t') IN ('A', 'AAAA')){only}"
-    )
+    let mut stmt = conn.prepare(&format!(
+        "SELECT m.qtype, m.qname, m.answers FROM dns_messages m \
+         WHERE {scope} AND m.answers <> '[]'"
+    ))?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        let (qtype, qname): (String, String) = (r.get(0)?, r.get(1)?);
+        let raw = r.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+        // Written by the store ([`answers_json`]): a row it did not write is skipped.
+        let Ok(answers) = serde_json::from_str::<Vec<serde_json::Value>>(raw) else {
+            continue;
+        };
+        let asked = qtype == "A" || qtype == "AAAA";
+        for a in &answers {
+            let field = |k: &str| {
+                a.get(k)
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+            };
+            let (rtype, ip) = (field("t"), field("v"));
+            let address = rtype == "A" || rtype == "AAAA";
+            if !(address || rtype == "NB") || !kept.contains(ip)? {
+                continue;
+            }
+            batch.insert((ip.to_owned(), field("n").to_owned()));
+            if asked && address {
+                batch.insert((ip.to_owned(), qname.clone()));
+            }
+        }
+        if batch.len() >= RESOLVED_BATCH {
+            flush(&mut batch)?;
+        }
+    }
+    flush(&mut batch)
 }
+
+/// Pairs (address, name) kept in memory by [`add_resolved`] before they are written.
+const RESOLVED_BATCH: usize = 100_000;
 
 /// Fills `temp.dns_resolved` (address, name) from `resolved`, for the hosts present.
 fn resolve(conn: &Connection, resolved: &Resolved) -> Result<()> {
@@ -513,10 +600,10 @@ fn resolve(conn: &Connection, resolved: &Resolved) -> Result<()> {
     )?;
     match *resolved {
         Resolved::All => {
-            conn.execute(&resolved_sql("1", false), [])?;
+            add_resolved(conn, "1", "hosts")?;
         }
         Resolved::Since { messages, hosts } => {
-            conn.execute(&resolved_sql(&format!("m.id > {messages}"), false), [])?;
+            add_resolved(conn, &format!("m.id > {messages}"), "hosts")?;
             resolve_new_hosts(conn, hosts)?;
         }
     }
@@ -530,7 +617,7 @@ fn resolve(conn: &Connection, resolved: &Resolved) -> Result<()> {
 
 /// Adds to `temp.dns_resolved` the names that every message gives to the hosts above rowid
 /// `hosts` (added by an append). The messages read are those whose search text holds one of their
-/// addresses (`dns_fts`, trigram: a superset of the exact values compared by [`resolved_sql`]).
+/// addresses (`dns_fts`, trigram: a superset of the exact values compared by [`add_resolved`]).
 fn resolve_new_hosts(conn: &Connection, hosts: i64) -> Result<()> {
     conn.execute_batch(
         "DROP TABLE IF EXISTS temp.dns_new_hosts;
@@ -566,14 +653,14 @@ fn resolve_new_hosts(conn: &Connection, hosts: i64) -> Result<()> {
         "m.id IN (SELECT id FROM temp.dns_scope)"
     };
     if !new_hosts.is_empty() {
-        conn.execute(&resolved_sql(scope, true), [])?;
+        add_resolved(conn, scope, "temp.dns_new_hosts")?;
     }
     conn.execute_batch("DROP TABLE temp.dns_new_hosts; DROP TABLE temp.dns_scope;")?;
     Ok(())
 }
 
 fn feed_host_names(conn: &Connection, resolved: &Resolved) -> Result<()> {
-    resolve(conn, resolved)?;
+    crate::finalize::timed("dns", "host names: answers", || resolve(conn, resolved))?;
     // Names from other sources are kept; resolved names fill the room left, smallest first.
     let rows: Vec<(String, String, String)> = conn
         .prepare(

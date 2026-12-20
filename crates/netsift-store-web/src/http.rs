@@ -385,18 +385,10 @@ pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
 pub(crate) fn finalize(conn: &Connection) -> Result<()> {
     use crate::finalize::timed;
     timed("http", "transactions", || {
-        conn.execute(
-            "INSERT INTO http_transactions_fts (http_transactions_fts) VALUES ('rebuild')",
-            [],
-        )?;
-        Ok(())
+        crate::finalize::rebuild_search_index(conn, "http_transactions_fts")
     })?;
     timed("http", "headers", || {
-        conn.execute(
-            "INSERT INTO http_headers_fts (http_headers_fts) VALUES ('rebuild')",
-            [],
-        )?;
-        Ok(())
+        crate::finalize::rebuild_search_index(conn, "http_headers_fts")
     })
 }
 

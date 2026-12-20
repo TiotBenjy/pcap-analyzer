@@ -17,7 +17,7 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use rusqlite::ErrorCode;
+use rusqlite::{Connection, ErrorCode, OpenFlags};
 
 use crate::catalog::{CATALOG_DB, Catalog, MAX_NAME_LEN, SESSIONS_DIR, SessionInfo, SessionState};
 use crate::error::{Result, StoreError};
@@ -82,6 +82,47 @@ pub fn rebuild(data_dir: &Path) -> Result<Rebuilt> {
         sessions,
         skipped,
     })
+}
+
+/// Ends a [`rebuild`] stopped between its two renames (damaged catalog moved aside, new one not
+/// in place yet): without it, [`Catalog::open`] would create an empty catalog and every session
+/// would vanish from the list. When `catalog.db` is missing and the catalog built in [`SCRATCH`]
+/// opens as a sound catalog, it is put in place (with its `-wal` and `-shm`). Best effort: on
+/// failure, `catalog.db` stays missing and the rebuilt one stays in [`SCRATCH`].
+pub(crate) fn finish_interrupted(data_dir: &Path) {
+    let catalog = data_dir.join(CATALOG_DB);
+    let built = data_dir.join(SCRATCH).join(CATALOG_DB);
+    if std::fs::symlink_metadata(&catalog).is_ok() || !built.is_file() {
+        return;
+    }
+    if !sound_catalog(&built) {
+        tracing::warn!("an interrupted catalog rebuild left an unusable catalog: not used");
+        return;
+    }
+    match move_with_sides(&built, &catalog) {
+        Ok(()) => {
+            remove_scratch(&data_dir.join(SCRATCH));
+            tracing::info!("interrupted catalog rebuild completed");
+        }
+        Err(e) => tracing::warn!("cannot complete an interrupted catalog rebuild: {e}"),
+    }
+}
+
+/// True when `path` is a readable SQLite database with the table of the sessions (closed when
+/// this returns, its journal applied).
+fn sound_catalog(path: &Path) -> bool {
+    let Ok(conn) = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ) else {
+        return false;
+    };
+    let ok = conn
+        .query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))
+        .is_ok_and(|r| r == "ok");
+    ok && conn
+        .query_row("SELECT count(*) FROM sessions", [], |r| r.get::<_, i64>(0))
+        .is_ok()
 }
 
 /// A new catalog in `scratch` listing the session folders of `data_dir`; the catalog is closed
@@ -431,6 +472,51 @@ mod tests {
         assert_eq!(
             catalog.get(&id).unwrap().unwrap().state,
             SessionState::Ready
+        );
+    }
+
+    #[test]
+    fn a_rebuild_stopped_between_its_two_renames_is_completed_at_the_next_opening() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path();
+        let id = {
+            let catalog = Catalog::open(data).unwrap();
+            let s = catalog.create("Office", &[], 0).unwrap();
+            put_meta(&catalog, &s.id, &[("import.state", "ready")]);
+            s.id
+        };
+        std::fs::write(data.join(CATALOG_DB), b"damaged").unwrap();
+        // The rebuild built its catalog and moved the damaged one aside, then stopped.
+        let scratch = data.join(SCRATCH);
+        remove_scratch(&scratch);
+        let (sessions, _) = build_in(data, &scratch).unwrap();
+        assert_eq!(sessions.len(), 1);
+        let aside = move_aside(&data.join(CATALOG_DB)).unwrap();
+        assert!(!data.join(CATALOG_DB).exists());
+
+        let catalog = Catalog::open(data).unwrap();
+        assert_eq!(
+            catalog.get(&id).unwrap().unwrap().state,
+            SessionState::Ready,
+            "the sessions are listed again"
+        );
+        assert!(!scratch.exists());
+        assert_eq!(std::fs::read(&aside).unwrap(), b"damaged");
+    }
+
+    #[test]
+    fn an_unusable_rebuilt_catalog_is_never_put_in_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path();
+        let scratch = data.join(SCRATCH);
+        std::fs::create_dir_all(&scratch).unwrap();
+        std::fs::write(scratch.join(CATALOG_DB), vec![0x5a; 8192]).unwrap();
+        let catalog = Catalog::open(data).unwrap();
+        assert!(catalog.list().unwrap().is_empty());
+        assert_eq!(
+            std::fs::read(scratch.join(CATALOG_DB)).unwrap(),
+            vec![0x5a; 8192],
+            "left for a later rebuild"
         );
     }
 

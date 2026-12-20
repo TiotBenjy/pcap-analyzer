@@ -108,9 +108,11 @@ const SELECT: &str = "SELECT id, name, sources, state, state_detail, created_ns,
                       source_bytes, session_bytes FROM sessions";
 
 impl Catalog {
-    /// Opens (creating if needed) the catalog of `data_dir`.
+    /// Opens (creating if needed) the catalog of `data_dir`, after ending a catalog rebuild
+    /// interrupted between its two renames ([`crate::catalog_repair::finish_interrupted`]).
     pub fn open(data_dir: impl Into<PathBuf>) -> Result<Self> {
         let root = data_dir.into();
+        crate::catalog_repair::finish_interrupted(&root);
         let sessions = root.join(SESSIONS_DIR);
         std::fs::create_dir_all(&sessions).map_err(|e| StoreError::io(&sessions, e))?;
         let mut conn = Connection::open(root.join(CATALOG_DB))?;

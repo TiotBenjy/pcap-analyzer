@@ -3,6 +3,53 @@
 Modifications notables de NetSift, par version. Généré par [git-cliff](https://git-cliff.org)
 à partir des messages de commit (Conventional Commits) : ne pas éditer à la main.
 
+## [0.6.0](https://github.com/TiotBenjy/pcap-analyzer/releases/tag/v0.6.0) - 2026-12-20
+
+### Fonctionnalités
+
+- **servers** : Search the servers by address or name ([9383b52](https://github.com/TiotBenjy/pcap-analyzer/commit/9383b5246375ef3ea40da19fcb86b60c7824adf4))
+
+### Corrections
+
+- **sources** : Keep timeline chunks legible and outline missing files ([e1a061f](https://github.com/TiotBenjy/pcap-analyzer/commit/e1a061fb49309dc4f95b30a6ed85bc3360b8bb54))
+- **ui** : Compact DataTable cards and hint at hidden columns ([4dbbdea](https://github.com/TiotBenjy/pcap-analyzer/commit/4dbbdea884e83cc29afc550f4c9b36bbbd311afb))
+- **ui** : Let expandable lists flow instead of nesting scrolls ([2edaddc](https://github.com/TiotBenjy/pcap-analyzer/commit/2edaddc5ebdf6b5ba0cf53186eef62208be19b07))
+- **ui** : Drop fixed-height boxes from SSDP and DNS details ([9ae72ef](https://github.com/TiotBenjy/pcap-analyzer/commit/9ae72efdcd7443ad0e3c2e67b1a1d61c09d1c54d))
+- **credentials** : Lay out paths by the width of their card ([c51e70a](https://github.com/TiotBenjy/pcap-analyzer/commit/c51e70a7c0f5ee3e17a037e18dcde6419cdc806c))
+- **tls** : Fit the session filters on a phone ([7ff643d](https://github.com/TiotBenjy/pcap-analyzer/commit/7ff643ddb743fd878967be9ae689a584923e4a52))
+- **ui** : Compact the import indicator beside the range chip ([984a1d0](https://github.com/TiotBenjy/pcap-analyzer/commit/984a1d078fea69deea7fca0cacaadb304ea0ef72))
+- **ui** : Shorten search placeholders cut by their field ([e9850dc](https://github.com/TiotBenjy/pcap-analyzer/commit/e9850dc823aa7957cecfa64276d5abbe5104c9f5))
+- **smb** : Fit the NetBIOS destination header at 768 px ([0f1b3dc](https://github.com/TiotBenjy/pcap-analyzer/commit/0f1b3dc59c0007edef641816aa8a78c7fb6a1723))
+- **ui** : Keep the import figure whole in a narrow header ([8bc555c](https://github.com/TiotBenjy/pcap-analyzer/commit/8bc555c9354f4e838c58154966ffd11ae4c663ea))
+- **smb** : Keep the dialect whole beside its encryption badge ([8fde265](https://github.com/TiotBenjy/pcap-analyzer/commit/8fde2651e9d830825d8efc917dff4526ef26b3ea))
+- **sources** : Keep the timeline linear when no time is left to scale ([bd9f524](https://github.com/TiotBenjy/pcap-analyzer/commit/bd9f5248e37b66beac0fa14bb425196857ce9adf))
+- **ui** : Omit empty card pairs and refine the table scroll hint ([b309f4d](https://github.com/TiotBenjy/pcap-analyzer/commit/b309f4d18e0ad292e24c1910a5e97a3860a89afe))
+- **ui** : Fit the SMB OS and the Sources anomalies at their widths ([54ed6d5](https://github.com/TiotBenjy/pcap-analyzer/commit/54ed6d5a4b2ea11438e33ad9a1525d7735388ead))
+- **servers** : Cut the evidence dates to the time range ([390835c](https://github.com/TiotBenjy/pcap-analyzer/commit/390835ca09f96ec18f0cfb73a7458676d6f80c4f))
+- **ui** : Give charts, legends and filter bands one logic ([80ddb3e](https://github.com/TiotBenjy/pcap-analyzer/commit/80ddb3e68e742bfbac67a5d0614273adb5897abb))
+- **ui** : Unify the whole session mention, rows, badges and the sidebar ([5f48c9f](https://github.com/TiotBenjy/pcap-analyzer/commit/5f48c9f2dcdce5d7823ab3fd320c253687cd18a9))
+- **smb** : Count distinct hosts in the OS donut and fold its tail ([73a9ad2](https://github.com/TiotBenjy/pcap-analyzer/commit/73a9ad21afe616722945595e3559c836dc7830ff))
+- **servers** : Say when nothing matches the search or the categories ([6be1ee3](https://github.com/TiotBenjy/pcap-analyzer/commit/6be1ee389bedf7721cac413a4930dea799eaafa9))
+- **ui** : Never give two series of a chart the same color ([3216ddd](https://github.com/TiotBenjy/pcap-analyzer/commit/3216ddd30061bf6b967beed9040f76eff894a8d5))
+- **ui** : Mark the whole session dates of Ethernet and ARP conflicts ([02209f2](https://github.com/TiotBenjy/pcap-analyzer/commit/02209f2830fbc51b9682157b16db78ce0ffb8573))
+
+### Documentation
+
+- **ui** : Write the mobile rules for cards, scrolls and filters ([3575033](https://github.com/TiotBenjy/pcap-analyzer/commit/35750330b884a9da13aeef9ff5d6693efa2529bf))
+- **ui** : Note empty card pairs, flowing tables and the hint slack ([3f38dae](https://github.com/TiotBenjy/pcap-analyzer/commit/3f38daeb550c684e5147882e5ad36ede8fa0bad4))
+- **ui** : Write the consistency rules of P6.13 ([5a9e893](https://github.com/TiotBenjy/pcap-analyzer/commit/5a9e89341ed5e4f10716345dd80841f9e015dc22))
+
+### Tests
+
+- **ui** : Fail captures on a placeholder wider than its field ([bc6c4e2](https://github.com/TiotBenjy/pcap-analyzer/commit/bc6c4e277726fbbbcfa896ad47404c3543b68e07))
+- **servers** : Expect the no-match mention in the empty-roles shot ([b7a2ba4](https://github.com/TiotBenjy/pcap-analyzer/commit/b7a2ba46446191888de56df9fca1097fda14aef6))
+
+### Autres
+
+- **ui** : Move SMB and Open Ports tables to DataTable ([5b485de](https://github.com/TiotBenjy/pcap-analyzer/commit/5b485de6ad59a698165f4de4d2d43ecae26da43d))
+
+**Comparaison** : [v0.5.1...v0.6.0](https://github.com/TiotBenjy/pcap-analyzer/compare/v0.5.1...v0.6.0)
+
 ## [0.5.1](https://github.com/TiotBenjy/pcap-analyzer/releases/tag/v0.5.1) - 2026-12-20
 
 ### Fonctionnalités

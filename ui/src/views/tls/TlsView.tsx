@@ -266,6 +266,7 @@ function SessionsPanel({ sessionId, stats, oneDay }: PanelProps) {
         label: suiteRowLabel(x, fmt.other),
         title: [name, fmt.share(x.count, total), ...(x.weak === null ? [] : [fmt.weak(x.weak)])].join('\n'),
         lead: x.weak === null ? <span aria-hidden className="inline-block size-2 shrink-0" /> : <WeakDot weak={x.weak} />,
+        ...(x.weak === null ? {} : { leadLabel: fmt.weak(x.weak) }),
         value: x.count,
         valueText: fmt.count(x.count),
         ...(x.suite === null ? { color: OTHER_COLOR } : {}),

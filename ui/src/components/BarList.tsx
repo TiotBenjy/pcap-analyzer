@@ -1,5 +1,5 @@
 import { BarChart3 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NEUTRAL } from '../charts/palette';
 import { cn } from '../lib/cn';
@@ -35,6 +35,11 @@ export interface BarItem {
   detail?: string;
   /** Element before the label (flag, status dot). */
   lead?: ReactNode;
+  /**
+   * What the lead tells (reason of a weakness...), in the accessible description of a selectable
+   * row, whose name (`selectLabel`) replaces its content.
+   */
+  leadLabel?: string;
   /**
    * Bar color (CSS color) when the row is a category of the palette (protocol, address category,
    * status class, direction); the neutral grey of rankings by default (docs/UI_GUIDELINES.md).
@@ -73,6 +78,14 @@ interface BarListProps {
 }
 
 /**
+ * Accessible description of a selectable row: what it shows besides the label (lead, detail,
+ * value), which its name (the action) would otherwise hide.
+ */
+function rowDescription(item: BarItem): string {
+  return [item.leadLabel, item.detail, item.valueText].filter((s) => s !== undefined && s !== '').join(', ');
+}
+
+/**
  * The only horizontal bar chart of the UI (rankings, top N, countries, pairs): one row per entry
  * with its label (truncated, full text on hover), a value that is always fully visible, and a
  * proportional bar below. HTML rather than a chart: flags and dots fit, labels never overlap,
@@ -92,6 +105,7 @@ export function BarList({
   className,
 }: BarListProps) {
   const { t } = useTranslation();
+  const baseId = useId();
   if (loading) {
     return (
       <div className={cn('flex flex-col gap-2', className)} aria-busy="true">
@@ -109,7 +123,7 @@ export function BarList({
   const width = (v: number) => `${Math.min(100, Math.max(0, (100 * v) / full))}%`;
   return (
     <ol aria-label={ariaLabel} className={cn('flex min-w-0 flex-col gap-1', className)}>
-      {items.map((item) => {
+      {items.map((item, index) => {
         const title = visibleText(item.title ?? item.label);
         const segments = item.segments ?? [{ value: item.value, color: item.color ?? NEUTRAL }];
         const content = (
@@ -148,6 +162,7 @@ export function BarList({
               <button
                 type="button"
                 aria-label={selectLabel?.(item)}
+                aria-describedby={selectLabel === undefined ? undefined : `${baseId}-${index}`}
                 aria-pressed={item.active === true}
                 onClick={() => {
                   onSelect(item.key);
@@ -155,6 +170,11 @@ export function BarList({
                 className={cn(row, 'min-h-8 hover:bg-subtle')}
               >
                 <NoHostLink>{content}</NoHostLink>
+                {selectLabel !== undefined && (
+                  <span id={`${baseId}-${index}`} className="sr-only">
+                    {rowDescription(item)}
+                  </span>
+                )}
               </button>
             )}
           </li>

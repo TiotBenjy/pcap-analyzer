@@ -30,6 +30,17 @@ defineShots({
       await scrollMain(page);
     },
   },
+  'network-countries': {
+    path: sessionView('network'),
+    check: async (ctx) => {
+      // Public hosts folded into one node per country (Public color, flags in the list).
+      // The radio is visually hidden in its label: click the label.
+      await ctx.page.locator('label').filter({ has: ctx.page.getByRole('radio', { name: ctx.D.views.network.graph.countries }) }).click();
+      await expect(ctx.page.getByRole('radio', { name: ctx.D.views.network.graph.countries })).toBeChecked();
+      await ctx.page.waitForLoadState('networkidle');
+      await networkData(ctx);
+    },
+  },
   'network-range': {
     path: async (page) => rangedPath(page, 'network'),
     check: async (ctx) => {

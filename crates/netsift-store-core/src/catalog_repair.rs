@@ -395,7 +395,10 @@ mod tests {
         // The session folders cannot be listed.
         std::fs::write(data.join(SESSIONS_DIR), b"not a folder").unwrap();
         assert!(rebuild(data).is_err());
-        assert_eq!(std::fs::read(data.join(CATALOG_DB)).unwrap(), vec![0x5a; 8192]);
+        assert_eq!(
+            std::fs::read(data.join(CATALOG_DB)).unwrap(),
+            vec![0x5a; 8192]
+        );
         assert!(data.join("catalog.db-wal").is_file());
         assert!(!data.join(SCRATCH).exists());
         let names: Vec<String> = std::fs::read_dir(data)
@@ -425,7 +428,10 @@ mod tests {
         assert_eq!(rebuilt.sessions, std::slice::from_ref(&id));
         assert!(!data.join(SCRATCH).exists());
         let catalog = Catalog::open(data).unwrap();
-        assert_eq!(catalog.get(&id).unwrap().unwrap().state, SessionState::Ready);
+        assert_eq!(
+            catalog.get(&id).unwrap().unwrap().state,
+            SessionState::Ready
+        );
     }
 
     #[test]

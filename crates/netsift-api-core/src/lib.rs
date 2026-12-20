@@ -20,7 +20,7 @@ pub mod session;
 
 use std::future::Future;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::http::{HeaderName, HeaderValue, Method, header};
 use axum::routing::get;
@@ -91,8 +91,9 @@ pub struct AppState {
     pub store: &'static netsift_store_core::Assembly,
     /// Range databases of the aggregated views (P5.2b, ADR-030).
     pub ranges: netsift_store_core::ranges::RangeCache,
-    /// Their directory on a read-only server (created on first use, removed at exit).
-    pub range_scratch: OnceLock<Option<tempfile::TempDir>>,
+    /// Their directory on a read-only server: created on first use (again after a failure),
+    /// removed when the server stops ([`Self::remove_range_scratch`]) or when the state is dropped.
+    range_scratch: Mutex<Option<tempfile::TempDir>>,
     shutdown: watch::Sender<bool>,
 }
 
@@ -106,7 +107,7 @@ impl AppState {
             catalog: Mutex::new(None),
             store,
             ranges: netsift_store_core::ranges::RangeCache::new(store.ranges),
-            range_scratch: OnceLock::new(),
+            range_scratch: Mutex::new(None),
             shutdown: watch::Sender::new(false),
         }
     }
@@ -140,6 +141,55 @@ impl AppState {
         async move {
             // An error means the state is gone: shutting down as well.
             let _ = rx.wait_for(|down| *down).await;
+        }
+    }
+
+    /// Directory of the range databases of a read-only server, created now if needed. A failed
+    /// creation is logged and retried by the next request; none is created once the server stops.
+    pub fn range_scratch_dir(&self) -> Result<PathBuf, ApiError> {
+        let mut guard = self
+            .range_scratch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(dir) = guard.as_ref() {
+            return Ok(dir.path().to_path_buf());
+        }
+        if self.is_shutting_down() {
+            return Err(ApiError::Conflict("the server is stopping".to_owned()));
+        }
+        let dir = tempfile::Builder::new()
+            .prefix("netsift-ranges-")
+            .tempdir()
+            .map_err(|e| {
+                tracing::error!("cannot create the directory of the time ranges: {e}");
+                ApiError::Internal
+            })?;
+        let path = dir.path().to_path_buf();
+        *guard = Some(dir);
+        Ok(path)
+    }
+
+    /// The directory of [`Self::range_scratch_dir`], if it exists.
+    pub fn range_scratch_path(&self) -> Option<PathBuf> {
+        self.range_scratch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|d| d.path().to_path_buf())
+    }
+
+    /// Removes the directory of the range databases of a read-only server (end of the server:
+    /// the state may outlive it, held by a background thread).
+    pub fn remove_range_scratch(&self) {
+        let dir = self
+            .range_scratch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(dir) = dir
+            && let Err(e) = dir.close()
+        {
+            tracing::warn!("cannot remove the directory of the time ranges: {e}");
         }
     }
 

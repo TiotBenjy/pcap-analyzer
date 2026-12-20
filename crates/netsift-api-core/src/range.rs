@@ -148,20 +148,7 @@ fn ranges_dir(state: &AppState, id: &SessionId, session: &Session) -> Result<Pat
     if !state.config.read_only {
         return Ok(session.dir().join(RANGES_DIR));
     }
-    let scratch = state
-        .range_scratch
-        .get_or_init(
-            || match tempfile::Builder::new().prefix("netsift-ranges-").tempdir() {
-                Ok(dir) => Some(dir),
-                Err(e) => {
-                    tracing::error!("cannot create the directory of the time ranges: {e}");
-                    None
-                }
-            },
-        )
-        .as_ref()
-        .ok_or(ApiError::Internal)?;
-    Ok(scratch.path().join(id.as_str()))
+    Ok(state.range_scratch_dir()?.join(id.as_str()))
 }
 
 /// Name of the directory of the range databases inside a session directory.

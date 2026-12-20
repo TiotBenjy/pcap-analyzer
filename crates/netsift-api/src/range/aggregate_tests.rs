@@ -14,11 +14,7 @@ use super::tests::{Env, items, module, total, with_range};
 /// session directory).
 fn range_files(env: &Env) -> Vec<PathBuf> {
     let dir = if env.state.config.read_only {
-        env.state
-            .range_scratch
-            .get()
-            .and_then(Option::as_ref)
-            .map(|d| d.path().join(&env.id))
+        env.state.range_scratch_path().map(|d| d.join(&env.id))
     } else {
         Some(
             env.tmp
@@ -370,13 +366,42 @@ async fn concurrent_requests_on_a_new_range_share_one_build() {
 }
 
 #[tokio::test]
+async fn a_read_only_server_keeps_the_ranges_in_a_directory_removed_at_its_end() {
+    let env = Env::new();
+    assert!(env.state.config.read_only);
+    assert!(
+        env.state.range_scratch_path().is_none(),
+        "created on first use"
+    );
+    env.json(&env.burst("/connections", 1)).await;
+    let scratch = env.state.range_scratch_path().unwrap();
+    assert_eq!(range_files(&env).len(), 1);
+    assert!(
+        !scratch.starts_with(env.tmp.path()),
+        "never in the data directory"
+    );
+    // Removed when the server stops (the state may outlive it).
+    env.state.remove_range_scratch();
+    assert!(!scratch.exists());
+    assert!(env.state.range_scratch_path().is_none());
+    // Created again by a later request, but not once the server stops.
+    env.json(&env.burst("/connections", 1)).await;
+    let again = env.state.range_scratch_path().unwrap();
+    assert!(again.is_dir());
+    env.state.remove_range_scratch();
+    env.state.begin_shutdown();
+    assert!(env.state.range_scratch_dir().is_err());
+    assert!(env.state.range_scratch_path().is_none());
+}
+
+#[tokio::test]
 async fn a_writable_server_keeps_the_ranges_with_the_session() {
     let env = Env::writable();
     env.json(&env.burst("/connections", 1)).await;
     let files = range_files(&env);
     assert_eq!(files.len(), 1);
     // Nothing in a temporary directory.
-    assert!(env.state.range_scratch.get().is_none());
+    assert!(env.state.range_scratch_path().is_none());
     // Deleted with the session.
     let session_dir: &Path = files[0].parent().unwrap().parent().unwrap();
     assert!(session_dir.is_dir());

@@ -68,6 +68,21 @@ impl Finalizer {
 /// `meta` key of the steps done.
 pub const MARKER_KEY: &str = "finalizers";
 
+/// Runs `part` of the step `step` and logs its wall-clock time at debug level (target
+/// `netsift_store_core::finalize`), so that a long step can be split by its parts
+/// (`RUST_LOG=netsift_store_core::finalize=debug netsift bench ingest|steps`).
+pub fn timed<T>(step: &str, part: &str, run: impl FnOnce() -> Result<T>) -> Result<T> {
+    let started = std::time::Instant::now();
+    let result = run();
+    tracing::debug!(
+        step,
+        part,
+        ms = started.elapsed().as_millis(),
+        "end-of-import part"
+    );
+    result
+}
+
 /// Progress of [`run_steps`], reported before each step and once at the end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StepProgress {
@@ -191,6 +206,15 @@ fn run_steps_with(
             step: Some(step.id),
         });
         let started = std::time::Instant::now();
+        if !unless_appending && step.id == crate::deferred::FINALIZER.id {
+            // The writer of a run: one index per transaction, so that the write-ahead log never
+            // holds them all (P7.6); the step then only forgets their definitions. An opening
+            // keeps a single transaction, which an append starting meanwhile waits for.
+            // On an error, the step creates what is missing and reports it.
+            if let Err(e) = crate::deferred::build_by_parts(conn) {
+                tracing::debug!("indexes left to the step: {e}");
+            }
+        }
         let outcome = run_one(conn, step, unless_appending);
         match outcome {
             Ok(Outcome::Ran {

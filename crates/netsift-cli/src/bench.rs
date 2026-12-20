@@ -37,6 +37,21 @@ pub enum BenchCommand {
     Queries(QueriesArgs),
     /// Time SQL statements on a session (read-only) and print their query plans.
     Sql(SqlArgs),
+    /// Run end-of-import steps again on a session (a copy: it is modified) and time them.
+    Steps(StepsArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct StepsArgs {
+    /// Data directory holding the session (modified: use a copy).
+    #[arg(long)]
+    pub data_dir: PathBuf,
+    /// Session id (default: the most recent session).
+    #[arg(long)]
+    pub session: Option<String>,
+    /// Steps to run again (default: every step). `indexes` drops the secondary indexes first.
+    #[arg(long = "step")]
+    pub steps: Vec<String>,
 }
 
 #[derive(Debug, Args)]
@@ -53,6 +68,10 @@ pub struct SqlArgs {
     /// Pragmas run first (`mmap_size=268435456`...).
     #[arg(long = "pragma")]
     pub pragmas: Vec<String>,
+    /// Statements run once before the timed ones, on a writable connection (`DROP INDEX ...`):
+    /// the session is modified, use a copy.
+    #[arg(long = "exec")]
+    pub exec: Vec<String>,
     /// Statements (no parameters).
     pub sql: Vec<String>,
 }
@@ -113,6 +132,7 @@ pub fn run(command: &BenchCommand, out: &mut dyn Write) -> Result<()> {
             runtime.block_on(bench_queries(args, out))
         }
         BenchCommand::Sql(args) => bench_sql(args, out),
+        BenchCommand::Steps(args) => bench_steps(args, out),
     }
 }
 
@@ -133,6 +153,14 @@ fn session_dir(data_dir: &Path, session: Option<&str>) -> Result<PathBuf> {
 
 fn bench_sql(args: &SqlArgs, out: &mut dyn Write) -> Result<()> {
     let dir = session_dir(&args.data_dir, args.session.as_deref())?;
+    if !args.exec.is_empty() {
+        let session = netsift_store::Session::open(&dir, netsift_store::OpenMode::ReadWrite)?;
+        for sql in &args.exec {
+            let t = Instant::now();
+            session.conn().execute_batch(sql)?;
+            writeln!(out, "{} ms (run once): {sql}", ms(t.elapsed()))?;
+        }
+    }
     let session = netsift_store::Session::open(&dir, netsift_store::OpenMode::ReadOnly)?;
     let conn = session.conn();
     for pragma in &args.pragmas {
@@ -165,6 +193,116 @@ fn bench_sql(args: &SqlArgs, out: &mut dyn Write) -> Result<()> {
             writeln!(out, "    {}", line?)?;
         }
     }
+    Ok(())
+}
+
+/// Largest sizes seen of `session.db-wal` and of `session.db` + `session.db-wal` under
+/// `sessions/*/` of a data directory (bytes), sampled while a run writes.
+#[derive(Debug, Default, Clone, Copy)]
+struct DiskPeak {
+    wal: u64,
+    total: u64,
+}
+
+impl DiskPeak {
+    fn sample(&mut self, data_dir: &Path) {
+        let Ok(entries) = std::fs::read_dir(data_dir.join("sessions")) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let size = |name: &str| {
+                std::fs::metadata(entry.path().join(name)).map_or(0, |m| m.len())
+            };
+            let wal = size("session.db-wal");
+            self.wal = self.wal.max(wal);
+            self.total = self.total.max(wal + size("session.db"));
+        }
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn describe(self) -> String {
+        format!(
+            "WAL {:.0} Mo, base + WAL {:.0} Mo",
+            self.wal as f64 / 1e6,
+            self.total as f64 / 1e6
+        )
+    }
+}
+
+/// Samples [`DiskPeak`] every 20 ms on a thread until the returned flag is set.
+fn sample_disk(data_dir: &Path) -> Result<(Arc<AtomicBool>, std::thread::JoinHandle<DiskPeak>)> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&stop);
+    let dir = data_dir.to_path_buf();
+    let handle = std::thread::Builder::new()
+        .name("bench-disk".into())
+        .spawn(move || {
+            let mut peak = DiskPeak::default();
+            while !flag.load(Ordering::Relaxed) {
+                peak.sample(&dir);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            peak.sample(&dir);
+            peak
+        })?;
+    Ok((stop, handle))
+}
+
+fn bench_steps(args: &StepsArgs, out: &mut dyn Write) -> Result<()> {
+    use netsift_store::finalize::{MARKER_KEY, SESSION_FINALIZERS, finalizers_done};
+    let dir = session_dir(&args.data_dir, args.session.as_deref())?;
+    let session = netsift_store::Session::open(&dir, netsift_store::OpenMode::ReadWrite)?;
+    let conn = session.conn();
+    for step in &args.steps {
+        if !SESSION_FINALIZERS.iter().any(|f| f.id == step) {
+            bail!("unknown step: {step}");
+        }
+    }
+    let chosen = |id: &str| args.steps.is_empty() || args.steps.iter().any(|s| s == id);
+    // Same settings as the writer of an import (`OpenMode::Import`, `writer.rs`).
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.pragma_update(None, "cache_size", -262_144)?;
+    conn.pragma_update(None, "wal_autocheckpoint", 16_384)?;
+    conn.pragma_update(None, "temp_store", "FILE")?;
+    conn.pragma_update(None, "threads", 4)?;
+    if chosen("indexes") {
+        let n = netsift_store::deferred::defer(conn, SESSION_FINALIZERS)?;
+        writeln!(out, "{n} secondary indexes dropped")?;
+    }
+    let kept: Vec<String> = finalizers_done(conn)?
+        .into_iter()
+        .filter(|m| !chosen(m.split(':').next().unwrap_or_default()))
+        .collect();
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2) \
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        [MARKER_KEY, kept.join(",").as_str()],
+    )?;
+    let (stop, disk) = sample_disk(&args.data_dir)?;
+    let started = Instant::now();
+    let report = netsift_store::finalize::run_finalizers(conn)?;
+    let checkpoint = Instant::now();
+    conn.execute_batch("PRAGMA optimize")?;
+    let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+    let checkpoint = checkpoint.elapsed();
+    let total = started.elapsed();
+    stop.store(true, Ordering::Relaxed);
+    let peak = disk
+        .join()
+        .map_err(|_| anyhow::anyhow!("disk sampler panicked"))?;
+    for (id, d) in &report.timings {
+        writeln!(out, "{id} {:.2} s", d.as_secs_f64())?;
+    }
+    for (id, e) in &report.failed {
+        writeln!(out, "{id} FAILED: {e}")?;
+    }
+    writeln!(
+        out,
+        "total {:.2} s (optimize + checkpoint {:.2} s), peak {}",
+        total.as_secs_f64(),
+        checkpoint.as_secs_f64(),
+        peak.describe()
+    )?;
     Ok(())
 }
 
@@ -275,6 +413,7 @@ fn bench_ingest(args: &IngestArgs, out: &mut dyn Write) -> Result<()> {
                 ticks
             })?
     };
+    let (disk_stop, disk) = sample_disk(&args.out)?;
     let start = Instant::now();
     let mut reading_done: Option<Duration> = None;
     let report = ingest(
@@ -293,6 +432,10 @@ fn bench_ingest(args: &IngestArgs, out: &mut dyn Write) -> Result<()> {
     let ticks = sampler
         .join()
         .map_err(|_| anyhow::anyhow!("sampler panicked"))?;
+    disk_stop.store(true, Ordering::Relaxed);
+    let disk = disk
+        .join()
+        .map_err(|_| anyhow::anyhow!("disk sampler panicked"))?;
     let report = report?;
 
     let mut cpu: BTreeMap<String, u64> = BTreeMap::new();
@@ -348,6 +491,7 @@ fn bench_ingest(args: &IngestArgs, out: &mut dyn Write) -> Result<()> {
             "taille de la session",
             format!("{:.0} Mo", dir_size(&session_dir) as f64 / 1e6),
         ),
+        ("pic disque de la base", disk.describe()),
         ("lignes écrites", report.writer.total_rows().to_string()),
     ];
     for (k, v) in rows {

@@ -383,15 +383,21 @@ pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
 /// End-of-import step `http` ([`FINALIZER`]): rebuilds both search
 /// indexes from their content tables, in the transaction of the caller. Idempotent.
 pub(crate) fn finalize(conn: &Connection) -> Result<()> {
-    conn.execute(
-        "INSERT INTO http_transactions_fts (http_transactions_fts) VALUES ('rebuild')",
-        [],
-    )?;
-    conn.execute(
-        "INSERT INTO http_headers_fts (http_headers_fts) VALUES ('rebuild')",
-        [],
-    )?;
-    Ok(())
+    use crate::finalize::timed;
+    timed("http", "transactions", || {
+        conn.execute(
+            "INSERT INTO http_transactions_fts (http_transactions_fts) VALUES ('rebuild')",
+            [],
+        )?;
+        Ok(())
+    })?;
+    timed("http", "headers", || {
+        conn.execute(
+            "INSERT INTO http_headers_fts (http_headers_fts) VALUES ('rebuild')",
+            [],
+        )?;
+        Ok(())
+    })
 }
 
 /// Incremental form of [`finalize`] after an append (P6.7): transactions and headers are only ever

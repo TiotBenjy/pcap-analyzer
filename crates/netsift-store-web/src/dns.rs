@@ -175,10 +175,16 @@ pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
 /// [`FINALIZER`]: runs inside the transaction of the caller.
 /// Idempotent.
 pub(crate) fn finalize(conn: &Connection) -> Result<()> {
-    pair_pending(conn, pair_window(conn)?, None)?;
-    build_pairs(conn)?;
-    conn.execute("INSERT INTO dns_fts (dns_fts) VALUES ('rebuild')", [])?;
-    feed_host_names(conn, &Resolved::All)?;
+    use crate::finalize::timed;
+    timed("dns", "pairing", || pair_pending(conn, pair_window(conn)?, None))?;
+    timed("dns", "pairs", || build_pairs(conn))?;
+    timed("dns", "search index", || {
+        conn.execute("INSERT INTO dns_fts (dns_fts) VALUES ('rebuild')", [])?;
+        Ok(())
+    })?;
+    timed("dns", "host names", || {
+        feed_host_names(conn, &Resolved::All)
+    })?;
     Ok(())
 }
 

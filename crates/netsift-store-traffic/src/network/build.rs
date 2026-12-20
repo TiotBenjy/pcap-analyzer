@@ -532,10 +532,11 @@ pub(crate) fn run(conn: &Connection) -> Result<StepStats> {
     ] {
         conn.execute(&format!("DELETE FROM {table}"), [])?;
     }
-    fill_hosts(conn)?;
-    let countries = rank_hosts(conn)?;
-    let stats = fold(conn)?;
-    let host_counts = count_hosts(conn)?;
+    use crate::finalize::timed;
+    timed("network", "hosts", || fill_hosts(conn))?;
+    let countries = timed("network", "ranks", || rank_hosts(conn))?;
+    let stats = timed("network", "fold", || fold(conn))?;
+    let host_counts = timed("network", "host counts", || count_hosts(conn))?;
     Ok(StepStats {
         countries,
         host_counts,

@@ -122,6 +122,11 @@ impl Env {
     /// Imports the demo traffic plus the servers showcase (every role, a rogue DHCP server, an
     /// MQTT broker and an IBM MQ queue manager), on one shard.
     fn import_showcase(&self) -> SessionId {
+        self.import_showcase_with(true)
+    }
+
+    /// [`Self::import_showcase`], whose writer runs its end-of-import steps or not.
+    fn import_showcase_with(&self, run_steps: bool) -> SessionId {
         let path = self.captures.join("demo.pcap");
         if !path.exists() {
             let mut packets = generate(Kind::Demo, 3, 1);
@@ -146,10 +151,15 @@ impl Env {
             packets.extend(sc.into_packets());
             std::fs::write(&path, encode(&packets, &Encoding::pcap()).unwrap()).unwrap();
         }
+        let defaults = IngestOptions::default();
         let options = IngestOptions {
             name: Some("demo".to_owned()),
             shards: Some(1),
-            ..IngestOptions::default()
+            writer: netsift_store::WriterConfig {
+                run_steps,
+                ..defaults.writer
+            },
+            ..defaults
         };
         ingest(
             &self.catalog(),
@@ -559,18 +569,6 @@ fn a_busy_session_is_a_retryable_503() {
     assert_eq!(res.status(), StatusCode::CONFLICT);
 }
 
-/// What an import interrupted after its last record and before its end-of-import steps leaves:
-/// no step recorded, the secondary indexes dropped (except those of the tables the steps fill),
-/// the search indexes, materialized roles and traffic rollups empty (ADR-023).
-const BEFORE_STEPS: &str = "DELETE FROM meta WHERE key IN \
-    ('finalizers', 'timeseries.total_bytes', 'timeseries.total_packets'); \
-    INSERT INTO http_transactions_fts (http_transactions_fts) VALUES ('delete-all'); \
-    INSERT INTO http_headers_fts (http_headers_fts) VALUES ('delete-all'); \
-    INSERT INTO dns_fts (dns_fts) VALUES ('delete-all'); \
-    DELETE FROM server_evidence; DELETE FROM server_roles; DELETE FROM server_ranks; \
-    DELETE FROM conversation_categories; DELETE FROM open_port_hosts; \
-    DELETE FROM timeseries_minute; DELETE FROM timeseries_hour;";
-
 /// Removes every `id` key (session ids differ between the two imports).
 fn without_ids(mut v: Value) -> Value {
     match &mut v {
@@ -594,9 +592,8 @@ fn without_ids(mut v: Value) -> Value {
 async fn an_import_without_its_steps_reads_the_same_data_read_only() {
     // A read-only server never runs the pending steps: every view must read their sources.
     let env = Env::new(true);
-    let import = || env.import_showcase();
-    let finished = import();
-    let interrupted = import();
+    let finished = env.import_showcase();
+    let interrupted = env.import_showcase_with(false);
     // The finished session reads the tables of its steps (not empty, so the comparison holds).
     let session = Session::open(env.catalog().session_dir(&finished), OpenMode::ReadOnly).unwrap();
     for table in ["server_ranks", "conversation_categories", "open_port_hosts"] {
@@ -607,25 +604,39 @@ async fn an_import_without_its_steps_reads_the_same_data_read_only() {
         assert!(rows > 0, "{table}");
     }
     drop(session);
-    let session =
-        Session::open(env.catalog().session_dir(&interrupted), OpenMode::ReadWrite).unwrap();
+    // What an import interrupted after its last record and before its end-of-import steps
+    // leaves (ADR-014, ADR-023): no step recorded, the secondary indexes dropped (except those
+    // of the tables the steps fill), the search indexes, materialized roles and traffic rollups
+    // empty.
+    let session = Session::open(env.catalog().session_dir(&interrupted), OpenMode::ReadOnly)
+        .unwrap();
     let conn = session.conn();
-    conn.execute_batch(BEFORE_STEPS).unwrap();
-    let deferred: Vec<String> = conn
-        .prepare(
-            "SELECT name FROM sqlite_master WHERE type = 'index' AND sql NOT LIKE 'CREATE UNIQUE%' \
-             AND tbl_name NOT LIKE 'network\\_%' ESCAPE '\\' AND tbl_name NOT IN \
-             ('dns_pairs', 'server_evidence', 'server_roles', 'open_port_hosts')",
-        )
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
+    assert_eq!(
+        netsift_store::finalize::finalizers_done(conn).unwrap(),
+        Vec::<String>::new()
+    );
+    let deferred: Vec<(String, String)> = serde_json::from_str(
+        &netsift_store::query::get_meta(conn, netsift_store::deferred::META_KEY)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
     assert!(deferred.len() > 50);
-    for name in deferred {
-        conn.execute_batch(&format!("DROP INDEX \"{name}\""))
+    for (name, _) in &deferred {
+        let exists: bool = conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = ?1)",
+                [name],
+                |r| r.get(0),
+            )
             .unwrap();
+        assert!(!exists, "{name}");
+    }
+    for table in ["server_ranks", "conversation_categories", "timeseries_hour"] {
+        let rows: i64 = conn
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0, "{table}");
     }
     drop(session);
 

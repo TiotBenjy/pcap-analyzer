@@ -750,7 +750,8 @@ de sa taille. Ordre : P6.5 et P6.6b en parallèle, puis P6.6a, puis P6.7.
 ### Non planifié (reliquat du tri P6.0)
 
 Suivis encore ouverts au 2026-12-10, sans tâche de la phase 6 adaptée ou trop petits pour en justifier une ; à reprendre
-à la demande ou dans une tâche voisine. Source entre parenthèses.
+à la demande ou dans une tâche voisine. Source entre parenthèses. Repris en phase 7 (2026-12-20) : chaque tâche de la
+phase 7 cite les points qu'elle traite ; un point traité est retiré d'ici à la fusion de sa tâche.
 
 Robustesse et sécurité :
 
@@ -874,3 +875,48 @@ Vérifications manuelles hors de la liste « À faire par l'utilisateur » :
 - Sur un bundle : téléchargements `<a download>` de Pictures, Documents et des exports d'identifiants (P3.6,
   2026-11-09) ; téléchargement réel de la base GeoIP (G1, 2026-11-08) et réponse de DB-IP au `HEAD` (P4.9,
   2026-11-15) ; export Save PCAP de plusieurs Go, progression et annulation (P4.3, 2026-11-15).
+
+## Phase 7 — Reliquat (tri du 2026-12-20)
+
+Reprise de la section « Non planifié » ci-dessus, par vagues aux périmètres disjoints. Numéros réservés : ADR-057 à
+ADR-062 dans l'ordre des tâches, migrations par centaine (P7.1 3200, P7.2 3300, P7.3 3400, P7.4 3500, P7.5 3600,
+P7.6 3700).
+
+### Vague 7.A — Robustesse et secrets (parallèle)
+
+- [~] **P7.1** `fix/secret-masking` — Points « Secrets » du reliquat : chaîne de requête des URI HTTP (`?password=`)
+      masquée dans `http_transactions` et son FTS (ou décision écrite de la garder), test d'absence des secrets dans
+      les journaux étendu aux routes de l'API, jeton passé en nom d'utilisateur MQTT, clé Digest SIP non token et mot
+      de passe d'URI coupé par une borne dans le brut, `Debug` d'IBM MQ (`Side.buf`, `Probe.data`) ; fuites Telnet
+      documentées dans la spec.
+- [~] **P7.2** `fix/session-robustness` — Points « Sessions et API » du reliquat (sauf chemins UNC) : `Stats::read`,
+      `SessionGate` et schéma trop récent, Connections et Open Ports « non analysé » sur une session migrée, messages
+      d'erreur des vues, identifiants de conversations après un import interrompu, `OnceLock` du dossier temporaire en
+      `--read-only`, `useSessions` et `truncated`, coût de `GET /sessions?limit=1000`, borne de plage seule dans l'UI,
+      objet classé sans blob reclassé ; plus blobs écrits avec `fsync` et sémaphore de décodage pris avant la lecture
+      de l'original.
+- [~] **P7.3** `fix/capture-hardening` — Points « Lecture compressée » et « Fixtures » du reliquat, lien symbolique
+      suivi par l'inventaire d'un dossier, budget mémoire global des lecteurs en fusion k-voies, trous et
+      chevauchements publiés pendant la lecture ; codec exposé par l'API et affiché dans Sources.
+
+### Vague 7.B — Bornes, analyse et performance (parallèle, après 7.A)
+
+- [ ] **P7.4** `fix/global-bounds` — Bornes par shard de Telnet et FTP rendues globales (ADR-023), plafond disque des
+      bases de plages, points « Desktop » et « GeoIP hors Unix » du reliquat, chemins UNC Windows.
+- [ ] **P7.5** `feat/http-credentials` — Compléments HTTP (aperçu de 64 Kio, plusieurs `Content-Encoding`, compteurs
+      de méthodes sous recherche, connexion prise en cours) et Credentials (formulaires JSON, HTTP Digest, SASL
+      NTLM/GSS dans LDAP et SMTP, littéraux IMAP, APOP, SNMP Set distinct). Après P7.1.
+- [ ] **P7.6** `perf/import-tail` — Points « Performance hors vague 6.B » du reliquat : fin d'import, requêtes entre
+      150 et 300 ms, phase des miniatures, repli `server_evidence_source`, pic disque du WAL, étape réseau au-delà de
+      2 M conversations, coût de `lift`, migration 2400, recherche Telnet.
+
+### Vague 7.C — Interface et protocoles (parallèle, après 7.B)
+
+- [ ] **P7.7** `feat/views-followups` — Points « UI et vues » du reliquat (Connections, Network, DNS, SSDP, SMB,
+      Credentials, Pictures, SIP, Telnet, composants) et i18n, plus les suivis de P6.12 et P6.13.
+- [ ] **P7.8** `feat/protocol-followups` — Points « Compléments d'analyse » restants : DTLS et plusieurs sessions TLS par
+      flux, MQTT sur WebSocket, SMB1, DHCPv6 et options, FTP `LPRT`/`LPSV`, SSDP, SIP, ARP, IBM MQ, libellés stockés,
+      limites de Save PCAP.
+- [ ] **P7.9** `chore/tooling-followups` — Points « Outillage, release et dépendances » du reliquat (sauf le hook, réservé
+      à l'utilisateur) et campagnes de fuzz longues.
+

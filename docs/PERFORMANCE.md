@@ -47,12 +47,13 @@ BENCH_APPEND_SIZE=500M ./x.sh bench append
   l'ajout, la lecture, la fin d'ajout, si les index ont été différés et chaque étape (incrémentale ou non).
 - **Plans** : `netsift bench sql --data-dir <dir> "<SQL>"...` donne la médiane et l'`EXPLAIN QUERY PLAN`
   d'instructions sur une session (lecture seule, `--pragma` pour essayer un réglage, `--exec` pour des
-  instructions exécutées une fois avant, en écriture).
+  instructions exécutées une fois avant, en écriture ; refusé sous le dossier de données de l'application).
 - **Étapes de fin d'import** : `netsift bench steps --data-dir <dir> [--step <id>]... [--opening] [--pragma ...]`
   rejoue sur la session du banc les étapes choisies (toutes par défaut ; `indexes` supprime d'abord les index
   secondaires) avec les réglages du writer, comme un import (`--opening` : comme une première ouverture, en une
   transaction), et donne la durée et le CPU de chaque étape et le pic disque de la base (WAL, base + WAL, relevés
-  toutes les 20 ms). Avec `RUST_LOG=netsift_store_core::finalize=debug`, chaque partie d'une étape et chaque index
+  toutes les 20 ms). Il modifie la session : refusé sous le dossier de données de l'application
+  (`<données locales>/NetSift`), à lancer sur une copie. Avec `RUST_LOG=netsift_store_core::finalize=debug`, chaque partie d'une étape et chaque index
   est chronométré dans le journal (`finalize::timed`).
 - Rapports : `.artifacts/bench/ingest-4cpu.md`, `ingest-all.md`, `queries.md`, `ui-overview.md`, `append.md`.
 
@@ -618,7 +619,11 @@ Chaque résumé ouvre la base de sa session (vérification du schéma, `meta`, `
 les flux (`count(*)` sur `flows`, proportionnel à la session, gardé pour la fin d'un import et l'Overview).
 L'onglet Captures charge au plus 5000 sessions (`SESSIONS_LIMIT`, avertissement au-delà) et recharge la liste
 toutes les quelques secondes pendant un import : environ 3,5 s par millier de sessions à chaque fois. Résumés en
-cache depuis P7.6 (34 ms par millier de sessions inchangées).
+cache depuis P7.6 (34 ms par millier de sessions inchangées), tant que l'état de la session et la taille et la date
+de `session.db` et de son WAL n'ont pas changé. Conséquence : une session en cache n'est plus ouverte par
+`GET /sessions`, donc ses migrations et ses étapes de fin d'import en attente (après un arrêt brutal, ADR-014) ne
+sont plus relancées par la liste, sauf à la première lecture après le démarrage du serveur (cache en mémoire) ;
+elles le sont à l'ouverture d'une vue de la session (`open_ready`), comme avant.
 
 Écriture des objets extraits avec `fsync` du contenu avant le renommage, puis des dossiers en fin de shard (P7.2) :
 sur le disque de la machine, 500 blobs de 20 Kio en 729 ms contre 91 ms sans, 2000 en 3,00 s contre 196 ms,
@@ -700,7 +705,11 @@ trigram pas encore construits) : `LIKE` ne plie la casse que des lettres ASCII, 
 lettres (« FÉ » trouvait « café » à partir de 3 caractères, pas en dessous). Une recherche avec d'autres caractères
 utilise maintenant un motif `GLOB` avec une classe par lettre (`*[fF][éÉ]*`, `query::Contains`) ; une recherche
 ASCII garde `LIKE`, 2 à 3 fois plus rapide (compter les messages qui contiennent `ab` : 187 ms par `LIKE`, 457 ms
-par `GLOB`). Les autres recherches par `LIKE` (FTP, SSDP, Wi-Fi, MQTT, SIP, Telnet, objets, TLS) n'ont pas d'index
+par `GLOB`). Limite : la classe d'une lettre ne contient que sa minuscule et sa majuscule simples (`char::to_lowercase`,
+`to_uppercase`, un seul caractère), alors que le tokenizer trigram plie selon les tables Unicode de SQLite. Quelques
+lettres plient donc autrement qu'à partir de 3 caractères : `İ` (I point suscrit, minuscule en deux caractères :
+cherché tel quel), `ſ` (s long, majuscule `S`, mais un `s` ne trouve pas `ſ`), `ς` (sigma final : `Σ` ne le trouve
+pas, la minuscule de `Σ` étant `σ`) et le signe Kelvin (`K` ne le trouve pas). Les autres recherches par `LIKE` (FTP, SSDP, Wi-Fi, MQTT, SIP, Telnet, objets, TLS) n'ont pas d'index
 trigram : leur pliage reste ASCII, comme `lower()`.
 
 ### Autres suivis

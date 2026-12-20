@@ -10,7 +10,10 @@ suivre l'import et vérifier la continuité des chunks.
 ## Données / API
 
 - `GET /api/v1/sessions` : id, nom, sources, date d'import, état (`importing`, `ready`, `incomplete`, `failed`),
-  octets, paquets, durée capturée, nombre de chunks, nombre d'anomalies.
+  octets, paquets, durée capturée, nombre de chunks, nombre d'anomalies. Les chiffres d'une session terminée
+  sont gardés en mémoire tant que son état et ses fichiers (`session.db`, WAL) ne changent pas : la liste n'ouvre
+  alors pas la session, et ses migrations ou étapes de fin d'import en attente sont jouées à l'ouverture d'une
+  de ses vues.
 - `POST /api/v1/sessions/import/scan { path }` : inventaire et groupes détectés (sans analyser).
 - `POST /api/v1/sessions/import { path, group_ids, name, options }` -> `{ session_id }`.
 - `GET /api/v1/sessions/{id}/events` (SSE) : `progress { bytes_done, bytes_total, chunk_index, chunk_name,

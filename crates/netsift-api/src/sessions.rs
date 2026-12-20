@@ -1,7 +1,9 @@
 //! Session routes: list, details, rename, delete, chunks and anomalies.
 
-use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::SystemTime;
 
 use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
@@ -14,6 +16,7 @@ use netsift_api_core::session::{
 };
 use netsift_api_core::{ApiError, blocking, convert};
 use netsift_store::query::{anomalies_page, chunks_page};
+use netsift_store::session::SESSION_DB;
 use netsift_store::{PageRequest, Session, SessionId, SessionInfo, SessionState as StoreState};
 use serde::Deserialize;
 
@@ -62,11 +65,86 @@ fn open(state: &ServerState, id: &SessionId) -> Result<Session, ApiError> {
     Ok(open_db(state, dir, info.state)?)
 }
 
+/// Size and modification time of a file, `None` when absent.
+type FileStamp = Option<(u64, SystemTime)>;
+
+/// What the figures of a finished session were read from: its database and write-ahead log
+/// (every commit changes one of them).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Fingerprint {
+    state: StoreState,
+    files: [FileStamp; 2],
+}
+
+impl Fingerprint {
+    fn of(dir: &Path, state: StoreState) -> Self {
+        let stamp = |name: &str| {
+            let m = std::fs::metadata(dir.join(name)).ok()?;
+            Some((m.len(), m.modified().ok()?))
+        };
+        Self {
+            state,
+            files: [stamp(SESSION_DB), stamp(&format!("{SESSION_DB}-wal"))],
+        }
+    }
+}
+
+/// Figures of the finished sessions read by the sessions list, kept while their database is
+/// unchanged (P7.6): reading them opens the database of every session (about 3.5 ms each,
+/// P7.2), and the list is read every few seconds during an import.
+#[derive(Debug, Default)]
+pub(crate) struct SummaryCache(Mutex<HashMap<SessionId, (Fingerprint, Stats)>>);
+
+/// Bound of [`SummaryCache`]: past it, the cache starts again.
+const SUMMARY_CACHE_MAX: usize = 10_000;
+
+impl SummaryCache {
+    /// The figures of `id` read with the same fingerprint, or those `read` returns, kept when it
+    /// succeeds.
+    fn get_or_read<E>(
+        &self,
+        id: &SessionId,
+        fingerprint: Fingerprint,
+        read: impl FnOnce() -> Result<Stats, E>,
+    ) -> Result<Stats, E> {
+        let lock = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((seen, stats)) = lock().get(id)
+            && *seen == fingerprint
+        {
+            return Ok(stats.clone());
+        }
+        let stats = read()?;
+        let mut cache = lock();
+        if cache.len() >= SUMMARY_CACHE_MAX {
+            cache.clear();
+        }
+        cache.insert(id.clone(), (fingerprint, stats.clone()));
+        Ok(stats)
+    }
+
+    fn forget(&self, id: &SessionId) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(id);
+    }
+}
+
 /// Figures of a session for its summary, and the problem type of a finished session that cannot
 /// be read (`SessionSummary::problem`). A session being imported may not have its database yet,
-/// and a failed one may never have had it: zero figures, no problem.
+/// and a failed one may never have had it: zero figures, no problem. Those of a finished session
+/// come from [`SummaryCache`] while its files are unchanged (taken before the read, so that a
+/// change made meanwhile is read next time).
 fn summary_stats(state: &ServerState, info: &SessionInfo) -> (Stats, Option<String>) {
-    let read = open_db(state, session_dir(state, &info.id), info.state).and_then(|s| Stats::of(&s));
+    let dir = session_dir(state, &info.id);
+    let read = || open_db(state, dir.clone(), info.state).and_then(|s| Stats::of(&s));
+    let read = match info.state {
+        StoreState::Ready | StoreState::Incomplete => {
+            let fingerprint = Fingerprint::of(&dir, info.state);
+            state.summaries.get_or_read(&info.id, fingerprint, read)
+        }
+        StoreState::Importing | StoreState::Failed => read(),
+    };
     match read {
         Ok(stats) => (stats, None),
         Err(e) => match info.state {
@@ -245,6 +323,7 @@ async fn delete(
             ));
         }
         s.with_catalog(|c| Ok(c.delete(&id)?))?;
+        s.summaries.forget(&id);
         s.watches.forget(&id);
         s.imports.forget(&id);
         Ok(StatusCode::NO_CONTENT)
@@ -308,5 +387,87 @@ mod log_tests {
             "store error: database disk image is malformed"
         ));
         assert!(log_once(&b, "store error: disk I/O error"));
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    #[test]
+    fn the_figures_of_a_session_are_read_again_once_its_files_change() {
+        let cache = SummaryCache::default();
+        let dir = tempfile::tempdir().unwrap();
+        let id = SessionId::generate();
+        let db = dir.path().join(SESSION_DB);
+        std::fs::write(&db, b"one").unwrap();
+        let mut reads = 0;
+        let mut read = |packets| {
+            reads += 1;
+            Ok::<_, ()>(Stats {
+                packets,
+                ..Stats::default()
+            })
+        };
+        let fingerprint = || Fingerprint::of(dir.path(), StoreState::Ready);
+        assert_eq!(
+            cache
+                .get_or_read(&id, fingerprint(), || read(1))
+                .unwrap()
+                .packets,
+            1
+        );
+        assert_eq!(
+            cache
+                .get_or_read(&id, fingerprint(), || read(2))
+                .unwrap()
+                .packets,
+            1
+        );
+        // A commit grows the WAL (or the database): read again.
+        std::fs::write(dir.path().join(format!("{SESSION_DB}-wal")), b"frame").unwrap();
+        assert_eq!(
+            cache
+                .get_or_read(&id, fingerprint(), || read(3))
+                .unwrap()
+                .packets,
+            3
+        );
+        std::fs::write(&db, b"one more").unwrap();
+        assert_eq!(
+            cache
+                .get_or_read(&id, fingerprint(), || read(4))
+                .unwrap()
+                .packets,
+            4
+        );
+        // Another state: read again.
+        let incomplete = Fingerprint::of(dir.path(), StoreState::Incomplete);
+        assert_eq!(
+            cache
+                .get_or_read(&id, incomplete, || read(5))
+                .unwrap()
+                .packets,
+            5
+        );
+        // A failed read is not kept; a forgotten session is read again.
+        assert!(cache.get_or_read(&id, fingerprint(), || Err(())).is_err());
+        assert_eq!(
+            cache
+                .get_or_read(&id, fingerprint(), || read(6))
+                .unwrap()
+                .packets,
+            6
+        );
+        cache.forget(&id);
+        assert_eq!(
+            cache
+                .get_or_read(&id, fingerprint(), || read(7))
+                .unwrap()
+                .packets,
+            7
+        );
+        drop(read);
+        assert_eq!(reads, 6);
     }
 }

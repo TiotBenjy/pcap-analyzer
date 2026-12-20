@@ -66,6 +66,8 @@ pub(crate) struct ServerState {
     pub(crate) watches: watches::Registry,
     /// Options of every import (name, selection and recursion are set per request).
     pub(crate) ingest_template: IngestOptions,
+    /// Figures of the sessions list, kept while their database is unchanged.
+    pub(crate) summaries: sessions::SummaryCache,
 }
 
 impl ServerState {
@@ -88,6 +90,7 @@ impl ServerState {
             reports: reports::Registry::new(),
             watches: watches::Registry::new(),
             ingest_template,
+            summaries: sessions::SummaryCache::default(),
         }
     }
 

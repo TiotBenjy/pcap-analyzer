@@ -914,6 +914,52 @@ async fn the_local_check_reads_the_month_of_the_database_in_use() {
 }
 
 #[tokio::test]
+async fn the_month_recorded_next_to_the_bundled_copy_applies_to_it_only() {
+    // Built on 2023-10-31 at 23:00 UTC, published by DB-IP for November.
+    let epoch = 1_698_793_200;
+    let env = Env::new(false, Some(db_built(epoch))).await;
+    let bundle = env.tmp.path().join("bundle");
+    assert_eq!(env.freshness().await["built_month"], "2023-10");
+    // Written by scripts/ci/geoip.sh (scripts/lib/geoip.sh, same text).
+    let record = bundle.join("dbip-country-lite.month");
+    std::fs::write(
+        &record,
+        format!("{{\"month\":\"2023-11\",\"build_epoch\":{epoch}}}\n"),
+    )
+    .unwrap();
+    assert_eq!(env.freshness().await["built_month"], "2023-11");
+    // A record of another file (the bundle copied without it) is ignored.
+    std::fs::write(&record, r#"{"month":"2023-12","build_epoch":1}"#).unwrap();
+    assert_eq!(env.freshness().await["built_month"], "2023-10");
+    // An earlier month never makes the database look older than its build.
+    std::fs::write(
+        &record,
+        format!("{{\"month\":\"2023-09\",\"build_epoch\":{epoch}}}"),
+    )
+    .unwrap();
+    assert_eq!(env.freshness().await["built_month"], "2023-10");
+
+    // The record of the bundle does not apply to a user copy, nor the reverse.
+    std::fs::write(
+        &record,
+        format!("{{\"month\":\"2023-11\",\"build_epoch\":{epoch}}}"),
+    )
+    .unwrap();
+    env.install_user_bytes(&db_built(epoch));
+    let s = env.freshness().await;
+    assert_eq!(s["built_month"], "2023-10", "{s}");
+    std::fs::write(
+        env.user_path().with_extension("month"),
+        format!("{{\"month\":\"2023-11\",\"build_epoch\":{epoch}}}"),
+    )
+    .unwrap();
+    assert_eq!(env.freshness().await["built_month"], "2023-11");
+    std::fs::remove_file(env.user_path()).unwrap();
+    std::fs::remove_file(&record).unwrap();
+    assert_eq!(env.freshness().await["built_month"], "2023-10");
+}
+
+#[tokio::test]
 async fn nothing_is_requested_while_the_setting_is_off() {
     for settings in [
         None,

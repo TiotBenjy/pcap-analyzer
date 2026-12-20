@@ -45,9 +45,11 @@ pub(crate) fn routes() -> Router<Arc<OnlineState>> {
         .merge(freshness::routes())
 }
 
-/// Record of the DB-IP month of the user copy `user` (`dbip-country-lite.month`, next to it).
-pub(crate) fn month_record_path(user: &Path) -> PathBuf {
-    user.with_extension("month")
+/// Record of the DB-IP month of the database `db` (`dbip-country-lite.month`, next to it): written
+/// by a download from the application for the user copy, by `scripts/ci/geoip.sh` for the bundled
+/// one.
+pub(crate) fn month_record_path(db: &Path) -> PathBuf {
+    db.with_extension("month")
 }
 
 /// Size, modification time, inode (0 where unknown) and content fingerprint of a database file.
@@ -175,6 +177,14 @@ impl Geoip {
     /// Record of the DB-IP month of the user copy.
     fn month_path(&self) -> PathBuf {
         month_record_path(&self.user_path)
+    }
+
+    /// Record of the DB-IP month of the database read from `source`, if any.
+    fn month_path_of(&self, source: GeoipSource) -> Option<PathBuf> {
+        match source {
+            GeoipSource::User => Some(self.month_path()),
+            GeoipSource::Bundled => self.bundled_path.as_deref().map(month_record_path),
+        }
     }
 
     fn set_progress(&self, update: GeoipUpdate) {

@@ -4,8 +4,9 @@
 //!   one) compared to the current month (UTC). No usable database is `missing`, an older month is
 //!   `outdated`. The month is the DB-IP month of the file when the application downloaded it
 //!   (recorded next to the user copy, `dbip-country-lite.month`, with the `build_epoch` it
-//!   belongs to), else the month of its `build_epoch`: a file published for November may have
-//!   been built on the last day of October.
+//!   belongs to; next to the bundled copy, the same record written by `scripts/ci/geoip.sh`),
+//!   else the month of its `build_epoch`: a file published for November may have been built on
+//!   the last day of October.
 //! - Online check, only when the user enabled `geoip_check` (off by default) and the local
 //!   check is not `current`: at startup, one `HEAD` request for the file of the current month on
 //!   download.db-ip.com, then one for the previous month when the current one answers 404 (the
@@ -187,19 +188,21 @@ async fn status(State(state): State<Arc<OnlineState>>) -> Result<Json<GeoipFresh
 }
 
 /// Month of the database in use, `None` when no database is usable: the month of its
-/// `build_epoch`, or the recorded DB-IP month of a downloaded user copy when it is later.
+/// `build_epoch`, or the DB-IP month recorded next to it (user copy downloaded by the application,
+/// bundled copy of a release) when it is later.
 fn built_month(state: &OnlineState) -> Option<Month> {
     let (db, info) = state.geoip.current();
     let epoch = db?.build_epoch();
     let built = download::month_of(i64::try_from(epoch).unwrap_or(i64::MAX));
-    let recorded = (info.source == Some(super::GeoipSource::User))
-        .then(|| recorded_month(&state.geoip.month_path(), epoch))
-        .flatten();
+    let recorded = info
+        .source
+        .and_then(|source| state.geoip.month_path_of(source))
+        .and_then(|path| recorded_month(&path, epoch));
     // The later of the two: a record never makes a database look older than its build date.
     Some(recorded.map_or(built, |recorded| recorded.max(built)))
 }
 
-/// Contents of the month record of the user copy.
+/// Contents of the month record of a database.
 #[derive(Debug, Serialize, Deserialize)]
 struct MonthRecord {
     /// DB-IP month of the file downloaded (`YYYY-MM`).

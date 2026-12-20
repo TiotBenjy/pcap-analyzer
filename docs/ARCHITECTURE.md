@@ -315,8 +315,8 @@ jusqu'à un réimport (ADR-013).
   leurs pays (ADR-009).
 - Fraîcheur (`GET /geoip/status`, `netsift-api-online/src/geoip/freshness.rs`, ADR-026) : vérification locale, sans
   réseau, du mois de la base utilisée (copie utilisateur, sinon bundle) contre le mois courant UTC : mois DB-IP
-  du dernier téléchargement (`<données>/geoip/dbip-country-lite.month`) tant qu'il correspond au fichier
-  installé, sinon mois du `build_epoch` ; base absente ou illisible -> bandeau « Télécharger », mois antérieur
+  du dernier téléchargement (`<données>/geoip/dbip-country-lite.month`, ou celui écrit à côté de la base du bundle
+  par `scripts/ci/geoip.sh`) tant qu'il correspond au fichier, sinon mois du `build_epoch` ; base absente ou illisible -> bandeau « Télécharger », mois antérieur
   -> « Mettre à jour » (bandeau `geoip`, masqué jusqu'au mois suivant, qui lance le téléchargement d'ADR-015 ;
   masqué aussi par le serveur quand un téléchargement n'apporte rien de plus récent). Rien en `--read-only`.
 - Vérification en ligne au démarrage (ADR-025, ADR-026) : si l'utilisateur l'a activée dans « Paramètres > En ligne »

@@ -30,6 +30,7 @@ bash scripts/check-version.sh >/dev/null
 bash scripts/tests/check-version.sh
 bash scripts/tests/release.sh
 bash scripts/tests/cache.sh
+bash scripts/tests/geoip.sh
 echo "== rustfmt =="
 cargo fmt --all --check
 echo "== clippy =="

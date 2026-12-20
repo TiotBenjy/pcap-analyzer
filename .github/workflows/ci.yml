@@ -37,6 +37,7 @@ jobs:
       - run: bash scripts/tests/check-version.sh
       - run: bash scripts/tests/release.sh
       - run: bash scripts/tests/cache.sh
+      - run: bash scripts/tests/geoip.sh
       # shellcheck est préinstallé sur les runners Ubuntu ; PowerShell 7 aussi (tests de ./x.ps1 clean
       # dans scripts/tests/cache.sh, sautés dans le conteneur du gate local qui n'en a pas).
       - name: shellcheck (x.sh et tous les scripts de scripts/, docker/entrypoint.sh)

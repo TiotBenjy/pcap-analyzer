@@ -26,6 +26,7 @@ ui/test-results
 
 # GeoIP téléchargé
 apps/desktop/resources/geoip/*.mmdb
+apps/desktop/resources/geoip/*.month
 /.data/geoip
 
 # Divers

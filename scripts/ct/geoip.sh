@@ -5,6 +5,8 @@
 # Destination : <data_dir>/geoip/dbip-country-lite.mmdb, l'emplacement par défaut lu par
 # l'import (`netsift_geo::default_path`) ; data_dir = .data en dev (NETSIFT_DATA_DIR pour changer).
 set -euo pipefail
+# shellcheck source=scripts/lib/geoip.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/geoip.sh"
 DEST="${NETSIFT_DATA_DIR:-.data}/geoip"; mkdir -p "$DEST"
 FINAL="$DEST/dbip-country-lite.mmdb"
 TMP="$(mktemp -d "$DEST/.download.XXXXXX")"
@@ -27,6 +29,9 @@ for YM in "$(date +%Y-%m)" "$(date -d "$(date +%Y-%m-15) -1 month" +%Y-%m)"; do
     # Remplacement atomique : un import en cours ne lit jamais un fichier partiel.
     mv -f "$TMP/db.mmdb" "$FINAL"
     echo ">> Base GeoIP : $FINAL"
+    # Mois DB-IP, comme après un téléchargement depuis l'application ; `./x.sh desktop` le copie
+    # dans le bundle avec la base.
+    geoip_write_month "$FINAL" "$YM" || echo "Mois de la base non enregistré (build_epoch illisible)." >&2
     exit 0
   fi
 done

@@ -23,7 +23,9 @@ passerelles d'un réseau local, et les clients qui les découvrent.
 
 - Datagrammes UDP dont le port source **ou** destination est 1900 (multicast `239.255.255.250`,
   `ff02::c`, `ff05::c`, ou unicast pour les réponses). Une réponse émise depuis un autre port que 1900
-  vers un port éphémère n'est pas reconnue (rare ; documenté comme limite). À l'inverse, tout autre
+  vers un port éphémère est reconnue par son contenu (P7.8) : ligne d'état `HTTP/1.x` (comparée avant
+  toute lecture, le reste du trafic UDP ne coûte qu'une comparaison) et en-têtes `ST` et `USN` ; un autre
+  message hors du port 1900 (`NOTIFY`, réponse sans `ST` ou `USN`) est ignoré. À l'inverse, tout autre
   trafic UDP qui utilise le port 1900 (port éphémère tiré au hasard, sonde, réflexion) est enregistré
   comme message `invalid` : c'est voulu (un balayage du port SSDP se voit), mais ces messages comptent
   dans le total.
@@ -66,7 +68,7 @@ passerelles d'un réseau local, et les clients qui les découvrent.
   `(kind, nts, ts)` pour le filtre de type et les compteurs, `(target, ts)`, `(software, ts)`
   (colonne `software` = `SERVER`, sinon `USER-AGENT`), `(src_ip, ts)` pour les classements,
   `(uuid, src_ip, ts)` et `(uuid, src_ip, target)` pour le détail
-  d'un appareil ; `ssdp_devices (message_count)` pour l'ordre de la liste et `(first_ts, last_ts)` pour
+  d'un appareil ; `ssdp_devices (message_count, uuid || ' ' || ip)` pour l'ordre de la liste (migration 3902) et `(first_ts, last_ts)` pour
   la plage.
 
 ### API (`crates/netsift-api-local/src/ssdp.rs`)
@@ -74,7 +76,7 @@ passerelles d'un réseau local, et les clients qui les découvrent.
 | Méthode | Route | Réponse |
 |---|---|---|
 | GET | `/sessions/{id}/ssdp/stats` | `SsdpStats` : compteurs par type (`notify`, `alive`, `byebye`, `update`, `search`, `response`, `invalid`), `devices`, `senders`, top 10 des cibles (`NT` / `ST`), des logiciels (`SERVER`, sinon `USER-AGENT`) et des émetteurs (`Endpoint`) |
-| GET | `/sessions/{id}/ssdp/devices?q=&limit=&cursor=` | `Page<SsdpDeviceInfo>` : appareils par nombre de messages décroissant (keyset `(message_count, rowid)`), avec leurs cibles distinctes (au plus 16) ; `q` cherche dans l'UUID, l'adresse, le type, `SERVER`, `LOCATION` |
+| GET | `/sessions/{id}/ssdp/devices?q=&limit=&cursor=` | `Page<SsdpDeviceInfo>` : appareils par nombre de messages décroissant puis par clé (keyset `(message_count, uuid || ' ' || ip)`, P7.8 : un ordre stable d'un import à l'autre à nombre égal, le `rowid` dépendant des shards), avec leurs cibles distinctes (au plus 16) ; `q` cherche dans l'UUID, l'adresse, le type, `SERVER`, `LOCATION` |
 | GET | `/sessions/{id}/ssdp/messages?kind=&nts=&q=&uuid=&src=&target=&limit=&cursor=` | `Page<SsdpMessageInfo>` : messages par horodatage croissant (keyset `(ts, id)`), message brut compris ; `q` cherche dans la cible, l'USN, `SERVER`, `USER-AGENT`, `LOCATION` |
 
 Valeurs invalides de `kind` / `nts` / `src` : 400 problem+json. `total_estimate` est le compte exact
@@ -173,4 +175,3 @@ dans la plage » avec « Effacer la plage »).
   développement) : `/stats` 182 ms sur la session, 8 ms sur 1 h, 194 ms sur la moitié de la session ;
   page de messages 2 à 13 ms ; filtre de type avec recherche 72 ms au pire ; page d'appareils avec leurs
   cibles 11 ms. Chaque agrégat lit un index couvrant (`stats_queries_read_indexes_only`).
-- Limite : une réponse émise depuis un port autre que 1900 vers un port éphémère n'est pas vue.

@@ -294,3 +294,24 @@ fn showcase_records_snapshot() {
     let (packets, _) = showcase();
     insta::assert_snapshot!(render(&records(&packets)));
 }
+
+#[test]
+fn a_response_from_another_port_is_recognized_by_its_content() {
+    let mut sc = Scenario::new();
+    let ws = netsift_fixtures::scenarios::hosts::workstation();
+    let tv = ssdp::tv();
+    // Search to the group, answered from an ephemeral port of the device.
+    let search = ssdp::search("239.255.255.250:1900", ssdp::ALL, 3, "Agent/1");
+    sc.udp(ws, ssdp::ssdp_hosts::multicast_v4(), 50_000, 1900, search.as_bytes());
+    sc.udp(tv.host, ws, 49_152, 50_000, tv.response(ssdp::ROOT_DEVICE).as_bytes());
+    // Not SSDP: another HTTP-like datagram without ST / USN, and a NOTIFY off port 1900.
+    sc.udp(tv.host, ws, 49_152, 50_000, b"HTTP/1.1 200 OK\r\nServer: x\r\n\r\n");
+    sc.udp(tv.host, ws, 49_152, 50_000, tv.notify(ssdp::ROOT_DEVICE, "ssdp:alive").as_bytes());
+    let recs = records(sc.packets());
+    let kinds: Vec<_> = recs.iter().map(|r| (r.message.kind, r.src.port)).collect();
+    assert_eq!(
+        kinds,
+        vec![(SsdpKind::Search, 50_000), (SsdpKind::Response, 49_152)]
+    );
+    assert_eq!(recs[1].message.uuid.as_deref(), Some(tv.uuid));
+}

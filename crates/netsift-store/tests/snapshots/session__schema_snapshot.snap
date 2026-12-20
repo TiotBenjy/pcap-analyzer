@@ -2234,7 +2234,7 @@ CREATE TABLE ssdp_devices (
 );
 
 -- index ssdp_devices_count
-CREATE INDEX ssdp_devices_count ON ssdp_devices (message_count);
+CREATE INDEX ssdp_devices_count ON ssdp_devices (message_count, (uuid || ' ' || ip));
 
 -- index ssdp_devices_span
 CREATE INDEX ssdp_devices_span ON ssdp_devices (first_ts, last_ts);

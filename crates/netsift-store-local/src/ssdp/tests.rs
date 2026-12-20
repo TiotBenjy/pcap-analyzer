@@ -669,3 +669,43 @@ fn reflection_timings() {
         });
     }
 }
+
+#[test]
+fn devices_with_equal_counts_keep_one_order_whatever_the_insertion_order() {
+    let order = |uuids: &[&str]| -> Vec<String> {
+        let conn = db();
+        for (i, uuid) in uuids.iter().enumerate() {
+            let last = u8::try_from(10 + i).unwrap();
+            notify(i64::try_from(i).unwrap(), last, uuid, "upnp:rootdevice", "alive")
+                .insert(&conn)
+                .unwrap();
+        }
+        let mut out = Vec::new();
+        let mut request = PageRequest::first(1);
+        loop {
+            let page = devices_page(&conn, None, None, &request).unwrap();
+            out.extend(page.items.iter().map(|d| d.uuid.clone()));
+            match page.next_cursor {
+                Some(c) => request.cursor = Some(c),
+                None => break,
+            }
+        }
+        // The page reads the covering index, not the table order.
+        let plan: String = conn
+            .prepare(
+                "EXPLAIN QUERY PLAN SELECT d.uuid FROM ssdp_devices d \
+                 ORDER BY d.message_count DESC, d.uuid || ' ' || d.ip DESC LIMIT 2",
+            )
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(3))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(plan.contains("ssdp_devices_count"), "{plan}");
+        assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+        out
+    };
+    let a = order(&["aa", "cc", "bb"]);
+    assert_eq!(a, ["cc", "bb", "aa"]);
+    assert_eq!(order(&["bb", "aa", "cc"]), a);
+}

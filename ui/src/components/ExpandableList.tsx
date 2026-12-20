@@ -38,6 +38,8 @@ interface ExpandableListProps<T> {
   onLoadMore: () => void;
   /** Height of the box that scrolls a long list, from 768 px (never below: the list flows). */
   maxHeight?: number;
+  /** Rows expanded when the list appears (the only session of a capture...); later rows start closed. */
+  defaultExpanded?: (item: T, index: number) => boolean;
 }
 
 /**
@@ -58,10 +60,13 @@ export function ExpandableList<T>({
   loadingMore,
   onLoadMore,
   maxHeight = 640,
+  defaultExpanded,
 }: ExpandableListProps<T>) {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState<ReadonlySet<string | number>>(new Set());
+  const [open, setOpen] = useState<ReadonlySet<string | number>>(
+    () => new Set(defaultExpanded === undefined ? [] : items.filter(defaultExpanded).map(getKey)),
+  );
   const baseId = useId();
   const wide = useMediaQuery(MD_QUERY);
   const flow = !wide || (!hasMore && items.length <= FLOW_ROWS);

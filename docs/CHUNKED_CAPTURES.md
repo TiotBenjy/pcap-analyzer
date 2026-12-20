@@ -55,11 +55,21 @@ petit fichier coupé avant son premier bloc complet est signalé illisible (`unr
      un éventuel suffixe de compression (`cap.pcap1.zst`, tcpdump `-z zstd`)
    - tcpdump `-G` avec `-C` (P7.9) : chaque période recommence sa numérotation `-C` à partir du nom
      `strftime`. Dans un dossier, des noms de base de même forme (chiffres masqués : `cap-#.pcap`) dont les
-     fichiers se suivent dans le temps (tous les premiers paquets d'une base avant tous ceux de la suivante)
-     sont les périodes d'une même capture : ils ne forment pas un jeu `-C` chacun mais rejoignent le préfixe
-     commun (comme `-G` seul), ordonnés par premier paquet. Des bases qui s'entrelacent dans le temps
-     (`eth0.pcap*` et `eth1.pcap*`, deux interfaces) restent des jeux `-C` séparés. Limite : deux captures
-     `-C` successives aux noms de même forme (`run1.pcap*` lundi, `run2.pcap*` mardi) sont aussi réunies
+     fichiers se suivent dans le temps sont les périodes d'une même capture : tous les premiers paquets d'une
+     base précèdent tous ceux de la suivante et, quand les derniers paquets sont connus (inventaire avec
+     `full_scan`), aucun n'est postérieur au premier paquet de la base suivante. Elles ne forment pas un jeu
+     `-C` chacune mais rejoignent le préfixe commun (comme `-G` seul), ordonnées par premier paquet. Des bases
+     qui s'entrelacent dans le temps (`eth0.pcap*` et `eth1.pcap*`, deux interfaces) restent des jeux `-C`
+     séparés. Conséquences, comme pour `-G` seul : les membres du jeu réuni n'ont plus de numéro de séquence,
+     donc un fichier supprimé au milieu n'est signalé que par un trou temporel, s'il dépasse le seuil ; un
+     dernier fichier vide ou tronqué (pas encore une capture) part dans les fichiers non groupés. Limites :
+     deux captures `-C` successives aux noms de même forme (`run1.pcap*` lundi, `run2.pcap*` mardi) sont aussi
+     réunies ; sans `full_scan` (import, surveillance d'un dossier), seuls les premiers paquets sont connus,
+     et une série qui commence après le premier paquet du dernier fichier d'une autre série de même forme est
+     prise pour sa période suivante, même si ce fichier continue après (deux interfaces dont l'une reste
+     muette au début). Pendant une surveillance, chaque passage groupe les seuls fichiers fermés depuis le
+     précédent : une période seule y reste un jeu `-C`, plusieurs périodes y sont réunies, et l'ajout
+     accepte l'un comme l'autre.
    - sinon : un groupe par préfixe commun ; à défaut, tout le dossier = un groupe.
    Plusieurs groupes détectés -> l'UI propose de choisir (un groupe = une session) ou de tout fusionner.
 3. **Ordonnancement** dans un groupe : par numéro de séquence s'il existe, sinon par `first_ts`,

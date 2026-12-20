@@ -15,7 +15,7 @@ use netsift_capture::{CaptureError, CaptureInfo, PacketSource, RawPacket, ReadWa
 
 use netsift_engine::{
     APPEND_FAILED_DETAIL, AppendRefusal, AppendReport, CancelToken, EngineError, IngestOptions,
-    IngestReport, append, ingest,
+    IngestReport, append, append_files, ingest,
 };
 use netsift_fixtures::scenarios::{Kind, generate};
 use netsift_fixtures::{Naming, Packet, Scenario, SplitBy, SplitOptions, split_to_dir};
@@ -936,6 +936,65 @@ fn successive_appends_equal_a_single_import() {
             "every step ran"
         );
     }
+}
+
+#[test]
+fn a_watched_time_and_size_rotation_is_appended_pass_after_pass() {
+    // tcpdump -G -C: every period numbers its -C files from its strftime name. A folder watch
+    // appends the files closed since its previous pass: a single period (a -C set) or several
+    // (a common-prefix set), never refused, never a sequence finding across the periods.
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+    let packets = capture();
+    let names = [
+        "cap-1200.pcap",
+        "cap-1200.pcap1",
+        "cap-1200.pcap2",
+        "cap-1201.pcap",
+        "cap-1201.pcap1",
+        "cap-1202.pcap",
+    ];
+    let step = packets.len() / names.len();
+    let dir = tmp.path().join("watched");
+    let files: Vec<PathBuf> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let end = if i + 1 == names.len() {
+                packets.len()
+            } else {
+                (i + 1) * step
+            };
+            file(&dir, name, &packets[i * step..end])
+        })
+        .collect();
+    // First pass: imported like the start of a watch, from a folder of those files only.
+    let start = tmp.path().join("start");
+    copy(&files[..2], &start);
+    let first = import(&catalog, &start, 2);
+    let mut read = first.packets;
+    for pass in [&files[2..5], &files[5..]] {
+        let added = append_files(
+            &catalog,
+            &first.session,
+            &dir,
+            pass,
+            &options(2),
+            &CancelToken::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(added.report.chunks, pass.len());
+        assert!(
+            !added.report.anomaly_kinds.contains_key("missing_sequence")
+                && !added.report.anomaly_kinds.contains_key("sequence_reused"),
+            "{:?}",
+            added.report.anomaly_kinds
+        );
+        read += added.report.packets;
+    }
+    assert_eq!(read, packets.len() as u64);
+    assert_eq!(state(&catalog, &first.session), SessionState::Ready);
 }
 
 #[test]

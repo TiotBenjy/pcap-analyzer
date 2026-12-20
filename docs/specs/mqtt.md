@@ -250,8 +250,14 @@ texte nettoyé). Indice déclaratif, comme les user-agents SIP.
   ne vont plus au moteur dès son premier message compressé (RSV1, non décompressé), ses trames de contrôle
   (dont `close`) restent lues. Ce qui précède (souvent CONNECT et CONNACK, non compressés) est décodé.
 - Trame invalide : les deux sens s'arrêtent (`protocol_errors` + 1), la connexion garde ce qu'elle avait. Trou
-  de réassemblage dans les trames : le sens s'arrête (`gaps` + 1), le découpage WebSocket ne se resynchronise
-  pas.
+  de réassemblage dans les trames (`gaps` + 1, P7.8) : le sens cherche une frontière de trame dans ses 64 segments
+  suivants, le premier décalage à partir duquel le segment est fait de trames valides entières qui commencent un
+  message et finissent le dernier (`websocket::resync_offset` : masquage du sens, opcode connu, bits réservés,
+  longueur sous sa forme la plus courte, contrôle court et entier ; travail borné à 4 en-têtes par octet plus
+  65 536). Un nouveau décodeur repart de là et le moteur MQTT resynchronise ses paquets sur cette charge ; une
+  trame invalide avant le premier message binaire complet signale une fausse frontière : la recherche reprend,
+  sans compter d'erreur de protocole. Sans frontière dans les 64 segments, le sens s'arrête. Un segment coupé
+  au milieu d'une trame n'est pas une frontière.
 - Bornes : têtes et charges en attente de décision imputées au budget de sonde (32 Mio partagés ; têtes
   coupées entre segments et octets du client avant la réponse : un quart au plus) ; plus de 64 Kio du client
   avant la réponse, ou 16 trames du serveur sans CONNECT du client (détection sans sous-protocole) : connexion

@@ -1125,10 +1125,11 @@ fn ws_timings() {
     }
 }
 
-/// A reassembly hole inside the client frames of a followed WebSocket connection: the client
-/// direction stops (counted once in `gaps`), the broker direction goes on.
+/// A reassembly hole inside the client frames of a followed WebSocket connection (counted once in
+/// `gaps`): the client direction resynchronizes on the next segment of whole frames, the broker
+/// direction goes on.
 #[test]
-fn ws_hole_stops_one_direction() {
+fn ws_hole_resynchronizes_on_the_next_frame() {
     let m = Mqtt::V311;
     let mut sc = Scenario::new();
     let mut s = sc.tcp_open(
@@ -1162,16 +1163,77 @@ fn ws_hole_stops_one_direction() {
         panic!("{:?}", out.conns)
     };
     assert_eq!(c.gaps, 1);
-    assert_eq!(c.publish_c2s, 1, "only the PUBLISH before the hole");
+    assert_eq!(c.publish_c2s, 3, "every PUBLISH but the lost one");
     assert_eq!(c.publish_s2c, 2, "the broker direction goes on");
     let topics: Vec<_> = out.topics.iter().filter_map(|t| t.topic.clone()).collect();
-    assert!(topics.contains(&"a/before".to_owned()), "{topics:?}");
-    assert!(
-        !topics.iter().any(|t| t.starts_with("a/after")),
-        "{topics:?}"
-    );
+    for t in ["a/before", "a/after", "a/after2"] {
+        assert!(topics.contains(&t.to_owned()), "{topics:?}");
+    }
+    assert!(!topics.contains(&"a/lost".to_owned()), "{topics:?}");
     assert_eq!(analyzer.probe_bytes, 0);
     assert_eq!(analyzer.ws_head_bytes, 0);
+}
+
+/// A hole inside a large frame: the bytes that end it are skipped, the direction resumes at the
+/// next whole frame; bytes without a frame boundary give nothing.
+#[test]
+fn ws_hole_inside_a_frame_waits_for_a_boundary() {
+    let m = Mqtt::V311;
+    let mut sc = Scenario::new();
+    let mut s = sc.tcp_open(
+        ws_hosts::browser(),
+        mqtt_hosts::broker(),
+        &TcpOptions::new(9001),
+    );
+    s.client_send(&ws::request("/mqtt", "b", &["mqtt"], None));
+    s.server_send(&ws::response(Some("mqtt"), None));
+    s.client_send(&ws::binary(
+        Some([1, 1, 1, 1]),
+        &ConnectSpec::v311("big").encode(),
+    ));
+    s.server_send(&ws::binary(None, &m.connack(false, 0, None)));
+    // One frame of about 4 KiB, three segments of 1460 bytes: the first one is lost.
+    let big = s.client_send(&ws::binary(
+        Some([2, 2, 2, 2]),
+        &m.publish("a/big", &[0x5a; 4000]),
+    ));
+    s.client_send(&ws::binary(Some([3, 3, 3, 3]), &m.publish("a/next", b"3")));
+    s.close();
+    sc.remove_packets(big.start..big.start + 1);
+    let (out, _) = records_with(&sc, &MessagingConfig::default());
+    let [c] = out.conns.as_slice() else {
+        panic!("{:?}", out.conns)
+    };
+    assert_eq!(c.gaps, 1);
+    assert_eq!(c.malformed, 0);
+    let topics: Vec<_> = out.topics.iter().filter_map(|t| t.topic.clone()).collect();
+    assert_eq!(topics, ["a/next"], "{topics:?}");
+
+    // No boundary in what follows the hole: nothing is decoded from noise.
+    let mut sc = Scenario::new();
+    let mut s = sc.tcp_open(
+        ws_hosts::browser(),
+        mqtt_hosts::broker(),
+        &TcpOptions::new(9001),
+    );
+    s.client_send(&ws::request("/mqtt", "b", &["mqtt"], None));
+    s.server_send(&ws::response(Some("mqtt"), None));
+    s.client_send(&ws::binary(
+        Some([1, 1, 1, 1]),
+        &ConnectSpec::v311("noise").encode(),
+    ));
+    s.server_send(&ws::binary(None, &m.connack(false, 0, None)));
+    let lost = s.client_send(&[0x82, 0x00]);
+    for _ in 0..80 {
+        s.client_send(&[0x30, 0x03, 0x00, 0x01, b'x']);
+    }
+    s.close();
+    sc.remove_packets(lost);
+    let (out, _) = records_with(&sc, &MessagingConfig::default());
+    let [c] = out.conns.as_slice() else {
+        panic!("{:?}", out.conns)
+    };
+    assert_eq!((c.gaps, c.publish_c2s), (1, 0), "{c:?}");
 }
 
 /// Detection of a WebSocket without MQTT subprotocol gives up after 16 server frames without

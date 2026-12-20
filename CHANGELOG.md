@@ -3,6 +3,47 @@
 Modifications notables de NetSift, par version. Généré par [git-cliff](https://git-cliff.org)
 à partir des messages de commit (Conventional Commits) : ne pas éditer à la main.
 
+## [0.5.1](https://github.com/TiotBenjy/pcap-analyzer/releases/tag/v0.5.1) - 2026-12-20
+
+### Fonctionnalités
+
+- **detect** : Recognize FTP, mail, SIP, LDAP and SNMP by content off their ports ([a87f8b6](https://github.com/TiotBenjy/pcap-analyzer/commit/a87f8b6c258008c99af5b832f62717d917ff3c39))
+- **tls** : Follow STARTTLS upgrades into the TLS tab ([c0250ca](https://github.com/TiotBenjy/pcap-analyzer/commit/c0250ca72a76155a7f4640680fb0d31b919e2d6f))
+
+### Corrections
+
+- **engine** : Recount the stored objects after an interrupted run ([4ca93ef](https://github.com/TiotBenjy/pcap-analyzer/commit/4ca93efb686e9311888fa1e81cd1c8617014381b))
+- **tls** : Start an upgraded handshake at its first data ([3650a84](https://github.com/TiotBenjy/pcap-analyzer/commit/3650a84c596abc83a8f950f927f31746c60f6f6f))
+- **ui** : Give MQTT and IBM MQ TLS details a null starttls ([9167507](https://github.com/TiotBenjy/pcap-analyzer/commit/91675078dcd3cd81ee06f5f53fc1c7dbcf1f7dd3))
+
+### Performances
+
+- **bench** : Time an append of a small later chunk to the bench session ([7e005ba](https://github.com/TiotBenjy/pcap-analyzer/commit/7e005ba180c83518f8c641e43c980401b173feff))
+- **store** : Run end-of-import steps incrementally after an append ([780dc16](https://github.com/TiotBenjy/pcap-analyzer/commit/780dc1612d20c71e8147a67446bfcdc6ef7d9ed4))
+- **engine** : Defer indexes only for an append of a quarter of the session ([f0d6179](https://github.com/TiotBenjy/pcap-analyzer/commit/f0d6179d5c0d1eeeeabc62a209b445f921dd1cf6))
+- **store** : Bound the DNS name search after an append that adds many hosts ([fe79b5f](https://github.com/TiotBenjy/pcap-analyzer/commit/fe79b5f66251681605e6ee810fd8383f6d42960e))
+- **detect** : Bound pending sniffers in memory and time ([6aa1613](https://github.com/TiotBenjy/pcap-analyzer/commit/6aa16135302c3ab446f977790cf5011574474cea))
+- **detect** : Apply the rules only on data the decision waits for ([0d75e3f](https://github.com/TiotBenjy/pcap-analyzer/commit/0d75e3f6656e2d9845ab3742811be43a5467c11f))
+
+### Documentation
+
+- **perf** : Record incremental appends in ADR-055 and the bench numbers ([9c38362](https://github.com/TiotBenjy/pcap-analyzer/commit/9c383621ffd6144dc323f8d585138061220a0685))
+- Record ADR-056 on recognition by content and STARTTLS ([a10c783](https://github.com/TiotBenjy/pcap-analyzer/commit/a10c78306153cf808bdc7f45ad416ec5d3db646c))
+- Record the bounds of recognition by content ([52dc7ec](https://github.com/TiotBenjy/pcap-analyzer/commit/52dc7ec79d21e41fe93865794298981f633fda10))
+- Correct the cost of recognition by content ([f536fd3](https://github.com/TiotBenjy/pcap-analyzer/commit/f536fd3927165c29389d6c7f0bc4501ab1278f6b))
+- **perf** : Note that saturated detection tables may disagree ([3f6a0ae](https://github.com/TiotBenjy/pcap-analyzer/commit/3f6a0aef469725913fc08b4816efa31e77e268fc))
+
+### Build/CI
+
+- **release** : Build tauri-cli with cargo install on Windows ([311ae8e](https://github.com/TiotBenjy/pcap-analyzer/commit/311ae8e75cd062f9be20f3a2be8555bac28ece84))
+
+### Tests
+
+- **api** : Wait for the catalog entry when a finished watch is read ([78bb8a8](https://github.com/TiotBenjy/pcap-analyzer/commit/78bb8a82b81afc275483c9811f13c1a051d0e434))
+- **fuzz** : Cover content recognition and STARTTLS in lineproto ([a629783](https://github.com/TiotBenjy/pcap-analyzer/commit/a62978318a12745185ea0b4479ee7e0f1cce01ee))
+
+**Comparaison** : [v0.5.0...v0.5.1](https://github.com/TiotBenjy/pcap-analyzer/compare/v0.5.0...v0.5.1)
+
 ## [0.5.0](https://github.com/TiotBenjy/pcap-analyzer/releases/tag/v0.5.0) - 2026-12-19
 
 ### Fonctionnalités

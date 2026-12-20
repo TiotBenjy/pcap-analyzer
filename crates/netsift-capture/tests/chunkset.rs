@@ -658,7 +658,7 @@ fn files_named_like_a_device_are_skipped_on_windows_only() {
         assert_eq!(inv.walk_errors[0].reason, chunkset::DEVICE_NAME);
     } else {
         assert_eq!(found, ["COM1.pcap", "a.pcap"]);
-        assert!(inv.walk_errors.is_empty());
+        assert_eq!(inv.walk_errors.len(), 0);
     }
 }
 

@@ -512,7 +512,7 @@ mod tests {
         std::fs::create_dir_all(&scratch).unwrap();
         std::fs::write(scratch.join(CATALOG_DB), vec![0x5a; 8192]).unwrap();
         let catalog = Catalog::open(data).unwrap();
-        assert!(catalog.list().unwrap().is_empty());
+        assert_eq!(catalog.list().unwrap().len(), 0);
         assert_eq!(
             std::fs::read(scratch.join(CATALOG_DB)).unwrap(),
             vec![0x5a; 8192],

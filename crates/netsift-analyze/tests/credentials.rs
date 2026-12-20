@@ -131,7 +131,7 @@ fn showcase_records() {
 
 #[test]
 fn http_digest_json_logins_and_oauth_tokens() {
-    // Digest (challenge-response, no recovery line), a JSON login, OAuth tokens in JSON and in a
+    // Digest (identity only), a JSON login, OAuth tokens in JSON and in a
     // form-encoded response, and a login form sent without Content-Type.
     let mut sc = Scenario::new();
     let (ws, server) = (hosts::workstation(), hosts::web_server());
@@ -183,6 +183,13 @@ fn http_digest_json_logins_and_oauth_tokens() {
         all.iter()
             .all(|c| c.hashcat_line.is_none() && c.hashcat_mode.is_none())
     );
+    // Digest is an identity only: neither its response nor its nonce is kept (like SIP Digest).
+    let digest = all.iter().find(|c| c.kind == "http-digest").unwrap();
+    assert!(digest.secret.is_none());
+    let debug = format!("{all:?} {:?}", digest.details);
+    for value in [fx::DIGEST_RESPONSE, "dcd98b7102dd2f0e8b11d0f600bfb0c093"] {
+        assert!(!debug.contains(value), "{debug}");
+    }
 }
 
 #[test]

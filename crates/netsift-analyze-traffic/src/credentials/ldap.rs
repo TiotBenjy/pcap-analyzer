@@ -30,9 +30,12 @@ pub(crate) const PORTS: [u16; 2] = [389, 3268];
 /// Largest server message buffered whole: a bind response fits in well under 1 KiB; bigger
 /// messages (search results...) are skipped unparsed, without buffering.
 const MAX_MESSAGE: usize = 4 * 1024;
-/// Largest client message buffered whole: a simple bind is small, a SASL bind carries a Kerberos
-/// ticket (a few KiB with its authorization data).
+/// Largest client `BindRequest` buffered whole: a simple bind is small, a SASL bind carries a
+/// Kerberos ticket (a few KiB with its authorization data). Other client messages keep the
+/// bound of [`MAX_MESSAGE`].
 const MAX_BIND: usize = 16 * 1024;
+/// Tag of a `BindRequest` (`[APPLICATION 0]`, constructed).
+const BIND_REQUEST: u8 = 0x60;
 /// Binds waiting for their response, per flow.
 const MAX_PENDING: usize = 8;
 /// `invalidCredentials` result code.
@@ -44,7 +47,7 @@ const GSS_MECHANISMS: [&str; 3] = ["GSS-SPNEGO", "GSSAPI", "NTLM"];
 
 /// Splits a byte stream into BER `SEQUENCE` messages. `Debug` shows lengths only.
 struct BerStream {
-    /// Largest message parsed.
+    /// Largest `BindRequest` parsed (other messages: [`MAX_MESSAGE`]).
     max: usize,
     buf: Vec<u8>,
     /// Bytes of an oversized message still to skip.
@@ -80,6 +83,25 @@ fn message_len(buf: &[u8]) -> Result<Option<usize>, ()> {
     Ok(Some(2 + n + len))
 }
 
+/// Tag of the protocol operation of the `LDAPMessage` at the start of `buf` (after its message
+/// id): `None` while the bytes are missing, `Some(0)` when the header is not understood.
+fn op_tag(buf: &[u8]) -> Option<u8> {
+    let first = *buf.get(1)?;
+    let header = if first < 0x80 {
+        2
+    } else {
+        2 + usize::from(first & 0x7f)
+    };
+    if *buf.get(header)? != 0x02 {
+        return Some(0);
+    }
+    let id_len = *buf.get(header + 1)?;
+    if id_len >= 0x80 {
+        return Some(0);
+    }
+    buf.get(header + 2 + usize::from(id_len)).copied()
+}
+
 impl fmt::Debug for BerStream {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BerStream")
@@ -101,6 +123,19 @@ impl BerStream {
         }
     }
 
+    /// Whether a message of `total` bytes at the start of the buffer is parsed: up to
+    /// [`MAX_MESSAGE`], or up to [`Self::max`] for a `BindRequest`. `None` while its operation is
+    /// not known yet.
+    fn parsed(&self, total: usize) -> Option<bool> {
+        if total <= MAX_MESSAGE {
+            Some(true)
+        } else if total > self.max {
+            Some(false)
+        } else {
+            op_tag(&self.buf).map(|t| t == BIND_REQUEST)
+        }
+    }
+
     /// Appends `data` and calls `f` on every complete message small enough to parse.
     fn push(&mut self, mut data: &[u8], mut f: impl FnMut(&[u8])) {
         while !data.is_empty() && !self.broken {
@@ -110,8 +145,13 @@ impl BerStream {
                 data = data.get(n..).unwrap_or_default();
                 continue;
             }
-            // Never buffer more than one header plus a bounded message.
-            let room = (self.max + 8).saturating_sub(self.buf.len());
+            // Never buffer more than one header plus a bounded message (a larger bound for a
+            // bind once its operation is known).
+            let limit = match message_len(&self.buf) {
+                Ok(Some(total)) if self.parsed(total) == Some(true) => total.max(MAX_MESSAGE),
+                _ => MAX_MESSAGE,
+            };
+            let room = (limit + 8).saturating_sub(self.buf.len());
             let take = room.min(data.len());
             self.buf
                 .extend_from_slice(data.get(..take).unwrap_or_default());
@@ -124,7 +164,7 @@ impl BerStream {
                         return;
                     }
                     Ok(None) => break,
-                    Ok(Some(total)) if total > self.max => {
+                    Ok(Some(total)) if self.parsed(total) == Some(false) => {
                         // Oversized: drop what is buffered and skip the rest of it.
                         let have = self.buf.len().min(total);
                         self.buf.drain(..have);
@@ -134,7 +174,11 @@ impl BerStream {
                         }
                     }
                     Ok(Some(total)) => {
-                        let Some(msg) = self.buf.get(..total) else {
+                        let Some(msg) = self
+                            .buf
+                            .get(..total)
+                            .filter(|_| self.parsed(total).is_some())
+                        else {
                             break; // Incomplete.
                         };
                         f(msg);
@@ -378,7 +422,10 @@ impl LdapFlow {
                 cred.workstation = auth.workstation.as_deref().map(|w| clip(w, MAX_IDENTITY));
             }
             GssToken::Kerberos(svc) => {
-                cred.domain = Some(svc.realm).filter(|r| !r.is_empty());
+                // The realm of the ticket, not a domain of the client (whose name is encrypted).
+                if !svc.realm.is_empty() {
+                    cred.details.push(("realm".to_owned(), svc.realm));
+                }
                 if !svc.service.is_empty() {
                     cred.details.push(("service".to_owned(), svc.service));
                 }
@@ -442,6 +489,39 @@ mod tests {
             assert!(s.buf.len() <= MAX_MESSAGE + 8);
         }
         assert_eq!(seen, vec![small.to_vec()]);
+    }
+
+    #[test]
+    fn only_a_bind_may_exceed_the_message_bound() {
+        // `LDAPMessage` of `len` content bytes: message id 7, then an operation tagged `op`.
+        let message = |op: u8, len: usize| {
+            let op_len = len - 3 - 4;
+            let mut m = vec![0x30, 0x82];
+            m.extend_from_slice(&u16::try_from(len).unwrap().to_be_bytes());
+            m.extend_from_slice(&[0x02, 0x01, 0x07, op, 0x82]);
+            m.extend_from_slice(&u16::try_from(op_len).unwrap().to_be_bytes());
+            m.extend(std::iter::repeat_n(0u8, op_len));
+            m
+        };
+        let mut s = BerStream::new(MAX_BIND);
+        let mut seen = Vec::new();
+        let search = message(0x63, 10_000);
+        let bind = message(BIND_REQUEST, 10_000);
+        let mut all = search.clone();
+        all.extend_from_slice(&bind);
+        for piece in all.chunks(700) {
+            s.push(piece, |m| {
+                seen.push(m.first().copied().zip(m.get(7).copied()));
+            });
+            assert!(s.buf.len() <= MAX_BIND + 8);
+        }
+        // The search request is skipped, the bind parsed.
+        assert_eq!(seen, [Some((0x30, BIND_REQUEST))]);
+        // A bind beyond `MAX_BIND` is skipped too.
+        let mut s = BerStream::new(MAX_BIND);
+        let mut n = 0;
+        s.push(&message(BIND_REQUEST, MAX_BIND + 10), |_| n += 1);
+        assert_eq!(n, 0);
     }
 
     #[test]

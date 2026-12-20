@@ -311,7 +311,8 @@ pub fn http_ntlm(sc: &mut Scenario, client: Host, server: Host, auth: &SmbNtlm) 
 /// Secrets of the exchanges added by P7.5 to [`credentials_showcase`] (fake values): JSON login
 /// password, OAuth access and refresh tokens, IMAP literal password, APOP digest, read-write SNMP
 /// community. None may be stored outside the secret columns. The Digest response is left out: it
-/// stays in the `Authorization` header, stored as sent and masked by the UI (ADR-057).
+/// is stored nowhere but in the `Authorization` header, stored as sent and masked by the UI
+/// (ADR-057); [`DIGEST_RESPONSE`] checks it is not a credential secret either.
 pub const CHALLENGE_SECRETS: &[&str] = &[
     "json-pw-fixture",
     "at-fixture-3c9e7a1b",

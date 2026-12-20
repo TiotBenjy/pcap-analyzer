@@ -48,16 +48,20 @@ function tokenKey<G extends Group>(group: G, value: string): TokenKey<G> {
 }
 
 /** Details shown in a monospace font (hexadecimal values). */
-const MONO_DETAILS = new Set(['server_challenge', 'nonce']);
+const MONO_DETAILS = new Set(['server_challenge']);
 /** Details whose value is a backend token with a label. */
 const TRANSLATED_DETAILS = new Set(['result', 'access']);
 
-/** Label of a credential type, with the access of an SNMP community (read, write, notification). */
+/**
+ * Label of a credential type, with what tells apart two entries of one exchange: the access of an
+ * SNMP community (read, write, notification), the field of an OAuth token (`refresh_token`).
+ */
 function kindLabel(t: TFunction, c: CredentialInfo): string {
   const kind = t(tokenKey('kind', c.kind), { defaultValue: c.kind });
   const access = c.details.find((d) => d.key === 'access')?.value;
-  if (access === undefined) return kind;
-  return t('views.credentials.withAccess', { kind, access: t(tokenKey('access', access), { defaultValue: access }) });
+  const field = c.details.find((d) => d.key === 'token_field')?.value;
+  const qualifier = access === undefined ? field : t(tokenKey('access', access), { defaultValue: access });
+  return qualifier === undefined ? kind : t('views.credentials.qualified', { kind, qualifier });
 }
 
 const SELECT_CLASS = 'h-8 w-full min-w-0 rounded-md border border-line bg-surface px-2 text-body sm:w-auto sm:max-w-64';

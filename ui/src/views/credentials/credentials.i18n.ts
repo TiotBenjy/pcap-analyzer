@@ -65,7 +65,7 @@ export const credentialsEn = {
     ldap: 'Simple bind',
     snmp: 'Community string',
   },
-  withAccess: '{{kind}} ({{access}})',
+  qualified: '{{kind}} ({{qualifier}})',
   access: {
     read: 'read',
     write: 'write',
@@ -120,7 +120,7 @@ export const credentialsEn = {
     server_challenge: 'Server challenge',
     dialect: 'Dialect',
     access: 'Access',
-    nonce: 'Server nonce',
+    realm: 'Realm',
     token_field: 'Token field',
     token_type: 'Token type',
     scope: 'Scope',
@@ -212,7 +212,7 @@ export const credentialsFr: Widen<typeof credentialsEn> = {
     ldap: 'Bind simple',
     snmp: 'Communauté',
   },
-  withAccess: '{{kind}} ({{access}})',
+  qualified: '{{kind}} ({{qualifier}})',
   access: {
     read: 'lecture',
     write: 'écriture',
@@ -266,7 +266,7 @@ export const credentialsFr: Widen<typeof credentialsEn> = {
     secret_field: 'Champ de mot de passe',
     server_challenge: 'Défi du serveur',
     access: 'Accès',
-    nonce: 'Nonce du serveur',
+    realm: 'Realm',
     token_field: 'Champ du jeton',
     token_type: 'Type de jeton',
     scope: 'Portée',
@@ -312,4 +312,4 @@ export const texts = defineTexts(
 );
 
 /** Words spelled the same in French (i18n.test.ts). */
-export const sameInFrench = ['notification'];
+export const sameInFrench = ['notification', 'realm'];

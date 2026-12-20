@@ -126,12 +126,12 @@ h2.h1,h3.h2,h4.h3{break-after:avoid}
 <p>Des connexions chiffrées ont utilisé des algorithmes faibles (RC4 ou 3DES par exemple) qui protègent mal les données.</p>
 </article>
 <article class="finding medium compact">
-<div class="finding-head"><span class="badge medium">Moyenne</span><h4 class="finding-title">Empreintes de mots de passe cassables hors ligne</h4><span class="total">8 identifiants</span></div>
-<p>Des échanges d&#39;authentification (NTLM, Digest…) ont été capturés : on peut tenter d&#39;en retrouver les mots de passe.</p>
-</article>
-<article class="finding medium compact">
 <div class="finding-head"><span class="badge medium">Moyenne</span><h4 class="finding-title">Versions de TLS obsolètes</h4><span class="total">8 sessions TLS</span></div>
 <p>Des connexions chiffrées ont utilisé d&#39;anciennes versions de TLS ou SSL, aux faiblesses connues.</p>
+</article>
+<article class="finding medium compact">
+<div class="finding-head"><span class="badge medium">Moyenne</span><h4 class="finding-title">Empreintes de mots de passe cassables hors ligne</h4><span class="total">7 identifiants</span></div>
+<p>Des échanges d&#39;authentification (NTLM par exemple) ont été capturés : un attaquant pourrait tenter d&#39;en retrouver les mots de passe.</p>
 </article>
 <article class="finding medium compact">
 <div class="finding-head"><span class="badge medium">Moyenne</span><h4 class="finding-title">Broker MQTT sans authentification</h4><span class="total">2 connexions</span></div>
@@ -169,7 +169,7 @@ h2.h1,h3.h2,h4.h3{break-after:avoid}
 </section>
 <section class="s1">
 <h2 class="h1" id="recommendations">Recommandations</h2>
-<ul><li>Changer les mots de passe exposés et remplacer ces protocoles par des versions chiffrées (SFTP, HTTPS, IMAPS…).</li><li>Remplacer Telnet par SSH et FTP par SFTP ou FTPS ; activer TLS sur les canaux IBM MQ.</li><li>Retirer les suites de chiffrement faibles de la configuration des serveurs.</li><li>Imposer des mots de passe robustes, préférer Kerberos, désactiver NTLMv1 et LM.</li><li>Désactiver SSL 3.0, TLS 1.0 et TLS 1.1 sur les serveurs concernés et exiger TLS 1.2 ou plus.</li><li>Exiger une authentification sur le broker et chiffrer les connexions (MQTT sur TLS).</li><li>Désactiver ou restreindre les canaux SYSTEM.* (règles d&#39;authentification de canal) et utiliser des canaux dédiés.</li><li>Analyser ces fichiers dans un environnement isolé et vérifier les machines qui les ont reçus.</li><li>Vérifier les machines derrière ces adresses MAC et activer l&#39;inspection ARP dynamique sur les commutateurs.</li><li>Bloquer la source, restreindre SIP aux correspondants connus et vérifier les comptes téléphoniques.</li><li>Garder les passerelles MQTT-SN sur un réseau fermé (ou derrière un VPN) et filtrer leurs ports au pare-feu.</li><li>Renouveler les certificats concernés auprès d&#39;une autorité de confiance, avec des clés d&#39;au moins 2048 bits (RSA).</li><li>Vérifier que chacun de ces services est attendu et documenté ; fermer les autres.</li><li>Conserver cette capture et ce rapport : ils servent de base à toute investigation ultérieure.</li></ul>
+<ul><li>Changer les mots de passe exposés et remplacer ces protocoles par des versions chiffrées (SFTP, HTTPS, IMAPS…).</li><li>Remplacer Telnet par SSH et FTP par SFTP ou FTPS ; activer TLS sur les canaux IBM MQ.</li><li>Retirer les suites de chiffrement faibles de la configuration des serveurs.</li><li>Désactiver SSL 3.0, TLS 1.0 et TLS 1.1 sur les serveurs concernés et exiger TLS 1.2 ou plus.</li><li>Imposer des mots de passe robustes, préférer Kerberos, désactiver NTLMv1 et LM.</li><li>Exiger une authentification sur le broker et chiffrer les connexions (MQTT sur TLS).</li><li>Désactiver ou restreindre les canaux SYSTEM.* (règles d&#39;authentification de canal) et utiliser des canaux dédiés.</li><li>Analyser ces fichiers dans un environnement isolé et vérifier les machines qui les ont reçus.</li><li>Vérifier les machines derrière ces adresses MAC et activer l&#39;inspection ARP dynamique sur les commutateurs.</li><li>Bloquer la source, restreindre SIP aux correspondants connus et vérifier les comptes téléphoniques.</li><li>Garder les passerelles MQTT-SN sur un réseau fermé (ou derrière un VPN) et filtrer leurs ports au pare-feu.</li><li>Renouveler les certificats concernés auprès d&#39;une autorité de confiance, avec des clés d&#39;au moins 2048 bits (RSA).</li><li>Vérifier que chacun de ces services est attendu et documenté ; fermer les autres.</li><li>Conserver cette capture et ce rapport : ils servent de base à toute investigation ultérieure.</li></ul>
 </section>
 </main>
 <footer>Généré hors ligne par NetSift à partir d&#39;une capture réseau. Peut contenir des informations sensibles. NetSift test</footer>

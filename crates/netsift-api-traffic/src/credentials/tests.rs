@@ -131,8 +131,9 @@ async fn list_stats_and_paths_carry_no_secret() {
     assert_eq!(stats["analyzed"], true);
     assert_eq!(stats["total"], 24);
     assert_eq!(stats["plaintext"], 15);
-    assert_eq!(stats["recoverable"], 5);
-    assert_eq!(stats["metadata_only"], 4);
+    // Digest is an identity only (metadata), like SIP Digest.
+    assert_eq!(stats["recoverable"], 4);
+    assert_eq!(stats["metadata_only"], 5);
     assert_eq!(stats["handshakes"], 0);
     let modes: Vec<u64> = stats["hashcat_modes"]
         .as_array()
@@ -163,7 +164,7 @@ async fn list_stats_and_paths_carry_no_secret() {
     assert_eq!(smtp["items"].as_array().unwrap().len(), 5);
     let (_, rec) = env.get(&format!("{base}?state=recoverable&limit=1")).await;
     assert_eq!(rec["items"].as_array().unwrap().len(), 1);
-    assert_eq!(rec["total_estimate"], 5);
+    assert_eq!(rec["total_estimate"], 4);
     // A community used to write is its own entry, next to its read entry.
     let (_, snmp) = env.get(&format!("{base}?protocol=snmp")).await;
     let mut access: Vec<String> = snmp["items"]

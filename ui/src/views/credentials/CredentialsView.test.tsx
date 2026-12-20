@@ -128,7 +128,7 @@ it('lists collapsed cards with masked secrets and the summary figures', async ()
   expect(document.body.textContent ?? '').not.toContain(SECRET);
 });
 
-it('tells a write community from a read one and labels the challenge-response details', async () => {
+it('qualifies a write community and an OAuth token, and shows a Digest realm apart from the login', async () => {
   const write = cred({
     id: 'd'.repeat(64),
     protocol: 'snmp',
@@ -139,30 +139,43 @@ it('tells a write community from a read one and labels the challenge-response de
       { key: 'access', value: 'write' },
     ],
   });
+  const refresh = cred({
+    id: 'f'.repeat(64),
+    protocol: 'http',
+    kind: 'oauth-token',
+    username: null,
+    details: [
+      { key: 'token_field', value: 'refresh_token' },
+      { key: 'token_type', value: 'Bearer' },
+    ],
+  });
   const digest = cred({
     id: 'e'.repeat(64),
     protocol: 'http',
     kind: 'http-digest',
-    secret_state: 'recoverable',
-    domain: 'intranet@example.test',
+    secret_state: 'metadata-only',
+    has_secret: false,
     username: 'webadmin',
     details: [
+      { key: 'realm', value: 'intranet@example.test' },
       { key: 'algorithm', value: 'MD5' },
-      { key: 'nonce', value: 'dcd98b7102dd2f0e' },
     ],
   });
-  vi.mocked(credApi.listCredentials).mockResolvedValue(page([write, digest]));
-  vi.mocked(credApi.getCredential).mockResolvedValue({ info: digest, secret: 'd1e5f0a0', hashcat_line: null });
+  vi.mocked(credApi.listCredentials).mockResolvedValue(page([write, refresh, digest]));
+  vi.mocked(credApi.getCredential).mockResolvedValue({ info: digest, secret: null, hashcat_line: null });
   const user = setupUser();
   renderApp(`/sessions/${ID}/credentials`);
   const list = await screen.findByRole('list', { name: 'Credentials' });
   expect(within(list).getByText('Community string (write)')).toBeInTheDocument();
+  expect(within(list).getByText('OAuth token (refresh_token)')).toBeInTheDocument();
+  // The realm is not a domain: the login is the user alone.
+  expect(within(list).getByText('webadmin')).toBeInTheDocument();
+  expect(within(list).queryByText('intranet@example.test\\webadmin')).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Show details of HTTP Digest authentication' }));
-  await screen.findByText('Server nonce');
+  await screen.findByText('Realm');
+  expect(screen.getByText('intranet@example.test')).toBeInTheDocument();
   expect(screen.getByText('Algorithm')).toBeInTheDocument();
-  expect(screen.getByText('dcd98b7102dd2f0e')).toHaveClass('font-mono');
-  // A challenge-response is masked like any secret, and has no export line.
-  expect(document.body.textContent ?? '').not.toContain('d1e5f0a0');
+  expect(screen.getByText('Only metadata was observed: no secret to recover.')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Export hashcat line' })).toBeNull();
 });
 

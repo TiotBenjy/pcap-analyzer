@@ -554,7 +554,10 @@ impl LineFlow {
                     ts,
                     SecretState::MetadataOnly,
                 );
-                cred.domain = Some(svc.realm).filter(|r| !r.is_empty());
+                // The realm of the ticket, not a domain of the client (whose name is encrypted).
+                if !svc.realm.is_empty() {
+                    cred.details.push(("realm".to_owned(), svc.realm));
+                }
                 cred.details
                     .push(("mechanism".to_owned(), sasl.mech.label().to_owned()));
                 if !svc.service.is_empty() {

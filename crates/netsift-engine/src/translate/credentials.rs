@@ -5,10 +5,11 @@ use netsift_analyze::Credential;
 use netsift_store::credentials::CredentialRow;
 use sha2::{Digest, Sha256};
 
-/// Details that tell apart credentials otherwise identical, folded separately: the `access` of
-/// an SNMP community (`read`, `write`, `notify`), so that a `SetRequest` is not hidden behind the
-/// `GetRequest` entry of the same community (P7.5).
-const FOLD_DETAILS: &[&str] = &["access"];
+/// Details that tell apart credentials otherwise identical, folded separately (P7.5): the
+/// `access` of an SNMP community (`read`, `write`, `notify`), so that a `SetRequest` is not
+/// hidden behind the `GetRequest` entry of the same community; the `realm` of an HTTP Digest
+/// or Kerberos identity (one entry per user, realm and server, like SIP Digest).
+const FOLD_DETAILS: &[&str] = &["access", "realm"];
 
 /// SHA-256 over the identifying fields, each length-prefixed (no separator ambiguity): protocol,
 /// kind, client IP, server IP and port, user, domain, secret, hashcat line, then the values of

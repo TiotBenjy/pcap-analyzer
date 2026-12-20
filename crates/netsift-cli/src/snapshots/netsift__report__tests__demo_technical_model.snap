@@ -773,181 +773,6 @@ expression: report
       ]
     },
     {
-      "rule": "crackable-hashes",
-      "severity": "medium",
-      "total": 8,
-      "evidence": [
-        {
-          "frame": null,
-          "flow": 3706,
-          "ts_ns": 1700000007005500000,
-          "source": "192.168.1.71:49318",
-          "target": "192.168.1.73:445",
-          "facts": [
-            {
-              "key": "protocol",
-              "value": "smb"
-            },
-            {
-              "key": "kind",
-              "value": "ntlmv2"
-            },
-            {
-              "key": "user",
-              "value": "jdoe"
-            }
-          ]
-        },
-        {
-          "frame": null,
-          "flow": 5255,
-          "ts_ns": 1700000008123000000,
-          "source": "192.168.1.72:49319",
-          "target": "192.168.1.73:445",
-          "facts": [
-            {
-              "key": "protocol",
-              "value": "smb"
-            },
-            {
-              "key": "kind",
-              "value": "ntlmv2"
-            },
-            {
-              "key": "user",
-              "value": "mlopez"
-            }
-          ]
-        },
-        {
-          "frame": null,
-          "flow": 26042,
-          "ts_ns": 1700000800855000000,
-          "source": "192.168.1.10:49469",
-          "target": "192.168.1.20:445",
-          "facts": [
-            {
-              "key": "protocol",
-              "value": "smb"
-            },
-            {
-              "key": "kind",
-              "value": "ntlmv2"
-            },
-            {
-              "key": "user",
-              "value": "jdoe"
-            }
-          ]
-        },
-        {
-          "frame": null,
-          "flow": 26138,
-          "ts_ns": 1700000800903000000,
-          "source": "192.168.1.11:49481",
-          "target": "192.168.1.80:80",
-          "facts": [
-            {
-              "key": "protocol",
-              "value": "http"
-            },
-            {
-              "key": "kind",
-              "value": "ntlmv2"
-            },
-            {
-              "key": "user",
-              "value": "mmartin"
-            }
-          ]
-        },
-        {
-          "frame": null,
-          "flow": 26156,
-          "ts_ns": 1700000800912000000,
-          "source": "192.168.1.11:49482",
-          "target": "192.168.1.20:445",
-          "facts": [
-            {
-              "key": "protocol",
-              "value": "smb"
-            },
-            {
-              "key": "kind",
-              "value": "ntlmv1"
-            },
-            {
-              "key": "user",
-              "value": "svc_backup"
-            }
-          ]
-        },
-        {
-          "frame": null,
-          "flow": 26222,
-          "ts_ns": 1700000800946000000,
-          "source": "192.168.1.11:49485",
-          "target": "192.168.1.25:587",
-          "facts": [
-            {
-              "key": "protocol",
-              "value": "smtp"
-            },
-            {
-              "key": "kind",
-              "value": "mail"
-            },
-            {
-              "key": "user",
-              "value": "carol"
-            }
-          ]
-        },
-        {
-          "frame": null,
-          "flow": 26294,
-          "ts_ns": 1700000800979000000,
-          "source": "192.168.1.10:49489",
-          "target": "192.168.1.80:80",
-          "facts": [
-            {
-              "key": "protocol",
-              "value": "http"
-            },
-            {
-              "key": "kind",
-              "value": "http-digest"
-            },
-            {
-              "key": "user",
-              "value": "webadmin"
-            }
-          ]
-        },
-        {
-          "frame": null,
-          "flow": 26426,
-          "ts_ns": 1700000801044000000,
-          "source": "192.168.1.11:49496",
-          "target": "192.168.1.25:110",
-          "facts": [
-            {
-              "key": "protocol",
-              "value": "pop3"
-            },
-            {
-              "key": "kind",
-              "value": "mail"
-            },
-            {
-              "key": "user",
-              "value": "frank"
-            }
-          ]
-        }
-      ]
-    },
-    {
       "rule": "obsolete-tls",
       "severity": "medium",
       "total": 8,
@@ -1085,6 +910,160 @@ expression: report
             {
               "key": "version",
               "value": "TLS 1.0"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "rule": "crackable-hashes",
+      "severity": "medium",
+      "total": 7,
+      "evidence": [
+        {
+          "frame": null,
+          "flow": 3706,
+          "ts_ns": 1700000007005500000,
+          "source": "192.168.1.71:49318",
+          "target": "192.168.1.73:445",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "smb"
+            },
+            {
+              "key": "kind",
+              "value": "ntlmv2"
+            },
+            {
+              "key": "user",
+              "value": "jdoe"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 5255,
+          "ts_ns": 1700000008123000000,
+          "source": "192.168.1.72:49319",
+          "target": "192.168.1.73:445",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "smb"
+            },
+            {
+              "key": "kind",
+              "value": "ntlmv2"
+            },
+            {
+              "key": "user",
+              "value": "mlopez"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 26042,
+          "ts_ns": 1700000800855000000,
+          "source": "192.168.1.10:49469",
+          "target": "192.168.1.20:445",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "smb"
+            },
+            {
+              "key": "kind",
+              "value": "ntlmv2"
+            },
+            {
+              "key": "user",
+              "value": "jdoe"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 26138,
+          "ts_ns": 1700000800903000000,
+          "source": "192.168.1.11:49481",
+          "target": "192.168.1.80:80",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "http"
+            },
+            {
+              "key": "kind",
+              "value": "ntlmv2"
+            },
+            {
+              "key": "user",
+              "value": "mmartin"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 26156,
+          "ts_ns": 1700000800912000000,
+          "source": "192.168.1.11:49482",
+          "target": "192.168.1.20:445",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "smb"
+            },
+            {
+              "key": "kind",
+              "value": "ntlmv1"
+            },
+            {
+              "key": "user",
+              "value": "svc_backup"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 26222,
+          "ts_ns": 1700000800946000000,
+          "source": "192.168.1.11:49485",
+          "target": "192.168.1.25:587",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "smtp"
+            },
+            {
+              "key": "kind",
+              "value": "mail"
+            },
+            {
+              "key": "user",
+              "value": "carol"
+            }
+          ]
+        },
+        {
+          "frame": null,
+          "flow": 26426,
+          "ts_ns": 1700000801044000000,
+          "source": "192.168.1.11:49496",
+          "target": "192.168.1.25:110",
+          "facts": [
+            {
+              "key": "protocol",
+              "value": "pop3"
+            },
+            {
+              "key": "kind",
+              "value": "mail"
+            },
+            {
+              "key": "user",
+              "value": "frank"
             }
           ]
         }
@@ -4106,7 +4085,7 @@ expression: report
   "credentials": {
     "total": 87,
     "plaintext": 68,
-    "recoverable": 8,
+    "recoverable": 7,
     "by_protocol": [
       {
         "label": "mqtt",

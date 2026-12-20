@@ -5,9 +5,11 @@
 //!
 //! - [`text`]: bounded line splitting, bounded strings, base64.
 //! - [`token`]: tokens sent where a user name is expected.
+//! - [`uri`]: secrets of URIs and parameter lists masked before storage.
 
 pub mod text;
 pub mod token;
+pub mod uri;
 
 use std::fmt;
 

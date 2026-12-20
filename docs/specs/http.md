@@ -18,19 +18,38 @@ Analyseur `http` sur le flux TCP réassemblé (détection par contenu, pas seule
   (magic) et par en-tête, les deux conservés.
 - Émet `WebRecord::Credential` pour Authorization Basic et formulaires (champs `pass`, `pwd`, `password`...),
   utilisé par l'onglet Credentials.
-- Secrets des URI masqués **avant stockage** (P7.1, ADR-057, `http::redact`) : dans la cible de la requête
-  (`uri`, `query` et leur index FTS), dans les valeurs des en-têtes `Referer`, `Location` et
-  `Content-Location` (`http_headers`, `referer`), et dans l'aperçu d'un corps de requête
-  `application/x-www-form-urlencoded`, la valeur d'un paramètre sensible de la query ou du fragment devient
-  `<masked>` ; le nom du paramètre reste visible (`/login?user=bob&password=<masked>`), le chemin n'est jamais
-  touché. Paramètre sensible (nom décodé, sans casse) : égal à `access_key`, `accesskey`, `auth`,
-  `authorization`, `key`, `otp`, `pass`, `passphrase`, `pin`, `private_key`, `pw`, `pwd`, `pword`, `secret`,
-  `sid`, `sig` ou `ticket`, ou contenant `api-key`, `api_key`, `apikey`, `jwt`, `mot_de_passe`, `motdepasse`,
-  `passwd`, `passwort`, `password`, `secret`, `sessid`, `session`, `signature` ou `token`. Les identifiants
-  sont lus avant le masquage : un mot de passe passé en query ou en formulaire reste dans Credentials (masqué
-  par défaut dans l'UI). Les en-têtes `Authorization` et `Cookie` restent stockés tels quels, masqués par
-  défaut à l'affichage. Sessions importées avant P7.1 : rien n'est réécrit, il faut les réimporter pour
-  masquer leurs URI.
+- Secrets des URI masqués **avant stockage** (P7.1, ADR-057, `netsift_analyze_core::credential::uri`, appliqué
+  par `http::redact`) : dans la cible de la requête (`uri`, `query` et leur index FTS), dans les valeurs des
+  en-têtes `Referer`, `Location` et `Content-Location` et de tout autre en-tête dont la valeur contient `?`, `#`
+  ou `://` (`Refresh`, `Link`, `X-Original-URL`, `X-Rewrite-URL`, `Destination`...), sauf `Authorization`,
+  `Proxy-Authorization`, `Cookie` et `Set-Cookie` (`http_headers`, `referer`, et leur index FTS), et dans
+  l'aperçu d'un corps de requête `application/x-www-form-urlencoded`, sont masqués :
+  - le mot de passe de l'autorité : ce qui suit le premier `:` des informations d'utilisateur, jusqu'au dernier
+    `@` (`http://bob:<masked>@h.test/`, `ftp://u:<masked>@...`) ;
+  - la valeur d'un paramètre sensible d'un segment du chemin (`/cart;jsessionid=<masked>/item`), de la query
+    ou du fragment, dont les paramètres sont séparés par `&` ou `;` (`/login?user=bob&password=<masked>`,
+    `/a?x=1;password=<masked>`, `#access_token=<masked>`) ; le nom du paramètre reste visible, un segment sans
+    `;` (`/password=x`) n'est pas un paramètre. Une valeur s'arrête aussi à un blanc, `<`, `>` ou `"`
+    (URI dans un en-tête : `<https://h/a?token=<masked>>; rel=next`).
+
+  Paramètre sensible (nom décodé, sans casse ; un nom de plus de 128 octets est comparé par son début et par
+  sa fin) :
+  - égal à `access_key`, `accesskey`, `auth`, `authorization`, `code` (code d'autorisation OAuth à usage
+    unique d'une redirection), `key`, `private_key`, `sid`, `sig` ou `ticket` ;
+  - ou dont un mot (séparé par tout ce qui n'est pas une lettre ou un chiffre, chiffres finaux ignorés) vaut
+    `newpass`, `newpwd`, `oldpass`, `oldpwd`, `otp`, `pass`, `passcode`, `pin`, `pincode`, `pw`, `pwd`, `pword`
+    ou `userpass` (`new_pass`, `pass1`, `user[pwd]`, `pin_code`, jamais `bypass`, `compass`, `spin`) ;
+  - ou contenant `adgangskode`, `api-key`, `api_key`, `apikey`, `contrasena`, `contraseña`, `haslo`, `hasło`,
+    `heslo`, `jwt`, `kennwort`, `lösenord`, `losenord`, `mot-de-passe`, `mot_de_passe`, `motdepasse`,
+    `passcode`, `passord`, `passphrase`, `passwd`, `passwort`, `password`, `pincode`, `salasana`, `secret`,
+    `senha`, `sessid`, `session`, `signature`, `sifre`, `şifre`, `token`, `wachtwoord` ou `пароль` (mêmes
+    langues que les invites de Telnet).
+
+  Les identifiants sont lus avant le masquage : un mot de passe passé en query ou en formulaire reste dans
+  Credentials (masqué par défaut dans l'UI). Les en-têtes `Authorization`, `Proxy-Authorization`, `Cookie` et
+  `Set-Cookie` restent stockés tels quels, indexés par la recherche des en-têtes (voulu : retrouver une session
+  par son cookie), et masqués par défaut à l'affichage. Sessions importées avant P7.1 : rien n'est réécrit, il
+  faut les réimporter pour masquer leurs URI.
 - Réponse `101 Switching Protocols` : la transaction est gardée, la suite de la connexion n'est plus lue
   (tunnel). MQTT sur WebSocket est reconnu par l'analyseur `mqtt` (groupe `messaging`), qui lit lui-même
   l'ouverture WebSocket (ADR-044, `docs/specs/mqtt.md`).

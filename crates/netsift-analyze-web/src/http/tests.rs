@@ -856,8 +856,12 @@ fn secrets_of_uris_and_forms_are_masked_but_credentials_kept() {
             "/login?user=carol&password=<masked>&next=%2Fhome",
             "/api/v2/report?API_KEY=<masked>&format=csv",
             "/session?lang=fr",
+            "http://carol:<masked>@app.example.test/shop/cart;jsessionid=<masked>/checkout\
+             ?step=2;password=<masked>&locale=fr-FR&utm_source=newsletter&utm_campaign=winter",
         ]
     );
+    let refresh = txs[3].response.as_ref().unwrap().message.header("refresh");
+    assert_eq!(refresh, Some("5; url=/done?token=<masked>"));
     assert_eq!(
         txs[0].query().as_deref(),
         Some("user=carol&password=<masked>&next=%2Fhome")

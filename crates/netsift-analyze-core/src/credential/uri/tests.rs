@@ -1,0 +1,220 @@
+use std::borrow::Cow;
+
+use super::*;
+
+#[test]
+fn sensitive_names() {
+    for n in [
+        "password",
+        "PassWord",
+        "user[password]",
+        "pwd",
+        "token",
+        "access_token",
+        "id_token",
+        "api_key",
+        "apiKey",
+        "API-KEY",
+        "client_secret",
+        "key",
+        "X-Amz-Signature",
+        "X-Amz-Security-Token",
+        "sig",
+        "PHPSESSID",
+        "jsessionid",
+        "session",
+        "j_password",
+        "pass%77ord",
+        "auth",
+        "ticket",
+        "code",
+        "new_pass",
+        "pass1",
+        "user_pass",
+        "userpass",
+        "newpwd",
+        "user[pwd]",
+        "passcode",
+        "pincode",
+        "pin_code",
+        "mot-de-passe",
+        "kennwort",
+        "contrasena",
+        "contrase%C3%B1a",
+        "senha",
+        "wachtwoord",
+        "Passwort",
+        "%D0%BF%D0%B0%D1%80%D0%BE%D0%BB%D1%8C",
+    ] {
+        assert!(is_sensitive_param(n), "{n}");
+    }
+    for n in [
+        "q",
+        "user",
+        "username",
+        "page",
+        "id",
+        "author",
+        "keyword",
+        "monkey",
+        "passenger",
+        "bypass",
+        "compass",
+        "spin",
+        "lang",
+        "redirect",
+        "sort",
+        "state",
+        "country_code",
+        "zipcode",
+        "sort_key",
+    ] {
+        assert!(!is_sensitive_param(n), "{n}");
+    }
+}
+
+#[test]
+fn long_names_are_compared_by_their_end_too() {
+    let long = format!("{}_password", "x".repeat(300));
+    assert!(is_sensitive_param(&long));
+    assert_eq!(
+        mask_uri(&format!("/a?{long}=s3cret")),
+        format!("/a?{long}=<masked>")
+    );
+    assert!(!is_sensitive_param(&"x".repeat(300)));
+}
+
+#[test]
+fn query_values_are_masked() {
+    assert_eq!(
+        mask_uri("/login?user=bob&password=hunter2&next=/home"),
+        "/login?user=bob&password=<masked>&next=/home"
+    );
+    assert_eq!(
+        mask_uri("http://h.test/api?API_KEY=abc&Token=x#frag"),
+        "http://h.test/api?API_KEY=<masked>&Token=<masked>#frag"
+    );
+    // OAuth: the token in the fragment of a `Location`, the code in the query of a redirection.
+    assert_eq!(
+        mask_uri("https://app.test/cb#access_token=eyJ.a.b&state=1"),
+        "https://app.test/cb#access_token=<masked>&state=1"
+    );
+    assert_eq!(
+        mask_uri("/cb?code=SplxlOBeZQQYbYS6WxSbIA&state=xyz"),
+        "/cb?code=<masked>&state=xyz"
+    );
+    // Names without value, empty values, nothing to mask: unchanged and borrowed.
+    for same in [
+        "/a?password&x=1",
+        "/a?password=",
+        "/a?q=1",
+        "/a",
+        "*",
+        "/a?=x&&",
+        "/a;b=c?x=1",
+        "http://h.test/a",
+        "http://bob@h.test/a",
+        "https://h.test:8443/",
+    ] {
+        assert!(
+            matches!(mask_uri(same), Cow::Borrowed(s) if s == same),
+            "{same}"
+        );
+    }
+    // A path segment that looks like a parameter without `;` is not one.
+    assert_eq!(mask_uri("/password=x?pin=1234"), "/password=x?pin=<masked>");
+    // A value holding `=` is masked whole.
+    assert_eq!(mask_uri("/a?sig=ab==&b=2"), "/a?sig=<masked>&b=2");
+    // Already masked: unchanged.
+    assert!(matches!(mask_uri("/a?pwd=<masked>"), Cow::Borrowed(_)));
+    assert_eq!(
+        mask_params("username=bob&password=hunter2"),
+        "username=bob&password=<masked>"
+    );
+}
+
+#[test]
+fn semicolons_separate_parameters() {
+    assert_eq!(
+        mask_uri("/a;jsessionid=ABC?x=1"),
+        "/a;jsessionid=<masked>?x=1"
+    );
+    assert_eq!(
+        mask_uri("/shop/cart;jsessionid=0A1B2C3D4E/item;v=2?item=1"),
+        "/shop/cart;jsessionid=<masked>/item;v=2?item=1"
+    );
+    assert_eq!(mask_uri("/a?x=1;password=s"), "/a?x=1;password=<masked>");
+    assert_eq!(mask_params("a=1;pwd=s&b=2"), "a=1;pwd=<masked>&b=2");
+}
+
+#[test]
+fn authority_passwords_are_masked() {
+    assert_eq!(
+        mask_uri("http://bob:hunter2@h.test/a?x=1"),
+        "http://bob:<masked>@h.test/a?x=1"
+    );
+    assert_eq!(
+        mask_uri("ftp://u:pw@files.test"),
+        "ftp://u:<masked>@files.test"
+    );
+    // An unescaped `@` in the password: the last one ends the user information.
+    assert_eq!(
+        mask_uri("http://u:p@ss@h.test/"),
+        "http://u:<masked>@h.test/"
+    );
+    // A `@` after the authority is not one of it.
+    assert_eq!(
+        mask_uri("http://h.test/u:p@x?y=1"),
+        "http://h.test/u:p@x?y=1"
+    );
+    // Both at once.
+    assert_eq!(
+        mask_uri("https://u:p@h.test/cb?token=t"),
+        "https://u:<masked>@h.test/cb?token=<masked>"
+    );
+}
+
+#[test]
+fn values_end_before_text_around_a_uri() {
+    assert_eq!(
+        mask_uri("<https://h.test/a?token=abc>; rel=next"),
+        "<https://h.test/a?token=<masked>>; rel=next"
+    );
+    assert_eq!(
+        mask_uri("0; url=/cb?token=abc"),
+        "0; url=/cb?token=<masked>"
+    );
+}
+
+#[test]
+fn hostile_text_never_panics() {
+    let samples = [
+        "?",
+        "#",
+        "&",
+        "=",
+        ";",
+        "://",
+        "://@",
+        "://:@",
+        "a://b:@c",
+        "?=&=#=",
+        "?%",
+        "?%e9=1",
+        "?\u{e9}t\u{e9}=1&pwd=\u{e9}",
+        "?pass%=1",
+        "?%70wd=x",
+        ";;=;=",
+        "/\u{e9};pwd=\u{e9}",
+    ];
+    for s in samples {
+        let _ = mask_uri(s);
+        let _ = mask_params(s);
+        let _ = is_sensitive_param(s);
+    }
+    let long = "\u{e9}".repeat(200);
+    assert!(!is_sensitive_param(&long));
+    assert_eq!(mask_uri("?%70wd=x"), "?%70wd=<masked>");
+    assert_eq!(mask_uri("/x?pwd=\u{e9}t\u{e9}&a=1"), "/x?pwd=<masked>&a=1");
+    assert_eq!(mask_uri("a://b:@c"), "a://b:@c");
+}

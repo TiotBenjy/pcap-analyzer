@@ -372,11 +372,17 @@ pub const QUERY_SECRETS: &[&str] = &[
     "tok-3f9b1c77a2",
     "ref-pass-55e0",
     "loc-token-a81f",
+    "ui-pass-6b2e",
+    "js-0a1b2c3d4e",
+    "semi-pw-3d71",
+    "refresh-tk-90ab",
 ];
 
 /// Requests whose URIs carry secrets (P7.1): a login by query string, an API key and an access
 /// token in the query, a `Referer` whose query holds a password, a form body posted with a query
-/// string, and a redirect whose `Location` fragment carries an access token. Secrets:
+/// string, a redirect whose `Location` fragment carries an access token, and a long absolute-form
+/// request whose authority, path parameter (`;jsessionid=`) and `;`-separated query carry
+/// secrets, answered by a `Refresh` header with a token. Secrets:
 /// [`QUERY_SECRETS`]. Client 192.168.1.23 and server 203.0.113.13, used by no other scenario.
 pub fn secret_queries(sc: &mut Scenario) {
     let app = server([203, 0, 113, 13]);
@@ -419,6 +425,23 @@ pub fn secret_queries(sc: &mut Scenario) {
             "302 Found",
             "Location: https://app.example.test/cb#access_token=loc-token-a81f&state=1\r\n",
             b"",
+        ),
+    );
+    exchange(
+        &mut s,
+        &request(
+            "GET",
+            "app.example.test",
+            "http://carol:ui-pass-6b2e@app.example.test/shop/cart;jsessionid=js-0a1b2c3d4e/checkout\
+             ?step=2;password=semi-pw-3d71&locale=fr-FR&utm_source=newsletter&utm_campaign=winter",
+            FIREFOX,
+            "",
+            b"",
+        ),
+        &response(
+            "200 OK",
+            "Content-Type: text/html\r\nRefresh: 5; url=/done?token=refresh-tk-90ab\r\n",
+            b"<p>ok</p>",
         ),
     );
     s.close();

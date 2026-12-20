@@ -85,19 +85,21 @@ export function useSession(id: string, enabled = true) {
 }
 
 /** `live`: the session is still importing, the list is refreshed periodically. */
-export function useChunks(id: string, live = false) {
+export function useChunks(id: string, live = false, enabled = true) {
   return useQuery({
     queryKey: sessionKeys.chunks(id),
     queryFn: ({ signal }) => fetchAll((p) => listChunks(id, p, signal)),
     refetchInterval: live ? LIVE_REFRESH_MS : false,
+    enabled,
   });
 }
 
-export function useAnomalies(id: string, live = false) {
+export function useAnomalies(id: string, live = false, enabled = true) {
   return useQuery({
     queryKey: sessionKeys.anomalies(id),
     queryFn: ({ signal }) => fetchAll((p) => listAnomalies(id, p, signal)),
     refetchInterval: live ? LIVE_REFRESH_MS : false,
+    enabled,
   });
 }
 

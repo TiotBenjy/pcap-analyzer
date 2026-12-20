@@ -348,6 +348,7 @@ export const fr: Dictionary = {
     sessionBusy: 'Cette session est en cours de mise à niveau. Réessayez dans un instant.',
     sessionUnreadable: "Cette session est illisible. Le journal de l'application donne le détail.",
     internal: "Erreur interne\u00a0: le journal de l'application donne le détail.",
+    technicalDetails: 'Détails techniques',
     route: {
       title: "Cette vue n'a pas pu s'afficher",
       text: "Une erreur inattendue a interrompu la vue. Rechargez l'application\u00a0; si elle se reproduit, copiez les détails pour la signaler.",

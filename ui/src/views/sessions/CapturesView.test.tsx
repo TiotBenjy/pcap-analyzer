@@ -158,19 +158,41 @@ describe('Captures view', () => {
     expect(within(table).queryByText('Ready')).not.toBeInTheDocument();
   });
 
+  const endless = (params: { limit?: number; cursor?: string | null } | undefined) =>
+    Promise.resolve({
+      items: Array.from({ length: params?.limit ?? 1000 }, (_, i) => session({ id: `S${params?.cursor ?? ''}-${i}` })),
+      next_cursor: `${params?.cursor ?? ''}x`,
+      total_estimate: 9000,
+    });
+
   it('warns when the list stops at its limit', async () => {
-    m.listSessions.mockImplementation((params) =>
-      Promise.resolve({
-        items: Array.from({ length: params?.limit ?? 1000 }, (_, i) => session({ id: `S${params?.cursor ?? ''}-${i}` })),
-        next_cursor: `${params?.cursor ?? ''}x`,
-        total_estimate: 9000,
-      }),
-    );
+    m.listSessions.mockImplementation(endless);
     renderApp('/captures');
     expect(
       await screen.findByText('Only the 5,000 most recent sessions are listed. Delete older sessions to see the others.'),
     ).toBeInTheDocument();
     expect(m.listSessions).toHaveBeenCalledTimes(5);
+  });
+
+  it('does not suggest deleting sessions on a read-only server', async () => {
+    vi.mocked(client.apiGet).mockResolvedValue({ version: 'test', read_only: true, can_browse: true, status: 'ok' });
+    m.listSessions.mockImplementation(endless);
+    renderApp('/captures');
+    await screen.findByTestId('read-only-note');
+    expect(await screen.findByText('Only the 5,000 most recent sessions are listed.')).toBeInTheDocument();
+    expect(screen.queryByText(/Delete older sessions/)).not.toBeInTheDocument();
+  });
+
+  it('offers no chunk adding for a session the server cannot read', async () => {
+    m.listSessions.mockResolvedValue(
+      page([
+        session({ id: 'A', name: 'readable' }),
+        session({ id: 'B', name: 'newer', problem: 'urn:netsift:problem:session-too-new' }),
+      ]),
+    );
+    renderApp('/captures');
+    expect(await screen.findByRole('button', { name: 'Add chunks to readable' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add chunks to newer' })).not.toBeInTheDocument();
   });
 
   it('shows no truncation note for a complete list', async () => {

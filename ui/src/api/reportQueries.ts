@@ -12,10 +12,11 @@ export const reportKeys = {
 };
 
 /** Reports of the session, polled while one of them runs. */
-export function useSessionReports(sessionId: string) {
+export function useSessionReports(sessionId: string, enabled = true) {
   return useQuery({
     queryKey: reportKeys.list(sessionId),
     queryFn: ({ signal }) => listReports(sessionId, signal),
+    enabled,
     refetchInterval: (q) => (q.state.data?.some((j) => j.state === 'running') === true ? REPORT_POLL_MS : false),
   });
 }

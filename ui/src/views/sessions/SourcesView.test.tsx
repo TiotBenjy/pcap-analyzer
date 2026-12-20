@@ -351,4 +351,14 @@ describe('Sources view', () => {
     renderApp('/sessions/01JC0FFEE0000000000000000A/sources');
     expect(await screen.findAllByText('Data could not be loaded')).toHaveLength(2);
   });
+
+  it('shows the reason of a session the server cannot read, without reading its sources', async () => {
+    m.getSession.mockResolvedValue(session({ problem: 'urn:netsift:problem:session-too-new' }));
+    renderApp('/sessions/01JC0FFEE0000000000000000A/sources');
+    expect(
+      await screen.findByText('This session was created by a newer version of NetSift. Update the application to open it.'),
+    ).toBeInTheDocument();
+    expect(m.listChunks).not.toHaveBeenCalled();
+    expect(m.listAnomalies).not.toHaveBeenCalled();
+  });
 });

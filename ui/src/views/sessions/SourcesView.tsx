@@ -4,6 +4,7 @@ import { FileStack, TriangleAlert } from 'lucide-react';
 import { type ReactNode, useId, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAnomalies, useChunks, useSession } from '../../api/sessionQueries';
+import { SessionProblemCard } from '../../components/SessionProblemCard';
 import type { AnomalyInfo } from '../../api/types/AnomalyInfo';
 import type { ChunkInfo } from '../../api/types/ChunkInfo';
 import { Badge, type BadgeTone } from '../../components/Badge';
@@ -40,8 +41,11 @@ export default function SourcesView() {
   const { sessionId } = route.useParams();
   const session = useSession(sessionId);
   const live = session.data?.state === 'importing';
-  const chunks = useChunks(sessionId, live);
-  const anomalies = useAnomalies(sessionId, live);
+  // Sources are listed during an import too, never for a session this server cannot read.
+  const problem = session.data?.problem;
+  const readable = session.data !== undefined && problem === undefined;
+  const chunks = useChunks(sessionId, live, readable);
+  const anomalies = useAnomalies(sessionId, live, readable);
   const chunkTableId = useId();
 
   const coverage = useMemo(
@@ -66,6 +70,14 @@ export default function SourcesView() {
   else if (chunks.data.items.length === 0) timeline = <EmptyState icon={FileStack} title={t('views.sources.noChunks')} />;
   else if (coverage === null) timeline = <EmptyState icon={FileStack} title={t('views.sources.noTimestamps')} />;
   else timeline = <CoverageTimeline coverage={coverage} detailsId={chunkTableId} />;
+
+  if (problem !== undefined)
+    return (
+      <div className="flex flex-col gap-4">
+        <PageHeader title={t('nav.items.sources')} subtitle={session.data?.name ?? t('views.sources.subtitle')} />
+        <SessionProblemCard problem={problem} onRetry={() => void session.refetch()} />
+      </div>
+    );
 
   return (
     <div className="flex flex-col gap-4">

@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import type { ReportJob } from '../../../src/api/types/ReportJob';
+import { mockUnreadableSession } from '../support/sessionProblemMocks';
 import { defineShots, rangedPath, sessionView } from '../support/shots';
 
 // Reports view (docs/specs/reports.md). The shots server is read-only: the form is shown with its
@@ -68,6 +69,15 @@ defineShots({
       await expect(page.getByRole('radio', { name: D.views.reports.form.summary })).toBeChecked();
       await expect(page.getByRole('button', { name: D.views.reports.form.start, exact: true })).toBeDisabled();
       await expect(page.getByText(D.views.reports.list.empty, { exact: true })).toBeVisible();
+    },
+  },
+  'reports-too-new': {
+    // A session created by a newer NetSift: its reason instead of the form.
+    path: sessionView('reports'),
+    mock: mockUnreadableSession,
+    check: async ({ page, D }) => {
+      await expect(page.getByText(D.errors.sessionTooNew, { exact: true })).toBeVisible();
+      await expect(page.getByRole('button', { name: D.views.reports.form.start })).toHaveCount(0);
     },
   },
   'reports-technical': {

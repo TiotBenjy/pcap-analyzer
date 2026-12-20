@@ -8,6 +8,7 @@ import { useServerInfo } from '../../api/queries';
 import { useSessionReports, useStartReport } from '../../api/reportQueries';
 import { TOO_MANY_REPORTS } from '../../api/reports';
 import { useSession } from '../../api/sessionQueries';
+import { SessionProblemCard } from '../../components/SessionProblemCard';
 import type { ReportFormat } from '../../api/types/ReportFormat';
 import type { ReportJob } from '../../api/types/ReportJob';
 import type { ReportKind } from '../../api/types/ReportKind';
@@ -50,11 +51,16 @@ export default function ReportsView() {
   const { sessionId } = route.useParams();
   const session = useSession(sessionId);
   const range = useViewRange();
-  const reports = useSessionReports(sessionId);
+  // No report of a session this server cannot read: its reason instead of the form.
+  const problem = session.data?.problem;
+  const reports = useSessionReports(sessionId, session.data !== undefined && problem === undefined);
 
   return (
     <div className="flex flex-col gap-4">
       <PageHeader title={t('nav.items.reports')} subtitle={session.data?.name ?? t('views.reports.subtitle')} />
+      {problem !== undefined ? (
+        <SessionProblemCard problem={problem} onRetry={() => void session.refetch()} />
+      ) : (
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <ReportForm
           sessionId={sessionId}
@@ -87,6 +93,7 @@ export default function ReportsView() {
           )}
         </Card>
       </div>
+      )}
     </div>
   );
 }

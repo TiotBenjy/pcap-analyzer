@@ -9,8 +9,9 @@ interface ErrorStateProps {
   message?: string;
   /**
    * The error itself: a session this version cannot read replaces `message` with its reason; an
-   * API problem adds its translated reason, then the `detail` of the problem document when the
-   * server sent one (fixed texts, never paths nor secrets), below `message`.
+   * API problem adds its translated reason below `message`, and the `detail` of the problem
+   * document when the server sent one (fixed English texts, never paths nor secrets) under
+   * "Technical details", closed by default.
    */
   error?: unknown;
   onRetry?: () => void;
@@ -29,11 +30,14 @@ export function ErrorState({ message, error, onRetry }: ErrorStateProps) {
     <div role="alert" className="flex flex-col items-center justify-center gap-2 px-4 py-10 text-center">
       <CircleAlert aria-hidden size={20} strokeWidth={1.75} className="text-danger" />
       <p className="font-medium">{main}</p>
-      {(secondary !== null || detail !== null) && (
-        <div className="flex max-w-prose min-w-0 flex-col gap-0.5 text-meta text-muted">
-          {secondary !== null && <p>{secondary}</p>}
-          {detail !== null && <p className="[overflow-wrap:anywhere]">{detail}</p>}
-        </div>
+      {secondary !== null && <p className="max-w-prose min-w-0 text-meta text-muted">{secondary}</p>}
+      {detail !== null && (
+        <details className="max-w-prose min-w-0 text-meta text-muted">
+          <summary className="cursor-pointer">{t('errors.technicalDetails')}</summary>
+          <p lang="en" className="mt-1 font-mono [overflow-wrap:anywhere]">
+            {detail}
+          </p>
+        </details>
       )}
       {onRetry !== undefined && (
         <Button variant="secondary" onClick={onRetry}>

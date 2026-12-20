@@ -41,6 +41,8 @@ defineShots({
     mock: (page) => mockRefusedList(page, 'connections'),
     check: async ({ page, D }) => {
       await expect(page.getByText(D.errors.badRequest, { exact: true })).toBeVisible();
+      // The English detail, under "Technical details", opened for the capture.
+      await page.getByText(D.errors.technicalDetails, { exact: true }).click();
       await expect(page.getByText('cursor: not a cursor of this list', { exact: true })).toBeVisible();
     },
   },

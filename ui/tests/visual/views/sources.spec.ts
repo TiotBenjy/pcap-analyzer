@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
 import { mockBackwardAnomalies } from '../support/anomalyMocks';
+import { mockUnreadableSession } from '../support/sessionProblemMocks';
 import { defineShots, pattern, sessionView } from '../support/shots';
 
 defineShots({
@@ -15,6 +16,14 @@ defineShots({
       if (width >= 1280) {
         await expect(page.getByRole('columnheader', { name: D.views.sources.col.format })).toBeInViewport({ ratio: 1 });
       }
+    },
+  },
+  'sources-too-new': {
+    // A session created by a newer NetSift: its reason, no source read.
+    path: sessionView('sources'),
+    mock: mockUnreadableSession,
+    check: async ({ page, D }) => {
+      await expect(page.getByText(D.errors.sessionTooNew, { exact: true })).toBeVisible();
     },
   },
   'sources-backwards': {

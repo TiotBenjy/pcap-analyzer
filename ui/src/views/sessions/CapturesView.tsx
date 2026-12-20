@@ -131,7 +131,11 @@ export default function CapturesView() {
       {sessions.data?.truncated === true && (
         <p role="status" className="-mt-2 flex min-w-0 items-start gap-1.5 text-meta text-warning">
           <TriangleAlert aria-hidden size={14} strokeWidth={1.75} className="mt-px shrink-0" />
-          <span className="min-w-0">{t('views.captures.truncated', { formatted: formatCount(SESSIONS_LIMIT) })}</span>
+          <span className="min-w-0">
+            {t('views.captures.truncated', { formatted: formatCount(SESSIONS_LIMIT) })}
+            {/* A read-only server deletes nothing. */}
+            {!readOnly && ` ${t('views.captures.truncatedDelete')}`}
+          </span>
         </p>
       )}
       {readOnly && (
@@ -375,8 +379,8 @@ function SessionActions({ session, readOnly, onOpen, onRename, onDelete }: Actio
   const { t } = useTranslation();
   const { current } = useImportState();
   const importing = session.state === 'importing';
-  // Only a finished session takes new chunks (ADR-040).
-  const appendable = session.state === 'ready' || session.state === 'incomplete';
+  // Only a finished session takes new chunks (ADR-040), and only one this server can read.
+  const appendable = (session.state === 'ready' || session.state === 'incomplete') && session.problem === undefined;
   const name = session.name;
   const icon = { 'aria-hidden': true, size: 16, strokeWidth: 1.75 } as const;
 

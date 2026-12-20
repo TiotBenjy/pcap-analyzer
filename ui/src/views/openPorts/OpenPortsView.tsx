@@ -51,8 +51,9 @@ export default function OpenPortsView() {
   // created by its upgrade, shown as not analyzed rather than empty (ADR-013).
   const stats = useOpenPortStats(sessionId, categories, viewable);
   const analyzed = stats.data?.analyzed !== false;
-  const hosts = useOpenPorts(sessionId, filters, viewable && analyzed);
-  const total = hosts.data?.pages[0]?.total_estimate ?? null;
+  // Listed once the statistics tell the tables were analyzed: no count beside "not analyzed".
+  const hosts = useOpenPorts(sessionId, filters, viewable && stats.data !== undefined && analyzed);
+  const total = analyzed ? (hosts.data?.pages[0]?.total_estimate ?? null) : null;
 
   return (
     <div className="flex flex-col gap-4">

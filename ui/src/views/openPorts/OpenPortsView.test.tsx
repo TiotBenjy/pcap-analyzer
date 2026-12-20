@@ -143,6 +143,8 @@ describe('Open Ports view', () => {
       screen.getByText('This session was imported before open ports were analyzed. Import the capture again to list them.'),
     ).toBeInTheDocument();
     expect(screen.queryByText('No open port detected in this session')).not.toBeInTheDocument();
+    // No host list, so no count beside the title.
+    expect(connectionsApi.listOpenPorts).not.toHaveBeenCalled();
   });
 
   it('says when nothing answered', async () => {

@@ -345,6 +345,7 @@ export const en = {
     sessionBusy: 'This session is being upgraded. Try again in a moment.',
     sessionUnreadable: 'This session cannot be read. The application log has the details.',
     internal: 'Internal error: the application log has the details.',
+    technicalDetails: 'Technical details',
     route: {
       title: 'This view could not be displayed',
       text: 'An unexpected error stopped the view. Reload the application; if it happens again, copy the details to report it.',

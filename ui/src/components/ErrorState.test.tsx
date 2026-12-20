@@ -19,7 +19,13 @@ describe('ErrorState', () => {
     );
     expect(screen.getByText('The DNS messages could not be loaded')).toBeInTheDocument();
     expect(screen.getByText('The request was refused as invalid')).toBeInTheDocument();
-    expect(screen.getByText('q: too long')).toBeInTheDocument();
+    // The detail, in English, under "Technical details", closed by default.
+    const detail = screen.getByText('q: too long');
+    expect(detail).toHaveAttribute('lang', 'en');
+    const details = detail.closest('details');
+    expect(details).not.toBeNull();
+    expect(details).not.toHaveAttribute('open');
+    expect(screen.getByText('Technical details').tagName).toBe('SUMMARY');
   });
 
   it('keeps the untranslated title of a problem without detail out of sight', () => {

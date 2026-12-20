@@ -95,9 +95,11 @@ Fonctions pures, sans I/O, sans panique, fuzzées (cible `lineproto`) :
   ligne CRLF).
 - **Listages** : les 4 Kio premiers octets de la réponse d'un `LIST` / `NLST` / `MLSD`, nettoyés comme
   la transcription, sont gardés en texte (jamais un objet).
-- Bornes : 4 096 sessions de contrôle et 1 024 flux de données suivis en même temps, au total, réparties
-  entre les shards par le moteur (au moins 16 par shard) ; au-delà, les nouveaux ne sont pas analysés (le
-  résultat ne dépend alors du nombre de shards que parce qu'une borne est atteinte, comme ADR-023).
+- Bornes : 4 096 sessions de contrôle et 1 024 flux de données suivis en même temps, au total, comptés par
+  des compteurs atomiques partagés par les shards (`FtpConfig::controls`, `data_flows`, recréés à chaque
+  import) : une paire d'adresses très chargée, dont tous les flux vont au même shard, peut utiliser toute la
+  borne ; au-delà, les nouveaux ne sont pas analysés (le résultat ne dépend alors du nombre de shards et de
+  leur ordonnancement que parce qu'une borne est atteinte, comme ADR-023).
 
 ### Tables (migration `1400_ftp.sql`, plage réservée 1400-1499)
 

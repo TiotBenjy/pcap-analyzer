@@ -37,6 +37,7 @@ pub struct MessagingConfig {
     pub ibm_mq: ibm_mq::IbmMqConfig,
     pub mqtt: mqtt::MqttConfig,
     pub mqtt_sn: mqtt_sn::MqttSnConfig,
+    pub telnet: telnet::TelnetConfig,
 }
 
 impl MessagingConfig {
@@ -47,5 +48,6 @@ impl MessagingConfig {
         self.ibm_mq.for_import(shards);
         self.mqtt.for_import(shards);
         self.mqtt_sn.for_import(shards);
+        self.telnet.for_import(shards);
     }
 }

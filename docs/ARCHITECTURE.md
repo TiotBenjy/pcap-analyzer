@@ -332,6 +332,8 @@ jusqu'à un réimport (ADR-013).
 - Bornes par défaut (configurables) : 16 Mio par flux et 256 Mio pour l'ensemble des flux pour le
   réassemblage TCP, 64 Mio max pour un objet extrait, 128 Mio de corps HTTP retenus, timeout de flux
   TCP 300 s / UDP 60 s en temps paquet, 2 M flux actifs max (LRU), 64 lecteurs et 256 Mio (pire cas de
-  leur codec) pour les lecteurs ouverts d'une fusion k-voies (ADR-059). Les bornes globales sont partagées
-  entre les shards (ADR-023).
+  leur codec) pour les lecteurs ouverts d'une fusion k-voies (ADR-059), 128 Mio de données FTP et autant
+  pour SMB, 4 096 sessions et 1 024 flux de données FTP suivis, 64 Mio de transcriptions Telnet en cours.
+  Les bornes globales sont partagées entre les shards (ADR-023) : part fixe par shard ou compteur atomique
+  commun (`netsift_analyze_core::bounds`), le second quand le trafic peut se concentrer dans un shard.
 - Mesures, outillage (`./x.sh bench`) et suivis : `docs/PERFORMANCE.md`.

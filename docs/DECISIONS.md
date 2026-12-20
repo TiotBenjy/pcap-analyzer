@@ -875,7 +875,12 @@ acceptée : la remplacer par une nouvelle qui la référence.
     tampons TCP hors ordre de toutes les connexions (256 Mio, `FlowConfig::max_buffered_bytes`, au
     moins `max_stream_buffer` par shard pour qu'un flux puisse toujours utiliser sa propre borne) sont
     partagés entre les shards par le moteur, comme `max_flows` : le total ne croît plus avec le nombre
-    de cœurs, le résultat ne dépend du nombre de shards que lorsqu'une borne est atteinte ;
+    de cœurs, le résultat ne dépend du nombre de shards que lorsqu'une borne est atteinte. Deux formes dans
+    `netsift_analyze_core::bounds` : une part fixe par shard (`shard_share`) ou un compteur atomique commun
+    (`SharedBudget`, recréé à chaque import par le `for_import` du groupe, rendu par `Lease` à la fin de ce
+    qu'il borne). Le compteur commun sert quand le trafic se concentre dans un shard (tous les flux d'une
+    paire d'adresses y vont) : budgets de 128 Mio des données FTP et SMB, sessions et flux de données FTP suivis
+    (4 096 et 1 024), transcriptions Telnet en cours (64 Mio, P7.4 : auparavant 32 Mio par shard) ;
   - les analyseurs `core`, `connections` et `ports` vident leurs agrégats toutes les heures de temps
     paquet (au lieu de chaque minute) ; la mémoire reste bornée par `max_pending`.
 - Conséquences :
@@ -1290,8 +1295,9 @@ acceptée : la remplacer par une nouvelle qui la référence.
   - **déterminisme** : les flux d'une paire arrivent au même shard dans le même ordre pour 1 à N shards et
     tout découpage en chunks (test d'équivalence fichier unique et chunks, 1, 4 et 7 shards). Le résultat
     ne dépend du nombre de shards ou de l'ordonnancement que lorsqu'une borne est atteinte : sessions et flux
-    de données suivis (4 096 et 1 024 au total, partagés entre les shards comme les bornes HTTP, au moins 16
-    par shard), budget mémoire partagé épuisé (comme le budget des blobs) ;
+    de données suivis (4 096 et 1 024 au total, compteurs atomiques partagés par les shards depuis P7.4 : une
+    paire très chargée, toute dans un shard, peut utiliser toute la borne au lieu d'une part par shard), budget
+    mémoire partagé épuisé (comme le budget des blobs) ;
   - FTPS implicite (990) et contrôle après `AUTH TLS` : chiffrés, non analysés (la note « suite chiffrée »
     l'indique) ; leurs flux de données ne sont pas associés.
 

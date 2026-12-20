@@ -526,3 +526,107 @@ fn a_control_off_port_21_is_recognized_by_content() {
     netsift_fixtures::detection::look_alikes(&mut sc, ftp_hosts::client(), ftp_hosts::server());
     assert_eq!(sessions(&run(sc.packets())).len(), 0);
 }
+
+/// `count` control sessions on port 21 of one pair of addresses, all open at once (each
+/// answers its banner before any closes).
+fn concurrent_controls(count: usize) -> Vec<Packet> {
+    let mut sc = Scenario::new();
+    let mut parked = Vec::new();
+    for _ in 0..count {
+        let mut s = sc.tcp_open(
+            ftp_hosts::client(),
+            ftp_hosts::server(),
+            &TcpOptions::new(21),
+        );
+        s.server_send(b"220 ready\r\n");
+        s.client_send(b"USER anonymous\r\n");
+        parked.push(s.park());
+    }
+    for conn in &parked {
+        let mut s = sc.resume(conn);
+        s.server_send(b"331 password\r\n");
+        s.close();
+    }
+    sc.into_packets()
+}
+
+#[test]
+fn followed_controls_are_given_back() {
+    let config = FilesConfig::default();
+    let (packets, _) = showcase();
+    let _ = run_with(&config, &packets);
+    assert_eq!(config.ftp.controls.remaining(), config.ftp.max_controls);
+    assert_eq!(config.ftp.data_flows.remaining(), config.ftp.max_data_flows);
+}
+
+#[test]
+fn one_busy_pair_may_follow_the_whole_bound_whatever_the_shards() {
+    // Every flow of a pair reaches one shard: with 7 shards, that shard must still follow
+    // `max_controls` sessions (a share of the bound per shard would stop it at a seventh).
+    let mut config = FilesConfig {
+        ftp: FtpConfig {
+            max_controls: 3,
+            ..FtpConfig::default()
+        },
+        ..FilesConfig::default()
+    };
+    config.for_import(7);
+    let out = run_with(&config, &concurrent_controls(5));
+    assert_eq!(sessions(&out).len(), 3);
+    assert_eq!(config.ftp.controls.remaining(), 3);
+}
+
+#[test]
+fn followed_controls_of_every_shard_stay_under_the_bound() {
+    let mut config = FilesConfig {
+        ftp: FtpConfig {
+            max_controls: 6,
+            ..FtpConfig::default()
+        },
+        ..FilesConfig::default()
+    };
+    config.for_import(4);
+    let packets = concurrent_controls(5);
+    // Four shards, each with five sessions open at once: the packets are interleaved, so that
+    // every session of every shard is open before the first one closes.
+    let mut analyzers: Vec<FtpAnalyzer> = (0..4).map(|_| FtpAnalyzer::new(&config)).collect();
+    let mut tables: Vec<FlowTable> = (0..4)
+        .map(|_| FlowTable::new(FlowConfig::default()))
+        .collect();
+    let mut outs: Vec<Out> = (0..4).map(|_| Out::default()).collect();
+    let opened = packets.len() / 2;
+    for (frame, p) in packets.iter().enumerate() {
+        if frame == opened {
+            assert_eq!(config.ftp.controls.remaining(), 0, "the bound is reached");
+        }
+        for ((analyzer, table), out) in analyzers.iter_mut().zip(&mut tables).zip(&mut outs) {
+            let mut sink = Sink {
+                analyzer,
+                out: std::mem::take(out),
+            };
+            let wire_len = u32::try_from(p.data.len()).unwrap();
+            table.process(
+                p.ts_ns,
+                0,
+                frame as u64,
+                p.linktype,
+                wire_len,
+                &p.data,
+                &mut sink,
+            );
+            *out = sink.out;
+        }
+    }
+    let mut followed = 0;
+    for ((analyzer, table), out) in analyzers.iter_mut().zip(&mut tables).zip(&mut outs) {
+        let mut sink = Sink {
+            analyzer,
+            out: std::mem::take(out),
+        };
+        table.finish(&mut sink);
+        sink.analyzer.finish(&mut sink.out);
+        followed += sessions(&sink.out).len();
+    }
+    assert_eq!(followed, 6, "20 sessions, 6 followed in all");
+    assert_eq!(config.ftp.controls.remaining(), 6);
+}

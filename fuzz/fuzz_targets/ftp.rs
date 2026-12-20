@@ -31,6 +31,7 @@ fuzz_target!(|data: &[u8]| {
     }
     .with_fresh_budget();
     let (budget, total) = (ftp.budget.clone(), ftp.max_retained_bytes);
+    let (controls, data_flows) = (ftp.controls.clone(), ftp.data_flows.clone());
     let mut files = FilesConfig::default();
     files.ftp = ftp;
     let mut analyzers: Vec<Box<dyn Analyzer<Record>>> = vec![lift(FtpAnalyzer::new(&files))];
@@ -40,6 +41,16 @@ fuzz_target!(|data: &[u8]| {
         assert!(budget.remaining() <= total, "more given back than taken");
     });
     assert_eq!(budget.remaining(), total, "retention budget not given back");
+    assert_eq!(
+        controls.remaining(),
+        controls.total(),
+        "control slots not given back"
+    );
+    assert_eq!(
+        data_flows.remaining(),
+        data_flows.total(),
+        "data slots not given back"
+    );
     if sink.dropped > 0 {
         return;
     }

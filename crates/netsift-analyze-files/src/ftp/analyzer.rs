@@ -3,6 +3,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 
+use netsift_analyze_core::bounds::Lease;
 use netsift_analyze_core::classify::AppProto;
 use netsift_analyze_core::detect::{SniffTable, Sniffed};
 use netsift_dissect::Decoded;
@@ -109,6 +110,8 @@ struct Expect {
 
 /// A paired data connection.
 struct DataFlow {
+    /// Its unit of [`FtpConfig::data_flows`], while it is followed (given back at its end).
+    slot: Option<Lease>,
     control: FlowId,
     id: FlowId,
     channel: Channel,
@@ -178,6 +181,8 @@ struct Entry {
 
 /// One control session. `Debug` shows no line content.
 struct Control {
+    /// Its unit of [`FtpConfig::controls`], given back when the control is dropped.
+    _slot: Lease,
     id: FlowId,
     client: Endpoint,
     server: Endpoint,
@@ -228,19 +233,20 @@ impl fmt::Debug for Control {
 }
 
 impl Control {
-    fn new(id: FlowId, key: &FlowKey) -> Self {
+    fn new(slot: Lease, id: FlowId, key: &FlowKey) -> Self {
         let swapped = key.server.port != FTP_PORT && key.client.port == FTP_PORT;
-        Self::oriented(id, key, swapped)
+        Self::oriented(slot, id, key, swapped)
     }
 
     /// A control whose server is the client side of `key` when `swapped`.
-    fn oriented(id: FlowId, key: &FlowKey, swapped: bool) -> Self {
+    fn oriented(slot: Lease, id: FlowId, key: &FlowKey, swapped: bool) -> Self {
         let (client, server) = if swapped {
             (key.server, key.client)
         } else {
             (key.client, key.server)
         };
         Self {
+            _slot: slot,
             id,
             client,
             server,
@@ -399,12 +405,15 @@ impl FtpAnalyzer {
         let Sniffed::Decided { verdict, replay } = self.sniffers.push(ctx, dir, data) else {
             return;
         };
-        if verdict.proto != AppProto::Ftp || self.controls.len() >= self.config.max_controls {
+        if verdict.proto != AppProto::Ftp {
             return;
         }
+        let Some(slot) = self.config.controls.lease(1) else {
+            return;
+        };
         self.controls.insert(
             ctx.id,
-            Control::oriented(ctx.id, &ctx.key, verdict.swapped()),
+            Control::oriented(slot, ctx.id, &ctx.key, verdict.swapped()),
         );
         for (seg_ctx, seg_dir, seg_data) in replay.segments() {
             self.control_stream(&seg_ctx, seg_dir, seg_data, out);
@@ -426,10 +435,12 @@ impl FtpAnalyzer {
         out: &mut dyn RecordSink<FilesRecord>,
     ) {
         if !self.controls.contains_key(&ctx.id) {
-            if self.controls.len() >= self.config.max_controls {
+            // Bound of every shard together: one busy pair of addresses may use all of it.
+            let Some(slot) = self.config.controls.lease(1) else {
                 return;
-            }
-            self.controls.insert(ctx.id, Control::new(ctx.id, &ctx.key));
+            };
+            self.controls
+                .insert(ctx.id, Control::new(slot, ctx.id, &ctx.key));
         }
         let Some(mut control) = self.controls.remove(&ctx.id) else {
             return;
@@ -791,7 +802,7 @@ impl FtpAnalyzer {
 
     /// Pairs a new flow with the control waiting for it, if any.
     fn pair(&mut self, id: FlowId, key: &FlowKey, ts: i64) -> bool {
-        if key.proto != 6 || self.data.len() >= self.config.max_data_flows {
+        if key.proto != 6 {
             return false;
         }
         let Some(waiters) = self.expected.get(&key.server.port) else {
@@ -814,8 +825,13 @@ impl FtpAnalyzer {
             },
             |e| e.channel,
         );
+        let Some(slot) = self.config.data_flows.lease(1) else {
+            self.controls.insert(control_id, c);
+            return false;
+        };
         self.unexpect(&mut c);
         let mut flow = DataFlow {
+            slot: Some(slot),
             control: control_id,
             id,
             channel,
@@ -893,6 +909,8 @@ impl FtpAnalyzer {
         let Some(mut flow) = self.data.remove(&id) else {
             return;
         };
+        // No longer followed: its content waits for the reply of its transfer.
+        flow.slot = None;
         flow.ended = true;
         flow.last_ts = flow.last_ts.max(end_ts);
         let Some(mut c) = self.controls.remove(&flow.control) else {

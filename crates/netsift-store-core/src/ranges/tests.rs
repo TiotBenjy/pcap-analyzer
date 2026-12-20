@@ -188,6 +188,61 @@ fn a_database_read_now_is_never_evicted() {
 }
 
 #[test]
+fn a_database_just_built_is_kept_for_its_builder_under_a_tight_bound() {
+    let tmp = tempfile::tempdir().unwrap();
+    let session = session(&tmp);
+    let dir = tmp.path().join("ranges");
+    let cache = RangeCache::new(BUILDER);
+    cache.set_max_total_bytes(1);
+    let first = dir.join(file_name(range(1), 7));
+    // Built and published, not opened by its builder yet...
+    let flight = Flight::default();
+    flight.lock().waiters.push(CancelFlag::new());
+    let reader = cache
+        .build(&session.db_path(), &dir, &first, range(1), &flight)
+        .unwrap();
+    age_files(&dir, 1_000);
+    // ...when a concurrent build of another range evicts everything it can.
+    cache
+        .open(&session, &dir, range(2), &CancelFlag::new())
+        .unwrap();
+    assert!(first.is_file(), "evicted before its builder opened it");
+    let view = RangeView::open(&first, &session.db_path(), range(1), reader).unwrap();
+    drop(view);
+    age_files(&dir, 1_000);
+    cache
+        .open(&session, &dir, range(3), &CancelFlag::new())
+        .unwrap();
+    assert!(!first.exists(), "unused once read: evicted");
+}
+
+#[test]
+fn concurrent_builds_under_a_tight_bound_all_succeed() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("ranges");
+    drop(session(&tmp));
+    let cache = Arc::new(RangeCache::new(BUILDER));
+    cache.set_max_total_bytes(1);
+    let requests: Vec<_> = (0..4)
+        .map(|t| {
+            let (cache, dir, path) = (Arc::clone(&cache), dir.clone(), tmp.path().join("s"));
+            std::thread::spawn(move || {
+                let session = Session::open(path, OpenMode::ReadWrite).unwrap();
+                for i in 0..8 {
+                    cache
+                        .open(&session, &dir, range(t * 8 + i), &CancelFlag::new())
+                        .map(|_| ())?;
+                }
+                Ok::<(), StoreError>(())
+            })
+        })
+        .collect();
+    for r in requests {
+        r.join().unwrap().unwrap();
+    }
+}
+
+#[test]
 fn a_database_alone_above_the_bound_is_published_and_served() {
     let tmp = tempfile::tempdir().unwrap();
     let session = session(&tmp);

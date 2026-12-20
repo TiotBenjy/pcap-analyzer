@@ -438,12 +438,19 @@ impl RangeCache {
                 };
                 let result = self.build(&session_db, dir, &file, range, &flight);
                 guard.outcome = Some(match &result {
-                    Ok(()) => Outcome::Ready,
+                    Ok(_) => Outcome::Ready,
                     Err(StoreError::Cancelled) => Outcome::Cancelled,
                     Err(e) => Outcome::Failed(e.to_string()),
                 });
                 drop(guard);
-                result?;
+                // Counted as read since before it was published: the eviction of a concurrent build
+                // under a tight bound never takes it from its builder.
+                let reader = result?;
+                match RangeView::open(&file, &session_db, range, reader) {
+                    Ok(view) => return Ok(view),
+                    Err(_) if !file.is_file() => continue,
+                    Err(e) => return Err(e),
+                }
             } else {
                 match flight.wait(cancel) {
                     // Ready: open it; cancelled while this caller still waits: build it again.
@@ -487,7 +494,7 @@ impl RangeCache {
         file: &Path,
         range: TimeRange,
         flight: &Flight,
-    ) -> Result<()> {
+    ) -> Result<InUse> {
         let _active = Active::new(self);
         let abandoned = || self.is_stopping() || flight.abandoned();
         let _slot = self.gate.enter(&abandoned)?;
@@ -509,6 +516,8 @@ impl RangeCache {
         let started = std::time::Instant::now();
         match (self.builder.build)(session_db, &partial, range, &abandoned) {
             Ok(()) => {
+                // In use before it is visible: no eviction can remove it before its builder reads it.
+                let reader = InUse::new(&self.in_use, file);
                 std::fs::rename(&partial, file).map_err(|e| StoreError::io(file, e))?;
                 tracing::debug!(
                     file = %file.display(),
@@ -516,7 +525,7 @@ impl RangeCache {
                     "range database built"
                 );
                 self.evict(dir, file);
-                Ok(())
+                Ok(reader)
             }
             Err(e) => {
                 let _ = std::fs::remove_file(&partial);

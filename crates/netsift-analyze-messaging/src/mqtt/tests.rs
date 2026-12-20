@@ -1273,3 +1273,31 @@ fn a_token_sent_as_the_user_name_is_a_secret() {
     }
     assert_eq!(cred(plain.flow_id).username.as_deref(), Some("thermo-8"));
 }
+
+#[test]
+fn queries_of_the_websocket_path_and_of_the_user_name_are_masked() {
+    use netsift_fixtures::mqtt_ws::{AUTHORIZER_SECRETS, authorizer_ws};
+    let mut sc = Scenario::new();
+    authorizer_ws(&mut sc, ws_hosts::device(), mqtt_hosts::broker());
+    let out = records(&sc);
+    assert_eq!(out.conns.len(), 1);
+    let c = &out.conns[0];
+    assert_eq!(
+        c.ws_path.as_deref(),
+        Some("/mqtt?x-amz-customauthorizer-name=plant&X-Amz-Signature=<masked>&token=<masked>")
+    );
+    assert_eq!(
+        c.username.as_deref(),
+        Some(
+            "thermo-ws?x-amz-customauthorizer-name=plant\
+             &x-amz-customauthorizer-signature=<masked>&token=<masked>"
+        )
+    );
+    let shown = format!("{:?} {:?} {:?}", out.conns, out.creds, out.packets);
+    for secret in AUTHORIZER_SECRETS {
+        assert!(!shown.contains(secret), "{secret}");
+    }
+    for cred in &out.creds {
+        assert_eq!(cred.username, c.username);
+    }
+}

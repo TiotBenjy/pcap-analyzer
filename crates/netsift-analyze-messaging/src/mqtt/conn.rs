@@ -22,6 +22,7 @@ use super::{
 use crate::analyzer::RecordSink;
 use crate::record::{Credential, MessagingRecord, SecretState};
 use netsift_analyze_core::credential::token::looks_like_token;
+use netsift_analyze_core::credential::uri::{mask_params, mask_uri};
 
 /// Packets stored per connection; beyond, only counters and aggregates.
 pub const MAX_STORED: u32 = 10_000;
@@ -485,6 +486,20 @@ pub(crate) struct Conn {
     charged: usize,
 }
 
+/// A user name with the sensitive parameters after its `?` masked: an AWS `IoT` custom authorizer
+/// reads `user?x-amz-customauthorizer-name=a&x-amz-customauthorizer-signature=..&token=..`.
+fn mask_user_name(name: String) -> String {
+    match name.find('?') {
+        Some(q) => match mask_params(name.get(q..).unwrap_or_default()) {
+            std::borrow::Cow::Owned(params) => {
+                format!("{}{params}", name.get(..q).unwrap_or_default())
+            }
+            std::borrow::Cow::Borrowed(_) => name,
+        },
+        None => name,
+    }
+}
+
 /// Password as stored: UTF-8 text without control characters, else `hex:` and hexadecimal.
 pub(crate) fn render_secret(bytes: &[u8]) -> (String, &'static str) {
     match std::str::from_utf8(bytes) {
@@ -787,7 +802,8 @@ impl Conn {
             .saturating_add(subprotocol.map_or(0, str::len));
         self.charged = self.charged.saturating_add(shared.take(len));
         let r = &mut self.row;
-        r.ws_path = Some(clean(path));
+        // Its query may carry a token or a signature (P7.1, ADR-057).
+        r.ws_path = Some(clean(&mask_uri(path)));
         r.ws_host = host.map(clean);
         r.ws_subprotocol = subprotocol.map(clean);
         r.ws_compressed = compressed;
@@ -1021,7 +1037,7 @@ impl Conn {
                 r.username_token = Some(token);
             }
             name => {
-                r.username = name;
+                r.username = name.map(mask_user_name);
                 r.username_token = None;
             }
         }

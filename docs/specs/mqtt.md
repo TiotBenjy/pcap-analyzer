@@ -209,6 +209,11 @@ ADR-032) : alias, accusés et compteurs n'ont besoin d'aucun état partagé.
   passe, le secret reste le mot de passe et le jeton n'est que dans le détail de la connexion (détail
   `username` = `token`). Le signalement `cleartext-credentials` compte aussi ces connexions. Sessions
   importées avant P7.1 : noms gardés tels quels (ADR-013).
+- Paramètres secrets masqués avant stockage (P7.1, ADR-057, règles de `docs/specs/http.md`) : dans le chemin
+  de la requête WebSocket (`ws_path`, `/mqtt?X-Amz-Signature=<masked>&token=<masked>`) et dans la partie après
+  `?` d'un nom d'utilisateur (autorisateur personnalisé AWS IoT :
+  `thermo?x-amz-customauthorizer-name=plant&x-amz-customauthorizer-signature=<masked>&token=<masked>`), aussi
+  dans l'identifiant émis.
 - Détails (non secrets) : `version`, `client_id`, `transport` (`tcp`, `ws`), `result` (`accepted`,
   `rejected`), `connack` (code et libellé), `auth_method`.
 - Repli des observations identiques par l'empreinte existante (un capteur qui se reconnecte toutes les

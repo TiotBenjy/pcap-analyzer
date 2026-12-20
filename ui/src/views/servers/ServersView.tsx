@@ -334,6 +334,7 @@ function OtherRoles({
  */
 const FOLDED_KINDS: ReadonlySet<ServerEvidence['kind']> = new Set([
   'ntp_response',
+  'ntp_broadcast',
   'kdc_as_rep',
   'kdc_tgs_rep',
   'kdc_error',

@@ -108,8 +108,13 @@ pub enum EvidenceKind {
     DhcpOffer,
     DhcpAck,
     DhcpNak,
+    /// DHCPv6 ADVERTISE / REPLY sent (example: the latest address offered or leased).
+    DhcpAdvertise,
+    DhcpReply,
     /// NTP server responses (mode 4; example: stratum and reference of the latest).
     NtpResponse,
+    /// NTP broadcasts (mode 5, no client counted; example: stratum and reference of the latest).
+    NtpBroadcast,
     /// KDC replies (example: the realm).
     KdcAsRep,
     KdcTgsRep,
@@ -138,7 +143,10 @@ impl EvidenceKind {
             "dhcp_offer" => Self::DhcpOffer,
             "dhcp_ack" => Self::DhcpAck,
             "dhcp_nak" => Self::DhcpNak,
+            "dhcp_advertise" => Self::DhcpAdvertise,
+            "dhcp_reply" => Self::DhcpReply,
             "ntp_response" => Self::NtpResponse,
+            "ntp_broadcast" => Self::NtpBroadcast,
             "kdc_as_rep" => Self::KdcAsRep,
             "kdc_tgs_rep" => Self::KdcTgsRep,
             "kdc_error" => Self::KdcError,

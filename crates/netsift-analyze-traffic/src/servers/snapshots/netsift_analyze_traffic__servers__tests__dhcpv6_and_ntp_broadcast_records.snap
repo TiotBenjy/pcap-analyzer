@@ -1,0 +1,14 @@
+---
+source: crates/netsift-analyze-traffic/src/servers/tests.rs
+expression: render(&run(&sc))
+---
+dhcpv6 fe80::60 -> ff02::1:2 server=false type=solicit xid=006a01 mac=Some([2, 0, 94, 16, 0, 96]) address=None valid=None prefix=None dns=[] fqdn=Some("desk-60.corp.example") relay=None client_duid=10 server_duid=0
+dhcpv6 fe80::1 -> fe80::60 server=true type=advertise xid=006a01 mac=Some([2, 0, 94, 16, 0, 96]) address=Some(2001:db8:1::60) valid=Some(7200) prefix=Some((2001:db8:ff00::, 56)) dns=[2001:db8:1::53] fqdn=Some("desk-60.corp.example") relay=None client_duid=10 server_duid=10
+dhcpv6 fe80::60 -> ff02::1:2 server=false type=request xid=006a01 mac=Some([2, 0, 94, 16, 0, 96]) address=None valid=None prefix=None dns=[] fqdn=Some("desk-60.corp.example") relay=None client_duid=10 server_duid=10
+dhcpv6 fe80::1 -> fe80::60 server=true type=reply xid=006a01 mac=Some([2, 0, 94, 16, 0, 96]) address=Some(2001:db8:1::60) valid=Some(7200) prefix=Some((2001:db8:ff00::, 56)) dns=[2001:db8:1::53] fqdn=Some("desk-60.corp.example") relay=None client_duid=10 server_duid=10
+dhcpv6 fe80::61 -> ff02::1:2 server=false type=request xid=006a02 mac=Some([2, 0, 94, 16, 0, 97]) address=None valid=None prefix=None dns=[] fqdn=None relay=None client_duid=14 server_duid=0
+dhcpv6 2001:db8:2::1 -> 2001:db8:ffff::547 server=false type=request xid=006a02 mac=Some([2, 0, 94, 16, 0, 97]) address=None valid=None prefix=None dns=[] fqdn=None relay=Some(2001:db8:2::1) client_duid=14 server_duid=0
+dhcpv6 2001:db8:ffff::547 -> 2001:db8:2::1 server=true type=reply xid=006a02 mac=Some([2, 0, 94, 16, 0, 97]) address=Some(2001:db8:2::61) valid=Some(3600) prefix=None dns=[] fqdn=None relay=Some(2001:db8:2::1) client_duid=14 server_duid=14
+dhcpv6 fe80::2 -> fe80::61 server=true type=reply xid=006a02 mac=Some([2, 0, 94, 16, 0, 97]) address=Some(2001:db8:2::61) valid=Some(3600) prefix=None dns=[] fqdn=None relay=None client_duid=14 server_duid=14
+ntp 192.168.1.1 -> 192.168.1.255 v4 stratum=3 ref="203.0.113.123" broadcast
+ntp 192.168.1.1 -> 192.168.1.255 v4 stratum=3 ref="203.0.113.123" broadcast

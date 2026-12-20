@@ -3,7 +3,11 @@
 //! - DHCP / BOOTP (UDP 67/68): every message, client and server side (server role: OFFER and
 //!   ACK; client host names, option 12, are paired with the leased address at the end of the
 //!   import, in SQL, because a broadcast REQUEST and its ACK land on different shards);
-//! - NTP (UDP 123): server responses (mode 4), with stratum and reference;
+//! - DHCPv6 (UDP 546/547, `netsift_dissect::dhcpv6`): every message, relayed ones unwrapped
+//!   (server role: ADVERTISE and REPLY), with DUIDs, leased address, delegated prefix, DNS
+//!   servers and client FQDN;
+//! - NTP (UDP 123): server responses (mode 4) and broadcasts (mode 5, to a broadcast or
+//!   multicast address), with stratum and reference;
 //! - Kerberos (88): KDC replies (AS-REP, TGS-REP, KRB-ERROR) over UDP and TCP, recognized by
 //!   their minimal ASN.1 header (`netsift_dissect::kerberos`), with the realm.
 //!
@@ -16,9 +20,9 @@
 //! per shard. A gap in a stream abandons that flow (no resynchronization on a binary protocol).
 
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use netsift_dissect::{Decoded, dhcp, kerberos, ntp};
+use netsift_dissect::{Decoded, dhcp, dhcpv6, kerberos, ntp};
 use netsift_flow::{Direction, FlowCtx, FlowId, PacketCtx, StreamCtx};
 
 use crate::TrafficConfig;
@@ -55,6 +59,8 @@ impl Default for ServersConfig {
 pub enum ServerRecord {
     /// One DHCP or BOOTP message (boxed: much larger than the others).
     Dhcp(Box<DhcpSeen>),
+    /// One DHCPv6 message (boxed).
+    Dhcpv6(Box<Dhcpv6Seen>),
     /// One NTP server response.
     Ntp(NtpSeen),
     /// One KDC reply.
@@ -86,12 +92,44 @@ pub struct DhcpSeen {
     pub hostname: Option<String>,
 }
 
-/// One NTP server response (mode 4) (`ntp_responses`).
+/// One DHCPv6 message (`dhcp_messages`, P7.8). A relayed message is the one of the client or
+/// server inside the relay messages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dhcpv6Seen {
+    pub ts: i64,
+    pub src_ip: IpAddr,
+    pub dst_ip: IpAddr,
+    /// Sent by a server (ADVERTISE, REPLY, RECONFIGURE).
+    pub from_server: bool,
+    /// Message type label (`solicit`, `advertise`, `request`, `reply`...).
+    pub message_type: &'static str,
+    /// 24-bit transaction id.
+    pub xid: u32,
+    /// Ethernet address of the client DUID (DUID-LLT, DUID-LL).
+    pub client_mac: Option<[u8; 6]>,
+    pub client_duid: Option<Vec<u8>>,
+    pub server_duid: Option<Vec<u8>>,
+    /// First address of the IA_NA options, with its valid lifetime.
+    pub address: Option<Ipv6Addr>,
+    pub valid_s: Option<u32>,
+    /// First delegated prefix (IA_PD).
+    pub prefix: Option<(Ipv6Addr, u8)>,
+    pub dns_servers: Vec<Ipv6Addr>,
+    /// Client FQDN (option 39).
+    pub fqdn: Option<String>,
+    /// Link address of the outermost relay.
+    pub relay_link: Option<Ipv6Addr>,
+}
+
+/// One NTP server response (mode 4) or broadcast (mode 5) (`ntp_responses`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NtpSeen {
     pub ts: i64,
     pub server: IpAddr,
+    /// The client, or the broadcast or multicast destination of a broadcast.
     pub client: IpAddr,
+    /// Mode 5: sent to every client of the network.
+    pub broadcast: bool,
     pub version: u8,
     pub stratum: u8,
     /// Readable reference identifier (`GPS`, upstream address...), possibly empty.
@@ -200,6 +238,26 @@ fn dhcp_record(ts: i64, src_ip: IpAddr, dst_ip: IpAddr, msg: dhcp::Message) -> D
     }
 }
 
+fn dhcpv6_record(ts: i64, src_ip: IpAddr, dst_ip: IpAddr, msg: dhcpv6::Message) -> Dhcpv6Seen {
+    Dhcpv6Seen {
+        ts,
+        src_ip,
+        dst_ip,
+        from_server: msg.message_type.from_server(),
+        message_type: msg.message_type.as_str(),
+        xid: msg.transaction_id,
+        client_mac: msg.client_mac(),
+        address: msg.addresses.first().copied(),
+        valid_s: msg.valid_s,
+        prefix: msg.prefixes.first().map(|p| (p.prefix, p.len)),
+        client_duid: msg.client_duid,
+        server_duid: msg.server_duid,
+        dns_servers: msg.dns_servers,
+        fqdn: msg.fqdn,
+        relay_link: msg.relay_link,
+    }
+}
+
 /// Emits the KDC reply found in `message`, if any.
 fn emit_kdc(
     message: &[u8],
@@ -297,19 +355,34 @@ impl Analyzer<TrafficRecord> for ServersAnalyzer {
         let dhcp_ports = (sport == DHCP_CLIENT_PORT && dport == DHCP_SERVER_PORT)
             || (sport == DHCP_SERVER_PORT
                 && (dport == DHCP_CLIENT_PORT || dport == DHCP_SERVER_PORT));
+        let dhcpv6_ports = matches!(
+            (sport, dport),
+            (dhcpv6::CLIENT_PORT, dhcpv6::SERVER_PORT)
+                | (dhcpv6::SERVER_PORT, dhcpv6::CLIENT_PORT | dhcpv6::SERVER_PORT)
+        );
         if dhcp_ports {
             if let Some(msg) = dhcp::parse(pkt.payload) {
                 let seen = dhcp_record(ts, ip.src, ip.dst, msg);
                 out.emit(TrafficRecord::Server(ServerRecord::Dhcp(Box::new(seen))));
             }
+        } else if dhcpv6_ports {
+            if let Some(msg) = dhcpv6::parse(pkt.payload) {
+                let seen = dhcpv6_record(ts, ip.src, ip.dst, msg);
+                out.emit(TrafficRecord::Server(ServerRecord::Dhcpv6(Box::new(seen))));
+            }
         } else if sport == NTP_PORT {
+            let broadcast_dst = ip.dst.is_multicast()
+                || ip.dst == IpAddr::V4(Ipv4Addr::BROADCAST)
+                || pkt.link.dst_mac.is_some_and(|m| m.is_multicast());
             if let Some(h) = ntp::parse(pkt.payload)
-                && h.mode == ntp::mode::SERVER
+                && (h.mode == ntp::mode::SERVER
+                    || (h.mode == ntp::mode::BROADCAST && broadcast_dst))
             {
                 out.emit(TrafficRecord::Server(ServerRecord::Ntp(NtpSeen {
                     ts,
                     server: ip.src,
                     client: ip.dst,
+                    broadcast: h.mode == ntp::mode::BROADCAST,
                     version: h.version,
                     stratum: h.stratum,
                     reference: h.reference(ip.src.is_ipv6()),

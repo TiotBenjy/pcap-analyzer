@@ -7,8 +7,11 @@
 //!   the end option, at the end of the buffer, or after [`MAX_OPTIONS`] options;
 //! - at most [`MAX_ADDRESSES`] addresses are kept per list option;
 //! - the host name is cut at [`MAX_HOSTNAME_LEN`] bytes and keeps printable ASCII only;
-//! - the first occurrence of an option wins (long options split per RFC 3396 and the option
-//!   overload of the `sname` / `file` fields are not decoded).
+//! - the option overload (option 52, RFC 2131 4.1) is followed: options carried by the `file`
+//!   field, then by the `sname` field, after those of the options field;
+//! - an option split into several instances (RFC 3396) is decoded from their concatenation, at
+//!   most [`MAX_OPTION_LEN`] bytes; a fixed-size option whose concatenation has the wrong size is
+//!   decoded from its first instance (a client repeating it, not splitting it).
 //!
 //! A message whose fixed header is complete is always returned; [`Message::malformed`] tells
 //! that the options were cut or missing their magic cookie.
@@ -27,6 +30,15 @@ pub const MAX_OPTIONS: usize = 255;
 pub const MAX_ADDRESSES: usize = 8;
 /// Longest host name kept, in bytes.
 pub const MAX_HOSTNAME_LEN: usize = 64;
+/// Longest concatenation of the instances of one option (RFC 3396), in bytes.
+pub const MAX_OPTION_LEN: usize = 1024;
+/// Offset and length of the `sname` and `file` fields (RFC 2131 2).
+const SNAME: (usize, usize) = (44, 64);
+const FILE: (usize, usize) = (108, 128);
+/// Option overload (RFC 2131 4.1, RFC 2132 9.3).
+const OVERLOAD: u8 = 52;
+/// Options decoded, in the order of [`Collected`].
+const DECODED: [u8; 8] = [53, 54, 50, 1, 3, 6, 51, 12];
 
 /// BOOTP operation code.
 pub const BOOTREQUEST: u8 = 1;
@@ -102,6 +114,8 @@ pub struct Message {
     /// Lease time in seconds (`0xffffffff`: infinite).
     pub lease_time: Option<u32>,
     pub hostname: Option<String>,
+    /// Option overload (52): 1 the `file` field carries options, 2 `sname`, 3 both.
+    pub overload: Option<u8>,
     /// The options are truncated, cut by the option limit, or lack the magic cookie.
     pub malformed: bool,
 }
@@ -146,6 +160,7 @@ pub fn parse(data: &[u8]) -> Option<Message> {
         dns_servers: Vec::new(),
         lease_time: None,
         hostname: None,
+        overload: None,
         malformed: false,
     };
     match array::<4>(data, FIXED_LEN) {
@@ -158,12 +173,98 @@ pub fn parse(data: &[u8]) -> Option<Message> {
         }
     }
     let options = data.get(FIXED_LEN.saturating_add(4)..).unwrap_or_default();
-    parse_options(options, &mut msg);
+    let mut collected = Collected::default();
+    let mut budget = MAX_OPTIONS;
+    walk(options, &mut collected, &mut budget, &mut msg.malformed, true);
+    if let Some(value) = collected.overload {
+        msg.overload = Some(value);
+        // RFC 2131 4.1: the options field, then `file`, then `sname`.
+        for (flag, (at, len)) in [(1u8, FILE), (2u8, SNAME)] {
+            if value & flag != 0
+                && let Some(field) = data.get(at..at.saturating_add(len))
+            {
+                walk(field, &mut collected, &mut budget, &mut msg.malformed, false);
+            }
+        }
+    }
+    collected.apply(&mut msg);
     Some(msg)
 }
 
-fn parse_options(mut rest: &[u8], msg: &mut Message) {
-    for _ in 0..MAX_OPTIONS {
+/// Instances of the decoded options, in order of appearance.
+#[derive(Debug, Default)]
+struct Collected<'a> {
+    /// First instance of each option of [`DECODED`].
+    first: [Option<&'a [u8]>; DECODED.len()],
+    /// Concatenation of the instances (RFC 3396), at most [`MAX_OPTION_LEN`] bytes each.
+    all: [Vec<u8>; DECODED.len()],
+    /// Option 52, from the options field only.
+    overload: Option<u8>,
+}
+
+impl<'a> Collected<'a> {
+    fn add(&mut self, code: u8, value: &'a [u8], main: bool) {
+        if code == OVERLOAD {
+            if main
+                && self.overload.is_none()
+                && let [v] = value
+            {
+                self.overload = Some(*v);
+            }
+            return;
+        }
+        let Some(i) = DECODED.iter().position(|c| *c == code) else {
+            return;
+        };
+        if let Some(slot) = self.first.get_mut(i)
+            && slot.is_none()
+        {
+            *slot = Some(value);
+        }
+        if let Some(all) = self.all.get_mut(i) {
+            let room = MAX_OPTION_LEN.saturating_sub(all.len());
+            all.extend_from_slice(value.get(..room.min(value.len())).unwrap_or_default());
+        }
+    }
+
+    /// Value of `code`: the concatenation when `ok` accepts it, else the first instance.
+    fn value(&self, code: u8, ok: impl Fn(&[u8]) -> bool) -> Option<&[u8]> {
+        let i = DECODED.iter().position(|c| *c == code)?;
+        let all = self.all.get(i)?;
+        let first = (*self.first.get(i)?)?;
+        Some(if ok(all) { all.as_slice() } else { first })
+    }
+
+    fn apply(&self, msg: &mut Message) {
+        let four = |v: &[u8]| v.len() == 4;
+        if let Some(v) = self.value(53, |v| v.len() == 1)
+            && let [t] = v
+        {
+            msg.message_type = Some(MessageType::from_code(*t));
+        }
+        msg.server_id = self.value(54, four).and_then(single_ip);
+        msg.requested_ip = self.value(50, four).and_then(single_ip);
+        msg.subnet_mask = self.value(1, four).and_then(single_ip);
+        let list = |v: &[u8]| !v.is_empty() && v.len() % 4 == 0;
+        msg.routers = self.value(3, list).map(ip_list).unwrap_or_default();
+        msg.dns_servers = self.value(6, list).map(ip_list).unwrap_or_default();
+        msg.lease_time = self
+            .value(51, four)
+            .and_then(|v| (v.len() == 4).then(|| be32(v, 0)).flatten());
+        msg.hostname = self.value(12, |_| true).and_then(hostname);
+    }
+}
+
+/// Walks one options area (the options field, or an overloaded `sname` / `file` field), up to
+/// its end option. `main`: the options field (where option 52 is read).
+fn walk<'a>(
+    mut rest: &'a [u8],
+    collected: &mut Collected<'a>,
+    budget: &mut usize,
+    malformed: &mut bool,
+    main: bool,
+) {
+    while *budget > 0 {
         let Some((&code, tail)) = rest.split_first() else {
             // Ran out of bytes without an end option: tolerated (padding may be stripped).
             return;
@@ -176,20 +277,21 @@ fn parse_options(mut rest: &[u8], msg: &mut Message) {
             255 => return,
             _ => {}
         }
+        *budget = budget.saturating_sub(1);
         let Some((&len, tail)) = tail.split_first() else {
-            msg.malformed = true;
+            *malformed = true;
             return;
         };
         let Some((value, tail)) = tail.split_at_checked(usize::from(len)) else {
-            msg.malformed = true;
+            *malformed = true;
             return;
         };
-        apply_option(code, value, msg);
+        collected.add(code, value, main);
         rest = tail;
     }
     // Option limit reached before the end option.
     if !rest.is_empty() && rest.first() != Some(&255) {
-        msg.malformed = true;
+        *malformed = true;
     }
 }
 
@@ -207,26 +309,6 @@ fn ip_list(value: &[u8]) -> Vec<Ipv4Addr> {
         .collect()
 }
 
-fn apply_option(code: u8, value: &[u8], msg: &mut Message) {
-    match code {
-        53 if msg.message_type.is_none() => {
-            if let [t] = value {
-                msg.message_type = Some(MessageType::from_code(*t));
-            }
-        }
-        54 if msg.server_id.is_none() => msg.server_id = single_ip(value),
-        50 if msg.requested_ip.is_none() => msg.requested_ip = single_ip(value),
-        1 if msg.subnet_mask.is_none() => msg.subnet_mask = single_ip(value),
-        3 if msg.routers.is_empty() => msg.routers = ip_list(value),
-        6 if msg.dns_servers.is_empty() => msg.dns_servers = ip_list(value),
-        51 if msg.lease_time.is_none() => {
-            msg.lease_time = (value.len() == 4).then(|| be32(value, 0)).flatten();
-        }
-        12 if msg.hostname.is_none() => msg.hostname = hostname(value),
-        _ => {}
-    }
-}
-
 /// Printable ASCII of a host name option, cut at [`MAX_HOSTNAME_LEN`]; trailing NULs (sent by
 /// some clients) are dropped. `None` when nothing printable is left.
 fn hostname(value: &[u8]) -> Option<String> {
@@ -238,4 +320,85 @@ fn hostname(value: &[u8]) -> Option<String> {
         .map(|b| char::from(*b))
         .collect();
     (!name.is_empty()).then_some(name)
+}
+
+#[cfg(test)]
+#[allow(clippy::arithmetic_side_effects)]
+mod tests {
+    use super::*;
+
+    fn message(options: &[u8], sname: &[u8], file: &[u8]) -> Vec<u8> {
+        let mut m = vec![0u8; FIXED_LEN];
+        m[0] = BOOTREPLY;
+        m[1] = 1;
+        m[2] = 6;
+        m[4..8].copy_from_slice(&0x1234_5678u32.to_be_bytes());
+        m[28..34].copy_from_slice(&[2, 0, 0, 0, 0, 1]);
+        m[SNAME.0..SNAME.0 + sname.len()].copy_from_slice(sname);
+        m[FILE.0..FILE.0 + file.len()].copy_from_slice(file);
+        m.extend_from_slice(&MAGIC_COOKIE);
+        m.extend_from_slice(options);
+        m
+    }
+
+    #[test]
+    fn option_overload_reads_file_then_sname() {
+        let options = [53, 1, 5, 52, 1, 3, 255];
+        let file = [54, 4, 192, 168, 1, 1, 6, 4, 9, 9, 9, 9, 255];
+        let sname = [12, 3, b'a', b'b', b'c', 6, 4, 8, 8, 8, 8, 255];
+        let m = parse(&message(&options, &sname, &file)).unwrap();
+        assert_eq!(m.overload, Some(3));
+        assert_eq!(m.message_type, Some(MessageType::Ack));
+        assert_eq!(m.server_id, Some(Ipv4Addr::new(192, 168, 1, 1)));
+        assert_eq!(m.hostname.as_deref(), Some("abc"));
+        // Option 6 split between `file` and `sname`: concatenated in that order.
+        assert_eq!(
+            m.dns_servers,
+            vec![Ipv4Addr::new(9, 9, 9, 9), Ipv4Addr::new(8, 8, 8, 8)]
+        );
+        assert!(!m.malformed);
+        // Without option 52 the fields are names, not options.
+        let m = parse(&message(&[53, 1, 5, 255], &sname, &file)).unwrap();
+        assert_eq!((m.overload, m.server_id, m.hostname), (None, None, None));
+        // Overload 1: `file` only.
+        let m = parse(&message(&[52, 1, 1, 255], &sname, &file)).unwrap();
+        assert!(m.server_id.is_some() && m.hostname.is_none());
+        // Option 52 inside an overloaded field is ignored.
+        let m = parse(&message(&[52, 1, 1, 255], &[], &[52, 1, 2, 255])).unwrap();
+        assert_eq!(m.overload, Some(1));
+    }
+
+    #[test]
+    fn long_options_are_concatenated() {
+        let options = [
+            12, 4, b'h', b'o', b's', b't', 3, 4, 10, 0, 0, 1, 53, 1, 3, 12, 4, b'-', b'p', b'c',
+            b'1', 3, 4, 10, 0, 0, 2, 53, 1, 1, 51, 2, 0, 0, 51, 2, 14, 16, 255,
+        ];
+        let m = parse(&message(&options, &[], &[])).unwrap();
+        assert_eq!(m.hostname.as_deref(), Some("host-pc1"));
+        assert_eq!(
+            m.routers,
+            vec![Ipv4Addr::new(10, 0, 0, 1), Ipv4Addr::new(10, 0, 0, 2)]
+        );
+        // A repeated single-byte option: the first instance.
+        assert_eq!(m.message_type, Some(MessageType::Request));
+        // A four-byte value split in two halves.
+        assert_eq!(m.lease_time, Some(3600));
+    }
+
+    #[test]
+    fn hostile_options_stay_bounded() {
+        // 600 instances of option 12: cut by the option count, concatenation bounded.
+        let mut options = Vec::new();
+        for _ in 0..600 {
+            options.extend_from_slice(&[12, 4, b'a', b'b', b'c', b'd']);
+        }
+        let m = parse(&message(&options, &[], &[])).unwrap();
+        assert!(m.malformed);
+        assert_eq!(m.hostname.map(|h| h.len()), Some(MAX_HOSTNAME_LEN));
+        // Overload with truncated fields and no end option.
+        let m = parse(&message(&[52, 1, 3], &[6, 200], &[1, 200, 255, 255])).unwrap();
+        assert!(m.malformed);
+        assert_eq!(m.subnet_mask, None);
+    }
 }

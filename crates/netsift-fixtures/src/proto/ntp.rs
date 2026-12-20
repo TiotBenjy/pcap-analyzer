@@ -3,6 +3,7 @@
 /// NTP modes used by the scenarios.
 pub const MODE_CLIENT: u8 = 3;
 pub const MODE_SERVER: u8 = 4;
+pub const MODE_BROADCAST: u8 = 5;
 
 /// 48-byte NTP header. `reference_id` is the raw 4-byte field: ASCII for stratum 1 (`GPS\0`),
 /// an IPv4 address for a secondary server.
@@ -31,4 +32,9 @@ pub fn request(transmit_s: u32) -> Vec<u8> {
 /// Server response (mode 4, version 4).
 pub fn response(stratum: u8, reference_id: [u8; 4], transmit_s: u32) -> Vec<u8> {
     encode(MODE_SERVER, 4, stratum, reference_id, transmit_s)
+}
+
+/// Broadcast (mode 5, version 4).
+pub fn broadcast(stratum: u8, reference_id: [u8; 4], transmit_s: u32) -> Vec<u8> {
+    encode(MODE_BROADCAST, 4, stratum, reference_id, transmit_s)
 }

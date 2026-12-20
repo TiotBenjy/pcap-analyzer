@@ -12,9 +12,22 @@ vérification (serveur DHCP pirate).
 
 Déduit des analyseurs et des flux, à la lecture (vue SQL `server_evidence`, ADR-017) :
 - DNS : IP ayant répondu à des requêtes DNS unicast (analyseur `dns`), port 53 ouvert.
-- DHCP : IP émettant des OFFER/ACK/NAK (analyseur `servers`, option 54 sinon l'émetteur).
+- DHCP : IP émettant des OFFER/ACK/NAK (analyseur `servers`, option 54 sinon l'émetteur). Options lues dans le
+  champ d'options puis, avec la surcharge (option 52, RFC 2131), dans `file` puis `sname` ; une option découpée
+  en plusieurs instances (RFC 3396) est lue sur leur concaténation (1 024 octets au plus ; une option de taille
+  fixe dont la concaténation n'a pas la bonne taille garde sa première instance). P7.8.
+- DHCPv6 (P7.8, RFC 8415, UDP 546/547) : IP émettant des ADVERTISE/REPLY (`dhcp_advertise`, `dhcp_reply`,
+  l'émetteur : pas d'identifiant de serveur). Messages relayés déballés (`RELAY-FORW`/`RELAY-REPL`, 8 niveaux au
+  plus). Stockés dans `dhcp_messages` (migration 3901) : `op` 2 pour un message de serveur, `yiaddr` première
+  adresse IA_NA, `lease_s` sa durée de validité, `giaddr` adresse de lien du relais le plus externe, `hostname`
+  FQDN client (option 39), `dns_servers` option 23, MAC client d'un DUID-LLT ou DUID-LL Ethernet, et
+  `client_duid`, `server_duid` (hexadécimal), `prefix` (premier préfixe délégué IA_PD, `2001:db8::/56`). Comme
+  en DHCPv4, l'étape relais d'une réponse relayée (relais vers client) sort de la preuve quand l'étape serveur
+  (dans un `RELAY-REPL`) a été capturée, et le relais reste dans les rôles. Le nom d'hôte d'un REPLY est rattaché
+  à l'adresse attribuée comme celui d'un ACK. Signalements : DHCPv4 seulement.
 - LDAP : port 389/636/3268/3269 ouvert (`open_ports`), cible d'un SRV `_ldap._tcp` / `_gc._tcp`.
-- NTP : réponses mode 4 (strate, référence) ; Kerberos : réponses KDC (AS-REP, TGS-REP, KRB-ERROR,
+- NTP : réponses mode 4 (strate, référence) et diffusions mode 5 vers une adresse de diffusion ou de
+  multidiffusion (`ntp_broadcast`, sans compte de clients ; colonne `ntp_responses.broadcast`, P7.8) ; Kerberos : réponses KDC (AS-REP, TGS-REP, KRB-ERROR,
   royaume), port 88 ouvert, SRV `_kerberos` ; SMB : sessions (`smb_sessions`) et annonces du service
   serveur ou de contrôleur de domaine (`smb_announces`) ; HTTP : réponses émises.
 - MQTT (P6.9, ADR-053) : connexions où le broker a émis au moins un paquet MQTT (`mqtt_connections`,
@@ -35,7 +48,7 @@ Sous plage, la première et la dernière activité des preuves repliées sont co
 
 ### Signalements (P6.9, ADR-053)
 
-Table `server_signals` (étape `servers`, version 4 ; rejouée sous plage), une ligne par serveur, type et autre
+Table `server_signals` (étape `servers`, version 4, 5 depuis P7.8 ; rejouée sous plage), une ligne par serveur, type et autre
 adresse, sans effet sur le rang des serveurs :
 
 | Type | Définition | Pourquoi |
@@ -80,4 +93,7 @@ Un serveur signalé porte un badge « À vérifier » dans la carte de son rôle
   un autre client avec l'identifiant du routeur -> trois signalements (P6.9).
 - Fixture : broker MQTT (logiciel annoncé), broker sur port non standard, gestionnaire IBM MQ -> cartes MQTT et
   IBM MQ peuplées (P6.9).
+- Fixture `servers::dhcpv6_and_ntp_broadcast` : échange DHCPv6 direct et relayé, diffusions NTP -> preuves
+  `dhcp_advertise`, `dhcp_reply` (serveur relayé, sans l'étape du relais) et `ntp_broadcast`, identiques sous
+  plage (P7.8).
 - `./x.sh shots servers` vert.

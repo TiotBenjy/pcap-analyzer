@@ -69,6 +69,7 @@ fn ntp(ts: i64, client: u8, stratum: u8, reference: &str) -> ServerRow {
         ts,
         server_ip: IpAddr::V4(v4(203, 0, 113, 123)),
         client_ip: IpAddr::V4(v4(192, 168, 1, client)),
+        broadcast: false,
         version: 4,
         stratum,
         reference: reference.to_owned(),

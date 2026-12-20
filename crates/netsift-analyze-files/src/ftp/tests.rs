@@ -630,3 +630,52 @@ fn followed_controls_of_every_shard_stay_under_the_bound() {
     assert_eq!(followed, 6, "20 sessions, 6 followed in all");
     assert_eq!(config.ftp.controls.remaining(), 6);
 }
+
+#[test]
+fn long_passive_and_long_port_are_paired() {
+    // RFC 1639: LPSV (reply 228) and LPRT, as for PASV and PORT.
+    let mut sc = Scenario::new();
+    let (client, server) = (ftp_hosts::client(), ftp_hosts::server());
+    let mut ctl = sc.tcp_open(client, server, &TcpOptions::new(21));
+    ctl.server_send(b"220 ready\r\n");
+    ctl.client_send(b"LPSV\r\n");
+    ctl.server_send(b"228 Entering Long Passive Mode (4,4,192,168,1,33,2,195,117)\r\n");
+    ctl.client_send(b"RETR long.txt\r\n");
+    let ctl = ctl.park();
+    {
+        let mut data = sc.tcp_open(client, server, &TcpOptions::new(50_037));
+        data.server_send(b"long passive");
+        data.close();
+    }
+    let mut ctl = sc.resume(&ctl);
+    ctl.server_send(b"150 Opening.\r\n226 Done.\r\n");
+    ctl.client_send(b"LPRT 4,4,192,168,1,31,2,200,10\r\n");
+    ctl.server_send(b"200 LPRT command successful.\r\n");
+    ctl.client_send(b"RETR active.txt\r\n");
+    let ctl = ctl.park();
+    {
+        let opts = TcpOptions {
+            client_port: Some(20),
+            ..TcpOptions::new(51_210)
+        };
+        let mut data = sc.tcp_open(server, client, &opts);
+        data.client_send(b"long port");
+        data.close();
+    }
+    let mut ctl = sc.resume(&ctl);
+    ctl.server_send(b"150 Opening.\r\n226 Done.\r\n");
+    ctl.close();
+    let out = run(&sc.into_packets());
+    let t = transfers(&out);
+    let got: Vec<_> = t
+        .iter()
+        .map(|t| (t.path.as_deref(), t.mode_command, t.bytes, t.data_flow.is_some()))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            (Some("long.txt"), Some("LPSV"), 12, true),
+            (Some("active.txt"), Some("LPRT"), 9, true),
+        ]
+    );
+}

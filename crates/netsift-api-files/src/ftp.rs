@@ -232,9 +232,9 @@ pub struct FtpTransferInfo {
     /// Argument as sent.
     pub path: Option<String>,
     pub direction: FtpDirection,
-    /// `active` (`PORT` / `EPRT`) or `passive` (`PASV` / `EPSV`).
+    /// `active` (`PORT` / `EPRT` / `LPRT`) or `passive` (`PASV` / `EPSV` / `LPSV`).
     pub mode: Option<String>,
-    /// Command that set the data connection up: `PASV`, `EPSV`, `PORT` or `EPRT`.
+    /// Command that set the data connection up: `PASV`, `EPSV`, `LPSV`, `PORT`, `EPRT` or `LPRT`.
     pub mode_command: Option<String>,
     /// Data connection (string), absent when none was seen.
     pub data_flow_id: Option<String>,

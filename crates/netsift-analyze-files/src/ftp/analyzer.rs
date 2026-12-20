@@ -8,7 +8,8 @@ use netsift_analyze_core::classify::AppProto;
 use netsift_analyze_core::detect::{SniffTable, Sniffed};
 use netsift_dissect::Decoded;
 use netsift_dissect::ftp::{
-    parse_command, parse_eprt_arg, parse_epsv_reply, parse_pasv_reply, parse_port_arg, parse_reply,
+    parse_command, parse_eprt_arg, parse_epsv_reply, parse_lprt_arg, parse_lpsv_reply,
+    parse_pasv_reply, parse_port_arg, parse_reply,
 };
 use netsift_flow::{Direction, Endpoint, FlowCtx, FlowId, FlowKey, PacketCtx, StreamCtx};
 
@@ -79,6 +80,7 @@ enum Pending {
     Auth,
     Pasv { frame: u64 },
     Epsv { frame: u64 },
+    Lpsv { frame: u64 },
     Port,
     Rest(u64),
     Transfer(u32),
@@ -534,14 +536,14 @@ impl FtpAnalyzer {
             "AUTH" => Pending::Auth,
             "PASV" => Pending::Pasv { frame: ctx.frame },
             "EPSV" if !cmd.arg.eq_ignore_ascii_case("ALL") => Pending::Epsv { frame: ctx.frame },
-            "PORT" | "EPRT" => {
-                let addr = if verb == "PORT" {
-                    parse_port_arg(cmd.arg)
-                } else {
-                    parse_eprt_arg(cmd.arg)
+            "LPSV" => Pending::Lpsv { frame: ctx.frame },
+            "PORT" | "EPRT" | "LPRT" => {
+                let (addr, command) = match verb.as_str() {
+                    "PORT" => (parse_port_arg(cmd.arg), "PORT"),
+                    "EPRT" => (parse_eprt_arg(cmd.arg), "EPRT"),
+                    _ => (parse_lprt_arg(cmd.arg), "LPRT"),
                 };
                 if let Some((_, port)) = addr {
-                    let command = if verb == "PORT" { "PORT" } else { "EPRT" };
                     self.expect(
                         c,
                         Expect {
@@ -728,6 +730,20 @@ impl FtpAnalyzer {
                     self.expect(c, e);
                 }
             }
+            Pending::Lpsv { frame } if code == 228 => {
+                if let Some((_, port)) = parse_lpsv_reply(text) {
+                    let e = Expect {
+                        port,
+                        after_frame: frame,
+                        ts,
+                        channel: Channel {
+                            mode: DataMode::Passive,
+                            command: "LPSV",
+                        },
+                    };
+                    self.expect(c, e);
+                }
+            }
             Pending::Epsv { frame } if code == 229 => {
                 if let Some(port) = parse_epsv_reply(text) {
                     let e = Expect {
@@ -767,6 +783,7 @@ impl FtpAnalyzer {
             Pending::Auth
             | Pending::Pasv { .. }
             | Pending::Epsv { .. }
+            | Pending::Lpsv { .. }
             | Pending::Port
             | Pending::Other => {}
         }

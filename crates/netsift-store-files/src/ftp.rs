@@ -233,7 +233,7 @@ pub struct FtpTransferRow {
     pub direction: &'static str,
     /// `active` or `passive`.
     pub mode: Option<&'static str>,
-    /// `PASV`, `EPSV`, `PORT` or `EPRT`.
+    /// `PASV`, `EPSV`, `LPSV`, `PORT`, `EPRT` or `LPRT`.
     pub mode_command: Option<&'static str>,
     pub data_flow_id: Option<i64>,
     pub status: Option<u16>,

@@ -304,7 +304,10 @@ pub struct ChunkLine {
     /// File name only.
     pub name: String,
     pub format: Option<String>,
-    pub compressed: bool,
+    /// Codec detected from the content (`none`, `gzip`, `zstd`, `lz4`), `compressed` for a
+    /// compressed chunk of a session imported before the codec was recorded whose name gave none,
+    /// absent when the file was not read.
+    pub codec: Option<String>,
     pub status: String,
     pub packets: u64,
     pub file_size: u64,

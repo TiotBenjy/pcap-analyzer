@@ -893,3 +893,49 @@ fn invisible_characters_do_not_grow_a_report() {
     let (pdf, _) = pdf_text(&report);
     assert!(pdf.pages < 40, "{} pages", pdf.pages);
 }
+
+#[test]
+fn source_files_show_the_codec_of_each_chunk() {
+    let (_t, s) = handmade();
+    s.conn()
+        .execute_batch(
+            "UPDATE chunks SET codec = 'none'; \
+             INSERT INTO chunks (id, seq, path, format, compressed, codec, status, packets, bytes, file_size) VALUES \
+               (1, 2, '/x/b.pcapng.zst', 'pcapng', 1, 'zstd', 'ok', 1, 10, 20), \
+               (2, 3, '/x/c', 'pcap', 1, 'lz4', 'ok', 1, 10, 20), \
+               (3, 4, '/x/d', 'pcap', 1, NULL, 'ok', 1, 10, 20);",
+        )
+        .unwrap();
+    for (lang, compressed) in [(Lang::En, "compressed"), (Lang::Fr, "compressé")] {
+        let (report, _) = generate(s.conn(), &ReportOptions::new(ReportKind::Technical, lang));
+        let doc = compose::compose(&report);
+        let rows = doc
+            .blocks
+            .iter()
+            .find_map(|b| match b {
+                doc::Block::Table(t)
+                    if t.caption.as_deref() == Some(i18n::strings(lang).source_files) =>
+                {
+                    Some(t.rows.clone())
+                }
+                _ => None,
+            })
+            .unwrap();
+        let formats: Vec<&str> = rows
+            .iter()
+            .map(|r| {
+                let status = &r[2];
+                &status[status.find('(').unwrap()..]
+            })
+            .collect();
+        assert_eq!(
+            formats,
+            [
+                "(pcapng)".to_owned(),
+                "(pcapng, zstd)".to_owned(),
+                "(pcap, LZ4)".to_owned(),
+                format!("(pcap, {compressed})"),
+            ]
+        );
+    }
+}

@@ -1166,6 +1166,15 @@ pub fn chunk_status(lang: Lang, status: &str) -> String {
     .to_owned()
 }
 
+/// Codec of a chunk (the names of the Sources view), the code itself when unknown.
+pub fn codec(lang: Lang, code: &str) -> String {
+    match code {
+        "lz4" => "LZ4".to_owned(),
+        "compressed" => tr(lang, "compressed", "compressé").to_owned(),
+        other => other.to_owned(),
+    }
+}
+
 /// Anomaly label (the names of the Sources view), the code itself when unknown.
 pub fn anomaly(lang: Lang, code: &str) -> String {
     match code {

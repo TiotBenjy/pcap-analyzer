@@ -159,6 +159,7 @@ function SessionsCard({ sessionId, enabled, oneDay, ranged }: SessionsCardProps)
     void query.fetchNextPage();
   }, [query]);
 
+  const single = items.length === 1 && !query.hasNextPage;
   let body: ReactNode;
   if (query.isPending) body = <ListLoading />;
   else if (query.isError)
@@ -175,6 +176,8 @@ function SessionsCard({ sessionId, enabled, oneDay, ranged }: SessionsCardProps)
   else
     body = (
       <ExpandableList
+        // Mounted again when the list comes down to one session (a search): it opens then too.
+        key={single ? 'single' : 'many'}
         items={items}
         getKey={(s) => s.flow_id}
         ariaLabel={t('views.telnet.sessions.label')}
@@ -192,7 +195,7 @@ function SessionsCard({ sessionId, enabled, oneDay, ranged }: SessionsCardProps)
         loadingMore={query.isFetchingNextPage}
         onLoadMore={loadMore}
         // A single session (or a search that finds one): its transcript is what one came for.
-        defaultExpanded={() => items.length === 1 && !query.hasNextPage}
+        defaultExpanded={() => single}
       />
     );
 

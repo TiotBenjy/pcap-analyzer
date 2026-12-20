@@ -140,6 +140,16 @@ describe('Telnet view', () => {
     });
   });
 
+  it('opens the session left by a search', async () => {
+    const user = setupUser();
+    renderApp(`/sessions/${ID}/telnet`);
+    const list = await screen.findByRole('list', { name: 'Telnet sessions' });
+    expect(within(list).queryByRole('button', { expanded: true })).toBeNull();
+    vi.mocked(telnetApi.listTelnetSessions).mockResolvedValue(page([info()]));
+    await user.type(screen.getByRole('searchbox', { name: 'Search address, user, command' }), 'fake');
+    expect(await screen.findByTestId('telnet-transcript')).toBeInTheDocument();
+  });
+
   it('marks the byte counters as whole session under a range', async () => {
     const range = { fromUs: T0, toUs: T0 + 59_999_999 };
     renderApp(`/sessions/${ID}/telnet?from_us=${range.fromUs}&to_us=${range.toUs}`);

@@ -35,6 +35,17 @@ defineShots(
         await scrollMain(page);
       },
     },
+    'telnet-single': {
+      path: sessionView('telnet'),
+      check: async (ctx) => {
+        const { page, D } = ctx;
+        await telnetData(ctx);
+        // A search that leaves one session (P7.7): it opens on its own.
+        await page.getByRole('searchbox', { name: D.views.telnet.sessions.search }).fill('jdoe');
+        await expect(page.getByTestId('telnet-transcript')).toBeVisible();
+        await page.waitForLoadState('networkidle');
+      },
+    },
     'telnet-truncated': {
       path: sessionView('telnet'),
       check: async (ctx) => {

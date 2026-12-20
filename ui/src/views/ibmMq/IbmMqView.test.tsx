@@ -479,6 +479,7 @@ describe('IBM MQ view', () => {
     const user = setupUser();
     const tls: MqTlsSessionInfo = {
       id: '51',
+      flow_id: '51',
       ts_us: T0 + 3_000_000,
       client: endpoint('10.0.0.5'),
       client_ip: '10.0.0.5',

@@ -46,8 +46,10 @@ pub struct MqttTlsAlert {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
 pub struct MqttTlsSessionInfo {
-    /// Flow id (string: may exceed 2^53; detail: `/tls/sessions/{id}`).
+    /// Session id (string: may exceed 2^53; detail: `/tls/sessions/{id}`), ADR-064.
     pub id: String,
+    /// Flow of the session (string: may exceed 2^53).
+    pub flow_id: String,
     pub ts_us: i64,
     pub client: Endpoint,
     pub client_ip: String,
@@ -83,6 +85,7 @@ pub struct MqttTlsSessionInfo {
 fn info(t: TlsEntry) -> MqttTlsSessionInfo {
     MqttTlsSessionInfo {
         id: t.id.to_string(),
+        flow_id: t.flow_id.to_string(),
         ts_us: convert::us(t.ts),
         reason: if t.server_port == TLS_PORT {
             MqttTlsReason::Port

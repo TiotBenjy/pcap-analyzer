@@ -10,9 +10,13 @@ import type { MqTlsAlert } from "./MqTlsAlert";
  */
 export type MqTlsSessionInfo = { 
 /**
- * Flow id (string: may exceed 2^53; detail: `/tls/sessions/{id}`).
+ * Session id (string: may exceed 2^53; detail: `/tls/sessions/{id}`), ADR-064.
  */
-id: string, ts_us: number, client: Endpoint, client_ip: string, client_port: number, server: Endpoint, server_ip: string, server_port: number, sni: string | null, 
+id: string, 
+/**
+ * Flow of the session (string: may exceed 2^53).
+ */
+flow_id: string, ts_us: number, client: Endpoint, client_ip: string, client_port: number, server: Endpoint, server_ip: string, server_port: number, sni: string | null, 
 /**
  * Channel decoded from the server name at import.
  */

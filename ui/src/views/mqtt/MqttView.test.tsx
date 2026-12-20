@@ -219,6 +219,7 @@ function detail(): MqttConnectionDetail {
 function tlsSession(overrides: Partial<MqttTlsSessionInfo> = {}): MqttTlsSessionInfo {
   return {
     id: '41',
+    flow_id: '41',
     ts_us: T0 + 2_000_000,
     client: endpoint('192.168.1.65'),
     client_ip: '192.168.1.65',

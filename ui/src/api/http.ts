@@ -100,8 +100,7 @@ export function getHttpMethodCounts(
   signal?: AbortSignal,
   range: TimeRange | null = null,
 ): Promise<HttpMethodCounts> {
-  const path = `${sessionPath(id)}/http/methods${query({ status: p.statuses, host: p.host, q: p.q })}`;
-  return apiGet(withRange(path, range), signal);
+  return apiGet(withRange(`${sessionPath(id)}/http/methods${query({ status: p.statuses, host: p.host, q: p.q })}`, range), signal);
 }
 
 /** Method groups of the transactions matching the other filters of the header list. */

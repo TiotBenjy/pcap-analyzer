@@ -763,10 +763,9 @@ fn tcpdump_time_and_size_rotation_reads_like_the_single_file() {
     cuts.extend(bounds);
     cuts.push(packets.len());
     for (w, name) in cuts.windows(2).zip(files) {
-        let encoding = if name.ends_with(".zst") {
-            Encoding::pcap().zst()
-        } else {
-            Encoding::pcap()
+        let encoding = match Path::new(name).extension() {
+            Some(ext) if ext == "zst" => Encoding::pcap().zst(),
+            _ => Encoding::pcap(),
         };
         write_file(&tmp.path().join(name), &packets[w[0]..w[1]], &encoding).unwrap();
     }

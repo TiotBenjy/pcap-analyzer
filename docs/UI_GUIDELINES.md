@@ -85,19 +85,36 @@ Points de rupture : `sm` 640, `md` 768, `lg` 1024, `xl` 1280, `2xl` 1536.
 
 - **≥ 1024 px** : sidebar fixe 240 px (repliable en 56 px icônes seules), contenu fluide max 1600 px.
 - **< 1024 px** : sidebar en tiroir (bouton menu dans l'en-tête).
-- Grilles de cartes : 1 colonne (< 640), 2 (≥ 640), 3 (≥ 1024), 4 (≥ 1280).
+- Grilles de cartes : 1 colonne (< 640), 2 (≥ 640), 3 (≥ 1024), 4 (≥ 1280). Exception : la bande de chiffres
+  clés (`StatCard`) garde 2 colonnes sous 640 px (`grid-cols-2`) : une valeur courte par carte, et une colonne
+  doublerait la hauteur de la bande avant la première donnée.
 - Rangée de graphiques : `grid` avec `minmax(320px, 1fr)` ; jamais de largeur fixe en px supérieure à 320.
 - Barres de filtres (bascules + recherche) : retour à la ligne propre (`flex-wrap`, `gap-2`) ;
-  sous 768 px, les bascules passent dans un menu « Filtres ».
+  sous 768 px, les bascules passent dans un menu « Filtres », et un choix exclusif de plus de trois options
+  (`SegmentedControl`) devient une liste native sur sa propre ligne (versions TLS). Le placeholder d'une recherche
+  tient dans le champ à 375 px (une vingtaine de caractères au plus, en et fr) : il nomme ce qu'on cherche, sans phrase.
 - Filtres d'une carte (recherche `SearchInput`, bascules, listes, puces de filtre actives) : dans la bande
   `filters` de l'en-tête de `Card`, sous le titre ; les options d'affichage (tri, Top N, mode) restent dans
   `actions`, à droite du titre. Seuls les filtres qui s'appliquent à plusieurs cartes (Open Ports) restent
   sous l'en-tête de page.
 - Tableaux : en-tête collant, virtualisés (TanStack Virtual) au-delà de 200 lignes, colonnes
   redimensionnables ; sous 768 px, cartes empilées (`DataTable cards` : colonnes `meta.card` `title` et
-  `action` sur la première ligne, les autres en lignes libellées, `hidden` omises), sinon défilement
-  horizontal **à l'intérieur** du conteneur du tableau (la page elle-même ne défile jamais horizontalement).
-  Le point de rupture est `MD_QUERY` (`lib/useMediaQuery.ts`), jamais redéfini dans une vue.
+  `action` sur la première ligne, `block` sur une ligne à elle sans libellé visible (badges, bannières), les
+  autres en paires courtes « libellé valeur » qui se partagent les lignes, `hidden` omises), sinon défilement
+  horizontal **à l'intérieur** du conteneur du tableau (la page elle-même ne défile jamais horizontalement),
+  signalé sous le tableau tant que des colonnes sont hors de vue (« Faire défiler sur le côté… »).
+  Le point de rupture est `MD_QUERY` (`lib/useMediaQuery.ts`), jamais redéfini dans une vue. Un tableau dont les
+  lignes se déplient (DNS, Servers) reste fait main : il suit la largeur de sa carte (`useElementWidth`, seuil où
+  ses colonnes tiennent), comme les chemins de Credentials.
+- **Pas de tri sous `md` en mode cartes** : une carte n'a pas d'en-tête de colonne ; les cartes gardent l'ordre de
+  l'API (ou du contrôle de tri de la vue, dans `actions`, valable pour les deux modes). Une liste paginée par le
+  serveur (« Charger la suite ») ne trie pas non plus ses colonnes côté client (`enableSorting: false`).
+- **Pas de défilement imbriqué sous 768 px** : une liste de cartes (`DataTable cards` non virtualisée,
+  `ExpandableList`) s'écoule dans la page, pages suivantes sur demande (« Charger la suite ») ; à partir de 768 px,
+  seule une liste longue défile dans son panneau (une `ExpandableList` complète d'au plus 25 lignes s'écoule aussi).
+  À toute largeur, le détail déplié d'une ligne n'est jamais une zone à hauteur fixe avec sa propre barre : un texte
+  brut borné (message SSDP, SIP) passe à la ligne en entier (`whitespace-pre-wrap`), une sous-liste montre une
+  première page puis « Charger la suite » ou « Tout afficher » (transactions d'une paire DNS, détails MQTT).
 - Le document ne défile jamais : seule la colonne `#main` défile (et la liste de la sidebar), puis les
   panneaux internes (tableaux, listes). `html` et `body` masquent leur débordement par sécurité, mais un
   débordement reste un bogue. Un conteneur qui défile est positionné (`relative`) dès qu'il peut

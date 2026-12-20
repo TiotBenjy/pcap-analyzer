@@ -92,7 +92,8 @@ Points de rupture : `sm` 640, `md` 768, `lg` 1024, `xl` 1280, `2xl` 1536.
 - Barres de filtres (bascules + recherche) : retour à la ligne propre (`flex-wrap`, `gap-2`) ;
   sous 768 px, les bascules passent dans un menu « Filtres », et un choix exclusif de plus de trois options
   (`SegmentedControl`) devient une liste native sur sa propre ligne (versions TLS). Le placeholder d'une recherche
-  tient dans le champ à 375 px (une vingtaine de caractères au plus, en et fr) : il nomme ce qu'on cherche, sans phrase.
+  tient dans son champ à toutes les largeurs, en et fr (vérifié par les captures) : il nomme ce qu'on cherche, sans
+  phrase.
 - Filtres d'une carte (recherche `SearchInput`, bascules, listes, puces de filtre actives) : dans la bande
   `filters` de l'en-tête de `Card`, sous le titre ; les options d'affichage (tri, Top N, mode) restent dans
   `actions`, à droite du titre. Seuls les filtres qui s'appliquent à plusieurs cartes (Open Ports) restent
@@ -223,6 +224,7 @@ cibles tactiles ≥ 32 px, pas d'information portée uniquement par la couleur.
 3. échoue si deux éléments `text`/`tspan` d'un même graphique SVG ont des boîtes qui se recouvrent
    (tolérance 1 px), ou si un libellé sort de son conteneur ;
 4. échoue si un élément marqué `data-testid="truncatable"` n'a pas d'attribut `title`.
+5. échoue si le placeholder d'un champ visible et vide est plus large que le champ (mesuré avec sa police).
 
 Chaque vue est aussi capturée en français (`.artifacts/screens/fr/<vue>-<largeur>-light.png`, thème clair
 seulement : la longueur des textes ne dépend pas du thème) avec les mêmes vérifications : la vue est

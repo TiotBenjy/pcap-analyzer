@@ -126,12 +126,8 @@ function HostDetail({ sessionId, node, resolveNames }: { sessionId: string; node
           {roles.map((r) => (
             <Badge key={r}>{t('views.network.panel.role', { role: t(`views.servers.roles.${r}`) })}</Badge>
           ))}
-          {endpoint.country !== null && (
-            <span className="inline-flex items-center gap-1 text-muted">
-              <Flag country={endpoint.country} />
-              {countryName(endpoint.country, lang)}
-            </span>
-          )}
+          {/* The flag is already beside the address above: the country name only. */}
+          {endpoint.country !== null && <span className="text-muted">{countryName(endpoint.country, lang)}</span>}
         </div>
       </div>
       <dl className="flex flex-col gap-1">

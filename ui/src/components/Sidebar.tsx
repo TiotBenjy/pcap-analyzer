@@ -1,9 +1,11 @@
-import { Link } from '@tanstack/react-router';
+import { Link, useRouterState } from '@tanstack/react-router';
 import { PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
+import { useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NAV_GROUPS, NAV_ITEMS, type NavItem, navHref, SETTINGS_ITEM } from '../app/nav';
 import { useActiveSessionId } from '../app/session';
 import { cn } from '../lib/cn';
+import { revealScrollTop } from '../lib/reveal';
 import { Badge } from './Badge';
 import { Button } from './Button';
 
@@ -21,6 +23,18 @@ export function Sidebar({ collapsed, onToggleCollapsed, onClose, counts }: Sideb
   const { t } = useTranslation();
   // Session views point to the session in the URL, else the last opened one.
   const sessionId = useActiveSessionId();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const listRef = useRef<HTMLDivElement>(null);
+
+  // The active entry of a view at the bottom of the list (opened from a link, a reload, the
+  // drawer) is scrolled into view; only this list scrolls, never the page.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const active = list?.querySelector('[aria-current="page"]');
+    if (list == null || active == null) return;
+    const top = revealScrollTop(list.getBoundingClientRect(), active.getBoundingClientRect(), list.scrollTop);
+    if (top !== list.scrollTop) list.scrollTop = top;
+  }, [pathname, collapsed, sessionId]);
 
   return (
     <nav
@@ -41,10 +55,11 @@ export function Sidebar({ collapsed, onToggleCollapsed, onClose, counts }: Sideb
       </div>
 
       {/* Positioned: the `sr-only` labels of a collapsed sidebar stay inside this scroll area. */}
-      <div className="relative min-h-0 flex-1 overflow-y-auto py-2">
+      <div ref={listRef} className="relative min-h-0 flex-1 overflow-y-auto py-2">
         {NAV_GROUPS.map((group) => (
           <div key={group} className="mb-2">
-            {!collapsed && (
+            {/* `start` (Captures) has no heading: it lists every session, not one of them. */}
+            {!collapsed && group !== 'start' && (
               <div className="px-4 pt-2 pb-1 text-meta font-medium tracking-wide text-faint uppercase">
                 {t(`nav.groups.${group}`)}
               </div>
@@ -120,7 +135,7 @@ function SidebarEntry({ item, href, collapsed, count }: SidebarEntryProps) {
     <Link
       to={href}
       title={collapsed ? label : undefined}
-      className={cn(base, 'text-muted hover:bg-subtle hover:text-fg', count === 0 && 'opacity-60')}
+      className={cn(base, 'text-muted hover:bg-subtle/50 hover:text-fg', count === 0 && 'opacity-60')}
       activeProps={{ className: 'bg-accent-soft !text-accent font-medium', 'aria-current': 'page' }}
     >
       <Icon aria-hidden size={20} strokeWidth={1.75} className="shrink-0" />

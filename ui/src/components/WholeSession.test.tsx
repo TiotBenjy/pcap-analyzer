@@ -2,7 +2,7 @@ import { flexRender } from '@tanstack/react-table';
 import { render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import i18n from '../i18n';
-import { WholeSessionHeader, WholeSessionLine } from './WholeSession';
+import { WholeSessionHeader, WholeSessionLine, WholeSessionValue } from './WholeSession';
 import { wholeSessionHeader } from './wholeSessionHeader';
 
 describe('WholeSession', () => {
@@ -22,6 +22,23 @@ describe('WholeSession', () => {
     expect(line).toHaveClass('text-faint');
     expect(line).not.toHaveClass('block');
     expect(line).not.toHaveClass('leading-tight');
+  });
+
+  it('follows a value of a card with the same mention, never in parentheses', () => {
+    const { rerender } = render(<WholeSessionValue ranged={false}>Seen 3 times</WholeSessionValue>);
+    expect(screen.queryByText('Whole session')).not.toBeInTheDocument();
+    rerender(
+      <WholeSessionValue ranged className="num" title="3 messages">
+        Seen 3 times
+      </WholeSessionValue>,
+    );
+    const mention = screen.getByText('Whole session');
+    expect(mention).toHaveClass('text-faint');
+    const value = mention.parentElement as HTMLElement;
+    expect(value).toHaveClass('num', 'flex-wrap');
+    expect(value).toHaveAttribute('title', '3 messages');
+    expect(value.textContent).toBe('Seen 3 timesWhole session');
+    expect(value.textContent).not.toMatch(/[()]/);
   });
 
   it('adds the line under the label only under a range', () => {

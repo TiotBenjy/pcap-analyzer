@@ -129,7 +129,7 @@ function SessionRow({ session: s, oneDay }: { session: MqTlsSessionInfo; oneDay:
   const reason = t(`views.ibmMq.tls.reasons.${s.reason}`);
   return (
     <span className={`flex min-w-0 flex-col gap-1 ${ROW_GRID}`}>
-      <Timestamp us={s.ts_us} withDate={!oneDay} className="hidden text-meta text-muted md:block" />
+      <Timestamp us={s.ts_us} withDate={!oneDay} className="hidden text-meta md:block" />
       <Pair client={s.client} server={s.server} port={s.server_port} />
       <ChannelCell session={s} />
       <span className="hidden min-w-0 flex-wrap items-center gap-1.5 text-meta xl:flex">

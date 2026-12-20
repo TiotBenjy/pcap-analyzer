@@ -32,7 +32,8 @@ function isNumeric(children: ReactNode): boolean {
 export function Badge({ children, tone = 'neutral', className, title }: BadgeProps) {
   return (
     <span
-      title={title === undefined ? undefined : visibleText(title)}
+      // A tooltip may hold several lines (period, notes): line feeds are kept, other marks shown.
+      title={title === undefined ? undefined : visibleText(title, { multiline: true })}
       className={cn(
         'inline-flex h-5 shrink-0 items-center rounded-md px-1.5 text-meta font-medium whitespace-nowrap',
         isNumeric(children) && 'num',

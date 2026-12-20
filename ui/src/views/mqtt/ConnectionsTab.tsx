@@ -30,7 +30,7 @@ import { SearchInput } from '../../components/SearchInput';
 import { SecretValue } from '../../components/SecretValue';
 import { Skeleton } from '../../components/Skeleton';
 import { Timestamp } from '../../components/Timestamp';
-import { WholeSessionHeader } from '../../components/WholeSession';
+import { WholeSessionHeader, WholeSessionValue } from '../../components/WholeSession';
 import { formatByteCount, formatBytes, formatCount, formatFixedDuration, formatLatency, formatNumber, formatTimestamp } from '../../lib/format';
 import { useDebounced } from '../../lib/useDebounced';
 import { hexCode, reasonLabel } from './labels';
@@ -251,7 +251,7 @@ function ConnectionRow({ connection: c, oneDay, ranged }: { connection: MqttConn
   const duration = formatFixedDuration(Math.max(0, c.last_ts_us - c.first_ts_us) / 1e6);
   return (
     <span className={`flex min-w-0 flex-col gap-1 ${ROW_GRID}`}>
-      <Timestamp us={c.first_ts_us} withDate={!oneDay} className="hidden text-meta text-muted md:block" />
+      <Timestamp us={c.first_ts_us} withDate={!oneDay} className="hidden text-meta md:block" />
       {/* Client, then arrow and broker together: on the same line when there is room, never an
           arrow at a line end. */}
       <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-meta">
@@ -273,9 +273,9 @@ function ConnectionRow({ connection: c, oneDay, ranged }: { connection: MqttConn
       {/* Narrow screens: start, then messages and duration (whole connection under a range). */}
       <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-meta text-muted md:hidden">
         <Timestamp us={c.first_ts_us} withDate={!oneDay} />
-        <span className="num" title={messagesTitle}>
-          {ranged ? t('timeRange.wholeSessionColumn', { label: `${messages}, ${duration}` }) : `${messages}, ${duration}`}
-        </span>
+        <WholeSessionValue ranged={ranged} className="num" title={messagesTitle}>
+          {`${messages}, ${duration}`}
+        </WholeSessionValue>
       </span>
       <span className="hidden min-w-0 flex-col items-end text-meta md:flex" title={messagesTitle}>
         <span className="num text-right">{messages}</span>
@@ -678,7 +678,7 @@ function PacketLine({ packet: p, start, version }: { packet: MqttPacketInfo; sta
         onClick={() => {
           setOpen(!open);
         }}
-        className="flex w-full min-w-0 items-start gap-1 text-left hover:bg-subtle"
+        className="flex w-full min-w-0 items-start gap-1 text-left hover:bg-subtle/50"
       >
         <ChevronRight aria-hidden size={14} strokeWidth={1.75} className={`mt-0.5 shrink-0 text-faint ${open ? 'rotate-90' : ''}`} />
         <span className="min-w-0">{line}</span>

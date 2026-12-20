@@ -3,9 +3,10 @@ import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/cn';
 
 /**
- * The short "Whole session" line, in faint text on a line of its own: under a time range, the
- * value above it (column header, count of a row) was folded at import and stays that of the
- * session (ADR-030, docs/specs/time-filter.md).
+ * The one form of the "Whole session" mention (docs/UI_GUIDELINES.md): the capitalized phrase in
+ * faint text, apart from the value it qualifies, never in parentheses. On a line of its own under a
+ * column header or a count, or `inline` after a value in a row of details. Under a time range, the
+ * value was folded at import and stays that of the session (ADR-030, docs/specs/time-filter.md).
  */
 export function WholeSessionLine({ className, inline = false }: { className?: string | undefined; inline?: boolean }) {
   const { t } = useTranslation();
@@ -37,5 +38,27 @@ export function WholeSessionHeader({ label, ranged, className }: WholeSessionHea
       {label}
       {ranged && <WholeSessionLine className={className} />}
     </>
+  );
+}
+
+interface WholeSessionValueProps {
+  /** The value folded at import ("3 times", "12 messages, 4 min"). */
+  children: ReactNode;
+  /** A time range applies to the view: "Whole session" follows the value. */
+  ranged: boolean;
+  className?: string | undefined;
+  title?: string | undefined;
+}
+
+/**
+ * A value folded at import in a card or a detail (not a table column): the value, then under a
+ * time range the faint "Whole session" after it, wrapping under it when the line is full.
+ */
+export function WholeSessionValue({ children, ranged, className, title }: WholeSessionValueProps) {
+  return (
+    <span title={title} className={cn('inline-flex min-w-0 flex-wrap items-baseline gap-x-1.5', className)}>
+      <span>{children}</span>
+      {ranged && <WholeSessionLine inline />}
+    </span>
   );
 }

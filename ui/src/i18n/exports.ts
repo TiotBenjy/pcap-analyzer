@@ -36,7 +36,7 @@ export const exportsEn = {
   flows: {
     actionLabel: 'Flows from {{from}} to {{to}}',
     title: 'Flows',
-    description: '{{from}} to {{to}}',
+    to: 'to',
     loadError: 'Flows could not be loaded',
     empty: 'No flow in this conversation',
     listLabel: 'Flows of the conversation',
@@ -91,7 +91,7 @@ export const exportsFr: typeof exportsEn = {
   flows: {
     actionLabel: 'Flux de {{from}} vers {{to}}',
     title: 'Flux',
-    description: '{{from}} vers {{to}}',
+    to: 'vers',
     loadError: "Les flux n'ont pas pu être chargés",
     empty: 'Aucun flux dans cette conversation',
     listLabel: 'Flux de la conversation',

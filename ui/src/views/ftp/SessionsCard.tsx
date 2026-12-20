@@ -17,7 +17,7 @@ import { SearchInput } from '../../components/SearchInput';
 import { SegmentedControl } from '../../components/SegmentedControl';
 import { Skeleton } from '../../components/Skeleton';
 import { Timestamp } from '../../components/Timestamp';
-import { WholeSessionHeader } from '../../components/WholeSession';
+import { WholeSessionHeader, WholeSessionValue } from '../../components/WholeSession';
 import { formatCount, formatFixedDuration } from '../../lib/format';
 import { useDebounced } from '../../lib/useDebounced';
 import { Field, ListLoading } from './parts';
@@ -172,7 +172,7 @@ function LoginBadges({ session: s }: { session: FtpSessionInfo }) {
     <>
       {s.login === 'accepted' && <Badge tone="success">{t('views.ftp.sessions.badge.accepted')}</Badge>}
       {s.login === 'rejected' && <Badge tone="danger">{t('views.ftp.sessions.badge.rejected')}</Badge>}
-      {s.tls && <Badge tone="accent">{t('views.ftp.sessions.badge.tls')}</Badge>}
+      {s.tls && <Badge>{t('views.ftp.sessions.badge.tls')}</Badge>}
     </>
   );
 }
@@ -204,13 +204,15 @@ function SessionRow({ session: s, oneDay, ranged }: { session: FtpSessionInfo; o
       </span>
       {/* Narrow screens: counters and start on their own line. */}
       <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-meta text-muted md:hidden">
-        <span className="num">{ranged ? t('timeRange.wholeSessionColumn', { label: counts }) : counts}</span>
+        <WholeSessionValue ranged={ranged} className="num">
+          {counts}
+        </WholeSessionValue>
         <Timestamp us={s.first_ts_us} withDate={!oneDay} />
       </span>
       <span className="num hidden text-right md:block">{formatCount(s.commands)}</span>
       <span className="num hidden text-right md:block">{formatCount(s.files)}</span>
       <span className="num hidden text-right text-meta text-muted xl:block">{formatFixedDuration(duration(s))}</span>
-      <Timestamp us={s.first_ts_us} withDate={!oneDay} className="hidden text-meta text-muted xl:block" />
+      <Timestamp us={s.first_ts_us} withDate={!oneDay} className="hidden text-meta xl:block" />
     </span>
   );
 }

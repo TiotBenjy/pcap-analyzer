@@ -1,8 +1,11 @@
 import type { LucideIcon } from 'lucide-react';
 import type { ComponentType } from 'react';
 
-/** Sidebar groups, in display order. */
-export const NAV_GROUPS = ['session', 'analysis', 'more'] as const;
+/**
+ * Sidebar groups, in display order. `start` (Captures, the list of every session) has no heading:
+ * it is not part of the opened session, unlike the views under "Session".
+ */
+export const NAV_GROUPS = ['start', 'session', 'analysis', 'more'] as const;
 export type NavGroup = (typeof NAV_GROUPS)[number];
 
 /**

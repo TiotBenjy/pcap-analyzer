@@ -3,6 +3,7 @@ import { useHostSection } from '../../api/hostQueries';
 import { Badge } from '../../components/Badge';
 import { Skeleton } from '../../components/Skeleton';
 import { Timestamp } from '../../components/Timestamp';
+import { WholeSessionLine } from '../../components/WholeSession';
 import { formatCount, labelled } from '../../lib/format';
 import { HostSection, SectionError } from './HostSection';
 import { Block, ViewLink } from './parts';
@@ -57,7 +58,7 @@ export function ServicesSection({ sessionId, ip, host, enabled, folded, onToggle
                       <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-meta text-muted">
                         <span className="shrink-0">{t('views.hosts.services.lastSeen')}</span>
                         <Timestamp us={p.last_ts_us} />
-                        {ranged && <span className="text-faint">{t('timeRange.wholeSession')}</span>}
+                        {ranged && <WholeSessionLine inline />}
                       </span>
                       {p.banner !== null && (
                         <span data-testid="truncatable" title={visibleText(p.banner)} className="truncate font-mono text-meta text-muted">

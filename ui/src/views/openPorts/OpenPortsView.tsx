@@ -158,7 +158,8 @@ function PortBadge({ port }: { port: OpenPortInfo }) {
     t('views.openPorts.table.clients', { count: port.clients }),
     t(`views.openPorts.table.evidence.${port.evidence}`),
     // Folded per port at import: under a time range, the span stays that of the whole session.
-    ranged ? t('timeRange.wholeSessionColumn', { label: seen }) : seen,
+    seen,
+    ...(ranged ? [t('timeRange.wholeSession')] : []),
   ].join('\n');
   return (
     <Badge tone={mismatch ? 'warning' : 'neutral'} title={title} className="font-mono">

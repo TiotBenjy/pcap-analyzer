@@ -203,7 +203,8 @@ describe('EthernetView', () => {
     // Wide: a second line in the counter headers (VLANs, addresses, pairs); no card note.
     expect(screen.getAllByText('Whole session').length).toBeGreaterThanOrEqual(7);
     expect(screen.queryByText('In a time range, frames and bytes are those of the whole session.')).not.toBeInTheDocument();
-    expect(screen.getByText('EtherTypes (whole session)')).toBeInTheDocument();
+    // The EtherTypes card title carries the same mention, on its own line.
+    expect(screen.getByRole('heading', { name: /^EtherTypes\s*Whole session$/ })).toBeInTheDocument();
     // The counter columns of 100 px widen so that the second line is not cut at 768 px; EtherTypes
     // gives them that room, so that the table keeps its width.
     const pairs = await screen.findByRole('table', { name: 'Frames from a source to a destination' });

@@ -281,7 +281,7 @@ function Row({ tx, oneDay }: { tx: HttpTransactionSummary; oneDay: boolean }) {
   const size = formatBytes(tx.response_size, i18n.language);
   return (
     <span className={`flex min-w-0 flex-col gap-1 ${ROW_GRID}`}>
-      <Timestamp us={tx.ts_us} withDate={!oneDay} className="hidden text-meta text-muted md:block" />
+      <Timestamp us={tx.ts_us} withDate={!oneDay} className="hidden text-meta md:block" />
       <span className="hidden min-w-0 md:block">
         <Endpoint endpoint={tx.client} port={tx.client_port} show="address" className="text-meta" />
       </span>

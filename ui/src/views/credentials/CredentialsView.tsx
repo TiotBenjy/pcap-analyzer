@@ -23,6 +23,7 @@ import { SecretValue } from '../../components/SecretValue';
 import { SegmentedControl } from '../../components/SegmentedControl';
 import { Skeleton } from '../../components/Skeleton';
 import { StatCard } from '../../components/StatCard';
+import { WholeSessionHeader, WholeSessionValue } from '../../components/WholeSession';
 import type { en } from '../../i18n/en';
 import { cn } from '../../lib/cn';
 import { formatCount } from '../../lib/format';
@@ -302,7 +303,8 @@ function Paths({ query, wide }: { query: Query<CredentialPaths>; wide: boolean }
     );
   return (
     <div className="flex flex-col gap-2">
-      <table aria-label={t('views.credentials.paths.label')} className="w-full table-fixed border-collapse text-table">
+      {/* Bounded width: on a wide screen, the addresses keep their columns close to the protocol. */}
+      <table aria-label={t('views.credentials.paths.label')} className="w-full max-w-5xl table-fixed border-collapse text-table">
         <thead>
           <tr className="border-b border-line text-left text-meta text-muted">
             <th scope="col" className="py-1.5 pr-3 font-medium">{t('views.credentials.paths.client')}</th>
@@ -602,7 +604,7 @@ function CredentialCard({
         aria-controls={panelId}
         aria-label={t(expanded ? 'views.credentials.card.collapse' : 'views.credentials.card.expand', { label })}
         onClick={onToggle}
-        className="flex w-full min-w-0 flex-col gap-2 rounded-lg px-3 py-2.5 text-left hover:bg-subtle sm:px-4"
+        className="flex w-full min-w-0 flex-col gap-2 rounded-lg px-3 py-2.5 text-left hover:bg-subtle/50 sm:px-4"
       >
         <span className="flex w-full min-w-0 items-center gap-2">
           <Badge>{protocolLabel(c.protocol)}</Badge>
@@ -636,11 +638,9 @@ function CredentialCard({
             )}
           </span>
           <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-muted">
-            <span className="num">
-              {ranged
-                ? t('timeRange.wholeSessionColumn', { label: t('views.credentials.card.seen', { count: c.seen_count }) })
-                : t('views.credentials.card.seen', { count: c.seen_count })}
-            </span>
+            <WholeSessionValue ranged={ranged} className="num">
+              {t('views.credentials.card.seen', { count: c.seen_count })}
+            </WholeSessionValue>
             <Timestamp us={c.first_ts_us} />
           </span>
         </span>
@@ -654,7 +654,7 @@ function CredentialCard({
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+function Row({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5 sm:flex-row sm:gap-4">
       <dt className="shrink-0 text-meta text-muted sm:w-44">{label}</dt>
@@ -715,11 +715,7 @@ function CredentialDetailPanel({
           </Row>
         )}
         <Row
-          label={
-            ranged
-              ? t('timeRange.wholeSessionColumn', { label: t('views.credentials.detail.seen') })
-              : t('views.credentials.detail.seen')
-          }
+          label={<WholeSessionHeader label={t('views.credentials.detail.seen')} ranged={ranged} />}
         >
           <span className="num">{formatCount(c.seen_count)}</span>
         </Row>

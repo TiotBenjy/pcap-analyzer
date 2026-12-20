@@ -21,7 +21,7 @@ import type { MacInfo } from '../../api/types/MacInfo';
 import type { MacPairInfo } from '../../api/types/MacPairInfo';
 import type { Page } from '../../api/types/Page';
 import type { VlanInfo } from '../../api/types/VlanInfo';
-import { CATEGORICAL, OTHER_COLOR } from '../../charts/palette';
+import { OTHER_COLOR } from '../../charts/palette';
 import { Badge } from '../../components/Badge';
 import { type BarItem, BarList } from '../../components/BarList';
 import { Button } from '../../components/Button';
@@ -44,6 +44,7 @@ import { SessionGate } from '../connections/SessionGate';
 import { useDebounced } from '../../lib/useDebounced';
 import { FilterChip } from '../../components/FilterChip';
 import { MacAddress, VendorName } from '../../components/MacAddress';
+import { WholeSessionHeader } from '../../components/WholeSession';
 import { wholeSessionHeader } from '../../components/wholeSessionHeader';
 
 const route = getRouteApi('/sessions/$sessionId');
@@ -233,7 +234,7 @@ function VendorsCard({
           title: `${label}\n${t('views.ethernet.vendors.addresses', { count: v.count })}`,
           value: v.count,
           valueText: formatCount(v.count),
-          color: v.kind === 'named' ? CATEGORICAL[0] : OTHER_COLOR,
+          ...(v.kind === 'named' ? {} : { color: OTHER_COLOR }),
           muted: v.kind !== 'named',
           active: v.key === active,
         };
@@ -294,7 +295,6 @@ function EtherTypesCard({
           value: e.frames,
           valueText: formatCount(e.frames),
           ...(code !== '' && code !== name ? { detail: code } : {}),
-          color: CATEGORICAL[1],
           muted: e.ethertype.kind === 'unknown',
           active: e.ethertype.value === active,
         };
@@ -303,7 +303,7 @@ function EtherTypesCard({
   );
   const title = t('views.ethernet.ethertypes.title');
   return (
-    <Card title={ranged ? t('timeRange.wholeSessionColumn', { label: title }) : title}>
+    <Card title={<WholeSessionHeader label={title} ranged={ranged} className="text-meta" />}>
       <BarList
         items={items}
         ariaLabel={t('views.ethernet.ethertypes.label')}

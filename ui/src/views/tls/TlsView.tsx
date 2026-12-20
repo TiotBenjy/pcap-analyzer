@@ -9,7 +9,7 @@ import { useTlsSessions, useTlsStats } from '../../api/tlsQueries';
 import type { TlsSessionItem } from '../../api/types/TlsSessionItem';
 import type { TlsStats } from '../../api/types/TlsStats';
 import type { ChartEvents } from '../../charts/EChartsRenderer';
-import { CATEGORICAL, OTHER_COLOR } from '../../charts/palette';
+import { OTHER_COLOR } from '../../charts/palette';
 import { CHART_HEIGHT } from '../../charts/sizes';
 import { Badge } from '../../components/Badge';
 import { type BarItem, BarList } from '../../components/BarList';
@@ -259,7 +259,7 @@ function SessionsPanel({ sessionId, stats, oneDay }: PanelProps) {
         lead: x.weak === null ? <span aria-hidden className="inline-block size-2 shrink-0" /> : <WeakDot weak={x.weak} />,
         value: x.count,
         valueText: fmt.count(x.count),
-        color: x.suite === null ? OTHER_COLOR : CATEGORICAL[1],
+        ...(x.suite === null ? { color: OTHER_COLOR } : {}),
         mono: true,
         truncate: 'middle',
         muted: x.suite === null,
@@ -578,15 +578,19 @@ function useSessionColumns(oneDay: boolean, wide: boolean): ColumnDef<TlsSession
   }, [t, oneDay, wide]);
 }
 
-/** Column widths below `WIDE_TABLE_QUERY` (about 1000 px in all). */
+/**
+ * Column widths below `WIDE_TABLE_QUERY`: 970 px in all with the time of a one-day capture, so that
+ * the table fits a 1280 px window beside the sidebar, last cell padding included, and the
+ * certificate keeps room for its name beside an issue badge ("Self-signed", "Auto-signé").
+ */
 const NARROW_SIZES: Readonly<Record<string, number>> = {
-  server: 160,
-  sni: 130,
-  version: 80,
+  server: 150,
+  sni: 120,
+  version: 72,
   suite: 150,
-  ja3: 100,
-  ja4: 140,
-  certificate: 150,
+  ja3: 90,
+  ja4: 120,
+  certificate: 180,
 };
 
 function CertificateCell({ item }: { item: TlsSessionItem }) {

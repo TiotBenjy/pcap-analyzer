@@ -8,7 +8,7 @@ export const view: ViewManifest = {
   scope: 'global',
   path: '/captures',
   icon: FolderOpen,
-  group: 'session',
+  group: 'start',
   order: 10,
   enabled: true,
 };

@@ -137,7 +137,7 @@ function SessionRow({ session: s, oneDay }: { session: MqttTlsSessionInfo; oneDa
   const reason = t(`views.mqtt.tls.reasons.${s.reason}`);
   return (
     <span className={`flex min-w-0 flex-col gap-1 ${ROW_GRID}`}>
-      <Timestamp us={s.ts_us} withDate={!oneDay} className="hidden text-meta text-muted md:block" />
+      <Timestamp us={s.ts_us} withDate={!oneDay} className="hidden text-meta md:block" />
       <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-meta">
         <span className="min-w-0 max-w-full">
           <Endpoint endpoint={s.client} show="address" className="text-meta" />

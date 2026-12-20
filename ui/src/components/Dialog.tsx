@@ -102,7 +102,7 @@ export function Dialog({ open, onClose, title, description, children, footer, si
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center sm:p-4">
       {/* Backdrop: pointer-only dismissal (keyboard users have Escape and the close button). */}
-      <div aria-hidden className="absolute inset-0 bg-zinc-950/40" onClick={onClose} />
+      <div aria-hidden className="absolute inset-0 bg-overlay" onClick={onClose} />
       <div
         ref={panelRef}
         role="dialog"

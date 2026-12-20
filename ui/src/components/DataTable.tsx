@@ -190,7 +190,7 @@ export function DataTable<T>({
                 {...clickProps(row.original)}
                 className={cn(
                   'flex min-w-0 flex-col gap-1.5 px-3 py-2.5',
-                  onRowClick !== undefined && 'cursor-pointer hover:bg-subtle focus-visible:bg-subtle',
+                  onRowClick !== undefined && 'cursor-pointer hover:bg-subtle/50 focus-visible:bg-subtle/50',
                 )}
               >
                 {(title.length > 0 || actions.length > 0) && (
@@ -315,7 +315,7 @@ export function DataTable<T>({
                 {...clickProps(row.original)}
                 className={cn(
                   'border-b border-line last:border-b-0',
-                  onRowClick !== undefined && 'cursor-pointer hover:bg-subtle focus-visible:bg-subtle',
+                  onRowClick !== undefined && 'cursor-pointer hover:bg-subtle/50 focus-visible:bg-subtle/50',
                 )}
               >
                 {row.getVisibleCells().map((cell) => (

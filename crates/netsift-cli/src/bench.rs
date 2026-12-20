@@ -52,6 +52,13 @@ pub struct StepsArgs {
     /// Steps to run again (default: every step). `indexes` drops the secondary indexes first.
     #[arg(long = "step")]
     pub steps: Vec<String>,
+    /// Run them as an opening of the session does (`run_steps_unless_appending`: the indexes in
+    /// one transaction) instead of the writer of an import.
+    #[arg(long)]
+    pub opening: bool,
+    /// Pragmas set on the connection after those of an import (`mmap_size=2147483648`...).
+    #[arg(long = "pragma")]
+    pub pragmas: Vec<String>,
 }
 
 #[derive(Debug, Args)]
@@ -210,9 +217,8 @@ impl DiskPeak {
             return;
         };
         for entry in entries.flatten() {
-            let size = |name: &str| {
-                std::fs::metadata(entry.path().join(name)).map_or(0, |m| m.len())
-            };
+            let size =
+                |name: &str| std::fs::metadata(entry.path().join(name)).map_or(0, |m| m.len());
             let wal = size("session.db-wal");
             self.wal = self.wal.max(wal);
             self.total = self.total.max(wal + size("session.db"));
@@ -265,6 +271,9 @@ fn bench_steps(args: &StepsArgs, out: &mut dyn Write) -> Result<()> {
     conn.pragma_update(None, "wal_autocheckpoint", 16_384)?;
     conn.pragma_update(None, "temp_store", "FILE")?;
     conn.pragma_update(None, "threads", 4)?;
+    for pragma in &args.pragmas {
+        conn.execute_batch(&format!("PRAGMA {pragma}"))?;
+    }
     if chosen("indexes") {
         let n = netsift_store::deferred::defer(conn, SESSION_FINALIZERS)?;
         writeln!(out, "{n} secondary indexes dropped")?;
@@ -280,7 +289,15 @@ fn bench_steps(args: &StepsArgs, out: &mut dyn Write) -> Result<()> {
     )?;
     let (stop, disk) = sample_disk(&args.data_dir)?;
     let started = Instant::now();
-    let report = netsift_store::finalize::run_finalizers(conn)?;
+    // CPU time of the process (sorter threads included) at the start of each step.
+    let mut cpu: Vec<(Option<&'static str>, u64)> = vec![(None, process_ticks())];
+    let report = if args.opening {
+        netsift_store::finalize::run_steps_unless_appending(conn, SESSION_FINALIZERS)?
+    } else {
+        netsift_store::finalize::run_finalizers_with_progress(conn, &mut |p| {
+            cpu.push((p.step, process_ticks()));
+        })?
+    };
     let checkpoint = Instant::now();
     conn.execute_batch("PRAGMA optimize")?;
     let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
@@ -290,8 +307,16 @@ fn bench_steps(args: &StepsArgs, out: &mut dyn Write) -> Result<()> {
     let peak = disk
         .join()
         .map_err(|_| anyhow::anyhow!("disk sampler panicked"))?;
+    // Ticks spent between the progress of a step and the next one.
+    let cpu_of = |id: &str| {
+        let at = cpu.iter().position(|(s, _)| *s == Some(id))?;
+        let (start, end) = (cpu.get(at)?.1, cpu.get(at + 1)?.1);
+        #[allow(clippy::cast_precision_loss)]
+        Some((end.saturating_sub(start)) as f64 / TICKS_PER_SEC as f64)
+    };
     for (id, d) in &report.timings {
-        writeln!(out, "{id} {:.2} s", d.as_secs_f64())?;
+        let cpu = cpu_of(id).map_or_else(String::new, |c| format!(" (CPU {c:.2} s)"));
+        writeln!(out, "{id} {:.2} s{cpu}", d.as_secs_f64())?;
     }
     for (id, e) in &report.failed {
         writeln!(out, "{id} FAILED: {e}")?;
@@ -348,6 +373,26 @@ fn sample_threads(into: &mut Ticks) {
         let slot = into.entry(tid).or_insert((name, 0));
         slot.1 = slot.1.max(ticks);
     }
+}
+
+/// CPU ticks (user + system) of the whole process so far.
+fn process_ticks() -> u64 {
+    let Ok(stat) = std::fs::read_to_string("/proc/self/stat") else {
+        return 0;
+    };
+    let fields: Vec<&str> = stat
+        .rfind(')')
+        .and_then(|close| stat.get(close + 2..))
+        .unwrap_or_default()
+        .split(' ')
+        .collect();
+    let field = |i: usize| {
+        fields
+            .get(i)
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0)
+    };
+    field(11) + field(12)
 }
 
 /// Thread group of a thread name: shards are summed together.

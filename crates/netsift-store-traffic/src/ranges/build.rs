@@ -12,7 +12,8 @@
 //!   (`fold.rs`);
 //! - hosts and open ports whose span overlaps the range are copied as they are (session values);
 //! - server evidence: every branch of `server_evidence_source` filtered by its timestamp (point
-//!   records) or by overlap (folded rows), then the roles and ranks of the step `servers`.
+//!   records) or by overlap (folded rows, their first and last activity cut to the range), then
+//!   the roles and ranks of the step `servers`.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -228,6 +229,15 @@ GROUP BY q.server_ip"
     )
 }
 
+/// First and last activity of the evidence cut to the range: a folded row (open port, NTP responses,
+/// KDC replies, announcements, connections) overlapping the range keeps the span of the session,
+/// which would put a server "last seen" after the end of the range (or "first seen" before its
+/// start). Its counts stay those of the session (marked "Whole session" by the UI); its dates are
+/// those of its span within the range. Point records are already inside: unchanged.
+const CLAMP_EVIDENCE: &str = "UPDATE main.server_evidence \
+     SET first_ts = max(first_ts, ?98), last_ts = min(last_ts, ?99 - 1) \
+     WHERE first_ts < ?98 OR last_ts >= ?99";
+
 /// `server_signals_source` (migration 2800) over the DHCP messages of the range. Kept in step with
 /// the view like [`server_evidence_sql`].
 fn server_signals_sql() -> String {
@@ -409,6 +419,7 @@ fn steps(conn: &Connection, range: TimeRange, abandoned: &dyn Fn() -> bool) -> R
     check("conversations")?;
 
     exec(conn, &server_evidence_sql(), range)?;
+    exec(conn, CLAMP_EVIDENCE, range)?;
     exec(conn, &server_roles_sql(), range)?;
     exec(conn, &server_signals_sql(), range)?;
     crate::servers::rank_servers(conn)?;

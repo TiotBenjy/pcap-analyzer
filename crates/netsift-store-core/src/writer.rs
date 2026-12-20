@@ -34,8 +34,10 @@ pub struct WriterConfig {
     /// first record, the step `indexes` creating them again (ADR-023). An append of few rows
     /// next to many keeps them instead, maintaining them row by row (P6.7).
     pub defer_indexes: bool,
-    /// Run the end-of-import steps after the last record (always, but in tests: `false` leaves
-    /// what an import interrupted before its steps leaves, ADR-014).
+    /// Tests only, never set by the application: `false` skips the end-of-import steps after
+    /// the last record, leaving what an import interrupted before its steps leaves (ADR-014).
+    /// Always `true` outside tests.
+    #[doc(hidden)]
     pub run_steps: bool,
 }
 

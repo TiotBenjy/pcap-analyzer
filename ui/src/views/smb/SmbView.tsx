@@ -12,7 +12,7 @@ import { useSmbAnnounces, useSmbAuth, useSmbStats } from '../../api/smbQueries';
 import type { SmbAnnounceInfo } from '../../api/types/SmbAnnounceInfo';
 import type { SmbAuthInfo } from '../../api/types/SmbAuthInfo';
 import type { SmbStats } from '../../api/types/SmbStats';
-import { CATEGORICAL } from '../../charts/palette';
+import { rankColor } from '../../charts/palette';
 import { CHART_HEIGHT } from '../../charts/sizes';
 import { Badge } from '../../components/Badge';
 import { Card } from '../../components/Card';
@@ -23,6 +23,7 @@ import { ErrorState } from '../../components/ErrorState';
 import { PageHeader } from '../../components/PageHeader';
 import { SegmentedControl } from '../../components/SegmentedControl';
 import { Skeleton } from '../../components/Skeleton';
+import { WholeSessionValue } from '../../components/WholeSession';
 import { wholeSessionHeader } from '../../components/wholeSessionHeader';
 import type { en } from '../../i18n/en';
 import { formatCount } from '../../lib/format';
@@ -158,7 +159,7 @@ function OsChart({ query }: { query: Query<SmbStats> }) {
           data: (data?.os ?? []).map((o, i) => ({
             name: o.label,
             value: Number(o.count),
-            itemStyle: { color: CATEGORICAL[i % CATEGORICAL.length] },
+            itemStyle: { color: rankColor(i) },
           })),
         },
       ],
@@ -167,9 +168,10 @@ function OsChart({ query }: { query: Query<SmbStats> }) {
   );
 
   const empty = data !== undefined && data.os.length === 0;
+  const total = (data?.os ?? []).reduce((sum, o) => sum + Number(o.count), 0);
   return (
     <div ref={boxRef} className={`flex min-w-0 flex-col gap-4 ${side ? 'sm:flex-row sm:items-center' : ''}`}>
-      <div className={`min-w-0 ${side ? 'sm:w-1/2' : ''}`}>
+      <div className={`relative min-w-0 ${side ? 'sm:w-1/2' : ''}`}>
         <Chart
           option={option}
           height={CHART_HEIGHT.donut}
@@ -180,12 +182,22 @@ function OsChart({ query }: { query: Query<SmbStats> }) {
           empty={empty}
           emptyText={t('views.smb.osEmpty')}
         />
+        {/* Total in the middle of the donut (docs/UI_GUIDELINES.md). */}
+        {data !== undefined && !empty && !query.isError && (
+          <div
+            data-testid="donut-total"
+            className="pointer-events-none absolute top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center"
+          >
+            <span className="num text-card font-semibold">{formatCount(total)}</span>
+            <span className="text-meta text-muted">{t('views.smb.osTotal', { count: total })}</span>
+          </div>
+        )}
       </div>
       {!empty && (
         <ul className={`flex min-w-0 flex-col gap-2 ${side ? 'sm:w-1/2' : ''}`} data-testid="os-legend">
           {(data?.os ?? []).map((o, i) => (
             <li key={o.label} className="flex min-w-0 items-center gap-2">
-              <span aria-hidden className="size-3 shrink-0 rounded-sm" style={{ backgroundColor: CATEGORICAL[i % CATEGORICAL.length] }} />
+              <span aria-hidden className="size-3 shrink-0 rounded-sm" style={{ backgroundColor: rankColor(i) }} />
               <span className="min-w-0 flex-1 truncate" title={visibleText(o.label)}>
                 <CaptureText value={o.label} />
               </span>
@@ -369,9 +381,9 @@ function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDe
         wide ? (
           formatCount(row.original.announce_count)
         ) : (
-          <span className="num text-meta text-muted">
-            {ranged ? t('timeRange.wholeSessionColumn', { label: times(row.original) }) : times(row.original)}
-          </span>
+          <WholeSessionValue ranged={ranged} className="num justify-end text-meta text-muted">
+            {times(row.original)}
+          </WholeSessionValue>
         ),
     },
   ];

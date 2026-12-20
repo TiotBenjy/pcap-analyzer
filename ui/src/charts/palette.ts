@@ -19,34 +19,47 @@ export const CATEGORICAL = [
 
 export const OTHER_COLOR = CATEGORICAL[7];
 
-/** Neutral fill of single-series rankings (bars that are not a category of the palette). */
+/**
+ * Neutral fill of single-series rankings (bars that are not a category of the palette): the
+ * default bar of `BarList`. A ranking of names, ports, vendors or countries has no category, so no
+ * hue (docs/UI_GUIDELINES.md, "Couleur des barres").
+ */
 export const NEUTRAL = '#71717a';
 
 /**
  * Fixed assignments for well-known protocol categories, including every series of the Overview
- * traffic chart (`TrafficProtocol`). Eight hues for thirteen series: related protocols share a
- * hue (SMB / NetBIOS, TLS / QUIC, DNS / DHCP, SSH / SNMP); the legend and tooltip name them.
+ * traffic chart (`TrafficProtocol`). Eight hues for thirteen series: a hue is a family, and the
+ * protocols most often seen together have their own (HTTP, TLS, DNS, SMB, NetBIOS, DHCP):
+ * - blue: HTTP;
+ * - teal: encrypted sessions (TLS, QUIC, SSH);
+ * - amber: DNS;
+ * - violet: SMB;
+ * - cyan: NetBIOS (and its name service NBNS);
+ * - lime: network configuration and management (DHCP, SNMP, Wi-Fi management frames);
+ * - pink: transport without an identified application (other TCP, other UDP, ICMP);
+ * - grey: other.
+ * The legend and the tooltip name the members of a family.
  */
 const FIXED: Readonly<Record<string, string>> = {
   http: CATEGORICAL[0],
   tls: CATEGORICAL[1],
   quic: CATEGORICAL[1],
+  ssh: CATEGORICAL[1],
   dns: CATEGORICAL[2],
-  dhcp: CATEGORICAL[2],
-  // Name services of the DNS view (DNS keeps its hue).
+  // Name services of the DNS view (DNS keeps its hue, NBNS that of NetBIOS).
   llmnr: CATEGORICAL[0],
   mdns: CATEGORICAL[1],
-  nbns: CATEGORICAL[3],
+  nbns: CATEGORICAL[6],
   smb: CATEGORICAL[3],
-  netbios: CATEGORICAL[3],
+  netbios: CATEGORICAL[6],
+  dhcp: CATEGORICAL[5],
+  snmp: CATEGORICAL[5],
+  wifi_mgmt: CATEGORICAL[5],
+  tcp: CATEGORICAL[4],
+  other_tcp: CATEGORICAL[4],
   udp: CATEGORICAL[4],
   other_udp: CATEGORICAL[4],
-  wifi_mgmt: CATEGORICAL[4],
-  tcp: CATEGORICAL[5],
-  other_tcp: CATEGORICAL[5],
-  icmp: CATEGORICAL[6],
-  ssh: CATEGORICAL[6],
-  snmp: CATEGORICAL[6],
+  icmp: CATEGORICAL[4],
   other: OTHER_COLOR,
 };
 
@@ -65,6 +78,15 @@ function hash(s: string): number {
 export function colorFor(category: string): string {
   const key = category.trim().toLowerCase();
   return FIXED[key] ?? ASSIGNABLE[hash(key) % ASSIGNABLE.length] ?? OTHER_COLOR;
+}
+
+/**
+ * Color of the part at `index` of a chart whose parts have no fixed color (operating systems,
+ * values of the capture), in the order of the chart: the palette in its fixed order, never cycled;
+ * from the eighth part on, the "Other" grey (such parts belong in "Other").
+ */
+export function rankColor(index: number): string {
+  return ASSIGNABLE[index] ?? OTHER_COLOR;
 }
 
 /** Sequential single-hue blue scale (5 steps), light to dark, for choropleths and heatmaps. */
@@ -103,6 +125,11 @@ export const ADDRESS_CATEGORY_ORDER: readonly AddressCategory[] = [
   'unspecified',
   'reserved',
 ];
+
+/** Address categories with a color of their own, in legend order; the others share the grey. */
+export const LEGEND_CATEGORIES: readonly AddressCategory[] = ADDRESS_CATEGORY_ORDER.filter(
+  (c) => ADDRESS_CATEGORIES[c].color !== OTHER_COLOR,
+);
 
 /**
  * The server role is not an address category: it is drawn with its own shape, keeping the color

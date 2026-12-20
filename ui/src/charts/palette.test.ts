@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ADDRESS_CATEGORIES, ADDRESS_CATEGORY_ORDER, CATEGORICAL, colorFor, OTHER_COLOR, SERVER_ROLE } from './palette';
+import { ADDRESS_CATEGORIES, ADDRESS_CATEGORY_ORDER, CATEGORICAL, colorFor, OTHER_COLOR, rankColor, SERVER_ROLE } from './palette';
 
 describe('palette', () => {
   it('has the 8 documented colors, last one for Other', () => {
@@ -16,6 +16,25 @@ describe('palette', () => {
     expect(colorFor('other_tcp')).toBe(colorFor('tcp'));
     expect(colorFor('other_udp')).toBe(colorFor('udp'));
     expect(new Set(['dns', 'http', 'tls', 'netbios'].map(colorFor)).size).toBe(4);
+  });
+  it('separates the protocols most often seen together', () => {
+    // SMB and NetBIOS, DNS and DHCP: each its own hue (review of P6.13).
+    const common = ['http', 'tls', 'dns', 'smb', 'netbios', 'dhcp'];
+    expect(new Set(common.map(colorFor)).size).toBe(common.length);
+    expect(colorFor('smb')).not.toBe(colorFor('netbios'));
+    expect(colorFor('dns')).not.toBe(colorFor('dhcp'));
+    // A hue is a family: the NetBIOS name service keeps that of NetBIOS, QUIC and SSH that of TLS.
+    expect(colorFor('nbns')).toBe(colorFor('netbios'));
+    expect(colorFor('quic')).toBe(colorFor('tls'));
+    expect(colorFor('ssh')).toBe(colorFor('tls'));
+    expect(colorFor('snmp')).toBe(colorFor('dhcp'));
+  });
+  it('colors the parts of a chart without fixed colors in palette order, never cycled', () => {
+    expect([0, 1, 2].map(rankColor)).toEqual(CATEGORICAL.slice(0, 3));
+    expect(rankColor(6)).toBe(CATEGORICAL[6]);
+    // An eighth part is grey: it belongs in "Other", it never takes the first hue again.
+    expect(rankColor(7)).toBe(OTHER_COLOR);
+    expect(rankColor(12)).toBe(OTHER_COLOR);
   });
   it('is deterministic and never assigns Other to unknown categories', () => {
     for (const c of ['ldap', 'kerberos', 'ntp', 'ssdp', 'sip']) {

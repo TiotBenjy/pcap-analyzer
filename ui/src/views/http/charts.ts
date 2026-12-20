@@ -1,7 +1,7 @@
 import type { EChartsCoreOption } from 'echarts/core';
 import type { HttpCount } from '../../api/types/HttpCount';
 import type { BarItem } from '../../components/BarList';
-import { CATEGORICAL, OTHER_COLOR } from '../../charts/palette';
+import { CATEGORICAL, NEUTRAL, OTHER_COLOR } from '../../charts/palette';
 import { escapeHtml } from '../../charts/text';
 import { CHART_HEIGHT } from '../../charts/sizes';
 import { formatShare, labelled } from '../../lib/format';
@@ -33,8 +33,8 @@ export const STATUS_CLASS_COLORS: Readonly<Record<string, string>> = {
   other: OTHER_COLOR,
 };
 
-/** Color of the bar charts (one series, no category colors); `other` is grey. */
-export const BAR_COLOR = CATEGORICAL[0];
+/** Color of the bar charts (one series, no category colors: rankings are neutral); `other` is grey. */
+export const BAR_COLOR = NEUTRAL;
 
 export const barColor = (key: string) => (key === 'other' ? OTHER_COLOR : BAR_COLOR);
 

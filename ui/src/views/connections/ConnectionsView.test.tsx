@@ -143,9 +143,9 @@ describe('Connections view', () => {
     await waitFor(() => {
       expect(connectionsApi.getConnectionTop).toHaveBeenLastCalledWith(ID, 50, true, expect.anything(), null);
     });
-    // The legend lists the address categories of the network legends.
+    // The legend lists the address categories, as in Network (one shared legend).
     const legend = screen.getByRole('list', { name: 'Address categories' });
-    for (const c of ['LAN', 'Public', 'Broadcast', 'Multicast', 'Link-local', 'Loopback', 'Other']) {
+    for (const c of ['LAN', 'Public', 'Broadcast', 'Multicast', 'Link-local', 'Loopback', 'CGNAT', 'Other']) {
       expect(within(legend).getByText(c)).toBeInTheDocument();
     }
   });

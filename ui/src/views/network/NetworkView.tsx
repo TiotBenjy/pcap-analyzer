@@ -9,7 +9,7 @@ import { useSession } from '../../api/sessionQueries';
 import type { NetworkGraph } from '../../api/types/NetworkGraph';
 import type { NetworkMode } from '../../api/types/NetworkMode';
 import type { NetworkProtocol } from '../../api/types/NetworkProtocol';
-import { ADDRESS_CATEGORIES, ADDRESS_CATEGORY_ORDER, OTHER_COLOR } from '../../charts/palette';
+import { AddressLegend } from '../../components/AddressLegend';
 import { Button } from '../../components/Button';
 import { Card } from '../../components/Card';
 import { EmptyState } from '../../components/EmptyState';
@@ -39,8 +39,6 @@ const route = getRouteApi('/sessions/$sessionId');
 
 /** Links listed by the narrow and fallback layouts. */
 const LISTED_PAIRS = 15;
-/** Address categories of the legend (the others use the "Other" grey). */
-const LEGEND = ADDRESS_CATEGORY_ORDER.slice(0, 7);
 
 /** Network: graph of the communications between hosts, bounded and folded by the server. */
 export default function NetworkView() {
@@ -243,50 +241,52 @@ function GraphCard({ sessionId, enabled }: { sessionId: string; enabled: boolean
     <Card
       title={t('views.network.graph.title')}
       actions={
-        <SegmentedControl
-          hideLabel
-          label={t('views.network.graph.mode')}
-          value={mode}
-          options={[
-            { value: 'hosts', label: t('views.network.graph.hosts') },
-            { value: 'countries', label: t('views.network.graph.countries') },
-          ]}
-          onChange={(v) => {
-            setMode(v);
-            setPick({ id: null, query });
-          }}
-        />
+        <>
+          {/* A display option, not a filter: in the actions (docs/UI_GUIDELINES.md). */}
+          <Toggle label={t('views.network.graph.resolveNames')} checked={resolveNames} onChange={setResolveNames} />
+          <SegmentedControl
+            hideLabel
+            label={t('views.network.graph.mode')}
+            value={mode}
+            options={[
+              { value: 'hosts', label: t('views.network.graph.hosts') },
+              { value: 'countries', label: t('views.network.graph.countries') },
+            ]}
+            onChange={(v) => {
+              setMode(v);
+              setPick({ id: null, query });
+            }}
+          />
+        </>
       }
       filters={
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {/* Full width below md: the "Filters" menu spans the bar, not only its button. */}
-          <div className="w-full min-w-0 md:w-auto">
-            <FilterBar
-              search={search}
-              onSearch={setSearch}
-              searchPlaceholder={t('views.network.graph.search')}
-              filters={filters}
-              onToggle={(id, active) => {
-                const next = new Set(protocols);
-                if (active) next.add(id as NetworkProtocol);
-                else next.delete(id as NetworkProtocol);
-                setProtocols(next);
-              }}
-              onSetAll={(active) => {
-                setProtocols(new Set(active ? NETWORK_PROTOCOLS : []));
-              }}
-            />
-          </div>
-          <Toggle
-            label={t('views.network.graph.hideOrphans')}
-            checked={hideOrphans}
-            {...(data === undefined || mode !== 'hosts' ? {} : { count: data.orphans })}
-            disabled={mode !== 'hosts'}
-            onChange={setHideOrphans}
-          />
-          <Toggle label={t('views.network.graph.resolveNames')} checked={resolveNames} onChange={setResolveNames} />
-          <Toggle label={t('views.network.graph.ipv6')} checked={ipv6} onChange={setIpv6} />
-        </div>
+        <FilterBar
+          search={search}
+          onSearch={setSearch}
+          searchPlaceholder={t('views.network.graph.search')}
+          filters={filters}
+          onToggle={(id, active) => {
+            const next = new Set(protocols);
+            if (active) next.add(id as NetworkProtocol);
+            else next.delete(id as NetworkProtocol);
+            setProtocols(next);
+          }}
+          onSetAll={(active) => {
+            setProtocols(new Set(active ? NETWORK_PROTOCOLS : []));
+          }}
+          extra={
+            <>
+              <Toggle
+                label={t('views.network.graph.hideOrphans')}
+                checked={hideOrphans}
+                {...(data === undefined || mode !== 'hosts' ? {} : { count: data.orphans })}
+                disabled={mode !== 'hosts'}
+                onChange={setHideOrphans}
+              />
+              <Toggle label={t('views.network.graph.ipv6')} checked={ipv6} onChange={setIpv6} />
+            </>
+          }
+        />
       }
     >
       <div className="flex flex-col gap-3">
@@ -323,19 +323,7 @@ function GraphCard({ sessionId, enabled }: { sessionId: string; enabled: boolean
           </div>
         )}
         <div className="min-w-0">{body}</div>
-        <ul aria-label={t('views.network.graph.legend')} className="flex flex-wrap gap-x-4 gap-y-1 text-meta text-muted">
-          {LEGEND.map((c) => (
-            <li key={c} className="inline-flex items-center gap-1.5">
-              <span aria-hidden className="size-2.5 rounded-full" style={{ background: ADDRESS_CATEGORIES[c].color }} />
-              {t(`addressCategories.${c}`)}
-            </li>
-          ))}
-          <li className="inline-flex items-center gap-1.5">
-            <span aria-hidden className="size-2.5 rounded-full" style={{ background: OTHER_COLOR }} />
-            {t('views.network.graph.legendOther')}
-          </li>
-          {drawn && hasCluster && <li>{t('views.network.graph.expandHint')}</li>}
-        </ul>
+        <AddressLegend {...(drawn && hasCluster ? { extra: t('views.network.graph.expandHint') } : {})} />
       </div>
     </Card>
   );

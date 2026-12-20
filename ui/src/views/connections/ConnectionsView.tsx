@@ -9,7 +9,8 @@ import { useSession } from '../../api/sessionQueries';
 import type { ConnectionMatrix } from '../../api/types/ConnectionMatrix';
 import type { ConversationInfo } from '../../api/types/ConversationInfo';
 import type { CountrySide } from '../../api/types/CountrySide';
-import { ADDRESS_CATEGORIES, ADDRESS_CATEGORY_ORDER, OTHER_COLOR } from '../../charts/palette';
+import { ADDRESS_CATEGORIES, OTHER_COLOR } from '../../charts/palette';
+import { AddressLegend } from '../../components/AddressLegend';
 import { Badge } from '../../components/Badge';
 import { BarList } from '../../components/BarList';
 import { Button } from '../../components/Button';
@@ -195,8 +196,6 @@ function ChordCard({ sessionId, enabled }: { sessionId: string; enabled: boolean
   const [ref, width] = useElementWidth<HTMLDivElement>();
   const data = top.data;
   const nodes = useChordNodes(data);
-  const legend = ADDRESS_CATEGORY_ORDER.slice(0, 6);
-  const otherShown = data?.nodes.some((x) => x.endpoint === null || ADDRESS_CATEGORIES[x.endpoint.category].color === OTHER_COLOR);
 
   let body;
   if (top.isError) {
@@ -252,20 +251,7 @@ function ChordCard({ sessionId, enabled }: { sessionId: string; enabled: boolean
         <div ref={ref} className="min-w-0">
           {body}
         </div>
-        <ul aria-label={t('views.connections.chord.legend')} className="flex flex-wrap gap-x-4 gap-y-1 text-meta text-muted">
-          {legend.map((c) => (
-            <li key={c} className="inline-flex items-center gap-1.5">
-              <span aria-hidden className="size-2.5 rounded-sm" style={{ background: ADDRESS_CATEGORIES[c].color }} />
-              {t(`addressCategories.${c}`)}
-            </li>
-          ))}
-          {otherShown === true && (
-            <li className="inline-flex items-center gap-1.5">
-              <span aria-hidden className="size-2.5 rounded-sm" style={{ background: OTHER_COLOR }} />
-              {t('common.other')}
-            </li>
-          )}
-        </ul>
+        <AddressLegend />
       </div>
     </Card>
   );

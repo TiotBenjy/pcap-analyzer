@@ -1,6 +1,6 @@
 import type { EChartsCoreOption } from 'echarts/core';
 import type { BarItem } from '../../components/BarList';
-import { CATEGORICAL, NEUTRAL, OTHER_COLOR } from '../../charts/palette';
+import { NEUTRAL, OTHER_COLOR, rankColor } from '../../charts/palette';
 import { escapeHtml } from '../../charts/text';
 import { formatShare, labelled } from '../../lib/format';
 
@@ -58,7 +58,7 @@ export function donutOption(entries: readonly ChartEntry[], format: (n: number) 
         data: entries.map((e, i) => ({
           name: e.label,
           value: e.value,
-          itemStyle: { color: e.color ?? CATEGORICAL[i % (CATEGORICAL.length - 1)] },
+          itemStyle: { color: e.color ?? rankColor(i) },
         })),
       },
     ],

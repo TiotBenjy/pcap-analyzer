@@ -11,6 +11,8 @@ export const smbEn = {
   osEmpty: 'No host announcement',
   osServers_one: '{{count}} host',
   osServers_other: '{{count}} hosts',
+  osTotal_one: 'host',
+  osTotal_other: 'hosts',
   tabs: {
     announces: 'Host announcements',
     auth: 'Authentications',
@@ -104,6 +106,8 @@ export const smbFr: typeof smbEn = {
   osEmpty: "Aucune annonce d'hôte",
   osServers_one: '{{count}} hôte',
   osServers_other: '{{count}} hôtes',
+  osTotal_one: 'hôte',
+  osTotal_other: 'hôtes',
   tabs: {
     announces: "Annonces d'hôtes",
     auth: 'Authentifications',

@@ -17,6 +17,9 @@ export function useMediaQuery(query: string): boolean {
   return useSyncExternalStore(subscribe, get, get);
 }
 
+/** Tailwind `sm` breakpoint: the header shows compact chips below it. */
+export const SM_QUERY = '(min-width: 640px)';
+
 /** Tailwind `md` breakpoint: tables become cards below it (docs/UI_GUIDELINES.md). */
 export const MD_QUERY = '(min-width: 768px)';
 

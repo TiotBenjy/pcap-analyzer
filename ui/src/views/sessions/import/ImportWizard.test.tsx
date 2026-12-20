@@ -6,7 +6,7 @@ import * as api from '../../../api/sessions';
 import type { BrowseResponse } from '../../../api/types/BrowseResponse';
 import type { ImportEvent } from '../../../api/types/ImportEvent';
 import { resetImportTracker } from '../../../app/importTracker';
-import { renderApp } from '../../../test/renderApp';
+import { renderApp, setViewportWide } from '../../../test/renderApp';
 import { page, session, twoGroupScan } from '../../../test/sessionFixtures';
 import { setupUser } from '../../../test/user';
 import { setNativePicker } from './pickers';
@@ -119,6 +119,7 @@ async function startTwoGroupImport() {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  setViewportWide(true);
   resetImportTracker();
   setNativePicker(undefined);
   vi.mocked(client.apiGet).mockResolvedValue({ version: 'test', read_only: false, can_browse: true, status: 'ok' });
@@ -194,6 +195,13 @@ describe('Import wizard', () => {
     expect(within(reopened).queryByText('Remaining')).not.toBeInTheDocument();
     expect(within(reopened).queryByText('ring_00025_20261108.pcapng')).not.toBeInTheDocument();
     expect(screen.getByTestId('import-indicator')).toHaveTextContent('Finalizing 3/8');
+    // Below 640 px, beside the range chip: the step only, the full text on hover.
+    setViewportWide(false);
+    stream.emit({ ...progress(100), phase: 'finalizing', eta_s: null, step: 'dns', steps_done: 2, steps_total: 8, warnings_found: 40 });
+    expect(screen.getByTestId('import-indicator')).toHaveTextContent(/^3\/8$/);
+    expect(screen.getByTestId('import-indicator')).toHaveAttribute('title', 'Show the import progress: Finalizing 3/8');
+    setViewportWide(true);
+    stream.emit({ ...progress(100), phase: 'finalizing', eta_s: null, step: 'dns', steps_done: 2, steps_total: 8, warnings_found: 40 });
     // The step label keeps its full text when cut; cancelling is over once reading is.
     expect(within(reopened).getByText('Finalizing: pairing DNS answers')).toHaveAttribute(
       'title',

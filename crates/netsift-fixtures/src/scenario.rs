@@ -269,6 +269,23 @@ impl Scenario {
     /// `ChangeCipherSpec`, then the encrypted rest of the handshake as one application data
     /// record. With the default parameters only the hellos, certificate and close are sent.
     pub fn tls_handshake(&mut self, client: Host, server: Host, hs: &TlsHandshake) -> TcpExchange {
+        let flights = self.tls_flights(hs);
+        let mut s = self.tcp_open(client, server, &hs.tcp);
+        let (request, response) = s.tls(&flights);
+        let client_port = s.client_port();
+        let packets = s.close();
+        TcpExchange {
+            client_port,
+            packets,
+            request,
+            response,
+        }
+    }
+
+    /// Records of a TLS handshake (random values drawn now), sent later on an open connection by
+    /// [`TcpSession::tls`]: on its own connection ([`Self::tls_handshake`]) or after a `STARTTLS`
+    /// exchange (`crate::starttls`).
+    pub fn tls_flights(&mut self, hs: &TlsHandshake) -> TlsFlights {
         let random: [u8; 32] = self.rng.bytes();
         // GREASE value derived from the random: no extra generator draw, so that scenarios
         // without GREASE keep their bytes.
@@ -315,10 +332,7 @@ impl Scenario {
             }
             flight.extend_from_slice(&tls::server_hello_done_record());
         }
-
-        let mut s = self.tcp_open(client, server, &hs.tcp);
-        let request = s.client_send(&tls::client_hello_record(&client_hello));
-        if retry && hs.respond {
+        let hrr = (retry && hs.respond).then(|| {
             // HelloRetryRequest with its dummy ChangeCipherSpec (RFC 8446 4.1.4, D.4), then the
             // client's dummy ChangeCipherSpec and second ClientHello.
             let hrr = ServerHello {
@@ -327,51 +341,18 @@ impl Scenario {
             };
             let mut first = tls::server_hello_record(&hrr);
             first.extend_from_slice(&tls::change_cipher_spec_record());
-            s.server_send(&first);
             let mut second = tls::change_cipher_spec_record();
             second.extend_from_slice(&tls::client_hello_record(&client_hello));
-            s.client_send(&second);
-        }
-        let response = if hs.respond {
-            s.server_send(&flight)
-        } else {
-            request.end..request.end
-        };
-        if let Some(alert) = hs.alert {
-            let record = tls::alert_record(alert.level, alert.description);
-            if alert.from_server {
-                s.server_send(&record);
-            } else {
-                s.client_send(&record);
-            }
-        } else if hs.complete && hs.respond {
-            let mut client_end = if retry {
-                Vec::new()
-            } else {
-                tls::change_cipher_spec_record()
-            };
-            if tls13 {
-                client_end.extend_from_slice(&tls::application_data_record(53, 0x14));
-            } else {
-                client_end.extend_from_slice(&tls::encrypted_handshake_record(40));
-            }
-            client_end.extend_from_slice(&tls::application_data_record(180, 0x15));
-            s.client_send(&client_end);
-            let mut server_end = Vec::new();
-            if !tls13 {
-                server_end.extend_from_slice(&tls::change_cipher_spec_record());
-                server_end.extend_from_slice(&tls::encrypted_handshake_record(40));
-            }
-            server_end.extend_from_slice(&tls::application_data_record(900, 0x16));
-            s.server_send(&server_end);
-        }
-        let client_port = s.client_port();
-        let packets = s.close();
-        TcpExchange {
-            client_port,
-            packets,
-            request,
-            response,
+            (first, second)
+        });
+        TlsFlights {
+            client_hello: tls::client_hello_record(&client_hello),
+            hrr,
+            server: hs.respond.then_some(flight),
+            alert: hs.alert,
+            complete: hs.complete,
+            tls13,
+            retry,
         }
     }
 
@@ -711,6 +692,48 @@ impl TcpSession<'_> {
     /// Server -> client data; returns the indices of the data segments.
     pub fn server_send(&mut self, data: &[u8]) -> Range<usize> {
         self.send(Side::Server, data)
+    }
+
+    /// Sends a TLS handshake ([`Scenario::tls_flights`]): the client and server data ranges.
+    pub fn tls(&mut self, f: &TlsFlights) -> (Range<usize>, Range<usize>) {
+        let request = self.client_send(&f.client_hello);
+        if let Some((first, second)) = &f.hrr {
+            self.server_send(first);
+            self.client_send(second);
+        }
+        let response = match &f.server {
+            Some(flight) => self.server_send(flight),
+            None => request.end..request.end,
+        };
+        if let Some(alert) = f.alert {
+            let record = tls::alert_record(alert.level, alert.description);
+            if alert.from_server {
+                self.server_send(&record);
+            } else {
+                self.client_send(&record);
+            }
+        } else if f.complete && f.server.is_some() {
+            let mut client_end = if f.retry {
+                Vec::new()
+            } else {
+                tls::change_cipher_spec_record()
+            };
+            if f.tls13 {
+                client_end.extend_from_slice(&tls::application_data_record(53, 0x14));
+            } else {
+                client_end.extend_from_slice(&tls::encrypted_handshake_record(40));
+            }
+            client_end.extend_from_slice(&tls::application_data_record(180, 0x15));
+            self.client_send(&client_end);
+            let mut server_end = Vec::new();
+            if !f.tls13 {
+                server_end.extend_from_slice(&tls::change_cipher_spec_record());
+                server_end.extend_from_slice(&tls::encrypted_handshake_record(40));
+            }
+            server_end.extend_from_slice(&tls::application_data_record(900, 0x16));
+            self.server_send(&server_end);
+        }
+        (request, response)
     }
 
     /// Keeps the connection open without borrowing the scenario, so that another connection can
@@ -1124,6 +1147,20 @@ impl Default for TlsHandshake {
     fn default() -> Self {
         Self::new("secure.example.test")
     }
+}
+
+/// Records of a TLS handshake built by [`Scenario::tls_flights`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TlsFlights {
+    client_hello: Vec<u8>,
+    /// `HelloRetryRequest` (server) and second `ClientHello` (client).
+    hrr: Option<(Vec<u8>, Vec<u8>)>,
+    /// Server flight, `None` when the server does not answer.
+    server: Option<Vec<u8>>,
+    alert: Option<TlsAlert>,
+    complete: bool,
+    tls13: bool,
+    retry: bool,
 }
 
 /// SNMP request parameters.

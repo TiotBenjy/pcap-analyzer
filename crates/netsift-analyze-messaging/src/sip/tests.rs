@@ -220,3 +220,33 @@ fn a_large_delivery_is_framed_in_pieces_not_abandoned() {
     assert!(analyzer.peak_pending <= super::analyzer::FRAME_BATCH);
     assert!(analyzer.peak_pending > 0);
 }
+
+#[test]
+fn sip_off_port_5060_is_recognized_by_content() {
+    let (a, b) = (sip_hosts::alice(), sip_hosts::pbx());
+    let mut sc = Scenario::new();
+    netsift_fixtures::detection::sip_tcp(&mut sc, a, b, 5080);
+    netsift_fixtures::detection::sip_udp(&mut sc, (a, 40_100), (b, 5082));
+    let (sip, _) = run(&sc);
+    let seen: Vec<(SipTransport, u16, bool)> = sip
+        .iter()
+        .map(|r| {
+            let request = r.message.is_request();
+            let server = if request { r.dst.port } else { r.src.port };
+            (r.transport, server, request)
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (SipTransport::Tcp, 5080, true),
+            (SipTransport::Tcp, 5080, false),
+            (SipTransport::Udp, 5082, true),
+            (SipTransport::Udp, 5082, false),
+        ]
+    );
+    // Look-alikes (a SIP-like first line without its headers) are not recorded.
+    let mut sc = Scenario::new();
+    netsift_fixtures::detection::look_alikes(&mut sc, a, b);
+    assert_eq!(run(&sc).0.len(), 0);
+}

@@ -610,6 +610,7 @@ complète sa page.
 - [`ibm-mq.md`](perf/ibm-mq.md) : IBM MQ (P5.17)
 - [`mqtt-sn.md`](perf/mqtt-sn.md) : MQTT-SN (P5.16)
 - [`mqtt.md`](perf/mqtt.md) : MQTT (P5.15a), WebSocket et TLS (P5.15b)
+- [`protocol-detection.md`](perf/protocol-detection.md) : reconnaissance par contenu et STARTTLS, pire cas forgé (P6.11)
 - [`reports.md`](perf/reports.md) : rapports, synthèse et rapport technique (P5.18)
 - [`sip.md`](perf/sip.md) : SIP (P5.6)
 - [`ssdp.md`](perf/ssdp.md) : SSDP (P5.5), réflexion SSDP (P6.6a)

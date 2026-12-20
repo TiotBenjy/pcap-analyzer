@@ -2619,3 +2619,73 @@ acceptée : la remplacer par une nouvelle qui la référence.
   - ajout de 27,5 Mo à la session du banc : 108,9 s avant, 8,6 s après ; 531 Mo : 57,4 s (détail et
     tableau des étapes dans `docs/PERFORMANCE.md`, section P6.7) ;
   - une nouvelle étape choisit d'avoir une forme incrémentale ; sans elle, elle reste juste (rejouée en entier).
+
+## ADR-056 — Protocoles reconnus par leur contenu hors de leurs ports, et passage en TLS (STARTTLS)
+
+- Contexte : P6.11. FTP, SMTP, POP3, IMAP, LDAP, SNMP et SIP n'étaient analysés que sur leurs ports connus :
+  un serveur FTP sur 2121 ou un SIP sur 5080 n'avait ni session, ni identifiants, ni protocole de flux. Une
+  connexion SMTP, IMAP, POP3 ou FTP qui passe en TLS (`STARTTLS`, `STLS`, `AUTH TLS`) n'alimentait pas l'onglet
+  TLS. Plusieurs analyseurs de groupes différents (`traffic` : flux, ports, identifiants ; `files` : FTP ;
+  `messaging` : SIP ; `web` : TLS) doivent reconnaître la même connexion, sans dépendre l'un de l'autre (ADR-034).
+- Décision :
+  - **pas de transmission entre analyseurs** : chaque analyseur concerné exécute le même reconnaisseur
+    déterministe et partagé, `netsift_analyze_core::detect` (socle des groupes), sur les flux qu'il voit. Un flux
+    reste sur son shard et ses octets arrivent dans l'ordre : tous les analyseurs rendent le même verdict, quel
+    que soit le nombre de shards ou le découpage en chunks. Le coût (quelques lectures des premiers octets par
+    flux non identifié) est préféré à un canal entre analyseurs, que le modèle d'exécution n'a pas ;
+  - **seulement les connexions TCP dont aucun port n'est connu** (`detect::sniffable` : `flow_app_proto` vide) :
+    un port connu garde son protocole (FTP sur 80 reste HTTP), un port connu d'un autre protocole n'est jamais
+    réinterprété. Pour UDP, SIP et SNMP sont reconnus par datagramme, sur les flux sans port connu, avec les
+    mêmes règles strictes (`sip::parse_strict`, `snmp::parse_strict` : message complet, champs obligatoires,
+    aucun octet de trop) ;
+  - **règles strictes, jamais sur un seul octet** : protocoles à accueil (FTP, SMTP, POP3, IMAP) reconnus sur
+    l'accueil complet du serveur (`220`, `+OK`, `* OK`, lignes multiples bornées), la première commande du client
+    et une réponse qui lui correspond ; un accueil qui nomme l'autre protocole (`ESMTP` contre `FTP`) rejette.
+    SIP : un message complet avec Via `SIP/2.0/`, CSeq cohérent avec la méthode, Call-ID, From et To. LDAP : une
+    requête BER bien formée (longueurs qui s'additionnent exactement) et le début d'une réponse de même identifiant
+    et du type attendu (enveloppe, identifiant, en-tête de l'opération : une réponse peut dépasser plusieurs Kio) ;
+  - **bornes** : 8 Kio lus par sens au plus (`MAX_SNIFF`), 1 024 flux en attente de verdict et 1 Mio de données
+    par analyseur et par shard (`MAX_PENDING`, `MAX_TABLE_BYTES` ; au-delà un flux n'est pas reconnu) ; les octets
+    vus avant le verdict ne sont gardés qu'une fois, dans le tampon de leur sens, avec la position de chaque
+    segment (64 au plus, `MAX_SEGMENTS`, comptés aussi sans rejeu pour que toutes les tables rendent le même
+    verdict : au-delà les données d'un même sens prolongent le dernier, avec le contexte de son dernier morceau,
+    un changement de sens rejette), et rejoués aux analyseurs qui les traitent (identifiants, FTP, SIP, TLS) ;
+    les règles disent ce qu'elles attendent (fin de ligne du côté qui doit parler, ligne vide d'une tête SIP,
+    longueur annoncée, début d'une enveloppe BER) et ne sont réappliquées que sur ces données, la première
+    donnée d'un sens, chaque tranche de 512 octets d'un sens ou un tampon plein : quelques dizaines
+    d'applications par flux au plus, quel que soit le découpage (`docs/perf/protocol-detection.md`) ;
+  - **UDP** : un flux sans port connu n'est examiné que sur ses 4 premiers datagrammes, puis sur tous s'il a été
+    reconnu (`detect::UdpTries`, partagé par `core`, `ports`, `credentials` et `sip`), SIP seulement sur un
+    datagramme qui commence par une majuscule, SNMP sur `0x30`. Limite : un flux SIP ou SNMP hors de ses ports
+    dont les 4 premiers datagrammes ne sont pas reconnus (autre trafic d'abord, messages tronqués) ne l'est
+    jamais ;
+  - **sens du serveur** : le verdict indique quel côté parle en serveur ; une connexion vue à l'envers est
+    analysée dans le bon sens par les identifiants, FTP et SIP ;
+  - **STARTTLS** : `detect::starttls` suit une connexion FTP, SMTP, POP3 ou IMAP (port connu ou reconnue par
+    contenu) jusqu'à la commande de passage (`STARTTLS`, `STLS`, `AUTH TLS|SSL|TLS-C|TLS-P`) et la réponse
+    positive du serveur (220, `+OK`, OK étiqueté, 234 ; POP3 sans étiquette : réponses associées aux commandes
+    dans l'ordre, une réponse multiligne — `CAPA`, `LIST`... — finie par `.`) ; la suite est une poignée de main TLS analysée comme les
+    autres par l'analyseur `tls` (groupe `web`). Une réponse négative laisse la connexion en clair. Les
+    analyseurs de texte (identifiants) cessent de lire après le passage. La colonne `tls_sessions.starttls`
+    (migration `3100_starttls.sql`, valeurs `ftp`, `imap`, `pop3`, `smtp`) marque la session ; `flows.app_proto`
+    garde le protocole en clair (`smtp`...) ; l'onglet TLS l'affiche dans le détail (« Passage en TLS depuis »).
+    Tampon en clair borné à 64 Kio côté client sans commande de passage, lignes de 512 octets, 4 096 connexions
+    suivies en clair par shard (`MAX_CLEAR_FLOWS`).
+- Conséquences :
+  - les ports, la vue Connexions (protocole du flux), les identifiants, FTP et SIP voient ces protocoles sur
+    n'importe quel port ; l'onglet Open Ports remplit `detected` et la bannière ;
+  - limites : une connexion prise en cours (sans le début) n'est pas reconnue hors port connu ; une connexion
+    STARTTLS vue à l'envers sur un port connu (port client 25...) n'est pas suivie ; Servers n'a pas de rôle FTP,
+    SIP ou messagerie (son rôle LDAP reste dérivé des ports) ; le StartTLS de LDAP (opération étendue) n'est pas
+    suivi ; une session importée avant la migration a `starttls` vide (ADR-013) ;
+  - les analyseurs gardent un état en attente borné par flux non identifié, libéré au verdict, et le verdict (24
+    octets) jusqu'à la fin du flux ;
+  - FTP associe d'abord une connexion à un canal de données annoncé (`PASV`, `PORT`...) ; seule une connexion non
+    associée est soumise à la reconnaissance. Un canal de données dont le contenu ressemble à un contrôle FTP
+    (transcription transférée en fichier) peut donc être étiqueté `ftp` par les autres analyseurs tout en restant
+    un transfert pour l'onglet FTP ;
+  - tests : reconnaisseur (`netsift-analyze-core/src/detect/tests.rs`, cas acceptés, refusés, entrées hostiles),
+    chaque analyseur sur port non standard et sosies (HTTP, binaire, texte quelconque, SNMP avec octet de trop),
+    STARTTLS des quatre protocoles sur port standard et non standard (`netsift-analyze-web` `tls::tests`),
+    équivalence fichier unique, chunks et 1, 4, 7 shards (`netsift-engine/tests/ingest/detection.rs`), fixtures
+    `netsift_fixtures::detection`.

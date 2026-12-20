@@ -42,8 +42,10 @@ Fonctions pures, sans I/O, sans panique, fuzzées (cible `lineproto`) :
 ### Analyseur `ftp` (`crates/netsift-analyze-files/src/ftp/`)
 
 - **Sessions de contrôle** : flux TCP dont le port serveur est 21 (aussi un flux pris en cours dont le
-  côté client vu est le port 21). Port non standard : non reconnu (limite). FTPS implicite (990) : vu
-  comme TLS par l'onglet TLS.
+  côté client vu est le port 21). Port non standard : connexion TCP dont aucun port n'est connu, reconnue par
+  son contenu (accueil `220`, première commande et réponse concordantes, ADR-056) ; une connexion prise en
+  cours n'est alors pas reconnue. FTPS implicite (990) : vu comme TLS par l'onglet TLS ; FTPS explicite
+  (`AUTH TLS` accepté par 234) : la poignée de main qui suit apparaît dans l'onglet TLS, marquée `ftp`.
 - **Transcription** : lignes de chaque sens découpées sur `\n` (`\r` retiré), texte UTF-8 avec
   remplacement, caractères de contrôle et caractères de mise en forme invisibles ou bidirectionnels
   (U+200B-U+200F, U+202A-U+202E, U+2066-U+2069, U+FEFF) remplacés par U+FFFD. Bornes : 1 024 octets de

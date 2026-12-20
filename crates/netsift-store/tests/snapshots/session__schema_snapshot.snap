@@ -2438,7 +2438,7 @@ CREATE TABLE tls_sessions (
     cert_count      INTEGER NOT NULL DEFAULT 0,
     leaf_sha256     TEXT,                           -- tls_certificates.sha256 of the leaf
     cert_issues     INTEGER NOT NULL DEFAULT 0      -- bit set over the chain, see netsift-store tls.rs
-, mq_channel TEXT);
+, mq_channel TEXT, starttls TEXT CHECK (starttls IN ('ftp', 'imap', 'pop3', 'smtp')));
 
 -- index tls_sessions_cert_issues
 CREATE INDEX tls_sessions_cert_issues ON tls_sessions (ts, id) WHERE cert_issues != 0;

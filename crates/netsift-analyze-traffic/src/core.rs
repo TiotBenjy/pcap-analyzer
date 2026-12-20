@@ -10,7 +10,11 @@
 //!   aggregated in memory and flushed periodically (packet time) or when the map is full,
 //!   with the address category and, when a country database is loaded
 //!   ([`CoreAnalyzer::with_geo`]), the country (looked up at flush time, cached by `GeoDb`);
-//! - `flows`: one summary per finished flow, with its application protocol.
+//! - `flows`: one summary per finished flow, with its application protocol: the one of its
+//!   well-known port, else the one recognized by content (ADR-056: FTP, SMTP, POP3, IMAP, SIP and
+//!   LDAP on TCP by [`netsift_analyze_core::detect`], SIP and SNMP on UDP by [`crate::content`]).
+//!   Once recognized, the following packets of the flow count under that protocol in the time
+//!   series (the packets before the decision keep the transport label).
 //!
 //! Every record is mergeable in any order, so the result does not depend on the number of
 //! shards nor on flush moments.
@@ -20,12 +24,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::IpAddr;
 use std::sync::Arc;
 
+use netsift_analyze_core::detect::{SniffTable, Sniffed, UdpTries};
 use netsift_dissect::{Decoded, MacAddr, Network};
-use netsift_flow::{FlowCtx, PacketCtx};
+use netsift_flow::{Direction, FlowCtx, FlowId, PacketCtx, StreamCtx};
 
 use crate::TrafficConfig;
 use crate::analyzer::{Analyzer, AnalyzerId, RecordSink};
-use crate::classify::{AppProto, classify_packet, flow_app_proto};
+use crate::classify::{AppProto, classify_packet, flow_app_proto, ip_proto};
+use crate::content::udp_service;
 use crate::geo::{AddressCategory, GeoDb};
 use crate::record::{FlowSummary, HostSeen, TrafficRecord, TrafficSample};
 
@@ -79,6 +85,12 @@ pub struct CoreAnalyzer {
     /// Packet time of the last host flush (or of the first packet).
     hosts_since: Option<i64>,
     geo: Option<Arc<GeoDb>>,
+    /// TCP flows recognized by content.
+    sniffers: SniffTable,
+    /// UDP flows without a well-known port: datagrams examined so far.
+    udp_tries: UdpTries,
+    /// Flows recognized by content (TCP and UDP), until their end.
+    found: HashMap<FlowId, AppProto>,
 }
 
 impl CoreAnalyzer {
@@ -93,6 +105,24 @@ impl CoreAnalyzer {
             hosts: HashMap::new(),
             hosts_since: None,
             geo: None,
+            sniffers: SniffTable::new(),
+            udp_tries: UdpTries::new(),
+            found: HashMap::new(),
+        }
+    }
+
+    /// Recognizes a UDP flow without a well-known port from its first datagrams.
+    fn sniff_udp(&mut self, ctx: &PacketCtx, pkt: &Decoded<'_>) {
+        let Some(flow) = ctx.flow else { return };
+        if flow.key.proto != ip_proto::UDP
+            || pkt.udp().is_none()
+            || self.found.contains_key(&flow.id)
+            || flow_app_proto(&flow.key).is_some()
+        {
+            return;
+        }
+        if let Some(proto) = self.udp_tries.check(flow.id, || udp_service(pkt.payload)) {
+            self.found.insert(flow.id, proto);
         }
     }
 
@@ -192,7 +222,12 @@ impl Analyzer<TrafficRecord> for CoreAnalyzer {
         pkt: &Decoded<'_>,
         out: &mut dyn RecordSink<TrafficRecord>,
     ) {
-        self.count(ctx.ts_ns, classify_packet(ctx, pkt), ctx.wire_len, out);
+        self.sniff_udp(ctx, pkt);
+        let proto = ctx
+            .flow
+            .and_then(|f| self.found.get(&f.id).copied())
+            .unwrap_or_else(|| classify_packet(ctx, pkt));
+        self.count(ctx.ts_ns, proto, ctx.wire_len, out);
         match &pkt.network {
             Some(Network::Ip(ip)) => {
                 self.observe(ctx.ts_ns, ip.src, pkt.link.src_mac, out);
@@ -207,14 +242,32 @@ impl Analyzer<TrafficRecord> for CoreAnalyzer {
         }
     }
 
+    fn on_stream(
+        &mut self,
+        ctx: &StreamCtx,
+        dir: Direction,
+        data: &[u8],
+        _out: &mut dyn RecordSink<TrafficRecord>,
+    ) {
+        if let Sniffed::Decided { verdict, .. } = self.sniffers.push(ctx, dir, data) {
+            self.found.insert(ctx.id, verdict.proto);
+        }
+    }
+
     fn on_flow_end(&mut self, ctx: &FlowCtx, out: &mut dyn RecordSink<TrafficRecord>) {
+        self.sniffers.remove(ctx.id);
+        self.udp_tries.remove(ctx.id);
+        let found = self.found.remove(&ctx.id);
         out.emit(TrafficRecord::Flow(FlowSummary {
             flow: *ctx,
-            app_proto: flow_app_proto(&ctx.key),
+            app_proto: flow_app_proto(&ctx.key).or(found),
         }));
     }
 
     fn finish(&mut self, out: &mut dyn RecordSink<TrafficRecord>) {
+        self.sniffers.clear();
+        self.udp_tries.clear();
+        self.found.clear();
         self.flush_timeseries(out);
         self.bucket = None;
         self.flush_hosts(out);

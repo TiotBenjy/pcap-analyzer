@@ -197,6 +197,12 @@ pub enum FrameError {
 /// are needed. Leading keep-alive line ends (RFC 5626) are not part of a message: skip them with
 /// [`keepalive_len`] first.
 pub fn message_len(data: &[u8]) -> Result<Option<usize>, FrameError> {
+    Ok(framed_len(data)?.filter(|total| data.len() >= *total))
+}
+
+/// Length announced by the SIP message at the start of `data`, once its head is complete (the
+/// body may still be missing): `Ok(None)` while the head is incomplete.
+pub fn framed_len(data: &[u8]) -> Result<Option<usize>, FrameError> {
     let window = data.get(..data.len().min(MAX_PARSE)).unwrap_or(data);
     // Judge the first line as soon as it is complete (or long enough to be judged).
     match window.iter().position(|b| *b == b'\n') {
@@ -240,7 +246,7 @@ pub fn message_len(data: &[u8]) -> Result<Option<usize>, FrameError> {
         .checked_add(length)
         .filter(|t| *t <= MAX_MESSAGE)
         .ok_or(FrameError::TooLarge)?;
-    Ok((data.len() >= total).then_some(total))
+    Ok(Some(total))
 }
 
 /// Number of keep-alive line end bytes (`CR` / `LF`) at the start of a stream.
@@ -327,6 +333,63 @@ pub fn parse(data: &[u8]) -> Option<SipMessage> {
         msg.sdp = sdp::parse(body);
     }
     Some(msg)
+}
+
+/// Methods of RFC 3261 and of its extensions (RFC 3262, 3265, 3311, 3428, 3515, 3903, 6086):
+/// the only ones accepted when SIP is recognized by content ([`parse_strict`]).
+pub const METHODS: &[&str] = &[
+    "ACK",
+    "BYE",
+    "CANCEL",
+    "INFO",
+    "INVITE",
+    "MESSAGE",
+    "NOTIFY",
+    "OPTIONS",
+    "PRACK",
+    "PUBLISH",
+    "REFER",
+    "REGISTER",
+    "SUBSCRIBE",
+    "UPDATE",
+];
+
+/// Decodes the message at the start of `data` (a datagram, or the start of a TCP stream) only
+/// when it is recognized as SIP by content alone, whatever the port: see [`is_strict`]. The head
+/// must be complete (its empty line seen) and the body as long as `Content-Length` says.
+pub fn parse_strict(data: &[u8]) -> Option<SipMessage> {
+    let total = message_len(data).ok()??;
+    let msg = parse(data.get(..total)?)?;
+    is_strict(&msg).then_some(msg)
+}
+
+/// True when a decoded message has everything RFC 3261 section 8.1.1 requires (Max-Forwards
+/// aside): `Via` with a `SIP/2.0/` transport, `From` and `To` URIs, a non-empty `Call-ID`, and a
+/// `CSeq` whose method is a known one ([`METHODS`]); a request also needs a known method equal
+/// to its `CSeq` method and a `sip:`, `sips:` or `tel:` request URI. Several concordant clues,
+/// never one word: the rule that lets SIP be recognized off port 5060.
+pub fn is_strict(msg: &SipMessage) -> bool {
+    let known = |m: &str| METHODS.contains(&m);
+    let start = match &msg.start {
+        StartLine::Request { method, uri } => {
+            let scheme = uri.split_once(':').map(|(s, _)| s.to_ascii_lowercase());
+            known(method)
+                && msg.cseq_method.as_deref() == Some(method.as_str())
+                && matches!(scheme.as_deref(), Some("sip" | "sips" | "tel"))
+        }
+        StartLine::Response { .. } => msg.cseq_method.as_deref().is_some_and(known),
+    };
+    let via = msg.via.as_deref().is_some_and(|v| {
+        v.get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case("SIP/2.0/"))
+            && v.len() > 8
+    });
+    start
+        && via
+        && msg.cseq.is_some()
+        && msg.call_id.as_deref().is_some_and(|c| !c.trim().is_empty())
+        && msg.from.uri.is_some()
+        && msg.to.uri.is_some()
 }
 
 /// Positions of the head of a message within the parsed window.

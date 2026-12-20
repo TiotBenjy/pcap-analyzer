@@ -16,6 +16,10 @@ Analyseur `tls` (détection par contenu sur flux TCP réassemblé ; DTLS plus ta
 - `tls_certificates` : SHA-256 (DER dans `objects`), sujet, émetteur, SAN, validité, algorithme de clé et taille,
   algorithme de signature, auto-signé, expiré à la date de capture, CA, position dans la chaîne.
 - TLS 1.3 : certificats chiffrés -> marqué « non visible », pas d'erreur.
+- STARTTLS (ADR-056) : une connexion FTP, SMTP, POP3 ou IMAP (port connu, ou reconnue par contenu) est suivie
+  en clair jusqu'à `STARTTLS` / `STLS` / `AUTH TLS` et la réponse positive du serveur ; la poignée de main qui
+  suit est analysée comme les autres, et `tls_sessions.starttls` (`ftp`, `imap`, `pop3`, `smtp`) l'indique.
+  Le détail d'une session affiche « Passage en TLS depuis » (par exemple « SMTP (STARTTLS) »).
 
 API : `/tls/stats` (versions, suites top 15, matrice version x suite, SNI top), `/tls/sessions` (paginé, filtres
 version/suite/SNI/serveur), `/tls/sessions/{id}`, `/tls/certificates` (+ téléchargement DER/PEM).

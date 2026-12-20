@@ -104,8 +104,27 @@ pub(crate) fn login(
     password: &str,
     accepted: bool,
 ) -> ParkedTcp {
-    let mut s = sc.tcp_open(client, server, &TcpOptions::new(21));
-    s.server_send(b"220 (vsFTPd 3.0.5)\r\n");
+    login_on(
+        sc,
+        (client, server, 21),
+        b"220 (vsFTPd 3.0.5)\r\n",
+        user,
+        password,
+        accepted,
+    )
+}
+
+/// [`login`] to `port`, with the greeting `banner` (a whole line).
+fn login_on(
+    sc: &mut Scenario,
+    (client, server, port): (Host, Host, u16),
+    banner: &[u8],
+    user: &str,
+    password: &str,
+    accepted: bool,
+) -> ParkedTcp {
+    let mut s = sc.tcp_open(client, server, &TcpOptions::new(port));
+    s.server_send(banner);
     s.client_send(format!("USER {user}\r\n").as_bytes());
     s.server_send(b"331 Please specify the password.\r\n");
     s.client_send(format!("PASS {password}\r\n").as_bytes());
@@ -123,6 +142,30 @@ pub(crate) fn quit(sc: &mut Scenario, mut ctl: ParkedTcp) {
         s.server_send(b"221 Goodbye.\r\n");
     });
     close(sc, ctl);
+}
+
+/// A session on a control port that is not 21 (ADR-056: recognized by content), whose greeting
+/// does not name FTP: login, passive download of `content` on data port 50 031, quit.
+pub fn off_port_session(sc: &mut Scenario, control_port: u16, content: &[u8]) {
+    let (client, server) = (ftp_hosts::client(), ftp_hosts::server());
+    let mut ctl = login_on(
+        sc,
+        (client, server, control_port),
+        b"220 Welcome to the archive\r\n",
+        "alice",
+        SECRET,
+        true,
+    );
+    passive_download(
+        sc,
+        &mut ctl,
+        client,
+        server,
+        "archive/notes.txt",
+        content,
+        50_031,
+    );
+    quit(sc, ctl);
 }
 
 /// Passive download: `PASV`, `RETR`, data from the server, `226`.

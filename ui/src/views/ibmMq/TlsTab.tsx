@@ -167,7 +167,8 @@ function TlsDetail({ sessionId, session }: { sessionId: string; session: MqTlsSe
   return (
     <SessionDetail
       sessionId={sessionId}
-      item={session}
+      // Broker and queue manager sessions start with TLS: never upgraded by STARTTLS.
+      item={{ ...session, starttls: null }}
       onClose={() => {
         setOpen(false);
       }}

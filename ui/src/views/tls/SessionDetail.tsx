@@ -100,6 +100,11 @@ function Overview({ item }: { item: TlsSessionItem }) {
       <Field label={t('views.tls.detail.field.server')}>
         <Endpoint endpoint={item.server_ip} port={item.server_port} copy className="text-meta" />
       </Field>
+      {item.starttls !== null && (
+        <Field label={t('views.tls.detail.field.starttls')}>
+          <Badge tone="neutral">{t(`views.tls.detail.starttls.${item.starttls}`, { defaultValue: item.starttls })}</Badge>
+        </Field>
+      )}
       <Field label={t('views.tls.detail.field.sni')}>{item.sni ?? none}</Field>
       <Field label={t('views.tls.detail.field.offered')}>{versionLabel(item.offered_version) ?? none}</Field>
       <Field label={t('views.tls.detail.field.version')}>

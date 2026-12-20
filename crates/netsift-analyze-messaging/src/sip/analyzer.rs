@@ -1,4 +1,8 @@
 //! The `sip` analyzer: every SIP message on UDP or TCP port 5060 becomes one [`SipRecord`].
+//! On a flow whose ports identify nothing, SIP is recognized by content (ADR-056): a datagram
+//! that is a complete message with every mandatory header ([`sip::parse_strict`]), or a TCP
+//! connection whose first message is one ([`netsift_analyze_core::detect`], the segments before
+//! the decision are replayed).
 //!
 //! - UDP: one datagram is one message (RFC 3261 section 18.1.1).
 //! - TCP: the reassembled stream of each direction is framed by `Content-Length`
@@ -11,6 +15,8 @@
 use std::collections::HashMap;
 use std::fmt;
 
+use netsift_analyze_core::classify::{AppProto, flow_app_proto};
+use netsift_analyze_core::detect::{SniffTable, Sniffed, UdpTries};
 use netsift_dissect::Decoded;
 use netsift_dissect::sip::{self, SipMessage};
 use netsift_flow::{Direction, Endpoint, FlowCtx, FlowId, PacketCtx, StreamCtx};
@@ -130,6 +136,10 @@ struct FlowState {
 #[derive(Default)]
 pub struct SipAnalyzer {
     flows: HashMap<FlowId, FlowState>,
+    /// TCP connections whose ports identify nothing, recognized by content.
+    sniffers: SniffTable,
+    /// UDP flows whose ports identify nothing: their first datagrams are tried as SIP.
+    udp: UdpTries,
     /// Most messages held before being emitted (tests: bounded by [`FRAME_BATCH`]).
     #[cfg(test)]
     pub(super) peak_pending: usize,
@@ -147,7 +157,71 @@ impl SipAnalyzer {
     pub const ID: AnalyzerId = AnalyzerId("sip");
 
     pub fn new(_config: &MessagingConfig) -> Self {
-        Self::default()
+        Self {
+            sniffers: SniffTable::replaying(),
+            ..Self::default()
+        }
+    }
+
+    /// Frames and emits the messages of one direction of a SIP connection.
+    fn stream(
+        &mut self,
+        ctx: &StreamCtx,
+        dir: Direction,
+        data: &[u8],
+        out: &mut dyn RecordSink<MessagingRecord>,
+    ) {
+        let (src, dst) = match dir {
+            Direction::ToServer => (ctx.key.client, ctx.key.server),
+            Direction::ToClient => (ctx.key.server, ctx.key.client),
+        };
+        let state = self.flows.entry(ctx.id).or_default();
+        let (side, credentials) = match dir {
+            Direction::ToServer => (&mut state.to_server, &mut state.credentials),
+            Direction::ToClient => (&mut state.to_client, &mut state.credentials),
+        };
+        if side.dead {
+            return;
+        }
+        if ctx.gap_before > 0 {
+            side.dead = true;
+            side.buf = Vec::new();
+            return;
+        }
+        // Data is taken in pieces so that the buffer never exceeds BUFFER_LIMIT, whatever the
+        // amount delivered at once (up to the reassembly buffer of the flow); the messages of each
+        // piece are emitted by batches of FRAME_BATCH, so few are ever held at once.
+        let mut rest = data;
+        while !rest.is_empty() && !side.dead {
+            let room = BUFFER_LIMIT.saturating_sub(side.buf.len());
+            if room == 0 {
+                side.dead = true;
+                side.buf = Vec::new();
+                break;
+            }
+            let (piece, next) = rest.split_at(room.min(rest.len()));
+            rest = next;
+            side.buf.extend_from_slice(piece);
+            let mut pos = 0;
+            loop {
+                let batch = frame(side, &mut pos);
+                let full = batch.len() == FRAME_BATCH;
+                #[cfg(test)]
+                {
+                    self.peak_pending = self.peak_pending.max(batch.len());
+                }
+                for m in batch {
+                    let r = record(ctx.ts_ns, src, dst, SipTransport::Tcp, Some(ctx.id), m);
+                    emit_record(r, credentials, out);
+                }
+                if !full || side.dead {
+                    break;
+                }
+            }
+            if !side.dead {
+                side.buf.drain(..pos.min(side.buf.len()));
+            }
+        }
     }
 }
 
@@ -220,11 +294,29 @@ impl Analyzer<MessagingRecord> for SipAnalyzer {
         out: &mut dyn RecordSink<MessagingRecord>,
     ) {
         let Some(udp) = pkt.udp() else { return };
-        if udp.src_port != SIP_PORT && udp.dst_port != SIP_PORT {
+        let on_port = udp.src_port == SIP_PORT || udp.dst_port == SIP_PORT;
+        // Off port 5060: only on a flow that no other port identifies, and strictly.
+        if !on_port && ctx.flow.is_none_or(|f| flow_app_proto(&f.key).is_some()) {
             return;
         }
         let Some(ip) = pkt.ip() else { return };
-        let Some(message) = sip::parse(pkt.payload) else {
+        let parsed = match (on_port, ctx.flow) {
+            (true, _) => sip::parse(pkt.payload),
+            // A SIP message starts with a method or `SIP/2.0`: other datagrams (RTP...) are
+            // dismissed on their first byte, and a flow on its first few datagrams.
+            (false, Some(flow)) => {
+                let payload = pkt.payload;
+                self.udp.check(flow.id, || {
+                    payload
+                        .first()
+                        .is_some_and(u8::is_ascii_uppercase)
+                        .then(|| sip::parse_strict(payload))
+                        .flatten()
+                })
+            }
+            (false, None) => None,
+        };
+        let Some(message) = parsed else {
             return;
         };
         let src = Endpoint {
@@ -253,63 +345,32 @@ impl Analyzer<MessagingRecord> for SipAnalyzer {
         data: &[u8],
         out: &mut dyn RecordSink<MessagingRecord>,
     ) {
-        if ctx.key.client.port != SIP_PORT && ctx.key.server.port != SIP_PORT {
+        if ctx.key.client.port == SIP_PORT || ctx.key.server.port == SIP_PORT {
+            self.stream(ctx, dir, data, out);
             return;
         }
-        let (src, dst) = match dir {
-            Direction::ToServer => (ctx.key.client, ctx.key.server),
-            Direction::ToClient => (ctx.key.server, ctx.key.client),
-        };
-        let state = self.flows.entry(ctx.id).or_default();
-        let (side, credentials) = match dir {
-            Direction::ToServer => (&mut state.to_server, &mut state.credentials),
-            Direction::ToClient => (&mut state.to_client, &mut state.credentials),
-        };
-        if side.dead {
-            return;
-        }
-        if ctx.gap_before > 0 {
-            side.dead = true;
-            side.buf = Vec::new();
-            return;
-        }
-        // Data is taken in pieces so that the buffer never exceeds BUFFER_LIMIT, whatever the
-        // amount delivered at once (up to the reassembly buffer of the flow); the messages of each
-        // piece are emitted by batches of FRAME_BATCH, so few are ever held at once.
-        let mut rest = data;
-        while !rest.is_empty() && !side.dead {
-            let room = BUFFER_LIMIT.saturating_sub(side.buf.len());
-            if room == 0 {
-                side.dead = true;
-                side.buf = Vec::new();
-                break;
-            }
-            let (piece, next) = rest.split_at(room.min(rest.len()));
-            rest = next;
-            side.buf.extend_from_slice(piece);
-            let mut pos = 0;
-            loop {
-                let batch = frame(side, &mut pos);
-                let full = batch.len() == FRAME_BATCH;
-                #[cfg(test)]
-                {
-                    self.peak_pending = self.peak_pending.max(batch.len());
+        match self.sniffers.push(ctx, dir, data) {
+            Sniffed::Decided { verdict, replay } if verdict.proto == AppProto::Sip => {
+                for (seg_ctx, seg_dir, seg_data) in replay.segments() {
+                    self.stream(&seg_ctx, seg_dir, seg_data, out);
                 }
-                for m in batch {
-                    let r = record(ctx.ts_ns, src, dst, SipTransport::Tcp, Some(ctx.id), m);
-                    emit_record(r, credentials, out);
-                }
-                if !full || side.dead {
-                    break;
-                }
+                self.stream(ctx, dir, data, out);
             }
-            if !side.dead {
-                side.buf.drain(..pos.min(side.buf.len()));
+            Sniffed::Known(verdict) if verdict.proto == AppProto::Sip => {
+                self.stream(ctx, dir, data, out);
             }
+            _ => {}
         }
     }
 
     fn on_flow_end(&mut self, ctx: &FlowCtx, _out: &mut dyn RecordSink<MessagingRecord>) {
         self.flows.remove(&ctx.id);
+        self.udp.remove(ctx.id);
+        self.sniffers.remove(ctx.id);
+    }
+
+    fn finish(&mut self, _out: &mut dyn RecordSink<MessagingRecord>) {
+        self.sniffers.clear();
+        self.udp.clear();
     }
 }

@@ -407,3 +407,44 @@ Content-Length: 18\r\n\r\nsip:not:head@body\n";
         matches!(&m.start, StartLine::Request { uri, .. } if uri == "sip:bob:<masked>@example.com")
     );
 }
+
+#[test]
+fn strict_recognition_needs_every_mandatory_header() {
+    // INVITE announces 132 body bytes but carries 126: an incomplete message is not recognized.
+    assert!(parse_strict(INVITE.as_bytes()).is_none());
+    let full = INVITE.replacen("Content-Length: 132", "Content-Length: 126", 1);
+    let invite = full.as_bytes();
+    assert!(parse_strict(invite).is_some());
+    let ok = "SIP/2.0 200 OK\r\nVia: SIP/2.0/TCP h;branch=z9hG4bK1\r\nFrom: <sip:a@x>;tag=1\r\n\
+              To: <sip:b@y>;tag=2\r\nCall-ID: c1\r\nCSeq: 1 REGISTER\r\nContent-Length: 0\r\n\r\n";
+    assert!(parse_strict(ok.as_bytes()).is_some());
+    // Each mandatory header removed in turn: not recognized.
+    for header in ["Via:", "From:", "To:", "Call-ID:", "CSeq:"] {
+        let cut: String = full
+            .split_inclusive("\r\n")
+            .filter(|l| !l.starts_with(header))
+            .collect();
+        assert!(parse_strict(cut.as_bytes()).is_none(), "{header}");
+    }
+    // Unknown method, CSeq method that does not match, request URI of another scheme.
+    for bad in [
+        full.replacen("INVITE sip:", "FOO sip:", 1),
+        full.replacen("CSeq: 314159 INVITE", "CSeq: 314159 BYE", 1),
+        full.replacen("INVITE sip:bob", "INVITE http://bob", 1),
+        full.replacen("Via: SIP/2.0/UDP", "Via: HTTP/1.1", 1),
+    ] {
+        assert!(parse_strict(bad.as_bytes()).is_none(), "{bad}");
+    }
+    // Head not complete, or body shorter than Content-Length.
+    assert!(parse_strict(&invite[..200]).is_none());
+    assert!(parse_strict(&invite[..invite.len() - 10]).is_none());
+    // Other text protocols.
+    for other in [
+        &b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"[..],
+        b"220 ftp.example.test FTP ready\r\n",
+        b"\x16\x03\x01\x00\x10",
+        b"",
+    ] {
+        assert!(parse_strict(other).is_none());
+    }
+}

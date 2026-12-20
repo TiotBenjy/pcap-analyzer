@@ -503,3 +503,26 @@ fn a_password_without_its_verb_stays_secret() {
     let debug = format!("{:?}", out.records);
     assert!(!debug.contains("hunter2") && !debug.contains("letmein"));
 }
+
+#[test]
+fn a_control_off_port_21_is_recognized_by_content() {
+    let mut sc = Scenario::new();
+    let content = b"meeting notes\n".repeat(20);
+    ftp::off_port_session(&mut sc, 2121, &content);
+    let out = run(sc.packets());
+    let s = sessions(&out);
+    assert_eq!(s.len(), 1, "{}", render(&out));
+    assert_eq!(s[0].server.port, 2121);
+    assert_eq!(s[0].banner.as_deref(), Some("Welcome to the archive"));
+    assert_eq!(s[0].username.as_deref(), Some("alice"));
+    assert_eq!(s[0].login, Some(true));
+    // The greeting and the USER line, replayed, are in the transcript; the transfer is paired.
+    let t = transfers(&out);
+    assert_eq!(t.len(), 1);
+    assert_eq!(t[0].bytes, content.len() as u64);
+    assert_eq!(out.blobs.len(), 1);
+    // Look-alikes on unknown ports open no session.
+    let mut sc = Scenario::new();
+    netsift_fixtures::detection::look_alikes(&mut sc, ftp_hosts::client(), ftp_hosts::server());
+    assert_eq!(sessions(&run(sc.packets())).len(), 0);
+}

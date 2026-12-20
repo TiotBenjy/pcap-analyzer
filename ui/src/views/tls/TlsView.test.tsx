@@ -105,6 +105,7 @@ function item(overrides: Partial<TlsSessionItem> = {}): TlsSessionItem {
     leaf_sha256: 'ab'.repeat(32),
     leaf_subject_cn: 'shop.example.test',
     cert_issues: [],
+    starttls: null,
     ...overrides,
   };
 }
@@ -136,7 +137,7 @@ function cert(overrides: Partial<TlsCertificateInfo> = {}): TlsCertificateInfo {
 }
 
 const SESSIONS = [
-  item(),
+  item({ starttls: 'smtp' }),
   item({
     id: '1002',
     sni: 'legacy.example.test',
@@ -155,7 +156,7 @@ const SESSIONS = [
 function detail(): TlsSessionDetail {
   const named = (value: number, name: string | null, grease = false) => ({ value, name, grease, weak: null });
   return {
-    session: item(),
+    session: item({ starttls: 'smtp' }),
     client_hello: {
       legacy_version: 771,
       random: '00'.repeat(32),
@@ -283,6 +284,8 @@ describe('TLS view', () => {
     const panel = within(await screen.findByTestId('tls-session-detail'));
     expect(panel.getByText('Complete')).toBeInTheDocument();
     expect(panel.getByText('t12d1207h1_d34a8e72043a_bb157cc35868')).toBeInTheDocument();
+    expect(panel.getByText('Upgraded from')).toBeInTheDocument();
+    expect(panel.getByText('SMTP (STARTTLS)')).toBeInTheDocument();
 
     await user.click(panel.getByRole('radio', { name: 'Client Hello' }));
     expect(await panel.findByText('x25519')).toBeInTheDocument();

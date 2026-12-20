@@ -10,6 +10,11 @@
 //!   certificates are encrypted and the session is marked so, without error;
 //! - the first plaintext alert, resumption, and whether both sides reached encrypted traffic.
 //!
+//! A connection of FTP, SMTP, POP3 or IMAP (by well-known port, or recognized by content on a
+//! port that identifies nothing, [`netsift_analyze_core::detect`]) is followed in clear until its
+//! upgrade to TLS (`STARTTLS`, `STLS`, `AUTH TLS`, [`starttls`]); the handshake that follows is
+//! analyzed like any other and its session carries the protocol it upgraded ([`TlsSession::starttls`]).
+//!
 //! One [`TlsSession`] record is emitted per flow, as soon as both sides send application data
 //! (the flow is then forgotten) or when the flow ends. Every buffer is bounded per flow and per
 //! shard ([`TlsConfig`]); hostile input never panics.
@@ -22,6 +27,9 @@ pub mod suites;
 
 use std::collections::{HashMap, HashSet};
 
+use netsift_analyze_core::classify::AppProto;
+use netsift_analyze_core::detect::starttls::{Starttls, Step};
+use netsift_analyze_core::detect::{self, SniffTable, Sniffed, Verdict};
 use netsift_flow::{Direction, Endpoint, FlowCtx, FlowId, FlowKey, StreamCtx};
 use tls_parser::{TlsMessage, TlsMessageHandshake, parse_tls_message_handshake};
 
@@ -138,6 +146,8 @@ pub struct TlsSession {
     pub cert_issues: u32,
     /// Suites of this session whose name was not sent before by this shard.
     pub cipher_names: Vec<CipherInfo>,
+    /// Text protocol upgraded to TLS on this connection (`ftp`, `smtp`, `pop3`, `imap`).
+    pub starttls: Option<AppProto>,
 }
 
 impl TlsSession {
@@ -182,12 +192,22 @@ struct Tracked {
     server_app: bool,
     /// Approximate heap size of the decoded hellos and certificates (shard memory bound).
     decoded: usize,
+    /// Text protocol upgraded to TLS before this handshake.
+    starttls: Option<AppProto>,
 }
+
+/// Most connections followed in clear until their upgrade (STARTTLS) per shard, about 1 KiB
+/// each at most (two partial lines): more are not followed (`docs/PERFORMANCE.md`).
+pub const MAX_CLEAR_FLOWS: usize = 4096;
 
 #[derive(Debug)]
 enum FlowState {
     /// Not TLS (or over the flow bound): ignored until the flow ends.
     Ignored,
+    /// A text protocol followed in clear until its upgrade to TLS.
+    Clear(Box<Starttls>),
+    /// Upgraded to TLS: the handshake starts with the next data (and its time).
+    Upgraded(AppProto),
     Tracked(Box<Tracked>),
     /// Session emitted: the rest of the flow is ignored.
     Done,
@@ -214,6 +234,10 @@ pub struct TlsAnalyzer {
     config: TlsConfig,
     flows: HashMap<FlowId, FlowState>,
     tracked: usize,
+    /// Flows in [`FlowState::Clear`].
+    clear: usize,
+    /// Connections whose ports identify nothing: text protocols recognized by content.
+    sniffers: SniffTable,
     buffered: usize,
     /// Suites whose name was already emitted by this shard.
     named: HashSet<u16>,
@@ -227,18 +251,46 @@ impl TlsAnalyzer {
             config: config.tls.clone(),
             flows: HashMap::new(),
             tracked: 0,
+            clear: 0,
+            sniffers: SniffTable::replaying(),
             buffered: 0,
             named: HashSet::new(),
         }
     }
 
+    /// State of a flow from its first data: a handshake, or a text protocol that may upgrade.
     fn start(&mut self, ctx: &StreamCtx, dir: Direction, data: &[u8]) -> FlowState {
         let hs_type = if dir == Direction::ToServer { 1 } else { 2 };
-        if ctx.key.proto != 6
-            || !looks_like_tls(data, hs_type)
-            || self.tracked >= self.config.max_flows
-            || self.buffered >= self.config.max_buffered
-        {
+        if ctx.key.proto != 6 {
+            return FlowState::Ignored;
+        }
+        if looks_like_tls(data, hs_type) {
+            return self.track(ctx, None);
+        }
+        match detect::text_proto_by_port(&ctx.key) {
+            Some(v) => self.clear(v),
+            None => FlowState::Ignored,
+        }
+    }
+
+    /// A text protocol followed until its upgrade, when its server is the server of the flow key
+    /// (a connection picked up the other way round is not followed).
+    fn clear(&mut self, verdict: Verdict) -> FlowState {
+        if verdict.swapped() || self.clear >= MAX_CLEAR_FLOWS {
+            return FlowState::Ignored;
+        }
+        match Starttls::new(verdict.proto) {
+            Some(t) => {
+                self.clear += 1;
+                FlowState::Clear(Box::new(t))
+            }
+            None => FlowState::Ignored,
+        }
+    }
+
+    /// Starts following a handshake, if the bounds allow it.
+    fn track(&mut self, ctx: &StreamCtx, starttls: Option<AppProto>) -> FlowState {
+        if self.tracked >= self.config.max_flows || self.buffered >= self.config.max_buffered {
             return FlowState::Ignored;
         }
         self.tracked += 1;
@@ -255,7 +307,41 @@ impl TlsAnalyzer {
             client_app: false,
             server_app: false,
             decoded: 0,
+            starttls,
         }))
+    }
+
+    /// Feeds a text protocol: once it upgrades, the bytes that follow go to a new handshake.
+    fn clear_data(
+        &mut self,
+        ctx: &StreamCtx,
+        dir: Direction,
+        data: &[u8],
+        out: &mut dyn RecordSink<WebRecord>,
+    ) {
+        let Some(FlowState::Clear(t)) = self.flows.get_mut(&ctx.id) else {
+            return;
+        };
+        let proto = t.proto();
+        match t.feed(dir == Direction::ToClient, data, ctx.gap_before > 0) {
+            Step::Clear => {}
+            Step::Off => {
+                self.clear = self.clear.saturating_sub(1);
+                self.flows.insert(ctx.id, FlowState::Ignored);
+            }
+            Step::Tls(rest) => {
+                self.clear = self.clear.saturating_sub(1);
+                if rest.is_empty() {
+                    self.flows.insert(ctx.id, FlowState::Upgraded(proto));
+                } else {
+                    let state = self.track(ctx, Some(proto));
+                    self.flows.insert(ctx.id, state);
+                    let mut handshake = *ctx;
+                    handshake.gap_before = 0;
+                    self.handshake(&handshake, dir, rest, out);
+                }
+            }
+        }
     }
 
     /// Handles the decoded events of one direction.
@@ -423,6 +509,7 @@ impl TlsAnalyzer {
             certificates: t.certificates,
             cert_issues,
             cipher_names,
+            starttls: t.starttls,
         })
     }
 
@@ -436,24 +523,15 @@ impl TlsAnalyzer {
             out.emit(WebRecord::Tls(Box::new(session)));
         }
     }
-}
 
-impl Analyzer<WebRecord> for TlsAnalyzer {
-    fn id(&self) -> AnalyzerId {
-        Self::ID
-    }
-
-    fn on_stream(
+    /// Feeds a followed handshake.
+    fn handshake(
         &mut self,
         ctx: &StreamCtx,
         dir: Direction,
         data: &[u8],
         out: &mut dyn RecordSink<WebRecord>,
     ) {
-        if !self.flows.contains_key(&ctx.id) {
-            let state = self.start(ctx, dir, data);
-            self.flows.insert(ctx.id, state);
-        }
         let Self {
             config,
             flows,
@@ -503,14 +581,75 @@ impl Analyzer<WebRecord> for TlsAnalyzer {
             self.close(ctx.id, *t, out);
         }
     }
+}
+
+impl Analyzer<WebRecord> for TlsAnalyzer {
+    fn id(&self) -> AnalyzerId {
+        Self::ID
+    }
+
+    fn on_stream(
+        &mut self,
+        ctx: &StreamCtx,
+        dir: Direction,
+        data: &[u8],
+        out: &mut dyn RecordSink<WebRecord>,
+    ) {
+        if data.is_empty() {
+            return;
+        }
+        if !self.flows.contains_key(&ctx.id) {
+            let sniffing = self.sniffers.is_pending(ctx.id)
+                || (detect::sniffable(&ctx.key)
+                    && !looks_like_tls(data, 1)
+                    && !looks_like_tls(data, 2));
+            if sniffing {
+                // A text protocol on a port that identifies nothing: recognized by content, then
+                // followed from its first byte (the segments before the decision are replayed).
+                match self.sniffers.push(ctx, dir, data) {
+                    Sniffed::Decided { verdict, replay } => {
+                        let state = self.clear(verdict);
+                        self.flows.insert(ctx.id, state);
+                        for (seg_ctx, seg_dir, seg_data) in replay.segments() {
+                            self.clear_data(&seg_ctx, seg_dir, seg_data, out);
+                        }
+                        self.clear_data(ctx, dir, data, out);
+                    }
+                    Sniffed::Skip | Sniffed::Known(_) => {
+                        if !self.sniffers.is_pending(ctx.id) {
+                            self.flows.insert(ctx.id, FlowState::Ignored);
+                        }
+                    }
+                }
+                return;
+            }
+            let state = self.start(ctx, dir, data);
+            self.flows.insert(ctx.id, state);
+        }
+        match self.flows.get(&ctx.id) {
+            Some(FlowState::Clear(_)) => self.clear_data(ctx, dir, data, out),
+            Some(&FlowState::Upgraded(proto)) => {
+                let state = self.track(ctx, Some(proto));
+                self.flows.insert(ctx.id, state);
+                self.handshake(ctx, dir, data, out);
+            }
+            Some(FlowState::Tracked(_)) => self.handshake(ctx, dir, data, out),
+            _ => {}
+        }
+    }
 
     fn on_flow_end(&mut self, ctx: &FlowCtx, out: &mut dyn RecordSink<WebRecord>) {
-        if let Some(FlowState::Tracked(t)) = self.flows.remove(&ctx.id) {
-            self.close(ctx.id, *t, out);
+        self.sniffers.remove(ctx.id);
+        match self.flows.remove(&ctx.id) {
+            Some(FlowState::Tracked(t)) => self.close(ctx.id, *t, out),
+            Some(FlowState::Clear(_)) => self.clear = self.clear.saturating_sub(1),
+            _ => {}
         }
     }
 
     fn finish(&mut self, out: &mut dyn RecordSink<WebRecord>) {
+        self.sniffers.clear();
+        self.clear = 0;
         // Every flow has ended before `finish`; flush defensively in a deterministic order.
         let mut left: Vec<(FlowId, FlowState)> = self.flows.drain().collect();
         left.sort_unstable_by_key(|(id, _)| *id);

@@ -26,12 +26,17 @@ struct Env {
 impl Env {
     /// API over one session holding the TLS showcase.
     fn showcase() -> Self {
+        Self::with(&|sc| scenarios::tls_showcase(sc))
+    }
+
+    /// API over one session holding the traffic built by `build`.
+    fn with(build: &dyn Fn(&mut Scenario)) -> Self {
         let tmp = tempfile::TempDir::new().unwrap();
         let data = tmp.path().join("data");
         let captures = tmp.path().join("captures");
         std::fs::create_dir_all(&captures).unwrap();
         let mut sc = Scenario::new();
-        scenarios::tls_showcase(&mut sc);
+        build(&mut sc);
         let path = captures.join("tls.pcap");
         std::fs::write(&path, encode(sc.packets(), &Encoding::pcap()).unwrap()).unwrap();
         let catalog = Catalog::open(&data).unwrap();
@@ -210,6 +215,39 @@ async fn sessions_pages_and_filters() {
         env.status("/tls/sessions?cursor=zz").await,
         StatusCode::BAD_REQUEST
     );
+}
+
+#[tokio::test]
+async fn sessions_after_starttls_carry_the_upgraded_protocol() {
+    use netsift_fixtures::detection::{self, TextProto};
+    use netsift_fixtures::scenario::TlsHandshake;
+    let env = Env::with(&|sc| {
+        let (ws, server) = (
+            scenarios::hosts::workstation(),
+            scenarios::hosts::web_server(),
+        );
+        scenarios::tls_showcase(sc);
+        let hs = TlsHandshake::new("mx.example.test");
+        detection::starttls(sc, (ws, server, 10_587), TextProto::Smtp, &hs);
+    });
+    let all = env.json("/tls/sessions?order=asc").await;
+    assert_eq!(all["total_estimate"], 9);
+    let items = all["items"].as_array().unwrap();
+    let upgraded: Vec<(&str, &str)> = items
+        .iter()
+        .filter_map(|s| Some((s["sni"].as_str()?, s["starttls"].as_str()?)))
+        .collect();
+    assert_eq!(upgraded, vec![("mx.example.test", "smtp")]);
+    assert_eq!(items.iter().filter(|s| s["starttls"].is_null()).count(), 8);
+    let id = items
+        .iter()
+        .find(|s| s["sni"] == "mx.example.test")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let detail = env.json(&format!("/tls/sessions/{id}")).await;
+    assert_eq!(detail["session"]["starttls"], "smtp");
 }
 
 #[tokio::test]

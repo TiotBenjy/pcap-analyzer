@@ -889,8 +889,8 @@ mod tests {
         let names: Vec<String> = (0..12).map(|i| format!("c{i:02}")).collect();
         let scripts: Vec<(&str, Script)> = names
             .iter()
-            .enumerate()
-            .map(|(i, n)| (n.as_str(), script(&[i as i64, 100 + i as i64])))
+            .zip(0i64..)
+            .map(|(n, i)| (n.as_str(), script(&[i, 100 + i])))
             .collect();
         let world = World::new(&scripts);
         let refs: Vec<&str> = names.iter().map(String::as_str).collect();

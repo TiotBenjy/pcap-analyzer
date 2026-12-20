@@ -16,9 +16,9 @@ pub(super) struct PcapReader {
     core: Core,
     endian: Endian,
     linktype: u32,
-    /// Nanoseconds per unit of the fractional timestamp field (1000 for µs, 1 for ns).
     /// Snapshot length of the global header, given to every packet.
     snaplen: u32,
+    /// Nanoseconds per unit of the fractional timestamp field (1000 for µs, 1 for ns).
     frac_scale: i64,
 }
 

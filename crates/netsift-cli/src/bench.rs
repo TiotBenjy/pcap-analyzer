@@ -165,7 +165,7 @@ fn bench_sql(args: &SqlArgs, out: &mut dyn Write) -> Result<()> {
         for sql in &args.exec {
             let t = Instant::now();
             session.conn().execute_batch(sql)?;
-            writeln!(out, "{} ms (run once): {sql}", ms(t.elapsed()))?;
+            writeln!(out, "{} ms (une exécution) : {sql}", ms(t.elapsed()))?;
         }
     }
     let session = netsift_store::Session::open(&dir, netsift_store::OpenMode::ReadOnly)?;
@@ -190,7 +190,7 @@ fn bench_sql(args: &SqlArgs, out: &mut dyn Write) -> Result<()> {
         times.sort();
         writeln!(
             out,
-            "{} ms (median of {}, {rows} rows): {sql}",
+            "{} ms (médiane de {}, {rows} lignes) : {sql}",
             ms(percentile(&times, 0.5)),
             times.len()
         )?;
@@ -276,7 +276,7 @@ fn bench_steps(args: &StepsArgs, out: &mut dyn Write) -> Result<()> {
     }
     if chosen("indexes") {
         let n = netsift_store::deferred::defer(conn, SESSION_FINALIZERS)?;
-        writeln!(out, "{n} secondary indexes dropped")?;
+        writeln!(out, "{n} index secondaires supprimés")?;
     }
     let kept: Vec<String> = finalizers_done(conn)?
         .into_iter()
@@ -319,11 +319,11 @@ fn bench_steps(args: &StepsArgs, out: &mut dyn Write) -> Result<()> {
         writeln!(out, "{id} {:.2} s{cpu}", d.as_secs_f64())?;
     }
     for (id, e) in &report.failed {
-        writeln!(out, "{id} FAILED: {e}")?;
+        writeln!(out, "{id} ÉCHEC : {e}")?;
     }
     writeln!(
         out,
-        "total {:.2} s (optimize + checkpoint {:.2} s), peak {}",
+        "total {:.2} s (optimize + checkpoint {:.2} s), pic {}",
         total.as_secs_f64(),
         checkpoint.as_secs_f64(),
         peak.describe()
@@ -886,7 +886,7 @@ async fn bench_queries(args: &QueriesArgs, out: &mut dyn Write) -> Result<()> {
     let (status, _) = api.get("").await?;
     writeln!(
         out,
-        "session {session}: first opening {} ms ({status})\n",
+        "session {session} : première ouverture {} ms ({status})\n",
         ms(t.elapsed())
     )?;
 

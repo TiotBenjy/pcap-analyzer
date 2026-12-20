@@ -193,9 +193,11 @@ fin de l'import (mesuré au même endroit).
   couvrent toutes les troncatures, des octets inversés un à un et des octets pseudo-aléatoires derrière
   chaque signature ; une cible demanderait la dépendance `fuzz/` -> `netsift-store-files` (ou de déplacer
   le classeur dans une crate de parsing).
-- Un objet classé sans blob (fichier absent ou illisible lors de l'étape) garde ce classement, tiré du type
-  détecté et du nom seuls : il n'est jamais reclassé si le fichier réapparaît (seul un changement de
-  première occurrence remet le classement à NULL).
+- Un objet classé sans blob (fichier absent ou illisible lors de l'étape) est classé d'après le type détecté et
+  le nom seuls, et marqué (`objects.content_read = 0`, migration 3300, P7.2) : la prochaine exécution de
+  l'étape `objects` (ajout de chunks, qui peut stocker ce blob) le reclasse depuis son contenu si le fichier
+  est alors présent. Rien ne relance l'étape si le fichier réapparaît seul (remis à la main) : le
+  classement attend alors le prochain ajout. Les sessions importées avant la migration ne sont pas marquées.
 
 ## Questions ouvertes
 

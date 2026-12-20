@@ -398,6 +398,45 @@ fn objects_are_classified_from_their_blob() {
 }
 
 #[test]
+fn an_object_classified_without_its_blob_is_classified_again_once_it_is_there() {
+    // P7.2: the blob of `/tools/viewer.jar` was missing at the step, which classified it from its
+    // type and name; stored later (an append), it is read at the next run of the step.
+    let (_d, s) = documents_session();
+    let content_read = |c: char| -> i64 {
+        s.conn()
+            .query_row(
+                "SELECT content_read FROM objects WHERE sha256 = ?1",
+                [digest(c)],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(content_read('8'), 0);
+    assert_eq!(content_read('2'), 1, "read from its blob");
+    assert_eq!(content_read('1'), 1, "an image needs no read");
+    // Still missing: a replay leaves it as it is.
+    finalize(s.conn()).unwrap();
+    let o = object(s.conn(), &digest('8')).unwrap().unwrap();
+    assert_eq!(
+        (o.format.as_deref(), o.category.as_deref(), o.mismatch),
+        (Some("jar"), Some("executable"), false)
+    );
+    assert_eq!(content_read('8'), 0);
+    // Its blob is there now: classified from its content (a Word document named .jar).
+    blob(&s, &digest('8'), &netsift_fixtures::documents::docx("x"));
+    finalize(s.conn()).unwrap();
+    let o = object(s.conn(), &digest('8')).unwrap().unwrap();
+    assert_eq!(
+        (o.format.as_deref(), o.category.as_deref(), o.mismatch),
+        (Some("docx"), Some("document"), true)
+    );
+    assert_eq!(content_read('8'), 1);
+    // The others kept their classification.
+    let o = object(s.conn(), &digest('4')).unwrap().unwrap();
+    assert_eq!((o.format.as_deref(), o.mismatch), (Some("exe"), true));
+}
+
+#[test]
 fn a_new_first_occurrence_is_classified_again() {
     // An import that adds chunks (P5.13) may bring an earlier occurrence under another name.
     let (_d, s) = documents_session();

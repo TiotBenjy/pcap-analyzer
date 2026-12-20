@@ -27,7 +27,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use flate2::read::MultiGzDecoder;
 
-use crate::source::{CaptureError, CaptureFormat, CaptureInfo, PacketSource, ReadWarning};
+use crate::source::{
+    CaptureError, CaptureFormat, CaptureInfo, Compression, PacketSource, ReadWarning,
+};
 use decompress::{Codec, Lz4Reader, ZstdReader};
 
 pub use decompress::MAX_ZSTD_WINDOW;
@@ -156,11 +158,16 @@ fn read_inner_prefix(decoder: &mut dyn Read, codec: Codec) -> Result<Vec<u8>, Ca
 
 /// Skips the skippable frames (zstd and LZ4 share their layout) that may precede the first
 /// compressed frame, at most [`MAX_LEADING_SKIP`] bytes; returns the prefix that follows them.
+///
+/// Skippable frames belong to the zstd and LZ4 frame formats: after one, only a zstd or LZ4
+/// frame is accepted. A plain capture (or a gzip stream) behind a skippable frame is not a file
+/// any tool writes, and is not recognized.
 fn skip_leading_frames<R: Read>(
     mut prefix: Vec<u8>,
     reader: &mut R,
 ) -> Result<Vec<u8>, CaptureError> {
     let mut skipped: u64 = 0;
+    let skipped_any = decompress::is_skippable(&prefix);
     while decompress::is_skippable(&prefix) {
         let len = prefix
             .get(4..8)
@@ -185,6 +192,9 @@ fn skip_leading_frames<R: Read>(
         // The prefix may exceed PREFIX_LEN: it is replayed in front of the stream anyway.
         next.extend(read_prefix(reader)?);
         prefix = next;
+    }
+    if skipped_any && !matches!(Codec::detect(&prefix), Some(Codec::Zstd | Codec::Lz4)) {
+        return Err(CaptureError::UnknownFormat);
     }
     Ok(prefix)
 }
@@ -211,7 +221,8 @@ fn build(
     counter: Arc<AtomicU64>,
     codec: Option<Codec>,
 ) -> Result<Box<dyn PacketSource>, CaptureError> {
-    let core = Core::new(Input::new(stream, codec), counter, format, codec.is_some());
+    let compression = codec.map_or(Compression::None, Codec::compression);
+    let core = Core::new(Input::new(stream, codec), counter, format, compression);
     Ok(match format {
         CaptureFormat::Pcap => Box::new(pcap::PcapReader::open(core)?),
         CaptureFormat::PcapNg => Box::new(pcapng::PcapNgReader::open(core)?),
@@ -380,12 +391,17 @@ struct Core {
 }
 
 impl Core {
-    fn new(input: Input, counter: Arc<AtomicU64>, format: CaptureFormat, compressed: bool) -> Self {
+    fn new(
+        input: Input,
+        counter: Arc<AtomicU64>,
+        format: CaptureFormat,
+        compression: Compression,
+    ) -> Self {
         Self {
             input,
             info: CaptureInfo {
                 format,
-                compressed,
+                compression,
                 linktypes: Vec::new(),
                 snaplen: None,
             },

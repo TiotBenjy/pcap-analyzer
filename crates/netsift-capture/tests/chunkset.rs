@@ -384,7 +384,7 @@ fn mixed_pcap_pcapng_and_compressed_in_one_set() {
         .iter()
         .map(|m| {
             let info = &m.entry.capture().unwrap().info;
-            (info.format, info.compressed)
+            (info.format, info.compressed())
         })
         .collect();
     assert!(formats.contains(&(netsift_capture::CaptureFormat::Pcap, true)));
@@ -392,7 +392,7 @@ fn mixed_pcap_pcapng_and_compressed_in_one_set() {
     assert!(formats.contains(&(netsift_capture::CaptureFormat::Pcap, false)));
     let (seen, source) = read(&group);
     assert_eq!(seen, expected(&packets));
-    assert!(source.info().compressed);
+    assert!(source.info().compressed());
     // Same link type and snaplen everywhere: no change reported.
     assert_eq!(source.anomalies(), &[]);
 }
@@ -577,6 +577,63 @@ fn inventory_options_and_rejected_files() {
     );
 }
 
+/// Links to files inside the inventoried folder are inventoried; links that lead out of it are
+/// skipped with a walk error, never opened, whether they are absolute, relative, nested or reached
+/// through a linked folder (P7.3).
+#[cfg(unix)]
+#[test]
+fn inventory_does_not_follow_links_out_of_the_folder() {
+    use std::os::unix::fs::symlink;
+    let packets = traffic();
+    let tmp = TempDir::new().unwrap();
+    let outside = tmp.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    write_file(&outside.join("secret.pcap"), &packets, &Encoding::pcap()).unwrap();
+    let dir = tmp.path().join("caps");
+    let sub = dir.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    write_file(&dir.join("a.pcap"), &packets, &Encoding::pcap()).unwrap();
+    symlink(dir.join("a.pcap"), dir.join("b.pcap")).unwrap();
+    symlink("../a.pcap", sub.join("c.pcap")).unwrap();
+    symlink(outside.join("secret.pcap"), dir.join("d.pcap")).unwrap();
+    symlink("../outside/secret.pcap", dir.join("e.pcap")).unwrap();
+    symlink("../../outside/secret.pcap", sub.join("f.pcap")).unwrap();
+    // A link inside the folder to a link that leads out of it.
+    symlink("d.pcap", dir.join("g.pcap")).unwrap();
+    // Links to folders are never followed, inside or out.
+    symlink(&outside, dir.join("linked-dir")).unwrap();
+    symlink(&sub, dir.join("sub-link")).unwrap();
+
+    let options = InventoryOptions {
+        recursive: true,
+        ..InventoryOptions::default()
+    };
+    for root in [dir.clone(), {
+        let via = tmp.path().join("via");
+        symlink(&dir, &via).unwrap();
+        via
+    }] {
+        let inv = chunkset::inventory(&root, &options).unwrap();
+        let found: Vec<_> = inv.entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(found, ["a.pcap", "b.pcap", "c.pcap"], "{}", root.display());
+        assert!(inv.entries.iter().all(|e| e.capture().is_some()));
+        let mut skipped: Vec<_> = inv
+            .walk_errors
+            .iter()
+            .map(|e| {
+                assert_eq!(e.reason, chunkset::LINK_OUTSIDE);
+                e.path.file_name().unwrap().to_string_lossy().into_owned()
+            })
+            .collect();
+        skipped.sort();
+        assert_eq!(skipped, ["d.pcap", "e.pcap", "f.pcap", "g.pcap"]);
+    }
+    // A link given as the input itself is the user's choice: it is read.
+    let one = chunkset::inventory(&dir.join("d.pcap"), &InventoryOptions::default()).unwrap();
+    assert_eq!(one.entries.len(), 1);
+    assert!(one.entries[0].capture().is_some());
+}
+
 #[test]
 fn full_scan_previews_timing_anomalies() {
     let mut packets = traffic();
@@ -700,7 +757,7 @@ fn compressed_chunk_sets_read_like_the_single_file() {
         let (seen, source) = read(&group);
         assert_eq!(seen, reference, "{naming:?}");
         assert_eq!(source.anomalies(), &[], "{naming:?}");
-        assert!(source.info().compressed);
+        assert!(source.info().compressed());
         // Progress counts the compressed bytes of the files.
         let sizes: u64 = paths.iter().map(|p| fs::metadata(p).unwrap().len()).sum();
         assert_eq!(source.total_bytes(), sizes);

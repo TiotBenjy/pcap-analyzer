@@ -26,3 +26,5 @@ lz4_flex = { version = "0.14.2", features = ["frame"] }
 netsift-fixtures.workspace = true
 proptest = "1.12.0"
 tempfile = "3.27.0"
+# zstd content checksums of hand-built frames in the tests.
+twox-hash = { version = "2.1.5", default-features = false, features = ["xxhash32", "xxhash64"] }

@@ -12,17 +12,60 @@ pub enum CaptureFormat {
     PcapNg,
 }
 
+/// Compression of a capture file, detected from its magic number (never from the extension),
+/// and transparently decoded by the reader.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Compression {
+    /// Plain pcap or pcapng.
+    #[default]
+    None,
+    Gzip,
+    Zstd,
+    /// LZ4 frame format (the `lz4` tool).
+    Lz4,
+}
+
+impl Compression {
+    /// Stable lowercase name (`none`, `gzip`, `zstd`, `lz4`), stored and shown as is.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Gzip => "gzip",
+            Self::Zstd => "zstd",
+            Self::Lz4 => "lz4",
+        }
+    }
+
+    /// Inverse of [`Self::as_str`].
+    pub fn parse(s: &str) -> Option<Self> {
+        [Self::None, Self::Gzip, Self::Zstd, Self::Lz4]
+            .into_iter()
+            .find(|c| c.as_str() == s)
+    }
+
+    /// True for every codec but [`Self::None`].
+    pub const fn is_compressed(self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
 /// Static description of an opened capture file, available right after opening.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaptureInfo {
     pub format: CaptureFormat,
-    /// True when the file was transparently decompressed (gzip, zstd or LZ4 frame, detected by
-    /// magic number).
-    pub compressed: bool,
+    /// Compression decoded transparently (gzip, zstd or LZ4 frame, detected by magic number).
+    pub compression: Compression,
     /// Distinct link types seen so far, in order of first appearance.
     pub linktypes: Vec<u32>,
     /// Snapshot length of the first interface, when the format declares one.
     pub snaplen: Option<u32>,
+}
+
+impl CaptureInfo {
+    /// True when the file was transparently decompressed.
+    pub const fn compressed(&self) -> bool {
+        self.compression.is_compressed()
+    }
 }
 
 /// One packet as read from a capture file, before any decoding.

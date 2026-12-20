@@ -21,7 +21,9 @@ pub mod reader;
 pub mod source;
 pub mod writer;
 
-pub use source::{CaptureError, CaptureFormat, CaptureInfo, PacketSource, RawPacket, ReadWarning};
+pub use source::{
+    CaptureError, CaptureFormat, CaptureInfo, Compression, PacketSource, RawPacket, ReadWarning,
+};
 
 /// Crate name, used by smoke tests and diagnostics.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");

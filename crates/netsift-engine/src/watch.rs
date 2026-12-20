@@ -51,7 +51,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use netsift_capture::chunkset::DEFAULT_MAX_FILES;
+use netsift_capture::chunkset::{self, DEFAULT_MAX_FILES};
 use netsift_store::finalize::SESSION_FINALIZERS;
 use netsift_store::query::chunks_page;
 use netsift_store::{
@@ -337,8 +337,9 @@ pub fn folder_files(
     Ok(FolderFiles { closed, open })
 }
 
-/// Regular files of `folder` (symlinks to regular files included, hidden files excluded), in
-/// natural name order, without reading them.
+/// Regular files of `folder` (symlinks to regular files inside the folder included, hidden files
+/// excluded), in natural name order, without reading them. A link that leads out of the folder
+/// is not listed, as in an inventory ([`chunkset::resolves_inside`]).
 pub fn list_folder(folder: &Path, max_files: usize) -> Result<Vec<ListedFile>, WatchError> {
     let unavailable = |e: std::io::Error| WatchError::FolderUnavailable {
         reason: e.kind().to_string(),
@@ -348,6 +349,7 @@ pub fn list_folder(folder: &Path, max_files: usize) -> Result<Vec<ListedFile>, W
             reason: "not a folder".to_owned(),
         });
     }
+    let root = fs::canonicalize(folder).map_err(unavailable)?;
     let mut out = Vec::new();
     let mut walked = 0usize;
     for item in fs::read_dir(folder).map_err(unavailable)? {
@@ -364,13 +366,13 @@ pub fn list_folder(folder: &Path, max_files: usize) -> Result<Vec<ListedFile>, W
         }
         let path = item.path();
         // A file removed since the listing (ring buffer) is simply not listed.
-        let meta = match item.file_type() {
-            Ok(t) if t.is_symlink() => fs::metadata(&path),
-            Ok(_) => item.metadata(),
-            Err(e) => Err(e),
+        let (meta, link) = match item.file_type() {
+            Ok(t) if t.is_symlink() => (fs::metadata(&path), true),
+            Ok(_) => (item.metadata(), false),
+            Err(e) => (Err(e), false),
         };
         let Ok(meta) = meta else { continue };
-        if !meta.is_file() {
+        if !meta.is_file() || (link && !chunkset::resolves_inside(&path, &root)) {
             continue;
         }
         out.push(ListedFile {
@@ -1374,6 +1376,37 @@ mod tests {
         assert_eq!(missing.code(), "folder-unavailable");
         let not_dir = list_folder(&tmp.path().join("b9.pcap"), 10).unwrap_err();
         assert_eq!(not_dir.code(), "folder-unavailable");
+    }
+
+    /// A link to a file of the folder is listed, a link that leads out of it is not (P7.3).
+    #[cfg(unix)]
+    #[test]
+    fn listing_skips_links_out_of_the_folder() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::TempDir::new().unwrap();
+        let folder = tmp.path().join("caps");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("a1.pcap"), b"x").unwrap();
+        fs::write(tmp.path().join("secret.pcap"), b"outside").unwrap();
+        symlink(folder.join("a1.pcap"), folder.join("a2.pcap")).unwrap();
+        symlink("a1.pcap", folder.join("a3.pcap")).unwrap();
+        symlink(tmp.path().join("secret.pcap"), folder.join("a4.pcap")).unwrap();
+        symlink("../secret.pcap", folder.join("a5.pcap")).unwrap();
+        symlink(folder.join("gone.pcap"), folder.join("a6.pcap")).unwrap();
+        let names = |dir: &Path| -> Vec<String> {
+            list_folder(dir, 10)
+                .unwrap()
+                .into_iter()
+                .map(|f| f.name)
+                .collect()
+        };
+        assert_eq!(names(&folder), ["a1.pcap", "a2.pcap", "a3.pcap"]);
+        // The folder itself reached through a link: same result.
+        symlink(&folder, tmp.path().join("via")).unwrap();
+        assert_eq!(
+            names(&tmp.path().join("via")),
+            ["a1.pcap", "a2.pcap", "a3.pcap"]
+        );
     }
 
     #[test]

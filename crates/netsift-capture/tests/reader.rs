@@ -227,7 +227,7 @@ fn pcap_all_magics_and_byte_orders() {
             );
             let mut s = src(bytes);
             assert_eq!(s.info().format, CaptureFormat::Pcap);
-            assert!(!s.info().compressed);
+            assert!(!s.info().compressed());
             assert_eq!(s.info().linktypes, vec![1]);
             assert_eq!(s.info().snaplen, Some(65535));
             let p = read_all(s.as_mut());
@@ -871,7 +871,7 @@ fn gzip_pcap_and_pcapng() {
     for (plain, count) in [(plain_pcap, 2), (plain_ng, 1)] {
         let compressed = gzip(&plain);
         let mut s = src(compressed.clone());
-        assert!(s.info().compressed);
+        assert!(s.info().compressed());
         let p = read_all(s.as_mut());
         assert_eq!(p.len(), count);
         assert_eq!(s.warnings(), []);
@@ -934,7 +934,7 @@ fn open_detects_by_magic_not_extension() {
     std::fs::write(&path, gzip(&ng)).unwrap();
     let mut s = open(&path).unwrap();
     assert_eq!(s.info().format, CaptureFormat::PcapNg);
-    assert!(s.info().compressed);
+    assert!(s.info().compressed());
     assert_eq!(read_all(s.as_mut()).len(), 1);
 
     let path = dir.path().join("notes.pcapng");

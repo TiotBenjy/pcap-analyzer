@@ -5,7 +5,9 @@
 use std::io::{Cursor, Read};
 
 use netsift_capture::reader::{MAX_ZSTD_WINDOW, from_reader, open};
-use netsift_capture::{CaptureError, CaptureFormat, PacketSource, RawPacket, ReadWarning};
+use netsift_capture::{
+    CaptureError, CaptureFormat, Compression, PacketSource, RawPacket, ReadWarning,
+};
 use netsift_fixtures::scenarios::{Kind, generate};
 use netsift_fixtures::writer::{Compress, encode, gzip, lz4, lz4_with, zstd};
 use netsift_fixtures::{Encoding, Packet};
@@ -97,7 +99,7 @@ fn zstd_and_lz4_read_like_the_plain_file() {
         for c in CODECS {
             let bytes = compress(c, &raw);
             let mut s = src(bytes.clone());
-            assert!(s.info().compressed, "{c:?}");
+            assert!(s.info().compressed(), "{c:?}");
             let format = if pcapng {
                 CaptureFormat::PcapNg
             } else {
@@ -141,18 +143,41 @@ fn large_files_stream_through_the_decoders() {
 fn open_detects_compression_by_magic_not_extension() {
     let dir = tempfile::tempdir().unwrap();
     let raw = plain(&traffic(), true);
-    for (name, c) in [("a.pcap", Compress::Zstd), ("b.pcap.gz", Compress::Lz4)] {
+    for (name, c, codec) in [
+        ("a.pcap", Compress::Zstd, Compression::Zstd),
+        ("b.pcap.gz", Compress::Lz4, Compression::Lz4),
+        ("c.zst", Compress::Gzip, Compression::Gzip),
+        ("d", Compress::Gzip, Compression::Gzip),
+    ] {
         let path = dir.path().join(name);
         std::fs::write(&path, compress(c, &raw)).unwrap();
         let mut s = open(&path).unwrap();
-        assert!(s.info().compressed);
+        assert!(s.info().compressed());
+        // The codec is the one of the content, whatever the name says.
+        assert_eq!(s.info().compression, codec, "{name}");
         assert_eq!(s.info().format, CaptureFormat::PcapNg);
         assert_eq!(read_all(s.as_mut()).len(), traffic().len());
     }
     // A plain capture named like a compressed one.
     let path = dir.path().join("c.pcapng.zst");
     std::fs::write(&path, &raw).unwrap();
-    assert!(!open(&path).unwrap().info().compressed);
+    assert!(!open(&path).unwrap().info().compressed());
+    assert_eq!(open(&path).unwrap().info().compression, Compression::None);
+}
+
+#[test]
+fn compression_names_round_trip() {
+    for c in [
+        Compression::None,
+        Compression::Gzip,
+        Compression::Zstd,
+        Compression::Lz4,
+    ] {
+        assert_eq!(Compression::parse(c.as_str()), Some(c));
+        assert_eq!(c.is_compressed(), c != Compression::None);
+    }
+    assert_eq!(Compression::parse("lz4-legacy"), None);
+    assert_eq!(Compression::default(), Compression::None);
 }
 
 #[test]
@@ -168,7 +193,7 @@ fn concatenated_frames_and_skippable_frames() {
         bytes.extend(compress(c, b));
         bytes.extend(skippable(1, b"trailing"));
         let mut s = src(bytes.clone());
-        assert!(s.info().compressed);
+        assert!(s.info().compressed());
         assert_eq!(
             read_all(s.as_mut()),
             read_all(src(raw.clone()).as_mut()),
@@ -201,6 +226,41 @@ fn leading_skippable_frames_are_bounded() {
             Err(CaptureError::UnknownFormat)
         ));
     }
+}
+
+/// Skippable frames belong to zstd and LZ4: what follows them must be a zstd or LZ4 frame, not a
+/// plain capture or a gzip stream (a file no tool writes, P5.7 follow-up).
+#[test]
+fn skippable_frames_lead_only_to_zstd_or_lz4() {
+    let raw = plain(&traffic(), false);
+    for (label, body) in [
+        ("plain pcap", raw.clone()),
+        ("plain pcapng", plain(&traffic(), true)),
+        ("gzip", gzip(&raw).unwrap()),
+    ] {
+        for lead in [skippable(0, b"pzstd"), skippable(0xa, &[])] {
+            let mut bytes = lead.clone();
+            bytes.extend(&body);
+            assert!(
+                matches!(
+                    from_reader(Cursor::new(bytes)),
+                    Err(CaptureError::UnknownFormat)
+                ),
+                "{label}"
+            );
+        }
+    }
+    for c in CODECS {
+        let mut bytes = skippable(0, b"pzstd");
+        bytes.extend(compress(c, &raw));
+        assert_eq!(
+            read_all(src(bytes).as_mut()).len(),
+            traffic().len(),
+            "{c:?}"
+        );
+    }
+    // Without a skippable frame, the plain capture is read as before.
+    assert_eq!(read_all(src(raw).as_mut()).len(), traffic().len());
 }
 
 #[test]
@@ -355,9 +415,22 @@ enum Lz4Block {
 /// LZ4 frame built by hand: version 1, 64 KiB blocks, linked or independent, optional declared
 /// content size, no checksum.
 fn lz4_frame(linked: bool, content_size: Option<u64>, blocks: &[Lz4Block]) -> Vec<u8> {
+    lz4_frame_with(linked, content_size, false, blocks)
+}
+
+/// [`lz4_frame`], with a block checksum after each block when `block_checksums`.
+fn lz4_frame_with(
+    linked: bool,
+    content_size: Option<u64>,
+    block_checksums: bool,
+    blocks: &[Lz4Block],
+) -> Vec<u8> {
     let mut flg = 0x40;
     if !linked {
         flg |= 0x20;
+    }
+    if block_checksums {
+        flg |= 0x10;
     }
     if content_size.is_some() {
         flg |= 0x08;
@@ -377,9 +450,55 @@ fn lz4_frame(linked: bool, content_size: Option<u64>, blocks: &[Lz4Block]) -> Ve
         };
         out.extend(word.to_le_bytes());
         out.extend(data);
+        if block_checksums {
+            out.extend(twox_hash::XxHash32::oneshot(0, data).to_le_bytes());
+        }
     }
     out.extend(0u32.to_le_bytes());
     out
+}
+
+/// The block size word `0x80000000` is an empty block stored uncompressed, not the end mark
+/// (only the word 0 is): the frame goes on after it, its block checksum is verified, and a frame
+/// that stops right after it is cut short (P5.7 follow-up).
+#[test]
+fn lz4_empty_uncompressed_block_is_not_the_end_mark() {
+    let raw = plain(&traffic(), true);
+    let reference = read_all(src(raw.clone()).as_mut());
+    let mut blocks = vec![Lz4Block::Raw(Vec::new())];
+    for piece in raw.chunks(16 * 1024) {
+        blocks.push(Lz4Block::Raw(piece.to_vec()));
+        blocks.push(Lz4Block::Raw(Vec::new()));
+        blocks.push(Lz4Block::Raw(Vec::new()));
+    }
+    let size = Some(u64::try_from(raw.len()).unwrap());
+    for (linked, checksums) in [(true, false), (false, false), (true, true)] {
+        let bytes = lz4_frame_with(linked, size, checksums, &blocks);
+        let mut s = src(bytes);
+        assert_eq!(read_all(s.as_mut()), reference, "{linked} {checksums}");
+        assert_eq!(s.warnings(), []);
+    }
+    // The checksum of an empty block is verified like any other.
+    let small = plain(&traffic()[..3], true);
+    assert!(small.len() < 64 * 1024, "{}", small.len());
+    let one = [Lz4Block::Raw(small.clone()), Lz4Block::Raw(Vec::new())];
+    let mut bad = lz4_frame_with(false, None, true, &one);
+    let n = bad.len();
+    // Last bytes: empty block word, its checksum, end mark.
+    assert_eq!(bad[n - 12..n - 8], 0x8000_0000u32.to_le_bytes());
+    bad[n - 6] ^= 1;
+    let (count, error) = read_until_error(src(bad).as_mut());
+    assert_eq!(count, 3);
+    assert!(
+        matches!(&error, Some(CaptureError::Malformed { reason, .. }) if reason.contains("block checksum")),
+        "{error:?}"
+    );
+    // A frame that stops after an empty block, without its end mark: cut short.
+    let mut cut = lz4_frame(false, None, &one);
+    cut.truncate(cut.len() - 4);
+    let mut s = src(cut);
+    assert_eq!(read_all(s.as_mut()).len(), 3);
+    assert!(matches!(s.warnings(), [ReadWarning::TruncatedTail { .. }]));
 }
 
 /// In linked mode, a block stored uncompressed is history too: the next compressed block may
@@ -468,6 +587,100 @@ fn zstd_frame(window_descriptor: u8, dict_id: Option<u8>, content: &[u8]) -> Vec
     out.extend(&header.to_le_bytes()[..3]);
     out.extend(content);
     out
+}
+
+/// zstd frame built by hand with a declared content size (8-byte field, or 1 byte with the
+/// single segment flag), raw blocks of at most 64 KiB, `checksum`: content checksum appended.
+fn zstd_sized_frame(
+    single_segment: bool,
+    declared: u64,
+    content: &[u8],
+    checksum: bool,
+) -> Vec<u8> {
+    let mut out = ZSTD_MAGIC.to_vec();
+    let checksum_flag = if checksum { 0x04 } else { 0 };
+    if single_segment {
+        // Frame_Content_Size_flag 0 + Single_Segment_flag: 1-byte size, no window descriptor.
+        out.push(0x20 | checksum_flag);
+        out.push(u8::try_from(declared).unwrap());
+    } else {
+        // Frame_Content_Size_flag 3: 8-byte size; window of 1 MiB.
+        out.push(0xc0 | checksum_flag);
+        out.push(10 << 3);
+        out.extend(declared.to_le_bytes());
+    }
+    let pieces: Vec<&[u8]> = if content.is_empty() {
+        vec![&[]]
+    } else {
+        content.chunks(64 * 1024).collect()
+    };
+    for (i, piece) in pieces.iter().enumerate() {
+        let last = u32::from(i + 1 == pieces.len());
+        let header = last | (u32::try_from(piece.len()).unwrap() << 3); // raw block
+        out.extend(&header.to_le_bytes()[..3]);
+        out.extend(*piece);
+    }
+    if checksum {
+        let hash = twox_hash::XxHash64::oneshot(0, content);
+        out.extend(&hash.to_le_bytes()[..4]);
+    }
+    out
+}
+
+/// The content size declared by a zstd frame is compared with the decoded bytes, with or without
+/// a content checksum (`zstd --no-check`, P5.7 follow-up).
+#[test]
+fn zstd_declared_content_size_is_checked() {
+    let raw = plain(&big_traffic(), true);
+    let reference = read_all(src(raw.clone()).as_mut());
+    let len = u64::try_from(raw.len()).unwrap();
+    for checksum in [false, true] {
+        let mut s = src(zstd_sized_frame(false, len, &raw, checksum));
+        assert_eq!(read_all(s.as_mut()), reference, "checksum={checksum}");
+        for declared in [len + 1, len - 1, 64 * 1024 + 3] {
+            let mut s = src(zstd_sized_frame(false, declared, &raw, checksum));
+            let (count, error) = read_until_error(s.as_mut());
+            assert!(count <= reference.len(), "{declared}: {count}");
+            match error {
+                Some(CaptureError::Malformed { reason, .. }) => {
+                    assert!(
+                        reason.contains("content size mismatch"),
+                        "{declared}: {reason}"
+                    );
+                }
+                other => panic!("{declared} checksum={checksum}: {other:?}"),
+            }
+        }
+    }
+    // Single segment frame: the 1-byte size of a small capture header.
+    let small = plain(&traffic()[..1], false);
+    let small_len = u64::try_from(small.len()).unwrap();
+    assert!(small_len < 256, "{small_len}");
+    assert_eq!(
+        read_all(src(zstd_sized_frame(true, small_len, &small, false)).as_mut()).len(),
+        1
+    );
+    // Declared too small: the decoder refuses a block larger than the window (the declared size
+    // of a single segment frame); too large: the size check at the end of the frame.
+    assert!(matches!(
+        from_reader(Cursor::new(zstd_sized_frame(
+            true,
+            small_len - 1,
+            &small,
+            false
+        ))),
+        Err(CaptureError::UnknownFormat)
+    ));
+    let mut s = src(zstd_sized_frame(true, small_len + 1, &small, false));
+    let (_, error) = read_until_error(s.as_mut());
+    assert!(
+        matches!(&error, Some(CaptureError::Malformed { reason, .. }) if reason.contains("content size mismatch")),
+        "{error:?}"
+    );
+    // Each frame of a concatenation is checked against its own size.
+    let mut two = zstd_sized_frame(false, len, &raw, false);
+    two.extend(zstd_sized_frame(false, 0, &[], false));
+    assert_eq!(read_all(src(two).as_mut()), reference);
 }
 
 #[test]

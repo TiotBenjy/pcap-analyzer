@@ -34,10 +34,10 @@ pub use checks::{Anomaly, AnomalyKind, ChunkSpan, ContinuityConfig, GapThreshold
 pub use group::{ChunkGroup, ChunkMember, GroupKind, Grouping, MemberStatus, group, group_entries};
 pub use inventory::{
     CaptureMeta, DEFAULT_MAX_FILES, EntryKind, FINGERPRINT_LEN, Fingerprint, Inventory,
-    InventoryEntry, InventoryOptions, MAX_DEPTH, MIN_CAPTURE_LEN, WalkError, inventory,
-    inventory_with, probe_file,
+    InventoryEntry, InventoryOptions, LINK_OUTSIDE, MAX_DEPTH, MIN_CAPTURE_LEN, WalkError,
+    inventory, inventory_with, probe_file, resolves_inside,
 };
-pub use merge::{ChunkSetSource, MAX_ANOMALIES, ReadOptions};
+pub use merge::{ChunkSetSource, DEFAULT_READER_MEMORY, MAX_ANOMALIES, ReadOptions, reader_memory};
 
 use crate::source::{CaptureError, PacketSource, RawPacket};
 

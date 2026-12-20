@@ -165,7 +165,9 @@ pub fn sip_tcp(sc: &mut Scenario, client: Host, server: Host, server_port: u16) 
 /// acknowledgement and a `HEADERS` frame (header blocks not HPACK-valid: never decoded).
 pub fn h2c(sc: &mut Scenario, client: Host, server: Host, server_port: u16) {
     let frame = |kind: u8, flags: u8, stream: u32, payload: &[u8]| {
-        let len = u32::try_from(payload.len()).expect("short payload").to_be_bytes();
+        let len = u32::try_from(payload.len())
+            .expect("short payload")
+            .to_be_bytes();
         let mut f = vec![len[1], len[2], len[3], kind, flags];
         f.extend(stream.to_be_bytes());
         f.extend_from_slice(payload);

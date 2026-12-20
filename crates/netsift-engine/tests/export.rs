@@ -626,7 +626,10 @@ fn flow_export_includes_early_fragments_and_icmp_errors() {
     for (i, (keep, data)) in order.into_iter().enumerate() {
         // The ICMP errors come 2 s after the flow.
         let gap = if i >= 9 + mine_f.len() { 2_000 * MS } else { 0 };
-        packets.push(craft::packet(T0 + i64::try_from(i).unwrap() * MS + gap, data.clone()));
+        packets.push(craft::packet(
+            T0 + i64::try_from(i).unwrap() * MS + gap,
+            data.clone(),
+        ));
         if keep {
             expected.push(data);
         }
@@ -681,5 +684,9 @@ fn every_interface_keeps_its_snaplen() {
     let dest = tmp.path().join("two-out.pcapng");
     let got = export(&session, ExportSelection::Session, &dest);
     assert_eq!(got.len(), packets.len());
-    assert!(got.iter().enumerate().all(|(i, p)| p.snaplen == [65_535, 4_096][i % 2]));
+    assert!(
+        got.iter()
+            .enumerate()
+            .all(|(i, p)| p.snaplen == [65_535, 4_096][i % 2])
+    );
 }

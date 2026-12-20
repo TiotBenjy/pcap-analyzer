@@ -191,7 +191,11 @@ pub fn smb1_negotiate_request(dialects: &[&str]) -> Vec<u8> {
         bytes.extend_from_slice(d.as_bytes());
         bytes.push(0);
     }
-    m.extend_from_slice(&u16::try_from(bytes.len()).expect("byte count fits").to_le_bytes());
+    m.extend_from_slice(
+        &u16::try_from(bytes.len())
+            .expect("byte count fits")
+            .to_le_bytes(),
+    );
     m.extend(bytes);
     m
 }
@@ -200,7 +204,11 @@ pub fn smb1_negotiate_request(dialects: &[&str]) -> Vec<u8> {
 /// dialect index, `SecurityMode` (0x04 signing enabled, 0x08 required); with `guid`, extended
 /// security (capability bit and server GUID, no blob), else an 8-byte challenge followed by the
 /// domain name.
-pub fn smb1_negotiate_response_nt(index: u16, security_mode: u8, guid: Option<[u8; 16]>) -> Vec<u8> {
+pub fn smb1_negotiate_response_nt(
+    index: u16,
+    security_mode: u8,
+    guid: Option<[u8; 16]>,
+) -> Vec<u8> {
     let mut m = smb1_header(0x72, true);
     m.push(17); // word count
     m.extend_from_slice(&index.to_le_bytes());
@@ -214,19 +222,20 @@ pub fn smb1_negotiate_response_nt(index: u16, security_mode: u8, guid: Option<[u
     m.extend_from_slice(&caps.to_le_bytes());
     m.extend_from_slice(&0u64.to_le_bytes()); // SystemTime
     m.extend_from_slice(&0u16.to_le_bytes()); // ServerTimeZone
-    let data = match guid {
-        Some(g) => {
-            m.push(0); // ChallengeLength
-            g.to_vec()
-        }
-        None => {
-            m.push(8); // ChallengeLength
-            let mut d = vec![0x11; 8];
-            d.extend_from_slice(b"WORKGROUP\0");
-            d
-        }
+    let data = if let Some(g) = guid {
+        m.push(0); // ChallengeLength
+        g.to_vec()
+    } else {
+        m.push(8); // ChallengeLength
+        let mut d = vec![0x11; 8];
+        d.extend_from_slice(b"WORKGROUP\0");
+        d
     };
-    m.extend_from_slice(&u16::try_from(data.len()).expect("byte count fits").to_le_bytes());
+    m.extend_from_slice(
+        &u16::try_from(data.len())
+            .expect("byte count fits")
+            .to_le_bytes(),
+    );
     m.extend(data);
     m
 }

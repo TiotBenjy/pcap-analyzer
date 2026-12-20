@@ -676,7 +676,7 @@ fn h2_settings(header: &[u8]) -> bool {
     };
     let len = u32::from_be_bytes([0, l0, l1, l2]);
     let stream = u32::from_be_bytes([s0, s1, s2, s3]) & 0x7FFF_FFFF;
-    kind == H2_SETTINGS && flags == 0 && stream == 0 && len % 6 == 0 && len <= 16_384
+    kind == H2_SETTINGS && flags == 0 && stream == 0 && len.is_multiple_of(6) && len <= 16_384
 }
 
 /// HTTP/2 with prior knowledge: the client preface and its `SETTINGS`, then the server's

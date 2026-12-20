@@ -347,7 +347,13 @@ impl PcapNgReader {
             self.core.skipped(start, "timestamp out of range");
             return Step::Continue;
         };
-        self.emit(start, ts_ns, (iface.linktype, iface.snaplen), orig_len, data)
+        self.emit(
+            start,
+            ts_ns,
+            (iface.linktype, iface.snaplen),
+            orig_len,
+            data,
+        )
     }
 
     /// Simple Packet Block: interface 0, no timestamp (see the module documentation).
@@ -372,7 +378,13 @@ impl PcapNgReader {
             return Step::Continue;
         };
         let data = sub(body, 4..4 + len).unwrap_or_default();
-        self.emit(start, ts_ns, (iface.linktype, iface.snaplen), orig_len, data)
+        self.emit(
+            start,
+            ts_ns,
+            (iface.linktype, iface.snaplen),
+            orig_len,
+            data,
+        )
     }
 
     fn interface(&mut self, start: u64, id: u32) -> Option<Interface> {

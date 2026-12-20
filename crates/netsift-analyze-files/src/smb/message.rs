@@ -213,8 +213,7 @@ fn smb1_negotiate_response(pdu: &[u8]) -> SmbEvent {
             } else {
                 Signing::Disabled
             };
-            let extended =
-                le32(pdu, 52).is_some_and(|caps| caps & SMB1_CAP_EXTENDED_SECURITY != 0);
+            let extended = le32(pdu, 52).is_some_and(|caps| caps & SMB1_CAP_EXTENDED_SECURITY != 0);
             // `ByteCount` (67), then the server GUID with extended security.
             let guid = if extended && le16(pdu, 67).is_some_and(|n| n >= 16) {
                 array::<16>(pdu, 69)
@@ -349,7 +348,12 @@ mod tests {
 
     #[test]
     fn reads_smb1_dialects_and_negotiate_response() {
-        let offered = ["PC NETWORK PROGRAM 1.0", "LANMAN1.0", "NT LM 0.12", "SMB 2.002"];
+        let offered = [
+            "PC NETWORK PROGRAM 1.0",
+            "LANMAN1.0",
+            "NT LM 0.12",
+            "SMB 2.002",
+        ];
         let names: Vec<String> = offered.iter().map(|s| (*s).to_owned()).collect();
         assert_eq!(
             parse_pdu(&smb::smb1_negotiate_request(&offered)),

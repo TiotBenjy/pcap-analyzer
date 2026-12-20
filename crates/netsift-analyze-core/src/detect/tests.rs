@@ -218,7 +218,10 @@ fn h2c_needs_both_prefaces() {
     assert_eq!(sniff(&[(C, &bad), (S, &server)]).0, Sniff::Rejected);
     let mut headers_first = client.clone();
     headers_first[27] = 1;
-    assert_eq!(sniff(&[(C, &headers_first), (S, &server)]).0, Sniff::Rejected);
+    assert_eq!(
+        sniff(&[(C, &headers_first), (S, &server)]).0,
+        Sniff::Rejected
+    );
     let mut odd = client.clone();
     odd[26] = 5;
     assert_eq!(sniff(&[(C, &odd), (S, &server)]).0, Sniff::Rejected);
@@ -229,7 +232,8 @@ fn h2c_needs_both_prefaces() {
         Sniff::Rejected
     );
     // A SIP request whose method starts like the preface is still SIP.
-    let prack = b"PRACK sip:b@example.test SIP/2.0\r\nVia: SIP/2.0/TCP 10.0.0.1:5070;branch=z9hG4bK2\r\n\
+    let prack =
+        b"PRACK sip:b@example.test SIP/2.0\r\nVia: SIP/2.0/TCP 10.0.0.1:5070;branch=z9hG4bK2\r\n\
 Max-Forwards: 70\r\nFrom: <sip:a@example.test>;tag=1\r\nTo: <sip:b@example.test>;tag=2\r\n\
 Call-ID: abc@10.0.0.1\r\nCSeq: 2 PRACK\r\nContent-Length: 0\r\n\r\n";
     assert_eq!(sniff(&[(C, prack)]).0, detected(AppProto::Sip, S));

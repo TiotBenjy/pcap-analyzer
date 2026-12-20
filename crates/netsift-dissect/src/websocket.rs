@@ -754,7 +754,7 @@ fn walk(data: &[u8], masked: bool, allow_rsv1: bool, steps: &mut usize) -> bool 
                     bytes.copy_from_slice(b);
                 }
                 let v = u64::from_be_bytes(bytes);
-                if v <= u64::from(u16::MAX) || v >> 63 != 0 {
+                if u16::try_from(v).is_ok() || v >> 63 != 0 {
                     return false;
                 }
                 v

@@ -197,7 +197,10 @@ pub fn plan_export(session: &Session, selection: &Selection) -> Result<ExportPla
             } else {
                 i64::MIN
             };
-            ((from, flow.last_ts.saturating_add(ICMP_SLACK_NS)), Some(filter))
+            (
+                (from, flow.last_ts.saturating_add(ICMP_SLACK_NS)),
+                Some(filter),
+            )
         }
     };
     let rows = all_chunks(session)?;
@@ -350,7 +353,6 @@ impl ExportPlan {
         });
         Ok(report)
     }
-
 }
 
 /// Writes `packet` with the snaplen of its interface.
@@ -585,10 +587,7 @@ impl FlowFilter {
         self.expire(packet.ts_ns);
         match self.classify(&packet) {
             Verdict::Skip => {}
-            Verdict::Take => self.queue.push_back(Queued {
-                packet,
-                held: None,
-            }),
+            Verdict::Take => self.queue.push_back(Queued { packet, held: None }),
             Verdict::Hold(key, last) => {
                 if self.held_packets >= MAX_HELD_PACKETS
                     || self.held_bytes.saturating_add(packet.data.len()) > MAX_HELD_BYTES
@@ -734,12 +733,15 @@ impl FlowFilter {
     }
 }
 
+/// Protocol, source and destination of a quoted datagram.
+type Quoted = (u8, (IpAddr, u16), (IpAddr, u16));
+
 /// Protocol and endpoints of the datagram quoted by an ICMP error (destination unreachable,
 /// source quench, redirect, time exceeded, parameter problem: RFC 792) or an `ICMPv6` error
 /// (types 1 to 4: RFC 4443 section 2.4): its IP header and at least its first 8 bytes, which
 /// hold the ports of TCP and UDP. Ports 0 for another protocol, as in the flow table; `None` for
 /// a quote too short, of a non-first fragment, or of another IP version than the error's.
-fn quoted_tuple(transport: &Transport, quoted: &[u8]) -> Option<(u8, (IpAddr, u16), (IpAddr, u16))> {
+fn quoted_tuple(transport: &Transport, quoted: &[u8]) -> Option<Quoted> {
     let v4 = match transport {
         Transport::Icmpv4(i) if matches!(i.icmp_type, 3 | 4 | 5 | 11 | 12) => true,
         Transport::Icmpv6(i) if (1..=4).contains(&i.icmp_type) => false,
@@ -792,7 +794,9 @@ mod tests {
             id: None,
             sequence: None,
         };
-        let mut v4 = vec![0x45, 0, 0, 40, 0, 1, 0, 0, 64, 17, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2];
+        let mut v4 = vec![
+            0x45, 0, 0, 40, 0, 1, 0, 0, 64, 17, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2,
+        ];
         v4.extend([0x17, 0x70, 0x00, 0x35, 0, 8, 0, 0]);
         let tuple = (
             17,

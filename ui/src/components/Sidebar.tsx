@@ -3,8 +3,10 @@ import { PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import { useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NAV_GROUPS, NAV_ITEMS, type NavItem, navHref, SETTINGS_ITEM } from '../app/nav';
+import { useNavCounts } from '../app/navCounts';
 import { useActiveSessionId } from '../app/session';
 import { cn } from '../lib/cn';
+import { formatCount } from '../lib/format';
 import { revealScrollTop } from '../lib/reveal';
 import { Badge } from './Badge';
 import { Button } from './Button';
@@ -15,14 +17,14 @@ interface SidebarProps {
   onToggleCollapsed?: () => void;
   /** Drawer only: close control. */
   onClose?: () => void;
-  /** Item counts per view for the current session (badges); views at 0 are dimmed. */
-  counts?: Partial<Record<NavItem['id'], number>>;
 }
 
-export function Sidebar({ collapsed, onToggleCollapsed, onClose, counts }: SidebarProps) {
+export function Sidebar({ collapsed, onToggleCollapsed, onClose }: SidebarProps) {
   const { t } = useTranslation();
   // Session views point to the session in the URL, else the last opened one.
   const sessionId = useActiveSessionId();
+  // Item counts of the session in the URL (badges); views at 0 are dimmed.
+  const counts = useNavCounts();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -140,7 +142,12 @@ function SidebarEntry({ item, href, collapsed, count }: SidebarEntryProps) {
     >
       <Icon aria-hidden size={20} strokeWidth={1.75} className="shrink-0" />
       {!collapsed && <span className="min-w-0 flex-1 truncate">{label}</span>}
-      {!collapsed && count !== undefined && <Badge>{count}</Badge>}
+      {/* The count is shown, not part of the name of the link (the Overview cards say it too). */}
+      {!collapsed && count !== undefined && (
+        <span aria-hidden className="shrink-0">
+          <Badge>{formatCount(count)}</Badge>
+        </span>
+      )}
       {collapsed && <span className="sr-only">{label}</span>}
     </Link>
   );

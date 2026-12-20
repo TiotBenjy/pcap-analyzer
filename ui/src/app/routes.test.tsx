@@ -69,6 +69,29 @@ describe('session routes', () => {
     );
   });
 
+  it('shows the item counts of the session in the sidebar, dimming the views at 0', async () => {
+    vi.mocked(client.apiGet).mockImplementation((path: string) =>
+      Promise.resolve(
+        path.endsWith('/summary')
+          ? { modules: [{ id: 'dns', count: 12345, scope: null }, { id: 'http', count: 0, scope: null }] }
+          : { version: 'test', read_only: false, can_browse: true, status: 'ok' },
+      ),
+    );
+    renderApp(`/sessions/${ID}/sources`);
+    const nav = await sidebar();
+    const dns = nav.getByRole('link', { name: 'DNS' });
+    await waitFor(() => {
+      expect(dns).toHaveTextContent('12,345');
+    });
+    expect(nav.getByRole('link', { name: 'HTTP' })).toHaveClass('opacity-60');
+    // No count for a view without a module counter.
+    expect(nav.getByRole('link', { name: 'Sources' })).toHaveTextContent(/^Sources$/);
+    // Whole-session counters, never under the range of the URL.
+    expect(vi.mocked(client.apiGet).mock.calls.map((c) => c[0]).filter((p) => p.endsWith('/summary'))).toEqual([
+      `/sessions/${ID}/summary`,
+    ]);
+  });
+
   it('remembers the opened session and points the sidebar and /overview to it', async () => {
     const first = renderApp(`/sessions/${ID}/sources`);
     expect(await screen.findByRole('heading', { level: 1, name: 'Sources' })).toBeInTheDocument();

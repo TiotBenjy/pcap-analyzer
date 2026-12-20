@@ -38,6 +38,8 @@ fn cert(sha: char, cn: &str, self_signed: bool, not_after: i64) -> CertificateRo
 
 fn session(id: u64, ts: i64, version: Option<u16>, suite: Option<u16>) -> TlsSessionRow {
     TlsSessionRow {
+        flow_id: id,
+        dtls: false,
         id,
         ts,
         client_ip: "192.168.1.10".parse().unwrap(),

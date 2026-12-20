@@ -1,17 +1,32 @@
-//! `tls`: TLS streams and records of the showcase, certificates by hand.
+//! `tls`: TLS streams and records of the showcase, DTLS datagrams (P7.8), certificates by hand.
 
 use netsift_fixtures::proto::x509;
-use netsift_fixtures::scenarios;
+use netsift_fixtures::scenarios::{self, hosts};
+use netsift_fixtures::{Scenario, dtls};
 
 use super::{Flow, Out, Result, Seeds, scenario, segments_of, side};
 
 pub const SEEDS: Seeds = Seeds {
-    sources: || vec![scenario("tlsshow", &scenarios::tls_showcase)],
+    sources: || {
+        vec![
+            scenario("tlsshow", &scenarios::tls_showcase),
+            scenario("dtlsshow", &dtls_showcase),
+        ]
+    },
     flow,
     handmade,
 };
 
+fn dtls_showcase(sc: &mut Scenario) {
+    dtls::showcase(sc, hosts::workstation(), hosts::tls_server());
+}
+
 fn flow(out: &mut Out, name: &str, flow: &Flow) -> Result {
+    if flow.udp && flow.key.server.port == dtls::COAPS_PORT {
+        let mut datagrams = vec![2u8];
+        datagrams.extend_from_slice(&segments_of(flow));
+        return out.put("tls", name, &datagrams);
+    }
     if flow.udp || !matches!(flow.key.server.port, 443 | 8443) {
         return Ok(());
     }

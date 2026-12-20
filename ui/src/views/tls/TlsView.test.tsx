@@ -81,6 +81,8 @@ function stats(overrides: Partial<TlsStats> = {}): TlsStats {
 function item(overrides: Partial<TlsSessionItem> = {}): TlsSessionItem {
   return {
     id: '1001',
+    flow_id: '1001',
+    transport: 'tcp',
     ts_us: T0,
     client_ip: '192.168.1.10',
     client_port: 40003,
@@ -407,6 +409,10 @@ describe('TLS charts and formats', () => {
     expect(versionLabel(null)).toBeNull();
     expect(versionTone(0x0301)).toBe('warning');
     expect(versionTone(0x0304)).toBe('success');
+    expect(versionLabel(0xfefd)).toBe('DTLS 1.2');
+    expect(versionTone(0xfefc)).toBe('success');
+    expect(versionTone(0xfeff)).toBe('warning');
+    expect(versionTone(0xfefd)).toBe('neutral');
     expect(suiteLabel(null, 0xfafa)).toBe('0xfafa');
     expect(alertName(42)).toBe('bad_certificate');
     expect(alertName(250)).toBe('alert 250');

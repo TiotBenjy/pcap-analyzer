@@ -81,6 +81,14 @@ pub struct ServerHello {
 
 /// `ClientHello` record.
 pub fn client_hello_record(hello: &ClientHello) -> Vec<u8> {
+    record(
+        LEGACY_HELLO_RECORD_VERSION,
+        &handshake(HS_CLIENT_HELLO, &client_hello_body(hello)),
+    )
+}
+
+/// Body of a `ClientHello` handshake message (after its 4-byte header).
+pub fn client_hello_body(hello: &ClientHello) -> Vec<u8> {
     let mut body = Vec::new();
     body.extend_from_slice(&hello.version.to_be_bytes());
     body.extend_from_slice(&hello.random);
@@ -148,15 +156,19 @@ pub fn client_hello_record(hello: &ClientHello) -> Vec<u8> {
         push_extension(&mut ext, g ^ 0x1010, &[0]);
     }
     push_u16_vec(&mut body, &ext);
-
-    record(
-        LEGACY_HELLO_RECORD_VERSION,
-        &handshake(HS_CLIENT_HELLO, &body),
-    )
+    body
 }
 
 /// `ServerHello` record.
 pub fn server_hello_record(hello: &ServerHello) -> Vec<u8> {
+    record(
+        RECORD_VERSION,
+        &handshake(HS_SERVER_HELLO, &server_hello_body(hello)),
+    )
+}
+
+/// Body of a `ServerHello` handshake message (after its 4-byte header).
+pub fn server_hello_body(hello: &ServerHello) -> Vec<u8> {
     let mut body = Vec::new();
     body.extend_from_slice(&hello.version.to_be_bytes());
     body.extend_from_slice(&hello.random);
@@ -179,18 +191,26 @@ pub fn server_hello_record(hello: &ServerHello) -> Vec<u8> {
         push_extension(&mut ext, EXT_ALPN, &alpn_list(std::slice::from_ref(proto)));
     }
     push_u16_vec(&mut body, &ext);
-    record(RECORD_VERSION, &handshake(HS_SERVER_HELLO, &body))
+    body
 }
 
 /// `Certificate` record carrying a DER certificate chain (leaf first).
 pub fn certificate_record(chain: &[Vec<u8>]) -> Vec<u8> {
+    record(
+        RECORD_VERSION,
+        &handshake(HS_CERTIFICATE, &certificate_body(chain)),
+    )
+}
+
+/// Body of a `Certificate` handshake message (TLS 1.2 layout).
+pub fn certificate_body(chain: &[Vec<u8>]) -> Vec<u8> {
     let mut list = Vec::new();
     for cert in chain {
         push_u24_vec(&mut list, cert);
     }
     let mut body = Vec::new();
     push_u24_vec(&mut body, &list);
-    record(RECORD_VERSION, &handshake(HS_CERTIFICATE, &body))
+    body
 }
 
 /// `ServerKeyExchange` record of an ECDHE suite: named curve x25519, a 32-byte public point
@@ -290,4 +310,85 @@ fn push_u24_vec(out: &mut Vec<u8>, data: &[u8]) {
         .expect("vector fits in u24 length");
     out.extend_from_slice(len.to_be_bytes().get(1..).unwrap_or_default());
     out.extend_from_slice(data);
+}
+
+/// DTLS records and handshake messages (RFC 6347, RFC 9147).
+pub mod dtls {
+    use super::push_u8_vec;
+
+    pub const HANDSHAKE: u8 = 22;
+    pub const CHANGE_CIPHER_SPEC: u8 = 20;
+    pub const ALERT: u8 = 21;
+    pub const APPLICATION_DATA: u8 = 23;
+    /// DTLS 1.2 (`0xfefd`) and 1.0 (`0xfeff`) versions.
+    pub const DTLS_1_2: u16 = 0xfefd;
+    pub const DTLS_1_0: u16 = 0xfeff;
+    pub const DTLS_1_3: u16 = 0xfefc;
+
+    pub const CLIENT_HELLO: u8 = 1;
+    pub const SERVER_HELLO: u8 = 2;
+    pub const HELLO_VERIFY_REQUEST: u8 = 3;
+    pub const CERTIFICATE: u8 = 11;
+    pub const SERVER_HELLO_DONE: u8 = 14;
+    pub const CLIENT_KEY_EXCHANGE: u8 = 16;
+
+    /// One record: type, version, epoch, 48-bit sequence number, body.
+    pub fn record(kind: u8, version: u16, epoch: u16, seq: u64, body: &[u8]) -> Vec<u8> {
+        let mut out = vec![kind];
+        out.extend_from_slice(&version.to_be_bytes());
+        out.extend_from_slice(&epoch.to_be_bytes());
+        out.extend_from_slice(&seq.to_be_bytes()[2..]);
+        out.extend_from_slice(&u16::try_from(body.len()).unwrap_or(u16::MAX).to_be_bytes());
+        out.extend_from_slice(body);
+        out
+    }
+
+    /// One fragment of a handshake message: `body[offset..offset + len]`.
+    pub fn fragment(kind: u8, message_seq: u16, body: &[u8], offset: usize, len: usize) -> Vec<u8> {
+        let end = (offset + len).min(body.len());
+        let part = body.get(offset..end).unwrap_or_default();
+        let mut out = vec![kind];
+        out.extend_from_slice(&u24(body.len()));
+        out.extend_from_slice(&message_seq.to_be_bytes());
+        out.extend_from_slice(&u24(offset));
+        out.extend_from_slice(&u24(part.len()));
+        out.extend_from_slice(part);
+        out
+    }
+
+    /// A whole handshake message in one fragment.
+    pub fn message(kind: u8, message_seq: u16, body: &[u8]) -> Vec<u8> {
+        fragment(kind, message_seq, body, 0, body.len())
+    }
+
+    /// A TLS `ClientHello` body in the DTLS layout: `version` instead of the TLS one, and the
+    /// `cookie` vector after the session id.
+    pub fn client_hello_body(tls_body: &[u8], version: u16, cookie: &[u8]) -> Vec<u8> {
+        let sid_len = usize::from(tls_body.get(34).copied().unwrap_or(0));
+        let split = (35 + sid_len).min(tls_body.len());
+        let mut out = version.to_be_bytes().to_vec();
+        out.extend_from_slice(tls_body.get(2..split).unwrap_or_default());
+        push_u8_vec(&mut out, cookie);
+        out.extend_from_slice(tls_body.get(split..).unwrap_or_default());
+        out
+    }
+
+    /// A TLS `ServerHello` body with a DTLS `version`.
+    pub fn server_hello_body(tls_body: &[u8], version: u16) -> Vec<u8> {
+        let mut out = version.to_be_bytes().to_vec();
+        out.extend_from_slice(tls_body.get(2..).unwrap_or_default());
+        out
+    }
+
+    /// `HelloVerifyRequest` body (RFC 6347 4.2.1).
+    pub fn hello_verify_request_body(cookie: &[u8]) -> Vec<u8> {
+        let mut out = DTLS_1_0.to_be_bytes().to_vec();
+        push_u8_vec(&mut out, cookie);
+        out
+    }
+
+    fn u24(v: usize) -> [u8; 3] {
+        let b = u32::try_from(v).unwrap_or(u32::MAX).to_be_bytes();
+        [b[1], b[2], b[3]]
+    }
 }

@@ -42,5 +42,6 @@ impl WebConfig {
     /// analyzer, sorted).
     pub fn for_import(&mut self, shards: usize) {
         self.http.for_import(shards);
+        self.tls.for_import(shards);
     }
 }

@@ -143,8 +143,12 @@ pub struct TlsAlertInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
 pub struct TlsSessionItem {
-    /// Flow id (string: may exceed 2^53).
+    /// Session id (string: may exceed 2^53): the flow id for the first session of a flow.
     pub id: String,
+    /// Flow of the session (string: may exceed 2^53).
+    pub flow_id: String,
+    /// `tcp` (TLS) or `udp` (DTLS).
+    pub transport: String,
     pub ts_us: i64,
     pub client_ip: String,
     pub client_port: u16,
@@ -298,6 +302,8 @@ fn issue_names(bits: u32) -> Vec<String> {
 fn session_item(s: TlsSessionEntry) -> TlsSessionItem {
     TlsSessionItem {
         id: s.id.to_string(),
+        flow_id: s.flow_id.to_string(),
+        transport: s.transport,
         ts_us: us(s.ts),
         client_ip: s.client_ip,
         client_port: s.client_port,

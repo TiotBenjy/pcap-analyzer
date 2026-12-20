@@ -10,6 +10,9 @@ const VERSIONS: Readonly<Record<number, string>> = {
   0x0302: 'TLS 1.1',
   0x0303: 'TLS 1.2',
   0x0304: 'TLS 1.3',
+  0xfeff: 'DTLS 1.0',
+  0xfefd: 'DTLS 1.2',
+  0xfefc: 'DTLS 1.3',
 };
 
 /** Four-digit hexadecimal code point (`0x1301`). */
@@ -23,10 +26,12 @@ export function versionLabel(v: number | null): string | null {
   return VERSIONS[v] ?? hex4(v);
 }
 
-/** TLS 1.3 reads as good, TLS 1.1 and older as weak. */
+/** TLS and DTLS 1.3 read as good, TLS 1.1, DTLS 1.0 (built on TLS 1.1) and older as weak. */
 export function versionTone(v: number | null): BadgeTone {
   if (v === null) return 'neutral';
-  if (v >= 0x0304 && v < 0x7f00) return 'success';
+  if ((v >= 0x0304 && v < 0x7f00) || v === 0xfefc) return 'success';
+  if (v === 0xfeff) return 'warning';
+  if (v === 0xfefd) return 'neutral';
   if (v <= 0x0302) return 'warning';
   return 'neutral';
 }

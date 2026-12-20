@@ -135,9 +135,18 @@ export const HTTP_STATUS_COLORS: Readonly<Record<string, string>> = {
   other: OTHER_COLOR,
 };
 
-/** One color per TLS version (`null`: no ServerHello, grey); TLS 1.3 takes the TLS hue. */
+/**
+ * One color per TLS version (`null`: no ServerHello, grey); TLS 1.3 takes the TLS hue. DTLS 1.3
+ * and 1.2 have their own colors, DTLS 1.0 shares the one of the obsolete SSL versions.
+ */
 export function tlsVersionColor(v: number | null): string {
   switch (v) {
+    case 0xfefc:
+      return CATEGORICAL[5];
+    case 0xfefd:
+      return CATEGORICAL[6];
+    case 0xfeff:
+      return CATEGORICAL[4];
     case 0x0304:
       return CATEGORICAL[1];
     case 0x0303:

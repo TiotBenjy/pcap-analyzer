@@ -145,3 +145,49 @@ fn client_hello_across_two_segments_and_two_chunks() {
     assert_eq!(a[0].cert_count, 1);
     assert_eq!(render(&reference), render(&chunked));
 }
+
+/// DTLS sessions (P7.8): ids, flows and transport, identical whatever the number of shards and
+/// with the second handshake of a flow in another chunk.
+#[test]
+fn dtls_sessions_and_several_sessions_per_flow() {
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+    let mut sc = Scenario::new();
+    netsift_fixtures::dtls::showcase(&mut sc, hosts::workstation(), hosts::tls_server());
+    let packets: Vec<Packet> = sc.into_packets();
+    let file = tmp.path().join("dtls.pcap");
+    write_file(&file, &packets, &Encoding::pcap()).unwrap();
+    let rows = |s: &Session| {
+        let mut stmt = s
+            .conn()
+            .prepare(
+                "SELECT id || ' | flow ' || flow_id || ' | ' || transport || ' | ' || sni || ' | ' \
+                 || printf('%04x', version) || ' | ' || outcome || ' | ' || cert_status || ' | ' \
+                 || ja4 FROM tls_sessions ORDER BY id",
+            )
+            .unwrap();
+        stmt.query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+            .join("\n")
+    };
+    let mut seen = Vec::new();
+    for shards in [1, 3] {
+        let opts = IngestOptions {
+            shards: Some(shards),
+            ..IngestOptions::default()
+        };
+        let report = ingest(&catalog, &file, &opts, &CancelToken::new(), &mut |_| {}).unwrap();
+        seen.push(rows(&open(&catalog, &report)));
+    }
+    // The second handshake of the shared flow starts a new chunk.
+    let second = packets.len() - 9;
+    let dir = tmp.path().join("chunks");
+    let split = SplitOptions::new(SplitBy::At(vec![second]), Naming::Dumpcap).with_prefix("dtls");
+    split_to_dir(&dir, &packets, &split).unwrap();
+    seen.push(rows(&open(&catalog, &import(&catalog, &dir))));
+    assert_eq!(seen[0], seen[1]);
+    assert_eq!(seen[0], seen[2]);
+    insta::assert_snapshot!(seen[0]);
+}

@@ -81,14 +81,24 @@ impl ClientHello {
     }
 
     /// Highest version offered: `supported_versions` (GREASE excluded) when present, else the
-    /// legacy version.
+    /// legacy version. DTLS versions count down (`0xfefc` DTLS 1.3 is newer than `0xfefd`).
     pub fn offered_version(&self) -> u16 {
         self.supported_versions
             .iter()
             .copied()
             .filter(|v| !is_grease(*v))
-            .max()
+            .max_by_key(|&v| version_rank(v))
             .unwrap_or(self.legacy_version)
+    }
+}
+
+/// Sort key of a version, newest highest: TLS values as they are, DTLS values (`0xfeXX`) above
+/// them and in reverse order.
+pub fn version_rank(v: u16) -> u32 {
+    if v >> 8 == 0xfe {
+        0x1_0000 + u32::from(0xff - (v & 0xff))
+    } else {
+        u32::from(v)
     }
 }
 

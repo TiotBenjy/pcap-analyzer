@@ -77,7 +77,7 @@ trié, dans `fuzz/Cargo.toml`).
 | `snmp` | datagramme | communautés SNMP v1 / v2c (`snmp-parser`) |
 | `telnet` | sélecteur + conversation | décodeur `IAC` pur et sous-négociations (`netsift_dissect::telnet`), ou analyseur `telnet` (transcription, échos, identifiants), ports 23 / 2323 |
 | `thumbs` | fichier image | `netsift_engine::thumbs::render` (PNG, JPEG, GIF, WebP, BMP, ICO, limites de décodage) |
-| `tls` | mode + octets | pur : couche record, ClientHello / ServerHello, JA3 / JA4, X.509 ; ou analyseur TLS sur une conversation |
+| `tls` | mode + octets | pur : couche record, ClientHello / ServerHello, JA3 / JA4, X.509 ; ou analyseur TLS sur une conversation (plusieurs sessions par connexion) ; ou DTLS : parseurs purs puis analyseur sur des datagrammes UDP (P7.8) |
 | `websocket` | sélecteur + conversation | bit 7 : lecteur pur WebSocket (`netsift_dissect::websocket` : têtes d'Upgrade, décodeur de trames, démasquage par morceaux, trames de contrôle, bit 0 : `permessage-deflate`) ; sinon analyseur `mqtt` sur le port 80 (MQTT sur WebSocket, ADR-044) |
 | `udp_services` | message | DHCP, NTP, Kerberos (UDP et préfixe TCP), SSDP (`ssdp::parser`), SIP et SDP (`sip`, `sdp` : datagramme et découpage TCP) |
 | `wifi` | sous-type + corps | corps des trames de gestion 802.11 (`netsift_dissect::wifi::mgmt` : beacon, probe response/request, association request ; Capabilities, IE TLV, SSID, canal, chiffrement RSN / WPA) |

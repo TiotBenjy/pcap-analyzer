@@ -91,8 +91,10 @@ fn cipher_name(c: &CipherInfo) -> CipherNameRow {
 /// Row of one TLS session.
 pub(super) fn session_row(s: TlsSession) -> TlsSessionRow {
     TlsSessionRow {
-        // Flow ids are non-negative by construction (`FlowId::from_first_frame`).
-        id: s.flow.0.unsigned_abs(),
+        // Flow and session ids are non-negative by construction (`FlowId::from_first_frame`).
+        id: s.id.0.unsigned_abs(),
+        flow_id: s.flow.0.unsigned_abs(),
+        dtls: s.dtls,
         ts: s.ts_ns,
         client_ip: s.client.ip,
         client_port: s.client.port,

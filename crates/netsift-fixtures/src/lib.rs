@@ -8,6 +8,7 @@
 //! - [`arp`]: ARP requests, replies, probes, gratuitous ARP and cache poisoning (ARP view).
 //! - [`documents`]: synthetic PDF, Office, ODF, archives and executables, fetched over HTTP and
 //!   exchanged over FTP (Documents view).
+//! - [`dtls`]: DTLS 1.2 and 1.3 handshakes over UDP, two handshakes on one flow (TLS view).
 //! - [`ethernet`]: link-layer showcase (vendors, VLAN and Q-in-Q tags, EtherTypes, LLC).
 //! - [`ftp`]: FTP control sessions with passive, active and EPSV data connections (FTP view).
 //! - [`ibm_mq`]: IBM MQ transmission segments and MQI structures encoder, client and message
@@ -54,6 +55,7 @@ pub mod craft;
 pub mod credentials;
 pub mod detection;
 pub mod documents;
+pub mod dtls;
 pub mod ethernet;
 pub mod ftp;
 pub mod http_mix;

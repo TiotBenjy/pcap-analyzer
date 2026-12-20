@@ -163,7 +163,8 @@ Points de rupture : `sm` 640, `md` 768, `lg` 1024, `xl` 1280, `2xl` 1536.
   contenir autre chose que du texte : sinon un élément `absolute` sans ancêtre positionné (un libellé
   `sr-only`, par exemple) s'en échappe à sa position statique et allonge la page ou le conteneur parent.
 - Texte long (URL, noms DNS, hash) : `truncate` + infobulle + bouton copier ; police mono pour IP, ports, hash.
-- La sidebar affiche le nombre d'éléments par onglet (badge neutre), estompe les onglets à 0. « Captures » (la
+- La sidebar affiche le nombre d'éléments par onglet (badge neutre, compteurs des modules de la session entière,
+  ceux de l'Overview, même sous plage), estompe les onglets à 0. « Captures » (la
   liste de toutes les sessions) est en tête, sans intitulé de groupe : il n'appartient pas à la session ouverte
   (groupe « Session »). L'entrée active est défilée en vue dans la liste (sans faire défiler la page) à chaque
   changement de vue, de session ou de repli.

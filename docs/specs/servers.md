@@ -26,7 +26,8 @@ Preuve : type, nombre d'occurrences, clients distincts, premier/dernier ts, exem
 API : `GET /sessions/{id}/servers?role=&category=&limit=&q=` groupé par rôle (tous les rôles, top `limit`
 par rôle et total), `analyzed: false` pour une session importée avant la vue ; `analyzed: false` sur un seul
 rôle quand son analyseur est arrivé après l'import (MQTT, IBM MQ). `q` (P6.13, 256 octets au plus) : serveurs dont
-l'adresse commence par le texte ou dont un nom le contient, sans casse, comme la recherche de Hosts ; appliquée
+l'adresse commence par le texte ou dont un nom le contient, sans casse (Unicode compris, chaque nom testé à part,
+P7.7), comme la recherche de Hosts ; appliquée
 avant la limite (le total d'un rôle compte les serveurs trouvés), lue comme le filtre de catégorie (classement à la
 lecture), sans effet sur les signalements. Champ de recherche en tête de la bande de filtres de la carte des rôles.
 Sous plage, la première et la dernière activité des preuves repliées sont coupées à la plage

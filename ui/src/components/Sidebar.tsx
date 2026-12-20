@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NAV_GROUPS, NAV_ITEMS, type NavItem, navHref, SETTINGS_ITEM } from '../app/nav';
 import { useNavCounts } from '../app/navCounts';
+import { useViewRange } from '../app/timeRange';
 import { useActiveSessionId } from '../app/session';
 import { cn } from '../lib/cn';
 import { formatCount } from '../lib/format';
@@ -25,6 +26,8 @@ export function Sidebar({ collapsed, onToggleCollapsed, onClose }: SidebarProps)
   const sessionId = useActiveSessionId();
   // Item counts of the session in the URL (badges); views at 0 are dimmed.
   const counts = useNavCounts();
+  // The counts stay those of the whole session under a time range: their tooltip says so.
+  const ranged = useViewRange() !== null;
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -74,6 +77,7 @@ export function Sidebar({ collapsed, onToggleCollapsed, onClose }: SidebarProps)
                     href={navHref(item, sessionId)}
                     collapsed={collapsed}
                     count={counts?.[item.id]}
+                    ranged={ranged}
                   />
                 </li>
               ))}
@@ -83,7 +87,7 @@ export function Sidebar({ collapsed, onToggleCollapsed, onClose }: SidebarProps)
       </div>
 
       <div className="flex shrink-0 flex-col gap-0.5 border-t border-line p-2">
-        <SidebarEntry item={SETTINGS_ITEM} href={SETTINGS_ITEM.path} collapsed={collapsed} count={undefined} />
+        <SidebarEntry item={SETTINGS_ITEM} href={SETTINGS_ITEM.path} collapsed={collapsed} count={undefined} ranged={false} />
         {onToggleCollapsed !== undefined && (
           <button
             type="button"
@@ -114,9 +118,11 @@ interface SidebarEntryProps {
   href: string | null;
   collapsed: boolean;
   count: number | undefined;
+  /** A time range applies to the views: the badge says that its count is the whole session's. */
+  ranged: boolean;
 }
 
-function SidebarEntry({ item, href, collapsed, count }: SidebarEntryProps) {
+function SidebarEntry({ item, href, collapsed, count, ranged }: SidebarEntryProps) {
   const { t } = useTranslation();
   const label = t(`nav.items.${item.id}`);
   const Icon = item.icon;
@@ -137,14 +143,15 @@ function SidebarEntry({ item, href, collapsed, count }: SidebarEntryProps) {
     <Link
       to={href}
       title={collapsed ? label : undefined}
-      className={cn(base, 'text-muted hover:bg-subtle/50 hover:text-fg', count === 0 && 'opacity-60')}
+      className={cn(base, 'text-muted hover:bg-subtle/50 hover:text-fg')}
       activeProps={{ className: 'bg-accent-soft !text-accent font-medium', 'aria-current': 'page' }}
     >
-      <Icon aria-hidden size={20} strokeWidth={1.75} className="shrink-0" />
-      {!collapsed && <span className="min-w-0 flex-1 truncate">{label}</span>}
+      {/* A view at 0 stays a link: only its icon and label are lighter, not like a disabled entry. */}
+      <Icon aria-hidden size={20} strokeWidth={1.75} className={cn('shrink-0', count === 0 && 'opacity-70')} />
+      {!collapsed && <span className={cn('min-w-0 flex-1 truncate', count === 0 && 'opacity-70')}>{label}</span>}
       {/* The count is shown, not part of the name of the link (the Overview cards say it too). */}
       {!collapsed && count !== undefined && (
-        <span aria-hidden className="shrink-0">
+        <span aria-hidden className="shrink-0" title={ranged ? t('timeRange.wholeSession') : undefined}>
           <Badge>{formatCount(count)}</Badge>
         </span>
       )}

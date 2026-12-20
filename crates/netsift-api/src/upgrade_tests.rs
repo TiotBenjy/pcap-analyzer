@@ -205,8 +205,21 @@ impl Env {
     }
 
     /// Asserts that `paths` (relative to the session) answer the same for both sessions, ids
-    /// aside.
+    /// aside; every path that differs is reported.
     async fn same_answers(&self, want_id: &SessionId, got_id: &SessionId, paths: &[&str]) {
+        self.same_answers_except(want_id, got_id, paths, &["id"])
+            .await;
+    }
+
+    /// [`Self::same_answers`], the keys `ignored` aside (at any depth).
+    async fn same_answers_except(
+        &self,
+        want_id: &SessionId,
+        got_id: &SessionId,
+        paths: &[&str],
+        ignored: &[&str],
+    ) {
+        let mut differ = Vec::new();
         for path in paths {
             let uri = |id: &SessionId| format!("/api/v1/sessions/{id}/{path}");
             let (status, _, want) = self.get(&uri(want_id)).await;
@@ -214,8 +227,8 @@ impl Env {
             let (status, _, got) = self.get(&uri(got_id)).await;
             assert_eq!(status, StatusCode::OK, "{path}: {got}");
             let (got, want) = (
-                serde_json::to_string_pretty(&without_ids(got)).unwrap(),
-                serde_json::to_string_pretty(&without_ids(want)).unwrap(),
+                serde_json::to_string_pretty(&without_keys(got, ignored)).unwrap(),
+                serde_json::to_string_pretty(&without_keys(want, ignored)).unwrap(),
             );
             let first_difference = got
                 .lines()
@@ -223,8 +236,11 @@ impl Env {
                 .enumerate()
                 .find(|(_, (a, b))| a != b)
                 .map(|(n, (a, b))| format!("line {n}: {a} | {b}"));
-            assert_eq!(got, want, "{path}: {first_difference:?}");
+            if got != want {
+                differ.push(format!("{path}: {first_difference:?}"));
+            }
         }
+        assert!(differ.is_empty(), "{}", differ.join("\n"));
     }
 
     /// Runs `sql` on the session database, as another build would have left it.
@@ -569,18 +585,20 @@ fn a_busy_session_is_a_retryable_503() {
     assert_eq!(res.status(), StatusCode::CONFLICT);
 }
 
-/// Removes every `id` key (session ids differ between the two imports).
-fn without_ids(mut v: Value) -> Value {
+/// Removes every key of `keys`, at any depth.
+fn without_keys(mut v: Value, keys: &[&str]) -> Value {
     match &mut v {
         Value::Object(map) => {
-            map.remove("id");
+            for key in keys {
+                map.remove(*key);
+            }
             for value in map.values_mut() {
-                *value = without_ids(value.take());
+                *value = without_keys(value.take(), keys);
             }
         }
         Value::Array(items) => {
             for value in items.iter_mut() {
-                *value = without_ids(value.take());
+                *value = without_keys(value.take(), keys);
             }
         }
         _ => {}
@@ -608,8 +626,8 @@ async fn an_import_without_its_steps_reads_the_same_data_read_only() {
     // leaves (ADR-014, ADR-023): no step recorded, the secondary indexes dropped (except those
     // of the tables the steps fill), the search indexes, materialized roles and traffic rollups
     // empty.
-    let session = Session::open(env.catalog().session_dir(&interrupted), OpenMode::ReadOnly)
-        .unwrap();
+    let session =
+        Session::open(env.catalog().session_dir(&interrupted), OpenMode::ReadOnly).unwrap();
     let conn = session.conn();
     assert_eq!(
         netsift_store::finalize::finalizers_done(conn).unwrap(),
@@ -640,7 +658,34 @@ async fn an_import_without_its_steps_reads_the_same_data_read_only() {
     }
     drop(session);
 
-    env.same_answers(
+    // What the steps derive, not materialize, cannot be read before they run: the names that
+    // answers and DHCP give to hosts (`dns`, `servers`), with the LDAP and Kerberos servers
+    // located by SRV answers to those names, the pairing of group queries (`dns`: the responses
+    // are rows of their own until then), the graph (`network`) and the objects (`objects`): these
+    // two have no fallback and are built at the next writable opening.
+    let modules = |id: &SessionId| {
+        let env = &env;
+        let uri = format!("/api/v1/sessions/{id}/summary");
+        async move {
+            let (status, _, summary) = env.get(&uri).await;
+            assert_eq!(status, StatusCode::OK);
+            summary["modules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| (m["id"].as_str().unwrap().to_owned(), m["count"].clone()))
+                .collect::<Vec<_>>()
+        }
+    };
+    let (want, got) = (modules(&finished).await, modules(&interrupted).await);
+    assert_eq!(want.len(), got.len());
+    for ((id, want), (got_id, got)) in want.iter().zip(&got) {
+        assert_eq!(id, got_id);
+        if !["dns", "network", "pictures"].contains(&id.as_str()) {
+            assert_eq!(want, got, "{id}");
+        }
+    }
+    env.same_answers_except(
         &finished,
         &interrupted,
         &[
@@ -648,10 +693,11 @@ async fn an_import_without_its_steps_reads_the_same_data_read_only() {
             "timeseries?points=500",
             "tls/stats",
             "tls/sessions?limit=100",
-            "servers",
+            "servers?role=dhcp",
+            "servers?role=dns",
             "servers?role=http&limit=1",
-            "servers?category=private",
-            "network/graph",
+            "servers?role=ntp",
+            "servers?role=smb&category=private",
             "network/node/192.168.1.1",
             "http/stats",
             "http/transactions?limit=100&q=example",
@@ -668,6 +714,7 @@ async fn an_import_without_its_steps_reads_the_same_data_read_only() {
             "open-ports?limit=2&category=private",
             "open-ports?limit=100&category=public,multicast",
         ],
+        &["id", "modules", "names", "pair_id"],
     )
     .await;
     // Nothing was written: the steps are still pending.

@@ -195,12 +195,13 @@ fn create(conn: &Connection, name: &str, sql: &str) -> Result<()> {
 /// the statement itself, never for those of the database (busy, locked, I/O, corruption, memory:
 /// codes of their own, which fail the step and are retried at the next opening).
 fn is_missing_object(e: &rusqlite::Error) -> bool {
-    matches!(
-        e,
-        rusqlite::Error::SqliteFailure(f, _)
-            if f.code == rusqlite::ErrorCode::Unknown
-                && f.extended_code == rusqlite::ffi::SQLITE_ERROR
-    )
+    let code = match e {
+        rusqlite::Error::SqliteFailure(f, _) => f,
+        // What `prepare` returns: the same code, with the offending offset in the statement.
+        rusqlite::Error::SqlInputError { error, .. } => error,
+        _ => return false,
+    };
+    code.code == rusqlite::ErrorCode::Unknown && code.extended_code == rusqlite::ffi::SQLITE_ERROR
 }
 
 /// SQL identifier quoting.

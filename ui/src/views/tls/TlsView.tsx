@@ -576,9 +576,10 @@ function useSessionColumns(oneDay: boolean, wide: boolean): ColumnDef<TlsSession
       },
       {
         id: 'ja4',
+        // Truncated with a copy button: 30 px go to the certificate name (P7.7).
         accessorFn: (s) => s.ja4 ?? '',
         header: t('views.tls.table.col.ja4'),
-        size: 190,
+        size: 160,
         cell: ({ row }) =>
           row.original.ja4 === null ? null : <MonoValue value={row.original.ja4} name={t('views.tls.table.col.ja4')} />,
       },
@@ -586,7 +587,7 @@ function useSessionColumns(oneDay: boolean, wide: boolean): ColumnDef<TlsSession
         id: 'certificate',
         accessorFn: (s) => s.leaf_subject_cn ?? '',
         header: t('views.tls.table.col.certificate'),
-        size: 220,
+        size: 250,
         cell: ({ row }) => <CertificateCell item={row.original} />,
       },
     ];

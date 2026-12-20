@@ -634,6 +634,34 @@ fn inventory_does_not_follow_links_out_of_the_folder() {
     assert!(one.entries[0].capture().is_some());
 }
 
+/// A file whose name Windows reserves for a device (`COM1.pcap`, created on a share from another
+/// system) would open the device once joined to the folder path: skipped on Windows, read
+/// elsewhere, where it is an ordinary name.
+#[test]
+fn files_named_like_a_device_are_skipped_on_windows_only() {
+    let packets = traffic();
+    let tmp = TempDir::new().unwrap();
+    let dir = netsift_capture::path::canonicalize(tmp.path()).unwrap();
+    write_file(&dir.join("a.pcap"), &packets, &Encoding::pcap()).unwrap();
+    // Only the verbatim form names such a file on Windows.
+    let device = if cfg!(windows) {
+        std::path::PathBuf::from(format!(r"\\?\{}\COM1.pcap", dir.display()))
+    } else {
+        dir.join("COM1.pcap")
+    };
+    write_file(&device, &packets, &Encoding::pcap()).unwrap();
+    let inv = chunkset::inventory(&dir, &InventoryOptions::default()).unwrap();
+    let found: Vec<_> = inv.entries.iter().map(|e| e.name.as_str()).collect();
+    if cfg!(windows) {
+        assert_eq!(found, ["a.pcap"]);
+        assert_eq!(inv.walk_errors.len(), 1);
+        assert_eq!(inv.walk_errors[0].reason, chunkset::DEVICE_NAME);
+    } else {
+        assert_eq!(found, ["COM1.pcap", "a.pcap"]);
+        assert_eq!(inv.walk_errors.len(), 0);
+    }
+}
+
 #[test]
 fn full_scan_previews_timing_anomalies() {
     let mut packets = traffic();

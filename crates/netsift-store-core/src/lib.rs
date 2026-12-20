@@ -1,7 +1,8 @@
 //! Core of the session store (ADR-036): what every group of tabs shares.
 //!
 //! - [`append`]: appending chunks to a finished session (ADR-040);
-//! - [`Catalog`]: `catalog.db`, the list of sessions of a data directory;
+//! - [`Catalog`]: `catalog.db`, the list of sessions of a data directory; [`catalog_repair`]: its
+//!   rebuild from the session folders when it is damaged;
 //! - [`Session`]: one `sessions/<id>/` directory (`session.db` in WAL mode, `blobs/`, `thumbs/`),
 //!   its pragmas and the upgrade of older sessions (ADR-013);
 //! - [`schema`]: migration registries of every table, core and groups (`migrations/NNNN_<name>.sql`,
@@ -23,6 +24,7 @@
 
 pub mod append;
 pub mod catalog;
+pub mod catalog_repair;
 pub mod deferred;
 mod error;
 pub mod finalize;

@@ -349,7 +349,7 @@ pub fn list_folder(folder: &Path, max_files: usize) -> Result<Vec<ListedFile>, W
             reason: "not a folder".to_owned(),
         });
     }
-    let root = fs::canonicalize(folder).map_err(unavailable)?;
+    let root = netsift_capture::path::canonicalize(folder).map_err(unavailable)?;
     let mut out = Vec::new();
     let mut walked = 0usize;
     for item in fs::read_dir(folder).map_err(unavailable)? {
@@ -362,6 +362,11 @@ pub fn list_folder(folder: &Path, max_files: usize) -> Result<Vec<ListedFile>, W
         let item = item.map_err(unavailable)?;
         let name = item.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') {
+            continue;
+        }
+        // Joined to the folder path, the name would open a device (Windows `COM1.pcap`).
+        if netsift_capture::path::opens_as_device(&item.file_name()) {
+            tracing::debug!("folder entry skipped: name reserved for a device");
             continue;
         }
         let path = item.path();
@@ -837,8 +842,10 @@ impl Watch<'_> {
         status: &mut WatchStatus,
         observer: &mut dyn WatchObserver,
     ) -> Result<(), WatchError> {
-        let folder = fs::canonicalize(self.folder).map_err(|e| WatchError::FolderUnavailable {
-            reason: e.kind().to_string(),
+        let folder = netsift_capture::path::canonicalize(self.folder).map_err(|e| {
+            WatchError::FolderUnavailable {
+                reason: e.kind().to_string(),
+            }
         })?;
         let mut memory = Memory {
             known: session_files(self.catalog, self.session)?,
@@ -1376,6 +1383,28 @@ mod tests {
         assert_eq!(missing.code(), "folder-unavailable");
         let not_dir = list_folder(&tmp.path().join("b9.pcap"), 10).unwrap_err();
         assert_eq!(not_dir.code(), "folder-unavailable");
+    }
+
+    /// A file whose name Windows reserves for a device is never listed there (it would open the
+    /// device), and is an ordinary name elsewhere.
+    #[test]
+    fn listing_skips_device_names_on_windows_only() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = netsift_capture::path::canonicalize(tmp.path()).unwrap();
+        fs::write(dir.join("b1.pcap"), b"x").unwrap();
+        let device = if cfg!(windows) {
+            std::path::PathBuf::from(format!(r"\\?\{}\nul.pcap", dir.display()))
+        } else {
+            dir.join("nul.pcap")
+        };
+        fs::write(device, b"x").unwrap();
+        let files = list_folder(&dir, 10).unwrap();
+        let names: Vec<_> = files.iter().map(|f| f.name.as_str()).collect();
+        if cfg!(windows) {
+            assert_eq!(names, ["b1.pcap"]);
+        } else {
+            assert_eq!(names, ["b1.pcap", "nul.pcap"]);
+        }
     }
 
     /// A link to a file of the folder is listed, a link that leads out of it is not (P7.3).

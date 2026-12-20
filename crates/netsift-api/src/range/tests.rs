@@ -77,7 +77,7 @@ impl Env {
     }
 
     /// Many bursts: one burst is a narrow share of every table (narrow plan of the aggregates).
-    fn many() -> Self {
+    pub(super) fn many() -> Self {
         Self::with(spread_with(40), true)
     }
 

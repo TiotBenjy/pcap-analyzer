@@ -108,9 +108,11 @@ const SELECT: &str = "SELECT id, name, sources, state, state_detail, created_ns,
                       source_bytes, session_bytes FROM sessions";
 
 impl Catalog {
-    /// Opens (creating if needed) the catalog of `data_dir`.
+    /// Opens (creating if needed) the catalog of `data_dir`, after ending a catalog rebuild
+    /// interrupted between its two renames ([`crate::catalog_repair::finish_interrupted`]).
     pub fn open(data_dir: impl Into<PathBuf>) -> Result<Self> {
         let root = data_dir.into();
+        crate::catalog_repair::finish_interrupted(&root);
         let sessions = root.join(SESSIONS_DIR);
         std::fs::create_dir_all(&sessions).map_err(|e| StoreError::io(&sessions, e))?;
         let mut conn = Connection::open(root.join(CATALOG_DB))?;
@@ -332,6 +334,29 @@ impl Catalog {
             return Err(StoreError::SessionFilesMissing { path: db });
         }
         Session::open(dir, mode)
+    }
+
+    /// Registers an existing session directory again, under its own id (rebuild of a damaged
+    /// catalog, [`crate::catalog_repair`]). Nothing is done when the id is already listed.
+    pub(crate) fn insert_existing(&self, info: &SessionInfo) -> Result<bool> {
+        let name = validate_name(&info.name)?;
+        let inserted = self.conn.execute(
+            "INSERT INTO sessions (id, name, sources, state, state_detail, created_ns, updated_ns, \
+             source_bytes, session_bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+             ON CONFLICT (id) DO NOTHING",
+            params![
+                info.id.as_str(),
+                name,
+                serde_json::to_string(&info.sources)?,
+                info.state.as_str(),
+                info.state_detail,
+                info.created_ns,
+                info.updated_ns,
+                sat(info.source_bytes),
+                sat(info.session_bytes)
+            ],
+        )?;
+        Ok(inserted == 1)
     }
 
     fn update(&self, id: &SessionId, sql: &str, params: &[&dyn rusqlite::ToSql]) -> Result<()> {

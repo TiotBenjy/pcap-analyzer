@@ -162,8 +162,8 @@ sessions/<session_id>/
   blobs/ab/abcdef...  objets extraits (images, documents, certificats DER), SHA-256, dédupliqués ; écrits dans un
                       `.tmp`, `fsync`, puis renommés (dossiers synchronisés en fin de shard, P7.2)
   thumbs/ab/...       miniatures PNG générées côté Rust (crate `image`, décodeurs purs Rust)
-  ranges/*.db         tables des vues agrégées par plage temporelle, 4 dernières plages (ADR-030 ;
-                      dossier temporaire du processus pour un serveur `--read-only`, créé à la première
+  ranges/*.db         tables des vues agrégées par plage temporelle, 4 dernières plages et 2 Gio au
+                      plus pour toutes les sessions (ADR-030 ; dossier temporaire du processus pour un serveur `--read-only`, créé à la première
                       plage, nouvel essai après un échec de création, supprimé à l'arrêt du serveur)
 catalog.db            liste des sessions (nom, chemins sources, état, tailles)
 exports/              fichiers exportés (seul dossier que l'UI desktop peut ouvrir), listés et supprimables
@@ -259,11 +259,14 @@ jusqu'à un réimport (ADR-013).
   `recover_interrupted`, base GeoIP, API dans le runtime tokio de Tauri, **puis** la fenêtre
   (`create: false`) sur `ui/dist`. Si une étape échoue, un dialogue natif l'explique, car une release
   Windows n'a pas de console (ADR-012).
-- Instance unique : un second lancement ramène la fenêtre existante au premier plan et quitte.
+- Instance unique : un second lancement ramène la fenêtre existante au premier plan et quitte ; lancé pendant
+  l'arrêt de l'instance précédente (`<données>/desktop-stopping`), il attend d'abord sa fin (ADR-012).
+- Catalogue endommagé : le dialogue natif de démarrage propose de le reconstruire à partir des dossiers `sessions/`,
+  lus seulement, puis de mettre l'ancien de côté (`catalog.db.damaged-*`) (`netsift_api::rebuild_catalog`, ADR-012).
 - Fermeture (fenêtre ou Cmd+Q sous macOS) : si un import, une surveillance de dossier, un export PCAP ou un
   rapport tourne, un dialogue natif demande confirmation (ADR-047).
   À la sortie, l'API arrête les surveillances de dossiers, annule les imports, les exports et les rapports, et
-  attend leur fin pendant au plus `STOP_LIMIT` (environ 15 s) ; les sessions annulées passent `incomplete`, les
+  attend leur fin pendant au plus `STOP_LIMIT` (16 s) ; les sessions annulées passent `incomplete`, les
   exports et rapports annulés ne laissent aucun fichier.
 - Plugins : `dialog` (choix de dossier ou de fichier, `nativePicker()` côté UI ; enregistrement d'un
   installateur de mise à jour, `nativeSavePicker()`), `opener` (limité au dossier `<données>/exports`).
@@ -332,6 +335,8 @@ jusqu'à un réimport (ADR-013).
 - Bornes par défaut (configurables) : 16 Mio par flux et 256 Mio pour l'ensemble des flux pour le
   réassemblage TCP, 64 Mio max pour un objet extrait, 128 Mio de corps HTTP retenus, timeout de flux
   TCP 300 s / UDP 60 s en temps paquet, 2 M flux actifs max (LRU), 64 lecteurs et 256 Mio (pire cas de
-  leur codec) pour les lecteurs ouverts d'une fusion k-voies (ADR-059). Les bornes globales sont partagées
-  entre les shards (ADR-023).
+  leur codec) pour les lecteurs ouverts d'une fusion k-voies (ADR-059), 128 Mio de données FTP et autant
+  pour SMB, 4 096 sessions et 1 024 flux de données FTP suivis, 64 Mio de transcriptions Telnet en cours.
+  Les bornes globales sont partagées entre les shards (ADR-023) : part fixe par shard ou compteur atomique
+  commun (`netsift_analyze_core::bounds`), le second quand le trafic peut se concentrer dans un shard.
 - Mesures, outillage (`./x.sh bench`) et suivis : `docs/PERFORMANCE.md`.

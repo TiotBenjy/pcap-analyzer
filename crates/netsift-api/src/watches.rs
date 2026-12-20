@@ -506,7 +506,9 @@ async fn start(
                 state: session.state,
             }));
         }
-        let folder = fs::resolve_input(s, &req.path)?;
+        // Shown as the user knows it (without the Windows verbatim prefix), as an import does.
+        let folder = netsift_engine::canonical_path(&fs::resolve_input(s, &req.path)?)
+            .map_err(|_| ApiError::NotFound)?;
         if !folder.is_dir() {
             return Err(ApiError::BadRequest("a folder is required".to_owned()));
         }

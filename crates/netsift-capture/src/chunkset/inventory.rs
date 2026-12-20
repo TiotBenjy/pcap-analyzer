@@ -204,7 +204,7 @@ pub fn inventory_with(
     if meta.is_dir() {
         // Links are resolved against the canonical form of the folder (the folder itself may
         // be reached through a link).
-        walk.root = fs::canonicalize(path).map_err(io_err)?;
+        walk.root = crate::path::canonicalize(path).map_err(io_err)?;
         // The root must be listable; sub-directories only produce walk errors.
         let listing = fs::read_dir(path).map_err(io_err)?;
         walk.collect(listing, 0);
@@ -234,6 +234,9 @@ const NOT_REGULAR: &str = "not a regular file";
 /// Reason of a symbolic link skipped by [`resolves_inside`].
 pub const LINK_OUTSIDE: &str = "symbolic link to a file outside the folder";
 
+/// Reason of an entry skipped because the system opens its name as a device (Windows `COM1.pcap`).
+pub const DEVICE_NAME: &str = "name reserved for a device";
+
 /// True when `path` resolves (all symbolic links followed) to a location inside
 /// `canonical_root`, itself canonical. An inventory or a folder watch reads only those: a link
 /// in a folder of captures must not make the application read a file elsewhere, out of the
@@ -244,7 +247,8 @@ pub const LINK_OUTSIDE: &str = "symbolic link to a file outside the folder";
 /// followed. Folders of captures are not expected to be written by an adversary while they are
 /// read; the check stops links already present.
 pub fn resolves_inside(path: &Path, canonical_root: &Path) -> bool {
-    fs::canonicalize(path).is_ok_and(|target| target.starts_with(canonical_root))
+    // Verbatim and plain forms of one folder compare equal on Windows (`crate::path`).
+    fs::canonicalize(path).is_ok_and(|target| crate::path::is_within(&target, canonical_root))
 }
 
 /// Directory walk state, bounded by `max_files`.
@@ -290,6 +294,11 @@ impl Walk {
                 }
             };
             let path = item.path();
+            // Joined to the folder path, the name would open a device, not the entry.
+            if crate::path::opens_as_device(&item.file_name()) {
+                self.skip(path, DEVICE_NAME);
+                continue;
+            }
             let file_type = match item.file_type() {
                 Ok(t) => t,
                 Err(e) => {

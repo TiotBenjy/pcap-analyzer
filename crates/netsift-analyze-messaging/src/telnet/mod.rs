@@ -6,15 +6,18 @@
 //! - [`transcript`]: NVT normalization, echo merging, bounded transcript;
 //! - [`login`]: user name / password prompts and their result.
 //!
-//! Memory is bounded per session (transcript, echo queue, login buffers) and per shard: at most
-//! [`SHARD_BUDGET`] bytes of transcripts are held by the sessions in progress of one shard.
+//! Memory is bounded per session (transcript, echo queue, login buffers) and per import: at most
+//! [`TelnetConfig::max_transcript_bytes`] bytes of transcripts are held by the sessions in progress
+//! of every shard together (ADR-023), through a budget shared by the shards.
 
 mod login;
 mod transcript;
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
+use netsift_analyze_core::bounds::{LocalPool, SharedBudget};
 use netsift_dissect::telnet::{self as wire, Decoder, Event, Verb};
 use netsift_flow::{Direction, Endpoint, FlowCtx, FlowId, FlowKey, StreamCtx};
 
@@ -27,8 +30,33 @@ pub use transcript::{MAX_BYTES, MAX_LINES};
 
 /// Server ports recognized as Telnet.
 pub const PORTS: [u16; 2] = [23, 2323];
-/// Transcript bytes held at once by the sessions in progress of one shard.
-pub const SHARD_BUDGET: usize = 32 * 1024 * 1024;
+/// Settings of the `telnet` analyzer.
+#[derive(Debug, Clone)]
+pub struct TelnetConfig {
+    /// Transcript bytes held at once by the sessions in progress, all shards together (64 MiB:
+    /// 1 024 transcripts at their bound). Past it, new text is not kept (`truncated`).
+    pub max_transcript_bytes: usize,
+    /// Budget of [`Self::max_transcript_bytes`] shared by the shards.
+    pub budget: Arc<SharedBudget>,
+}
+
+impl Default for TelnetConfig {
+    fn default() -> Self {
+        let max_transcript_bytes = 64 * 1024 * 1024;
+        Self {
+            max_transcript_bytes,
+            budget: SharedBudget::shared(max_transcript_bytes),
+        }
+    }
+}
+
+impl TelnetConfig {
+    /// Prepares one import (see `AnalyzerConfig::for_import`): a fresh budget shared by the
+    /// shards, whatever their number.
+    pub fn for_import(&mut self, _shards: usize) {
+        self.budget = SharedBudget::shared(self.max_transcript_bytes);
+    }
+}
 
 /// Who produced a run of the transcript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -503,19 +531,18 @@ impl Session {
 }
 
 /// The `telnet` analyzer (one instance per shard). `Debug` shows counts only.
-#[derive(Default)]
 pub struct TelnetAnalyzer {
     /// `None`: a TCP flow on another port (ignored).
     flows: HashMap<FlowId, Option<Flow>>,
-    /// Transcript bytes still allowed for the sessions in progress.
-    budget: usize,
+    /// Transcript bytes this shard may still append, taken from the shared budget.
+    pool: LocalPool,
 }
 
 impl fmt::Debug for TelnetAnalyzer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TelnetAnalyzer")
             .field("flows", &self.flows.len())
-            .field("budget", &self.budget)
+            .field("held", &self.pool.held())
             .finish()
     }
 }
@@ -523,10 +550,10 @@ impl fmt::Debug for TelnetAnalyzer {
 impl TelnetAnalyzer {
     pub const ID: AnalyzerId = AnalyzerId("telnet");
 
-    pub fn new(_config: &MessagingConfig) -> Self {
+    pub fn new(config: &MessagingConfig) -> Self {
         Self {
             flows: HashMap::new(),
-            budget: SHARD_BUDGET,
+            pool: LocalPool::new(Arc::clone(&config.telnet.budget)),
         }
     }
 
@@ -537,7 +564,8 @@ impl TelnetAnalyzer {
         out: &mut dyn RecordSink<MessagingRecord>,
     ) {
         let charged = flow.session.finish(bytes, out);
-        self.budget = self.budget.saturating_add(charged).min(SHARD_BUDGET);
+        self.pool.refund(charged);
+        self.pool.release_above(0);
     }
 }
 
@@ -625,10 +653,18 @@ impl Analyzer<MessagingRecord> for TelnetAnalyzer {
         if side == CLIENT {
             session.new_segment = true;
         }
-        let budget = &mut self.budget;
+        // One byte of the segment appends at most two bytes of transcript (a client control
+        // character is written `^C`; a byte the decoder held back from the previous segment, a
+        // split `IAC IAC`, only completes one), and a transcript never exceeds `MAX_BYTES`: what
+        // this segment may need, if the other shards left it. What it did not use goes back at
+        // once (two atomic operations per segment): an idle shard holds nothing.
+        self.pool
+            .top_up(data.len().saturating_mul(2).min(MAX_BYTES));
+        let budget = self.pool.held_mut();
         decoder.feed(data, &mut |event| {
             session.event(side, event, ctx.ts_ns, budget, out);
         });
+        self.pool.release_above(0);
     }
 
     fn on_flow_end(&mut self, ctx: &FlowCtx, out: &mut dyn RecordSink<MessagingRecord>) {

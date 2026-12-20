@@ -33,8 +33,17 @@ fuzz_target!(|data: &[u8]| {
         return;
     }
     let port = if sel & 1 == 0 { 23 } else { 2323 };
+    let config = analyzer_config();
+    let budget = config.messaging.telnet.budget.clone();
     let mut analyzers: Vec<Box<dyn Analyzer<Record>>> =
-        vec![lift(TelnetAnalyzer::new(&analyzer_config().messaging))];
+        vec![lift(TelnetAnalyzer::new(&config.messaging))];
     let mut sink = Sink::default();
     drive_stream(&mut analyzers, 49152, port, &segs, &mut sink);
+    // The flow ended: its transcript bytes are back in the budget shared by the shards.
+    assert_eq!(
+        budget.remaining(),
+        budget.total(),
+        "transcript budget not given back"
+    );
+    assert_eq!(budget.surplus(), 0, "more given back than taken");
 });

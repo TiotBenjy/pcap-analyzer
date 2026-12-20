@@ -678,6 +678,108 @@ async fn a_file_replaced_behind_the_server_with_the_same_size_and_time_is_notice
 }
 
 #[tokio::test]
+async fn a_file_rewritten_in_place_with_the_same_size_and_time_is_noticed() {
+    // Same inode, size and modification time: what a replacement looks like without inode
+    // (Windows), or when a tool rewrites the file in place. The content fingerprint tells.
+    let env = Env::new(false, None).await;
+    env.install_user("FR");
+    assert_eq!(env.next_import_country().as_deref(), Some("FR"));
+    let user = env.user_path();
+    let modified = std::fs::metadata(&user).unwrap().modified().unwrap();
+    let (fr, de) = (db("FR"), db("DE"));
+    assert_eq!(fr.len(), de.len());
+    let mut file = std::fs::File::options().write(true).open(&user).unwrap();
+    file.write_all(&de).unwrap();
+    file.set_modified(modified).unwrap();
+    drop(file);
+    assert_eq!(
+        std::fs::metadata(&user).unwrap().modified().unwrap(),
+        modified
+    );
+    assert_eq!(env.next_import_country().as_deref(), Some("DE"));
+}
+
+#[test]
+fn the_fingerprint_reads_both_ends_of_the_file_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("big.mmdb");
+    let n = usize::try_from(FINGERPRINT_BYTES).unwrap();
+    let mut bytes = vec![0u8; n * 3];
+    std::fs::write(&path, &bytes).unwrap();
+    let print = |p: &Path| fingerprint(p, std::fs::metadata(p).unwrap().len()).unwrap();
+    let base = print(&path);
+    // The middle is not read.
+    bytes[n + 10] = 1;
+    std::fs::write(&path, &bytes).unwrap();
+    assert_eq!(print(&path), base);
+    // The last bytes (metadata of a MaxMind database) and the first ones are.
+    for i in [bytes.len() - 1, 0] {
+        let mut changed = bytes.clone();
+        changed[i] = 7;
+        std::fs::write(&path, &changed).unwrap();
+        assert_ne!(print(&path), base, "byte {i}");
+    }
+    // Small files, empty included: read whole, never twice.
+    for len in [0, 1, n - 1, n + 1] {
+        std::fs::write(&path, vec![5u8; len]).unwrap();
+        let _ = print(&path);
+    }
+}
+
+/// An upstream that announces `announced` bytes, sends `sent` of them, then closes the
+/// connection (a download cut in the middle of the body).
+fn cut_upstream(announced: usize, sent: usize) -> SocketAddr {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut request = [0u8; 4096];
+            let _ = std::io::Read::read(&mut stream, &mut request);
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/gzip\r\nContent-Length: {announced}\r\n\r\n"
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&gzip(&db("DE"))[..sent]);
+            let _ = stream.flush();
+            // Dropped: the connection closes before the announced length.
+        }
+    });
+    addr
+}
+
+#[tokio::test]
+async fn a_download_cut_in_the_middle_of_the_body_keeps_the_current_database() {
+    let full = gzip(&db("DE")).len();
+    let addr = cut_upstream(full, full / 2);
+    // The transfer itself fails (not a size or a validity error).
+    let result = download::fetch(&source(addr), SystemTime::now(), 1 << 20, |_, _| {}).await;
+    assert!(
+        matches!(result, Err(DownloadError::Outbound(_))),
+        "{:?}",
+        result.err()
+    );
+
+    let env = Env::new(false, None).await;
+    env.install_user("FR");
+    env.state.geoip.set_source(source(addr));
+    let res = env.download().await;
+    assert_eq!(res.0, StatusCode::BAD_GATEWAY, "{}", res.2);
+    assert_problem(&env, &res, "geoip-download-failed");
+    assert_eq!(std::fs::read(env.user_path()).unwrap(), db("FR"));
+    assert_eq!(env.next_import_country().as_deref(), Some("FR"));
+    let files: Vec<_> = std::fs::read_dir(env.user_path().parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(files, [netsift_geo::DB_FILE_NAME], "temporary files left");
+    // The update ends as failed, ready for another attempt.
+    let (status, _, update) = env.call("GET", "/api/v1/geoip/update", &Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(update["phase"], "idle", "{update}");
+}
+
+#[tokio::test]
 async fn interrupted_update_files_are_removed_at_startup_unless_read_only() {
     for read_only in [true, false] {
         let tmp = tempfile::TempDir::new().unwrap();

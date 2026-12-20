@@ -63,9 +63,10 @@ Connexions TCP dont le port serveur (ou client, pour une connexion prise en cour
   d'attente bornée à 512 éléments.
 - Bornes par session : 64 Kio de texte et 2 000 lignes (et 8 192 runs) ; au-delà, la transcription
   s'arrête et l'indicateur `truncated` est posé (la détection des identifiants continue). Budget de
-  32 Mio de transcriptions en cours par shard : chaque session y impute la plus grande taille atteinte
-  par son texte (au plus 64 Kio), si bien qu'un texte effacé puis retapé (indicateur de progression
-  `|/-\`) ne coûte rien de plus ; au-delà, les nouvelles données ne sont plus transcrites (`truncated`).
+  64 Mio de transcriptions en cours pour tout l'import, partagé par les shards (`TelnetConfig`, compteur
+  atomique du socle, ADR-023) : chaque session y impute la plus grande taille atteinte par son texte (au plus
+  64 Kio), si bien qu'un texte effacé puis retapé (indicateur de progression `|/-\`) ne coûte rien de plus,
+  et le rend à sa fin ; au-delà, les nouvelles données ne sont plus transcrites (`truncated`).
 
 **Options négociées** : une option est « active » si un côté l'a proposée (`WILL`) et l'autre acceptée
 (`DO`), dans un ordre quelconque. Résumé enregistré : liste des options actives, type de terminal
@@ -258,6 +259,6 @@ aucune session (« Aucune session Telnet »), plage vide (état vide commun « R
 - Limites : une session reprise en cours (sans les invites) n'a pas d'identifiant ; l'écho n'est fusionné que s'il
   suit la frappe dans l'ordre (une frappe anticipée pendant une sortie du serveur peut apparaître deux fois) ;
   les écrans plein écran (éditeurs, `top`) ne sont pas rejoués, seul leur texte reste, séquences retirées ;
-  le budget de transcriptions est par shard (et non global comme les bornes d'ADR-023) : au-delà de 32 Mio
-  de transcriptions en cours dans un shard, quelles sessions sont tronquées dépend du nombre de shards ;
+  au-delà de 64 Mio de transcriptions en cours (tous shards confondus), quelles sessions sont tronquées dépend
+  de l'ordonnancement des shards (comme toute borne d'ADR-023 atteinte) ;
   mots de passe laissés en clair : voir « Mot de passe dans la transcription ».

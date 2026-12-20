@@ -563,7 +563,7 @@ const ORPHANS_SQL: &str = "SELECT ip, traffic FROM network_hosts WHERE mask = ?1
 fn orphan_ips(conn: &Connection, f: &Filter, list: u32) -> Result<Vec<String>> {
     let mut masks = conn.prepare_cached(ORPHAN_MASKS_SQL)?;
     let masks: Vec<u16> = masks
-        .query_map([f.mask], |r| r.get(0))?
+        .query_map([f.mask], |r| r.get::<_, u16>(0))?
         .collect::<rusqlite::Result<_>>()?;
     let mut stmt = conn.prepare_cached(ORPHANS_SQL)?;
     let mut best: Vec<(u64, String)> = Vec::new();

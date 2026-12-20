@@ -7,8 +7,10 @@
 //! dialog (release builds have no console on Windows). Quitting during an import, a folder watch,
 //! a Save PCAP export or a report (window close, or Cmd+Q on macOS) asks for confirmation; at exit the API stops within
 //! [`embedded::STOP_LIMIT`]. A second launch brings the running window to the front and exits
-//! before its own `setup`, so it never recovers the imports of the first. No other window, no
-//! outbound network access.
+//! before its own `setup`, so it never recovers the imports of the first; a launch while the first
+//! instance stops waits for its end first (`lifecycle::wait_for_previous_exit`). A damaged catalog
+//! is offered a rebuild from the session folders (`netsift_api::rebuild_catalog`). No other window,
+//! no outbound network access.
 
 // No console window on Windows release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -18,11 +20,13 @@ mod lifecycle;
 mod paths;
 
 use anyhow::{Context, Result};
-use tauri::{App, AppHandle, ExitRequestApi, Manager, RunEvent, WebviewWindow, WindowEvent};
+use tauri::{AppHandle, ExitRequestApi, Manager, RunEvent, WebviewWindow, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 use crate::embedded::{ApiEndpoint, EmbeddedApi, STOP_LIMIT};
-use crate::lifecycle::{CloseDecision, CloseGate, Foreground, Language, LanguageCell, texts};
+use crate::lifecycle::{
+    CloseDecision, CloseGate, Foreground, Language, LanguageCell, PreviousExit, texts,
+};
 
 /// Label of the only window (`app.windows[0]` of `tauri.conf.json`).
 const MAIN_WINDOW: &str = "main";
@@ -48,7 +52,7 @@ fn set_ui_language(lang: String, language: tauri::State<'_, LanguageCell>) {
     }
 }
 
-fn start(app: &App) -> Result<()> {
+fn start(app: &AppHandle) -> Result<()> {
     let data_dir = paths::data_dir(dirs::data_local_dir())?;
     paths::ensure_data_dir(&data_dir)?;
     for id in netsift_api::recover_interrupted(&data_dir)? {
@@ -90,10 +94,68 @@ fn start(app: &App) -> Result<()> {
         .find(|w| w.label == MAIN_WINDOW)
         .context("no main window in the configuration")?
         .clone();
-    tauri::WebviewWindowBuilder::from_config(app.handle(), &window)?
+    tauri::WebviewWindowBuilder::from_config(app, &window)?
         .build()
         .context("cannot open the main window")?;
     Ok(())
+}
+
+/// Starts the application, or explains why it cannot: a damaged catalog is offered a rebuild.
+fn launch(app: &AppHandle) {
+    if let Err(e) = start(app) {
+        tracing::error!("cannot start: {e:#}");
+        let damaged = e
+            .downcast_ref::<netsift_api::RecoverError>()
+            .is_some_and(netsift_api::RecoverError::is_damaged_catalog);
+        if damaged {
+            ask_repair(app);
+        } else {
+            show_startup_error(app, &e);
+        }
+    }
+}
+
+/// The catalog cannot be read: offer to move it aside and rebuild it from the session folders
+/// (nothing deleted), then start; "Quit" exits (code 1).
+fn ask_repair(app: &AppHandle) {
+    let t = texts(app.state::<LanguageCell>().get());
+    let handle = app.clone();
+    app.dialog()
+        .message(t.repair_body)
+        .title(t.repair_title)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            t.repair_rebuild.to_owned(),
+            t.repair_quit.to_owned(),
+        ))
+        .show(move |rebuild| {
+            if !rebuild {
+                handle.exit(1);
+                return;
+            }
+            let rebuilt = paths::data_dir(dirs::data_local_dir()).and_then(|dir| {
+                netsift_api::rebuild_catalog(&dir).context("cannot rebuild the session list")
+            });
+            match rebuilt {
+                Ok(r) => {
+                    tracing::warn!(
+                        moved_to = %r.moved_to.display(),
+                        sessions = r.sessions.len(),
+                        skipped = r.skipped.len(),
+                        "damaged catalog moved aside and rebuilt from the session folders"
+                    );
+                    // Once only: a failure now is shown as is.
+                    if let Err(e) = start(&handle) {
+                        tracing::error!("cannot start: {e:#}");
+                        show_startup_error(&handle, &e);
+                    }
+                }
+                Err(e) => {
+                    tracing::error!("{e:#}");
+                    show_startup_error(&handle, &e);
+                }
+            }
+        });
 }
 
 /// Native error dialog, then exit (code 1) once dismissed.
@@ -113,7 +175,7 @@ fn on_close_requested(window: &tauri::Window, api: &tauri::CloseRequestApi) {
         return;
     };
     match desktop.close.request(desktop.api.busy()) {
-        CloseDecision::Close => {}
+        CloseDecision::Close => mark_stopping(),
         CloseDecision::Wait => api.prevent_close(),
         CloseDecision::Ask => {
             api.prevent_close();
@@ -132,12 +194,21 @@ fn on_exit_requested(app: &AppHandle, api: &ExitRequestApi) {
         return;
     }
     match desktop.close.request(desktop.api.busy()) {
-        CloseDecision::Close => {}
+        CloseDecision::Close => mark_stopping(),
         CloseDecision::Wait => api.prevent_exit(),
         CloseDecision::Ask => {
             api.prevent_exit();
             ask_quit(app);
         }
+    }
+}
+
+/// Marks the data folder as used by this instance until its API stopped
+/// ([`lifecycle::mark_stopping`]), from the moment it is to quit: a launch meanwhile, while the
+/// window closes or the API stops, waits for the end of this instance instead of quitting.
+fn mark_stopping() {
+    if let Ok(dir) = paths::data_dir(dirs::data_local_dir()) {
+        lifecycle::mark_stopping(&dir);
     }
 }
 
@@ -162,6 +233,7 @@ fn ask_quit(app: &AppHandle) {
         .show(move |quit| {
             handle.state::<Desktop>().close.answer(quit);
             if quit {
+                mark_stopping();
                 handle.exit(0);
             }
         });
@@ -191,6 +263,24 @@ fn main() -> Result<()> {
         )
         .init();
 
+    // A launch while the previous instance stops its API: wait for it, else the single-instance
+    // plugin below would hand over to an instance without window and quit, showing nothing.
+    if let Ok(data_dir) = paths::data_dir(dirs::data_local_dir()) {
+        let waited = lifecycle::wait_for_previous_exit(
+            &data_dir,
+            STOP_LIMIT + std::time::Duration::from_secs(5),
+            STOP_LIMIT + std::time::Duration::from_secs(30),
+            std::time::Duration::from_millis(100),
+        );
+        if waited != PreviousExit::None {
+            tracing::info!(?waited, "previous instance was stopping");
+        }
+        if waited == PreviousExit::Ended {
+            // Its process ends right after removing the mark (and its single-instance lock with it).
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    }
+
     let app = tauri::Builder::default()
         // First plugin: a second launch signals the running instance, then exits during
         // `build`, before `setup` (no `recover_interrupted` on the imports of the first).
@@ -203,10 +293,7 @@ fn main() -> Result<()> {
         .plugin(tauri_plugin_opener::init())
         .manage(LanguageCell::new(Language::from_env()))
         .setup(|app| {
-            if let Err(e) = start(app) {
-                tracing::error!("cannot start: {e:#}");
-                show_startup_error(app.handle(), &e);
-            }
+            launch(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -222,6 +309,12 @@ fn main() -> Result<()> {
         RunEvent::ExitRequested { api, .. } => on_exit_requested(app, &api),
         RunEvent::Exit => {
             if let Some(desktop) = app.try_state::<Desktop>() {
+                // A launch meanwhile waits for the end of this instance instead of quitting (marked
+                // already when the quit was decided; again for an exit that did not ask).
+                let data_dir = paths::data_dir(dirs::data_local_dir()).ok();
+                if let Some(dir) = &data_dir {
+                    lifecycle::mark_stopping(dir);
+                }
                 // Cancels the imports and waits for their writer, within a bound.
                 if desktop.api.stop(STOP_LIMIT) {
                     tracing::info!("API stopped");
@@ -229,6 +322,9 @@ fn main() -> Result<()> {
                     tracing::warn!(
                         "API still busy at exit; interrupted imports are recovered at next start"
                     );
+                }
+                if let Some(dir) = &data_dir {
+                    lifecycle::unmark_stopping(dir);
                 }
             }
         }

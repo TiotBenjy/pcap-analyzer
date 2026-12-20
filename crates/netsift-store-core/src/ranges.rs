@@ -13,12 +13,14 @@
 //! table in the session, so the read queries of the views are unchanged.
 //!
 //! [`RangeCache`] builds the range database at the first request of a range (the request waits for
-//! it, ADR-030), keeps the [`KEEP`] most recently used of a session, lets concurrent requests for a
-//! range wait for one build, and interrupts a build when every request waiting for it is gone.
+//! it, ADR-030), keeps the [`KEEP`] most recently used of a session and, over every session, at most
+//! [`RangeCache::max_total_bytes`] of them on disk (least recently used and unused first), lets
+//! concurrent requests for a range wait for one build, and interrupts a build when every request
+//! waiting for it is gone, or when the server stops ([`RangeCache::shutdown`]).
 //! The file name carries a fingerprint of the session (schema, end-of-import steps, statistics,
 //! version of the build): a migrated session gets new files, the old ones age out of the cache.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -34,6 +36,9 @@ use crate::session::{Session, open_read_only};
 
 /// Range databases kept per session (least recently used evicted).
 pub const KEEP: usize = 4;
+/// Default of [`RangeCache::max_total_bytes`]: 2 GiB over every session (a range of 6 days of the
+/// 5 GB benchmark takes 122 MB).
+pub const DEFAULT_MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Schema name of the session in the connection of a range database.
 pub const ATTACHED: &str = "session";
 /// Builds running at once over all sessions (each holds a page cache and sort files).
@@ -83,6 +88,8 @@ impl CancelFlag {
 pub struct RangeView {
     conn: Connection,
     range: TimeRange,
+    /// Marks the file as in use while the view lives: never evicted meanwhile.
+    _reader: InUse,
 }
 
 impl RangeView {
@@ -96,11 +103,51 @@ impl RangeView {
         self.range
     }
 
-    fn open(file: &Path, session_db: &Path, range: TimeRange) -> Result<Self> {
+    fn open(file: &Path, session_db: &Path, range: TimeRange, reader: InUse) -> Result<Self> {
         let conn = open_read_only(file)?;
         attach(&conn, session_db)?;
-        Ok(Self { conn, range })
+        Ok(Self {
+            conn,
+            range,
+            _reader: reader,
+        })
     }
+}
+
+/// Range databases read now, with their number of readers.
+type UseCounts = Arc<Mutex<HashMap<PathBuf, usize>>>;
+
+/// One reader of a range database ([`RangeView`]), counted until dropped.
+#[derive(Debug)]
+struct InUse {
+    counts: UseCounts,
+    file: PathBuf,
+}
+
+impl InUse {
+    fn new(counts: &UseCounts, file: &Path) -> Self {
+        *lock(counts).entry(file.to_path_buf()).or_default() += 1;
+        Self {
+            counts: Arc::clone(counts),
+            file: file.to_path_buf(),
+        }
+    }
+}
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        let mut counts = lock(&self.counts);
+        if let Some(n) = counts.get_mut(&self.file) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                counts.remove(&self.file);
+            }
+        }
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// True when `conn` reads a range database (its `main` is one).
@@ -238,6 +285,15 @@ impl Gate {
     }
 }
 
+/// Where the range databases of every session are: `<root>/<session>/<sub>` (`sub` empty: the
+/// session directory itself), listed by the eviction so that the total size covers the databases
+/// of earlier runs too.
+#[derive(Debug, Clone)]
+struct Root {
+    root: PathBuf,
+    sub: &'static str,
+}
+
 /// Range databases of the sessions of a process (see the module documentation).
 #[derive(Debug)]
 pub struct RangeCache {
@@ -245,6 +301,18 @@ pub struct RangeCache {
     flights: Mutex<HashMap<PathBuf, Arc<Flight>>>,
     gate: Gate,
     builds: AtomicU64,
+    max_total_bytes: AtomicU64,
+    /// Directories of range databases used by this process.
+    dirs: Mutex<BTreeSet<PathBuf>>,
+    root: Mutex<Option<Root>>,
+    in_use: UseCounts,
+    /// One eviction at a time (each lists every directory).
+    evicting: Mutex<()>,
+    /// Set by [`Self::shutdown`]: builds stop, none starts.
+    stopping: AtomicBool,
+    /// Builds running or waiting for their turn, with the condition of their end.
+    active: Mutex<usize>,
+    idle: Condvar,
 }
 
 impl RangeCache {
@@ -255,12 +323,72 @@ impl RangeCache {
             flights: Mutex::default(),
             gate: Gate::default(),
             builds: AtomicU64::default(),
+            max_total_bytes: AtomicU64::new(DEFAULT_MAX_TOTAL_BYTES),
+            dirs: Mutex::default(),
+            root: Mutex::default(),
+            in_use: UseCounts::default(),
+            evicting: Mutex::default(),
+            stopping: AtomicBool::new(false),
+            active: Mutex::new(0),
+            idle: Condvar::new(),
         }
     }
 
     /// Builds started since the creation of the cache (tests, diagnostics).
     pub fn builds(&self) -> u64 {
         self.builds.load(Ordering::Relaxed)
+    }
+
+    /// Most bytes of range databases kept on disk, every session together, besides [`KEEP`] per
+    /// session ([`DEFAULT_MAX_TOTAL_BYTES`]). Past it, after a build, the least recently used
+    /// databases that no request reads are removed; the database just built is always kept, even
+    /// alone above the bound (its request reads it; it goes at the next eviction once unused).
+    pub fn max_total_bytes(&self) -> u64 {
+        self.max_total_bytes.load(Ordering::Relaxed)
+    }
+
+    pub fn set_max_total_bytes(&self, bytes: u64) {
+        self.max_total_bytes.store(bytes, Ordering::Relaxed);
+    }
+
+    /// Range databases of earlier runs count in [`Self::max_total_bytes`]: they are in
+    /// `<root>/<session>/<sub>` (`sub` empty: the session directory itself).
+    pub fn set_root(&self, root: PathBuf, sub: &'static str) {
+        *lock(&self.root) = Some(Root { root, sub });
+    }
+
+    /// Stops the cache (server shutdown): builds running or waiting for their turn stop as if
+    /// every request had left, and no new one starts ([`StoreError::Cancelled`]). Then wait for
+    /// them with [`Self::wait_idle`] before removing their directory.
+    pub fn shutdown(&self) {
+        self.stopping.store(true, Ordering::Release);
+    }
+
+    fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::Acquire)
+    }
+
+    /// Builds running or waiting for their turn.
+    pub fn active_builds(&self) -> usize {
+        *lock(&self.active)
+    }
+
+    /// Waits at most `limit` for every build to end; true when none runs any more.
+    pub fn wait_idle(&self, limit: Duration) -> bool {
+        let deadline = std::time::Instant::now() + limit;
+        let mut active = lock(&self.active);
+        while *active > 0 {
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            active = self
+                .idle
+                .wait_timeout(active, deadline - now)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        true
     }
 
     /// The range database of `range` over `session`, from `dir` (one directory per session),
@@ -278,12 +406,15 @@ impl RangeCache {
         let range = bounded(conn, range)?;
         let file = dir.join(file_name(range, fingerprint(conn, self.builder.version)?));
         let session_db = session.db_path();
+        lock(&self.dirs).insert(dir.to_path_buf());
         for _ in 0..MAX_ATTEMPTS {
-            if cancel.is_cancelled() {
+            if cancel.is_cancelled() || self.is_stopping() {
                 return Err(StoreError::Cancelled);
             }
             if file.is_file() {
-                match RangeView::open(&file, &session_db, range) {
+                // Counted before the opening: an eviction meanwhile leaves it.
+                let reader = InUse::new(&self.in_use, &file);
+                match RangeView::open(&file, &session_db, range, reader) {
                     Ok(view) => {
                         touch(&file);
                         return Ok(view);
@@ -307,12 +438,20 @@ impl RangeCache {
                 };
                 let result = self.build(&session_db, dir, &file, range, &flight);
                 guard.outcome = Some(match &result {
-                    Ok(()) => Outcome::Ready,
+                    Ok(_) => Outcome::Ready,
                     Err(StoreError::Cancelled) => Outcome::Cancelled,
                     Err(e) => Outcome::Failed(e.to_string()),
                 });
                 drop(guard);
-                result?;
+                // Counted as read since before it was published: the eviction of a concurrent build
+                // under a tight bound never takes it from its builder.
+                let reader = result?;
+                match RangeView::open(&file, &session_db, range, reader) {
+                    Ok(view) => return Ok(view),
+                    Err(e) if file.is_file() => return Err(e),
+                    // Removed meanwhile (another process on the same data folder): again.
+                    Err(_) => {}
+                }
             } else {
                 match flight.wait(cancel) {
                     // Ready: open it; cancelled while this caller still waits: build it again.
@@ -356,9 +495,14 @@ impl RangeCache {
         file: &Path,
         range: TimeRange,
         flight: &Flight,
-    ) -> Result<()> {
-        let abandoned = || flight.abandoned();
+    ) -> Result<InUse> {
+        let _active = Active::new(self);
+        let abandoned = || self.is_stopping() || flight.abandoned();
         let _slot = self.gate.enter(&abandoned)?;
+        // Abandoned while it waited for its turn (a slot freed by a shutdown, for example).
+        if abandoned() {
+            return Err(StoreError::Cancelled);
+        }
         self.builds.fetch_add(1, Ordering::Relaxed);
         // Never `create_dir_all`: a session deleted meanwhile must not get its directory back.
         match std::fs::create_dir(dir) {
@@ -373,14 +517,16 @@ impl RangeCache {
         let started = std::time::Instant::now();
         match (self.builder.build)(session_db, &partial, range, &abandoned) {
             Ok(()) => {
+                // In use before it is visible: no eviction can remove it before its builder reads it.
+                let reader = InUse::new(&self.in_use, file);
                 std::fs::rename(&partial, file).map_err(|e| StoreError::io(file, e))?;
                 tracing::debug!(
                     file = %file.display(),
                     elapsed_ms = started.elapsed().as_millis(),
                     "range database built"
                 );
-                Self::evict(dir);
-                Ok(())
+                self.evict(dir, file);
+                Ok(reader)
             }
             Err(e) => {
                 let _ = std::fs::remove_file(&partial);
@@ -389,23 +535,69 @@ impl RangeCache {
         }
     }
 
-    /// Keeps the [`KEEP`] most recently used range databases of `dir`; removes partial files of
-    /// builds that are not running (an interrupted process). Best effort: a file still open
-    /// elsewhere (Windows) stays until the next eviction.
-    fn evict(dir: &Path) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
+    /// Keeps the [`KEEP`] most recently used range databases of `dir`, then at most
+    /// [`Self::max_total_bytes`] over every directory known (least recently used first, never a
+    /// database read now nor `kept`, the one just built); removes partial files of builds that
+    /// are not running (an interrupted process). Best effort: a file still open elsewhere
+    /// (Windows) stays until the next eviction.
+    fn evict(&self, dir: &Path, kept: &Path) {
+        let _one = lock(&self.evicting);
+        let mut ready = Self::evict_dir(dir);
+        let mut dirs: BTreeSet<PathBuf> = lock(&self.dirs).clone();
+        if let Some(Root { root, sub }) = lock(&self.root).clone()
+            && let Ok(entries) = std::fs::read_dir(&root)
+        {
+            for entry in entries.flatten() {
+                if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                    dirs.insert(entry.path().join(sub));
+                }
+            }
+        }
+        dirs.remove(dir);
+        for other in &dirs {
+            ready.extend(list_ready(other));
+        }
+        let mut total: u64 = ready.iter().map(|r| r.size).sum();
+        let max = self.max_total_bytes();
+        if total <= max {
             return;
+        }
+        // Least recently used first.
+        ready.sort_by(|a, b| a.used.cmp(&b.used).then_with(|| a.path.cmp(&b.path)));
+        let in_use = lock(&self.in_use).clone();
+        for r in ready {
+            if total <= max {
+                break;
+            }
+            if r.path == kept || in_use.contains_key(&r.path) {
+                continue;
+            }
+            if std::fs::remove_file(&r.path).is_ok() {
+                total = total.saturating_sub(r.size);
+            }
+        }
+        if total > max {
+            tracing::info!(
+                total_bytes = total,
+                max_bytes = max,
+                "range databases above their bound: the others are in use"
+            );
+        }
+    }
+
+    /// [`KEEP`] per session and stale partial files in `dir`; returns the databases left.
+    fn evict_dir(dir: &Path) -> Vec<Ready> {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
         };
-        let mut ready: Vec<(SystemTime, PathBuf)> = Vec::new();
+        let mut ready: Vec<Ready> = Vec::new();
         for entry in entries.flatten() {
             let path = entry.path();
             match path.extension().and_then(|e| e.to_str()) {
                 Some(EXTENSION) => {
-                    let used = entry
-                        .metadata()
-                        .and_then(|m| m.modified())
-                        .unwrap_or(SystemTime::UNIX_EPOCH);
-                    ready.push((used, path));
+                    if let Some(r) = Ready::of(&entry) {
+                        ready.push(r);
+                    }
                 }
                 // Left by a process stopped during a build: only once stale, since a partial file
                 // of a running build (this process or another) is written continuously.
@@ -422,10 +614,65 @@ impl RangeCache {
                 _ => {}
             }
         }
-        ready.sort_by(|a, b| b.cmp(a));
-        for (_, path) in ready.into_iter().skip(KEEP) {
-            let _ = std::fs::remove_file(path);
+        ready.sort_by_key(|r| std::cmp::Reverse(r.used));
+        let mut kept = Vec::new();
+        for (i, r) in ready.into_iter().enumerate() {
+            if i < KEEP {
+                kept.push(r);
+            } else {
+                let _ = std::fs::remove_file(&r.path);
+            }
         }
+        kept
+    }
+}
+
+/// A published range database found by an eviction.
+#[derive(Debug)]
+struct Ready {
+    used: SystemTime,
+    size: u64,
+    path: PathBuf,
+}
+
+impl Ready {
+    fn of(entry: &std::fs::DirEntry) -> Option<Self> {
+        let meta = entry.metadata().ok()?;
+        meta.is_file().then(|| Self {
+            used: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+            size: meta.len(),
+            path: entry.path(),
+        })
+    }
+}
+
+/// The range databases of `dir` (none when it cannot be listed).
+fn list_ready(dir: &Path) -> Vec<Ready> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some(EXTENSION))
+        .filter_map(|e| Ready::of(&e))
+        .collect()
+}
+
+/// One build counted in [`RangeCache::active_builds`] until dropped.
+struct Active<'a>(&'a RangeCache);
+
+impl<'a> Active<'a> {
+    fn new(cache: &'a RangeCache) -> Self {
+        *lock(&cache.active) += 1;
+        Self(cache)
+    }
+}
+
+impl Drop for Active<'_> {
+    fn drop(&mut self) {
+        let mut active = lock(&self.0.active);
+        *active = active.saturating_sub(1);
+        self.0.idle.notify_all();
     }
 }
 

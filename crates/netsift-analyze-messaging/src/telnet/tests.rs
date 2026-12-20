@@ -235,8 +235,10 @@ fn shard_budget_truncates_new_transcripts() {
         "fake",
         "user-fixture",
     );
-    let mut analyzer = TelnetAnalyzer::new(&MessagingConfig::default());
-    analyzer.budget = 40;
+    let mut config = MessagingConfig::default();
+    config.telnet.max_transcript_bytes = 40;
+    config.telnet.for_import(1);
+    let mut analyzer = TelnetAnalyzer::new(&config);
     let out = run(&mut analyzer, sc.packets());
     let session = out
         .iter()
@@ -248,7 +250,80 @@ fn shard_budget_truncates_new_transcripts() {
     assert!(session.truncated);
     assert_eq!(session.transcript_bytes, 40);
     // The budget is given back at the end of the flow.
-    assert_eq!(analyzer.budget, 40);
+    assert_eq!(config.telnet.budget.remaining(), 40);
+    assert_eq!(analyzer.pool.held(), 0);
+}
+
+#[test]
+fn the_transcript_budget_is_shared_by_every_shard() {
+    let mut sc = Scenario::new();
+    fx::unix_login(
+        &mut sc,
+        telnet_hosts::workstation(),
+        telnet_hosts::unix_server(),
+        "fake",
+        "user-fixture",
+    );
+    let single = records(&sc).0.remove(0).transcript_bytes;
+    // Room for two transcripts and a half: with four shards each holding one session open at
+    // once, the sessions in progress never hold more, whatever the number of shards.
+    let total = usize::try_from(single).unwrap() * 5 / 2;
+    let mut config = MessagingConfig::default();
+    config.telnet.max_transcript_bytes = total;
+    config.for_import(4);
+    let budget = std::sync::Arc::clone(&config.telnet.budget);
+    let mut analyzers: Vec<TelnetAnalyzer> = (0..4).map(|_| TelnetAnalyzer::new(&config)).collect();
+    let mut shards: Vec<&mut dyn crate::analyzer::Analyzer<MessagingRecord>> = analyzers
+        .iter_mut()
+        .map(|a| a as &mut dyn crate::analyzer::Analyzer<MessagingRecord>)
+        .collect();
+    let mut lowest = total;
+    let outs = crate::testutil::run_shards(&mut shards, sc.packets(), |_| {
+        lowest = lowest.min(budget.remaining());
+    });
+    assert_eq!(lowest, 0, "the shared budget was used up");
+    let sessions: Vec<&TelnetSession> = outs
+        .iter()
+        .flatten()
+        .filter_map(|r| match r {
+            MessagingRecord::Telnet(s) => Some(&**s),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sessions.len(), 4);
+    let kept: u64 = sessions.iter().map(|s| s.transcript_bytes).sum();
+    assert!(kept <= total as u64, "never more than the bound: {kept}");
+    assert!(sessions.iter().any(|s| s.truncated));
+    // Everything is given back at the end of the flows.
+    assert_eq!(budget.remaining(), total);
+}
+
+#[test]
+fn one_shard_may_use_the_whole_transcript_budget() {
+    // A shard is not limited to a share of the bound: alone, it keeps every transcript that fits.
+    let mut sc = Scenario::new();
+    fx::unix_login(
+        &mut sc,
+        telnet_hosts::workstation(),
+        telnet_hosts::unix_server(),
+        "fake",
+        "user-fixture",
+    );
+    let single = records(&sc).0.remove(0).transcript_bytes;
+    let mut config = MessagingConfig::default();
+    config.telnet.max_transcript_bytes = usize::try_from(single).unwrap();
+    config.for_import(16);
+    let mut analyzer = TelnetAnalyzer::new(&config);
+    let out = run(&mut analyzer, sc.packets());
+    let session = out
+        .iter()
+        .find_map(|r| match r {
+            MessagingRecord::Telnet(s) => Some(s),
+            _ => None,
+        })
+        .unwrap();
+    assert!(!session.truncated);
+    assert_eq!(session.transcript_bytes, single);
 }
 
 /// Runs `packets` and returns the session and its credentials.
@@ -531,6 +606,25 @@ fn drive(segments: &[(bool, u64, &[u8])]) -> (TelnetSession, Vec<Credential>) {
         }
     }
     (session.unwrap(), creds)
+}
+
+/// A client control character is written on two bytes (`^C`): a segment of one key reserves
+/// enough of the budget for it, whatever is left in the budget shared by the shards.
+#[test]
+fn a_control_key_alone_in_its_segment_is_written_whole() {
+    let (alone, _) = drive(&[(false, 0, b"$ "), (true, 0, b"\x03"), (true, 0, b"\r\n")]);
+    assert!(!alone.truncated);
+    assert_eq!(visible(&alone), "$ ^C\n");
+    let (typed, _) = drive(&[
+        (false, 0, b"$ "),
+        (true, 0, b"l"),
+        (true, 0, b"s"),
+        (true, 0, b"\x03"),
+        (true, 0, b"ls\x03"),
+        (true, 0, b"\x03\x03"),
+    ]);
+    assert!(!typed.truncated);
+    assert_eq!(visible(&typed), "$ ls^Cls^C^C^C");
 }
 
 #[test]

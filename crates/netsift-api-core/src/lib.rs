@@ -101,12 +101,23 @@ impl AppState {
     /// The state of `config`, over the store assembled in `store` (`&netsift_store::ASSEMBLY`).
     pub fn new(config: ApiConfig, store: &'static netsift_store_core::Assembly) -> Self {
         let roots = fs::canonical_roots(&config.captures_roots);
+        let ranges = netsift_store_core::ranges::RangeCache::new(store.ranges);
+        if !config.read_only {
+            // The range databases of earlier runs count in the bound on their total size (a
+            // read-only server writes only in its own directory, every one of them used by it).
+            ranges.set_root(
+                config
+                    .data_dir
+                    .join(netsift_store_core::catalog::SESSIONS_DIR),
+                range::RANGES_DIR,
+            );
+        }
         Self {
             config,
             roots,
             catalog: Mutex::new(None),
             store,
-            ranges: netsift_store_core::ranges::RangeCache::new(store.ranges),
+            ranges,
             range_scratch: Mutex::new(None),
             shutdown: watch::Sender::new(false),
         }
@@ -179,7 +190,9 @@ impl AppState {
     }
 
     /// Removes the directory of the range databases of a read-only server (end of the server:
-    /// the state may outlive it, held by a background thread).
+    /// the state may outlive it, held by a background thread). Call it once the builds stopped
+    /// ([`Self::wait_range_builds`]): a build still writing there would fail, or keep the
+    /// directory (Windows).
     pub fn remove_range_scratch(&self) {
         let dir = self
             .range_scratch
@@ -193,10 +206,26 @@ impl AppState {
         }
     }
 
-    /// Starts the shutdown: ends the SSE streams and the tasks waiting on [`Self::shutdown_signal`].
-    /// The server also cancels its imports and exports (`netsift-api`).
+    /// Starts the shutdown: ends the SSE streams and the tasks waiting on [`Self::shutdown_signal`],
+    /// stops the builds of range databases (running or waiting for their turn) and refuses new
+    /// ones. The server also cancels its imports and exports (`netsift-api`).
     pub fn signal_shutdown(&self) {
         self.shutdown.send_replace(true);
+        self.ranges.shutdown();
+    }
+
+    /// Waits at most `limit` for the builds of range databases to end after
+    /// [`Self::signal_shutdown`] (they stop within a few tens of milliseconds, between two
+    /// statements or at the next check of their build). True when none runs any more.
+    pub async fn wait_range_builds(&self, limit: std::time::Duration) -> bool {
+        let deadline = tokio::time::Instant::now() + limit;
+        while self.ranges.active_builds() > 0 {
+            if tokio::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(netsift_store_core::ranges::POLL).await;
+        }
+        true
     }
 }
 

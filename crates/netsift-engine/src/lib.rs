@@ -40,6 +40,7 @@ pub use export::{
     plan_export,
 };
 pub use ingest::{INTERRUPTED_DETAIL, IngestReport, ingest, ingest_files, recover_interrupted};
+pub use netsift_capture::path::canonicalize as canonical_path;
 pub use options::{CancelToken, IngestOptions, MAX_SHARDS, Phase, Progress, default_shards};
 pub use pipeline::ANALYZER_PANICKED;
 pub use plan::{GroupSelection, GroupSummary, InputPlan, kind_name, plan_files, plan_input};

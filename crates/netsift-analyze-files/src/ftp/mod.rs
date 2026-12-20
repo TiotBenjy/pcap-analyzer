@@ -17,9 +17,8 @@ pub mod text;
 
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-use netsift_analyze_core::bounds::shard_share;
+use netsift_analyze_core::bounds::SharedBudget;
 use netsift_flow::{Endpoint, FlowId};
 
 pub use analyzer::FtpAnalyzer;
@@ -32,37 +31,7 @@ pub const FTP_PORT: u16 = 21;
 /// Bytes of data connections held in memory by every shard together, shared by the analyzer
 /// instances of one import (the engine gives each import a fresh one, see
 /// [`FtpConfig::with_fresh_budget`]).
-#[derive(Debug)]
-pub struct RetentionBudget {
-    remaining: AtomicUsize,
-}
-
-impl RetentionBudget {
-    pub fn new(bytes: usize) -> Self {
-        Self {
-            remaining: AtomicUsize::new(bytes),
-        }
-    }
-
-    /// Takes `n` bytes; false (nothing taken) when fewer remain.
-    pub fn take(&self, n: usize) -> bool {
-        self.remaining
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |r| r.checked_sub(n))
-            .is_ok()
-    }
-
-    pub fn give_back(&self, n: usize) {
-        self.remaining.fetch_add(n, Ordering::AcqRel);
-    }
-
-    /// Bytes still available.
-    pub fn remaining(&self) -> usize {
-        self.remaining.load(Ordering::Acquire)
-    }
-}
-
-/// Smallest per-shard number of control sessions and data connections followed at a time.
-const MIN_FLOWS: usize = 16;
+pub type RetentionBudget = SharedBudget;
 
 /// Settings of the `ftp` analyzer.
 #[derive(Debug, Clone)]
@@ -72,45 +41,53 @@ pub struct FtpConfig {
     pub max_retained_bytes: usize,
     /// Largest file stored as an object (64 MiB, `docs/ARCHITECTURE.md`).
     pub object_max_bytes: usize,
-    /// Control sessions followed at a time; new ones are ignored beyond. One analyzer instance
-    /// applies it as is; the engine gives each shard its share (at least 16), so the memory of
-    /// these states (a few tens of KiB each at worst) does not grow with the number of cores.
+    /// Control sessions followed at a time, all shards together ([`Self::controls`]); new ones
+    /// are ignored beyond. The memory of these states (a few tens of KiB each at worst) does not
+    /// grow with the number of cores, and one busy pair of addresses (all on one shard) may use
+    /// the whole bound.
     pub max_controls: usize,
-    /// Data connections followed at a time (shared by the shards like [`Self::max_controls`]);
-    /// new ones are not paired beyond.
+    /// Data connections followed at a time, all shards together ([`Self::data_flows`]); new
+    /// ones are not paired beyond.
     pub max_data_flows: usize,
     /// Budget of [`Self::max_retained_bytes`] shared by the shards.
     pub budget: Arc<RetentionBudget>,
+    /// Budget of [`Self::max_controls`] shared by the shards.
+    pub controls: Arc<SharedBudget>,
+    /// Budget of [`Self::max_data_flows`] shared by the shards.
+    pub data_flows: Arc<SharedBudget>,
 }
 
 impl Default for FtpConfig {
     fn default() -> Self {
-        let max_retained_bytes = 128 * 1024 * 1024;
+        let (max_retained_bytes, max_controls, max_data_flows) = (128 * 1024 * 1024, 4096, 1024);
         Self {
             max_retained_bytes,
             object_max_bytes: 64 * 1024 * 1024,
-            max_controls: 4096,
-            max_data_flows: 1024,
-            budget: Arc::new(RetentionBudget::new(max_retained_bytes)),
+            max_controls,
+            max_data_flows,
+            budget: SharedBudget::shared(max_retained_bytes),
+            controls: SharedBudget::shared(max_controls),
+            data_flows: SharedBudget::shared(max_data_flows),
         }
     }
 }
 
 impl FtpConfig {
-    /// The same settings with a new budget of [`Self::max_retained_bytes`] (one per import).
+    /// The same settings with new budgets of [`Self::max_retained_bytes`], [`Self::max_controls`]
+    /// and [`Self::max_data_flows`] (one per import).
     #[must_use]
     pub fn with_fresh_budget(mut self) -> Self {
-        self.budget = Arc::new(RetentionBudget::new(self.max_retained_bytes));
+        self.budget = SharedBudget::shared(self.max_retained_bytes);
+        self.controls = SharedBudget::shared(self.max_controls);
+        self.data_flows = SharedBudget::shared(self.max_data_flows);
         self
     }
 
-    /// Prepares one import by `shards` shards (see `AnalyzerConfig::for_import`): the data
-    /// budget is shared by the shards, a fresh one per import (ADR-032); the bounds on followed
-    /// sessions and data connections are global and each shard gets its share.
-    pub fn for_import(&mut self, shards: usize) {
-        self.budget = Arc::new(RetentionBudget::new(self.max_retained_bytes));
-        self.max_controls = shard_share(self.max_controls, shards, MIN_FLOWS);
-        self.max_data_flows = shard_share(self.max_data_flows, shards, MIN_FLOWS);
+    /// Prepares one import (see `AnalyzerConfig::for_import`): the data budget and the bounds
+    /// on followed sessions and data connections are shared by the shards, fresh ones per import
+    /// (ADR-032, ADR-023), whatever their number.
+    pub fn for_import(&mut self, _shards: usize) {
+        *self = self.clone().with_fresh_budget();
     }
 }
 

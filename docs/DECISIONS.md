@@ -216,14 +216,39 @@ acceptée : la remplacer par une nouvelle qui la référence.
     commande `set_ui_language`. Le dialogue est natif et non dans l'UI, pour qu'une webview figée
     n'empêche jamais de quitter ;
   - arrêt à `RunEvent::Exit` : signal d'arrêt de l'API, puis attente bornée par `STOP_LIMIT`
-    (`SHUTDOWN_GRACE` + `IMPORT_GRACE` + 2 s). Les imports annulés passent `incomplete`. Au-delà du délai,
-    le processus quitte et la session restée `importing` est récupérée au démarrage suivant ;
+    (`SHUTDOWN_GRACE` + `IMPORT_GRACE` + `RANGE_GRACE` + 2 s, soit 16 s). Les imports annulés passent `incomplete`. Au-delà
+    du délai, le processus quitte et la session restée `importing` est récupérée au démarrage suivant (vérifié
+    en P7.4 et gardé : la marquer `incomplete` à la sortie écrirait dans le catalogue pendant que le writer de
+    l'import écrit encore la session, et la fin d'un ajout interrompu, `append::end`, demande la session
+    fermée ; `recover_interrupted` fait les deux avant que l'API serve, au lancement suivant). Les
+    constructions de bases de plages en cours ou en file sont interrompues par le même signal (ADR-030) ;
+  - lancement pendant l'arrêt (P7.4) : dès que la fermeture est décidée (fenêtre fermée sans confirmation à
+    demander, « Quitter » confirmé, demande de sortie acceptée), l'instance écrit le fichier vide
+    `<données>/desktop-stopping`, et le supprime une fois l'API arrêtée. Un lancement qui trouve ce fichier attend sa disparition
+    (au plus `STOP_LIMIT` + 5 s, puis 0,5 s pour la fin du processus) avant le plugin d'instance unique, qui
+    sinon passerait la main à une instance sans fenêtre et quitterait sans rien montrer ; un fichier plus
+    vieux que `STOP_LIMIT` + 30 s (instance tuée pendant l'arrêt) est ignoré et supprimé ;
+  - catalogue endommagé (P7.4) : si `recover_interrupted` échoue parce que `catalog.db` n'est pas un
+    catalogue lisible (`SQLITE_CORRUPT`, `SQLITE_NOTADB`, autre base : `catalog_repair::is_damaged`), un dialogue
+    natif propose « Reconstruire la liste » ou « Quitter ». La reconstruction (`netsift_api::rebuild_catalog`)
+    construit d'abord un catalogue neuf dans `<données>/catalog.rebuild/` en y inscrivant chaque dossier
+    `sessions/<id>/` sous son identifiant, d'après le `meta` de sa
+    base, lue seulement : nom par défaut de l'import (étiquette du groupe, sinon nom de la source), source,
+    état ; une session sans fin d'import enregistrée ou avec un ajout en cours revient `importing` et
+    `recover_interrupted` la marque `incomplete` juste après. Perdus : noms donnés par l'utilisateur, sources
+    des ajouts, texte de l'état. Un dossier dont la base est illisible est laissé tel quel et journalisé.
+    Ensuite seulement, le catalogue endommagé et ses `-wal` / `-shm` (ceux-ci d'abord) sont renommés en
+    `catalog.db.damaged-<secondes>` (jamais supprimés) et le neuf prend sa place : une reconstruction qui échoue
+    laisse le catalogue endommagé en place, jamais un catalogue partiel pris pour sain ; une reconstruction
+    arrêtée entre les deux renommages est terminée à l'ouverture suivante du catalogue (`Catalog::open` met en
+    place `catalog.rebuild/catalog.db` s'il est sain et que `catalog.db` manque). Une
+    erreur d'E/S (droits, disque plein) n'est pas proposée à la reconstruction ;
   - GeoIP : la copie de `<données>/geoip/` est prioritaire (mise à jour sans réinstaller), sinon la base du
     bundle (`bundle.resources` -> `geoip/`). `release.yml` la télécharge (`scripts/ci/geoip.sh`, mois
     courant ou précédent) et échoue sans base valide : une release ne part jamais sans base. L'état est exposé par `GET /server-info` (`geoip.status`
     `available|missing|invalid`, `built_at_us`), qui est authentifié et décrit déjà la configuration du
     serveur. `/health` reste une sonde de vivacité sans E/S et sans authentification. Le fichier n'est
-    rouvert que si sa taille ou sa date change ;
+    rouvert que si sa taille, sa date, son inode ou l'empreinte de ses extrémités change (ADR-015) ;
   - capabilities : `dialog:allow-open` et `opener:allow-open-path`, ce dernier limité à
     `$LOCALDATA/NetSift/exports`. `core:default` est retiré : l'UI n'appelle que ses propres commandes ;
   - `allow_any_path: true`, car les chemins viennent du dialogue natif. `max_imports` vaut 1 jusqu'à
@@ -391,7 +416,11 @@ acceptée : la remplacer par une nouvelle qui la référence.
   - rechargement à chaud : l'API garde la base chargée (`Arc<GeoDb>`) et la remplace après une
     installation ; chaque import reçoit au démarrage la base du moment (`AnalyzerConfig::geo`) et la
     garde jusqu'à sa fin. Un fichier remplacé hors de l'application est détecté par taille, date de
-    modification et inode (Unix) ;
+    modification, inode (Unix) et, depuis P7.4, une empreinte bornée de son contenu (64 Kio au début et à la fin,
+    où sont les métadonnées d'une base MaxMind) : sous Windows (pas d'inode en `std` stable) comme pour un
+    fichier réécrit sur place, un remplacement de même taille et de même date est vu. Une coupure en cours de
+    corps d'un téléchargement échoue comme un autre échec de transfert (`geoip-download-failed`, ancienne
+    base intacte, aucun fichier temporaire) ;
   - une seule mise à jour à la fois (409 `geoip-update-running`), routes refusées en `--read-only`,
     erreurs `problem+json` sans chemin ni détail interne (`geoip-download-failed`, `geoip-invalid`,
     `geoip-too-large`), progression par `GET /api/v1/geoip/update`.
@@ -875,7 +904,12 @@ acceptée : la remplacer par une nouvelle qui la référence.
     tampons TCP hors ordre de toutes les connexions (256 Mio, `FlowConfig::max_buffered_bytes`, au
     moins `max_stream_buffer` par shard pour qu'un flux puisse toujours utiliser sa propre borne) sont
     partagés entre les shards par le moteur, comme `max_flows` : le total ne croît plus avec le nombre
-    de cœurs, le résultat ne dépend du nombre de shards que lorsqu'une borne est atteinte ;
+    de cœurs, le résultat ne dépend du nombre de shards que lorsqu'une borne est atteinte. Deux formes dans
+    `netsift_analyze_core::bounds` : une part fixe par shard (`shard_share`) ou un compteur atomique commun
+    (`SharedBudget`, recréé à chaque import par le `for_import` du groupe, rendu par `Lease` à la fin de ce
+    qu'il borne). Le compteur commun sert quand le trafic se concentre dans un shard (tous les flux d'une
+    paire d'adresses y vont) : budgets de 128 Mio des données FTP et SMB, sessions et flux de données FTP suivis
+    (4 096 et 1 024), transcriptions Telnet en cours (64 Mio, P7.4 : auparavant 32 Mio par shard) ;
   - les analyseurs `core`, `connections` et `ports` vident leurs agrégats toutes les heures de temps
     paquet (au lieu de chaque minute) ; la mémoire reste bornée par `max_pending`.
 - Conséquences :
@@ -1198,7 +1232,10 @@ acceptée : la remplacer par une nouvelle qui la référence.
   `GROUP BY` SQL coûtait 8 s à 6 jours ; mémoire bornée par passes, catégories et ports lus par clé
   primaire). Les compteurs de modules des vues agrégées sont servis par une route à part,
   `GET /sessions/{id}/modules`, qui attend la base ; `/summary` ne l'attend jamais (compteurs `pending`) et
-  garde ses temps de P5.2a à chaque zoom. Un test compare, sur des sessions importées, la base d'une plage
+  garde ses temps de P5.2a à chaque zoom. Depuis P7.4, une borne globale (2 Gio par défaut, configurable) limite
+  la taille totale des bases de toutes les sessions (les moins récemment utilisées et non lues d'abord, la base
+  qui vient d'être construite toujours gardée), et l'arrêt du serveur interrompt les constructions en cours ou en
+  file puis attend leur fin avant de supprimer le dossier temporaire d'un serveur `--read-only`. Un test compare, sur des sessions importées, la base d'une plage
   couvrante et la session table par table. Suivi : construire les tables du graphe seulement à la première
   requête Network (non retenu en l'état : le fichier publié est immuable). Mesures : `docs/perf/time-filter.md`,
   « Filtre temporel (P5.2b) ».
@@ -1290,8 +1327,9 @@ acceptée : la remplacer par une nouvelle qui la référence.
   - **déterminisme** : les flux d'une paire arrivent au même shard dans le même ordre pour 1 à N shards et
     tout découpage en chunks (test d'équivalence fichier unique et chunks, 1, 4 et 7 shards). Le résultat
     ne dépend du nombre de shards ou de l'ordonnancement que lorsqu'une borne est atteinte : sessions et flux
-    de données suivis (4 096 et 1 024 au total, partagés entre les shards comme les bornes HTTP, au moins 16
-    par shard), budget mémoire partagé épuisé (comme le budget des blobs) ;
+    de données suivis (4 096 et 1 024 au total, compteurs atomiques partagés par les shards depuis P7.4 : une
+    paire très chargée, toute dans un shard, peut utiliser toute la borne au lieu d'une part par shard), budget
+    mémoire partagé épuisé (comme le budget des blobs) ;
   - FTPS implicite (990) et contrôle après `AUTH TLS` : chiffrés, non analysés (la note « suite chiffrée »
     l'indique) ; leurs flux de données ne sont pas associés.
 
@@ -2778,7 +2816,23 @@ acceptée : la remplacer par une nouvelle qui la référence.
     progression reproduit à l'identique. `full_scan` de l'inventaire les prévoit avant l'import ;
   - **lecture compressée** : seul le mot `0` termine une trame LZ4 (`0x80000000` est un bloc vide stocké,
     comme dans `lz4frame.c`) ; après une trame ignorable, seule une trame zstd ou LZ4 est acceptée ; la
-    taille de contenu déclarée d'une trame zstd est comparée aux octets décodés même sans somme de contrôle.
+    taille de contenu déclarée d'une trame zstd est comparée aux octets décodés même sans somme de contrôle ;
+  - **chemins Windows** (P7.4, `netsift_capture::path`) : partages UNC (`\\serveur\partage\...`) et chemins
+    verbatim (`\\?\C:\...`, `\\?\UNC\...`) acceptés pour l'import, l'ajout, la surveillance et la destination
+    d'une mise à jour ; un chemin de périphérique (`\\.\`, `//./`, `\??\`, tout chemin verbatim autre qu'un
+    lecteur, un partage ou un volume, comme `\\?\NUL` ou `\\?\GLOBALROOT\`, ou un chemin simple dont un
+    composant est un nom réservé, comme `C:\caps\COM1.pcap`) est refusé (400) par l'API avant toute ouverture
+    (un tube ou un port peut bloquer). Sous Windows, l'inventaire et la surveillance d'un dossier ignorent de
+    même une entrée au nom réservé (créée sur un partage depuis un autre système), avec une erreur de parcours
+    pour l'inventaire. La forme canonique gardée et
+    affichée (sources du catalogue, chemins des chunks, dossier surveillé) perd le préfixe verbatim que
+    `std::fs::canonicalize` ajoute sous Windows quand la forme simple désigne le même fichier (ni `.` ou `..`,
+    ni nom réservé comme `CON` ou `NUL.txt`, ni point ou espace final, ni caractère interdit, au plus 259
+    octets) ; sinon elle reste verbatim. Le confinement des liens au dossier compare les formes verbatim des
+    deux côtés, composant par composant : une forme simple et une forme verbatim d'un même
+    dossier sont égales ; la casse compte, sauf pour le lecteur, le serveur et le partage. Règles appliquées au texte, testées sur toutes les plateformes ; la cible Windows
+    n'est pas installée dans l'image de développement : le job `windows-check` de `ci.yml` compile et passe
+    clippy sous Windows (les tests ne tournent que sous Linux).
 - Conséquences : rupture de l'API HTTP, le champ `ChunkInfo.compressed` (booléen) disparaît au profit de
   `ChunkInfo.codec` (`"none" | "gzip" | "zstd" | "lz4" | null`) ; un client qui lisait `compressed` lit
   `codec !== null && codec !== "none"`. Le schéma gagne une colonne ;

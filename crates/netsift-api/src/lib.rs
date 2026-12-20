@@ -47,6 +47,10 @@ pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 /// and mark their session `incomplete`. Past it, the session stays `importing` and is recovered
 /// as `incomplete` by `netsift_engine::recover_interrupted` at the next start.
 pub const IMPORT_GRACE: Duration = Duration::from_secs(10);
+/// Then the builds of range databases (stopped with the imports, they end within tens of
+/// milliseconds) get this long to remove their partial files, before the directory of a
+/// read-only server goes.
+pub const RANGE_GRACE: Duration = Duration::from_secs(1);
 
 /// State of the server: the shared state (to which it dereferences), the online features, and
 /// the imports and exports of this crate.
@@ -202,6 +206,14 @@ impl Server {
         self
     }
 
+    /// Most bytes of range databases (time filter of the aggregated views, ADR-030) kept on disk,
+    /// every session together ([`netsift_store::ranges::DEFAULT_MAX_TOTAL_BYTES`] by default).
+    #[must_use]
+    pub fn with_range_cache_bytes(self, bytes: u64) -> Self {
+        self.state.ranges.set_max_total_bytes(bytes);
+        self
+    }
+
     /// Read-only view of the server state, usable from any thread.
     pub fn monitor(&self) -> ServerMonitor {
         ServerMonitor(Arc::downgrade(&self.state))
@@ -258,6 +270,24 @@ pub enum RecoverError {
     Catalog { path: PathBuf, source: StoreError },
     #[error("cannot recover the interrupted imports: {0}")]
     Engine(#[from] netsift_engine::EngineError),
+}
+
+impl RecoverError {
+    /// The catalog file is damaged (not a usable catalog): [`rebuild_catalog`] can replace it.
+    pub fn is_damaged_catalog(&self) -> bool {
+        matches!(self, Self::Catalog { source, .. } if netsift_store::catalog_repair::is_damaged(source))
+    }
+}
+
+/// What [`rebuild_catalog`] did.
+pub use netsift_store::catalog_repair::Rebuilt as RebuiltCatalog;
+
+/// Moves the damaged catalog of `data_dir` aside (`catalog.db.damaged-<seconds>`, never deleted)
+/// and builds a new one from the session folders, which are only read (desktop startup, offered
+/// when [`RecoverError::is_damaged_catalog`]). Call [`recover_interrupted`] afterwards: a session
+/// whose import did not record its end comes back `importing`.
+pub fn rebuild_catalog(data_dir: &Path) -> Result<RebuiltCatalog, StoreError> {
+    netsift_store::catalog_repair::rebuild(data_dir)
 }
 
 /// Marks the sessions left `importing` by a previous run (crash, kill, import that did not stop
@@ -319,6 +349,11 @@ pub(crate) async fn serve_with(
         tracing::warn!(
             "an import did not stop in time; it will be marked incomplete at next start"
         );
+    }
+    // Builds of range databases were stopped with the imports; their partial files are removed
+    // when they end, before their directory goes.
+    if !state.wait_range_builds(RANGE_GRACE).await {
+        tracing::warn!("a range database was still being built at exit");
     }
     // Range databases of a read-only server: in a temporary directory of this process.
     state.remove_range_scratch();

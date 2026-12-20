@@ -718,3 +718,12 @@ fn suite_tally_is_bounded() {
     assert_eq!((tally.versions.len(), tally.suites.len()), (300, 300));
     assert_eq!(tally.sessions, 90_000);
 }
+
+#[test]
+fn unfollowed_handshakes_add_up() {
+    let conn = db();
+    assert_eq!(TlsUnfollowedRow::read(&conn).unwrap(), 0);
+    TlsUnfollowedRow(3).insert(&conn).unwrap();
+    TlsUnfollowedRow(2).insert(&conn).unwrap();
+    assert_eq!(TlsUnfollowedRow::read(&conn).unwrap(), 5);
+}

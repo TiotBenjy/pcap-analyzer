@@ -74,8 +74,9 @@ fn analyze_with(config: &WebConfig, packets: &[Packet]) -> (Vec<TlsSession>, Tes
     let sessions = out
         .records
         .iter()
-        .map(|r| match r {
-            WebRecord::Tls(s) => (**s).clone(),
+        .filter_map(|r| match r {
+            WebRecord::Tls(s) => Some((**s).clone()),
+            WebRecord::TlsUnfollowed(_) => None,
             other => panic!("unexpected record {other:?}"),
         })
         .collect();
@@ -379,7 +380,9 @@ fn flow_and_memory_bounds() {
     config.tls.max_flows = 1;
     // The handshakes never reach application data: the three flows are followed at the same
     // time until they end, so only the first one fits.
-    assert_eq!(analyze_with(&config, sc.packets()).0.len(), 1);
+    let (sessions, sink) = analyze_with(&config, sc.packets());
+    assert_eq!(sessions.len(), 1);
+    assert!(matches!(sink.records.last(), Some(WebRecord::TlsUnfollowed(2))));
     config.tls.max_flows = 3;
 
     // A chain message above the reassembly bound: hellos kept, certificates dropped.
@@ -830,4 +833,104 @@ fn several_tls_sessions_on_one_connection() {
     assert_eq!(sessions[1].alert, None);
     assert!(sessions[2].server_hello.is_some());
     assert_eq!(sessions[2].outcome, Outcome::Partial);
+}
+
+/// Many DTLS flows, each started by a small `ClientHello`, then inflated by fragments at the end
+/// of long messages: the bytes held by the shard stay within the bound plus one message.
+#[test]
+fn dtls_reassembly_stays_within_the_shard_bound() {
+    use wire::dtls::{CERTIFICATE, CLIENT_HELLO, DTLS_1_2, fragment, record};
+    let mut config = WebConfig::default();
+    config.tls.max_buffered = 64 * 1024;
+    let max = config.tls.max_handshake_message;
+    let (c, s) = (hosts::workstation(), hosts::tls_server());
+    let hello = [7u8; 60];
+    let long = vec![0u8; max];
+    let mut sc = Scenario::new();
+    for port in 40_000..40_100u16 {
+        let dg = record(22, DTLS_1_2, 0, 0, &fragment(CLIENT_HELLO, 0, &hello, 0, 60));
+        sc.udp(c, s, port, 5684, &dg);
+    }
+    for port in 40_000..40_100u16 {
+        for seq in 1..=4u16 {
+            for offset in [max - 1400, max - 2800, max - 4200] {
+                let dg = record(22, DTLS_1_2, 0, 0, &fragment(CERTIFICATE, seq, &long, offset, 1400));
+                sc.udp(c, s, port, 5684, &dg);
+            }
+        }
+    }
+    let mut tls = TlsAnalyzer::new(&config);
+    let mut out = TestSink::default();
+    let mut table = FlowTable::new(FlowConfig::default());
+    let mut peak = 0;
+    for (i, p) in sc.packets().iter().enumerate() {
+        let mut fan = Fan {
+            tls: &mut tls,
+            out: &mut out,
+        };
+        let len = u32::try_from(p.data.len()).unwrap();
+        table.process(p.ts_ns, 0, i as u64, p.linktype, len, &p.data, &mut fan);
+        peak = peak.max(tls.buffered);
+    }
+    let bound = config.tls.max_buffered + max + dtls::SLACK;
+    assert!(peak <= bound, "{peak} > {bound}");
+    assert!(peak > 0);
+}
+
+/// A completed connection watched for a new handshake does not take the room of another flow's
+/// handshake; a handshake refused for lack of room is counted.
+#[test]
+fn watched_connections_are_bounded_apart_and_refusals_counted() {
+    let mut config = WebConfig::default();
+    config.tls.max_flows = 1;
+    let mut tls = TlsAnalyzer::new(&config);
+    let mut out = TestSink::default();
+    let feed = |tls: &mut TlsAnalyzer, out: &mut TestSink, id: i64, frame: u64, dir, data: &[u8]| {
+        let mut c = ctx(id);
+        c.frame = frame;
+        tls.on_stream(&c, dir, data, out);
+    };
+    let hello = client_hello_bytes();
+    let server = [
+        wire::server_hello_record(&wire::ServerHello {
+            version: 0x0303,
+            random: [3; 32],
+            session_id: vec![],
+            cipher_suite: 0xc02f,
+            alpn: None,
+            selected_version: None,
+        }),
+        wire::change_cipher_spec_record(),
+        wire::application_data_record(30, 1),
+    ]
+    .concat();
+    let client = [
+        wire::change_cipher_spec_record(),
+        wire::application_data_record(30, 2),
+    ]
+    .concat();
+    feed(&mut tls, &mut out, 1, 1, Direction::ToServer, &hello);
+    feed(&mut tls, &mut out, 1, 2, Direction::ToClient, &server);
+    feed(&mut tls, &mut out, 1, 3, Direction::ToServer, &client);
+    assert!(matches!(tls.flows.get(&FlowId(1)), Some(FlowState::Watch(_))));
+    // Flow 4 is followed although flow 1 is watched; flow 6 finds no room.
+    feed(&mut tls, &mut out, 4, 4, Direction::ToServer, &hello);
+    feed(&mut tls, &mut out, 6, 6, Direction::ToServer, &hello);
+    // A new handshake on watched flow 1 finds no room either.
+    feed(&mut tls, &mut out, 1, 7, Direction::ToServer, &hello);
+    assert!(matches!(tls.flows.get(&FlowId(1)), Some(FlowState::Done)));
+    for id in [1, 4, 6] {
+        tls.on_flow_end(&end(id), &mut out);
+    }
+    tls.finish(&mut out);
+    let ids: Vec<i64> = out
+        .records
+        .iter()
+        .filter_map(|r| match r {
+            WebRecord::Tls(s) => Some(s.id.0),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids, vec![1, 4]);
+    assert!(matches!(out.records.last(), Some(WebRecord::TlsUnfollowed(2))));
 }

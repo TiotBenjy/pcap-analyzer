@@ -107,6 +107,7 @@ fn web_row(record: WebRecord) -> StoreRecord {
         WebRecord::Dns(t) => StoreRecord::Dns(Box::new(dns_row(*t))),
         WebRecord::Http(t) => StoreRecord::Http(Box::new(http_row(*t))),
         WebRecord::Tls(s) => StoreRecord::Tls(Box::new(tls::session_row(*s))),
+        WebRecord::TlsUnfollowed(n) => StoreRecord::TlsUnfollowed(netsift_store::tls::TlsUnfollowedRow(n)),
     }
 }
 

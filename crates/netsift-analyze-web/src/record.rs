@@ -18,4 +18,6 @@ pub enum WebRecord {
     Http(Box<crate::http::HttpTransaction>),
     /// One TLS session (`tls` analyzer).
     Tls(Box<crate::tls::TlsSession>),
+    /// Handshakes a shard did not follow for lack of room (`tls` analyzer).
+    TlsUnfollowed(u64),
 }

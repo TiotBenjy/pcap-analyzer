@@ -14,8 +14,12 @@
 //! Nothing is decrypted and no key material is looked at.
 //!
 //! Bounds: a message longer than the analyzer bound is dropped, at most [`MAX_PENDING`] messages
-//! are rebuilt at a time per direction with at most [`MAX_RANGES`] disjoint received ranges each;
-//! hostile input never panics.
+//! are rebuilt at a time per direction with at most [`MAX_RANGES`] disjoint received ranges each.
+//! Only the bytes received are held (fragments kept as received, a fragment already covered is
+//! not kept again), at most the analyzer bound per direction (a fragment beyond it is ignored): a
+//! one-byte fragment at the end of a long message costs one byte, not the message. The message is
+//! put together once complete. `message_seq` does not wrap: past 65,535 nothing more is handed
+//! over. Hostile input never panics.
 
 use super::hello::{self, ServerHello};
 use super::stream::Event;
@@ -28,6 +32,9 @@ pub const HS_HEADER: usize = 12;
 pub const MAX_PENDING: usize = 4;
 /// Disjoint byte ranges received per message: more fragments than this drop the message.
 pub const MAX_RANGES: usize = 32;
+/// Bytes a direction may hold beyond the analyzer's message bound (range lists, overlapping
+/// fragments, the small messages that follow a long one): about twice the bound per flow.
+pub const SLACK: usize = 8 * 1024;
 
 const CHANGE_CIPHER_SPEC: u8 = 20;
 const ALERT: u8 = 21;
@@ -78,12 +85,37 @@ struct Pending {
     seq: u16,
     kind: u8,
     len: usize,
-    buf: Vec<u8>,
+    /// Fragments as received (offset, bytes), in arrival order: a later one wins on overlap.
+    parts: Vec<(usize, Vec<u8>)>,
     /// Received byte ranges, sorted and disjoint.
     ranges: Vec<(usize, usize)>,
 }
 
 impl Pending {
+    /// Bytes held.
+    fn held(&self) -> usize {
+        self.parts
+            .iter()
+            .map(|(_, b)| b.capacity())
+            .fold(16 * self.ranges.capacity(), usize::saturating_add)
+    }
+
+    /// True when `[start, end)` was already received whole.
+    fn covers(&self, start: usize, end: usize) -> bool {
+        self.ranges.iter().any(|&(s, e)| s <= start && end <= e)
+    }
+
+    /// The whole message, once complete.
+    fn assemble(&self) -> Vec<u8> {
+        let mut buf = vec![0u8; self.len];
+        for (offset, bytes) in &self.parts {
+            if let Some(slot) = buf.get_mut(*offset..offset.saturating_add(bytes.len())) {
+                slot.copy_from_slice(bytes);
+            }
+        }
+        buf
+    }
+
     fn complete(&self) -> bool {
         self.len == 0 || self.ranges.first() == Some(&(0, self.len))
     }
@@ -111,8 +143,9 @@ impl Pending {
 /// DTLS parser of one direction (the datagrams of one side of a UDP flow).
 #[derive(Debug, Default)]
 pub struct DtlsDir {
-    /// `message_seq` of the next message to hand over (the first one seen, then in order).
-    next_seq: Option<u16>,
+    /// `message_seq` of the next message to hand over (the first one seen, then in order);
+    /// 65,536 once the last one was handed over.
+    next_seq: Option<u32>,
     pending: Vec<Pending>,
     /// A `ChangeCipherSpec` was seen: later records of this side are encrypted.
     pub encrypted: bool,
@@ -125,8 +158,14 @@ impl DtlsDir {
     pub fn buffered(&self) -> usize {
         self.pending
             .iter()
-            .map(|p| p.buf.capacity() + 16 * p.ranges.capacity())
-            .sum()
+            .map(Pending::held)
+            .fold(0, usize::saturating_add)
+    }
+
+    /// Drops the messages being rebuilt (memory bound reached); the order of the messages
+    /// already handed over is kept.
+    pub fn abandon(&mut self) {
+        self.pending = Vec::new();
     }
 
     /// Parses one datagram, appending what it carried to `events`. Handshake messages longer
@@ -191,16 +230,27 @@ impl DtlsDir {
             if len > max_message || offset.saturating_add(frag_len) > len {
                 continue;
             }
-            self.fragment(kind, len, seq, offset, fragment);
+            self.fragment(kind, len, seq, offset, fragment, max_message);
         }
         self.drain(events);
     }
 
-    fn fragment(&mut self, kind: u8, len: usize, seq: u16, offset: usize, fragment: &[u8]) {
-        let next = *self.next_seq.get_or_insert(seq);
-        if seq < next {
+    /// One fragment; ignored when it would take the bytes held by the direction past
+    /// `max_message` plus [`SLACK`].
+    fn fragment(
+        &mut self,
+        kind: u8,
+        len: usize,
+        seq: u16,
+        offset: usize,
+        fragment: &[u8],
+        max_message: usize,
+    ) {
+        let next = *self.next_seq.get_or_insert(u32::from(seq));
+        if u32::from(seq) < next {
             return; // retransmission of a message already handed over
         }
+        let held = self.buffered();
         let at = match self.pending.iter().position(|p| p.seq == seq) {
             Some(at) => at,
             None if self.pending.len() < MAX_PENDING => {
@@ -208,7 +258,7 @@ impl DtlsDir {
                     seq,
                     kind,
                     len,
-                    buf: Vec::new(),
+                    parts: Vec::new(),
                     ranges: Vec::new(),
                 });
                 self.pending.len() - 1
@@ -222,12 +272,16 @@ impl DtlsDir {
             return; // inconsistent fragment: ignored
         }
         let end = offset.saturating_add(fragment.len());
-        if p.buf.len() < end {
-            p.buf.resize(end, 0);
+        if p.covers(offset, end) {
+            return; // retransmitted fragment
         }
-        if let Some(slot) = p.buf.get_mut(offset..end) {
-            slot.copy_from_slice(fragment);
+        if held.saturating_add(fragment.len()).saturating_add(16) > max_message.saturating_add(SLACK) {
+            if p.parts.is_empty() {
+                self.pending.remove(at);
+            }
+            return;
         }
+        p.parts.push((offset, fragment.to_vec()));
         if !p.add(offset, end) {
             self.pending.remove(at);
         }
@@ -238,19 +292,19 @@ impl DtlsDir {
     fn drain(&mut self, events: &mut Vec<Event>) {
         loop {
             let Some(next) = self.next_seq else { return };
-            match self.pending.iter().position(|p| p.seq == next) {
+            match self.pending.iter().position(|p| u32::from(p.seq) == next) {
                 Some(at) if self.pending.get(at).is_some_and(Pending::complete) => {
                     let p = self.pending.remove(at);
                     let mut msg = Vec::with_capacity(p.len.saturating_add(4));
                     msg.push(p.kind);
                     let len = u32::try_from(p.len).unwrap_or(0).to_be_bytes();
                     msg.extend_from_slice(len.get(1..).unwrap_or_default());
-                    msg.extend_from_slice(p.buf.get(..p.len).unwrap_or_default());
+                    msg.extend_from_slice(&p.assemble());
                     events.push(Event::Handshake(msg));
-                    self.next_seq = Some(next.wrapping_add(1));
+                    self.next_seq = Some(next.saturating_add(1));
                 }
                 None if self.pending.len() >= MAX_PENDING => {
-                    self.next_seq = self.pending.iter().map(|p| p.seq).min();
+                    self.next_seq = self.pending.iter().map(|p| u32::from(p.seq)).min();
                 }
                 _ => return,
             }
@@ -429,6 +483,46 @@ mod tests {
             d.feed(dg, 1024, &mut events);
         }
         assert_eq!(events.len(), 4);
+    }
+
+    /// A fragment at the end of a long message costs its own bytes; a direction never holds
+    /// more than the bound plus the slack; `abandon` keeps the order.
+    #[test]
+    fn held_bytes_are_the_bytes_received() {
+        let max = 128 * 1024;
+        let long = vec![3u8; max];
+        let mut d = DtlsDir::default();
+        let mut events = Vec::new();
+        for seq in 0..4u16 {
+            let dg = record(HANDSHAKE, 0, &fragment(11, seq, &long, max - 1, 1));
+            d.feed(&dg, max, &mut events);
+        }
+        assert!(events.is_empty());
+        assert!(d.buffered() < 4 * 1024, "{}", d.buffered());
+        // Inflating a message fragment after fragment stops at the bound.
+        let mut d = DtlsDir::default();
+        for offset in (0..max).step_by(1000) {
+            let n = 1000.min(max - offset);
+            let dg = record(HANDSHAKE, 0, &fragment(11, 1, &long, offset, n));
+            d.feed(&dg, max, &mut events);
+            let dg = record(HANDSHAKE, 0, &fragment(12, 2, &long, offset, n));
+            d.feed(&dg, max, &mut events);
+        }
+        assert!(d.buffered() <= max + SLACK, "{}", d.buffered());
+        d.abandon();
+        assert_eq!((d.buffered(), d.next_seq), (0, Some(1)));
+    }
+
+    /// `message_seq` 65,535 handed over: no message is accepted again.
+    #[test]
+    fn message_seq_does_not_wrap() {
+        let m = [5u8; 8];
+        let mut d = DtlsDir::default();
+        let mut events = Vec::new();
+        for seq in [u16::MAX, 0, 1, u16::MAX] {
+            d.feed(&record(HANDSHAKE, 0, &fragment(12, seq, &m, 0, 8)), 1024, &mut events);
+        }
+        assert_eq!(events.len(), 1);
     }
 
     #[test]

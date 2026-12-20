@@ -95,6 +95,8 @@ store_records! {
     Telnet(Box<crate::telnet::TelnetRow>),
     /// One TLS session with its hellos and certificates (`tls_*` tables).
     Tls(Box<crate::tls::TlsSessionRow>),
+    /// Handshakes a shard did not follow, added to `meta` (see [`crate::tls::META_UNFOLLOWED`]).
+    TlsUnfollowed(crate::tls::TlsUnfollowedRow),
     /// Additive upsert of a Wi-Fi access point, probe request, broadcast sender or client link
     /// (`wifi_*`, see [`crate::wifi`]).
     Wifi(Box<crate::wifi::WifiRow>),

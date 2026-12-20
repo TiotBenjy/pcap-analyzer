@@ -57,8 +57,9 @@ use stream::{DirParser, Event};
 /// Settings of the `tls` analyzer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TlsConfig {
-    /// Handshakes followed at the same time per shard; more flows are ignored. Also bounds the
-    /// completed TCP sessions whose client keeps being watched for a new handshake.
+    /// Handshakes followed at the same time per shard; more flows are ignored (and counted).
+    /// Bounds apart, to the same value, the completed TCP sessions whose client keeps being
+    /// watched for a new handshake (past it, the connection is no longer watched).
     pub max_flows: usize,
     /// Longest handshake message reassembled (certificate chains), in bytes.
     pub max_handshake_message: usize,
@@ -350,8 +351,12 @@ fn looks_like_tls(data: &[u8], hs_type: u8) -> bool {
 pub struct TlsAnalyzer {
     config: TlsConfig,
     flows: HashMap<FlowId, FlowState>,
-    /// Flows in [`FlowState::Tracked`] or [`FlowState::Watch`].
+    /// Flows in [`FlowState::Tracked`].
     tracked: usize,
+    /// Flows in [`FlowState::Watch`], bounded apart: they never take the room of a handshake.
+    watched: usize,
+    /// Handshakes not followed for lack of room (the bounds), emitted by [`Analyzer::finish`].
+    unfollowed: u64,
     /// Flows in [`FlowState::Clear`].
     clear: usize,
     /// Connections whose ports identify nothing: text protocols recognized by content.
@@ -379,6 +384,8 @@ impl TlsAnalyzer {
             config: config.tls.clone(),
             flows: HashMap::new(),
             tracked: 0,
+            watched: 0,
+            unfollowed: 0,
             clear: 0,
             sniffers: SniffTable::replaying(),
             buffered: 0,
@@ -421,9 +428,18 @@ impl TlsAnalyzer {
         self.tracked < self.config.max_flows && self.buffered < self.config.max_buffered
     }
 
+    /// [`Self::has_room`], counting the handshake refused when there is none.
+    fn take_room(&mut self) -> bool {
+        let room = self.has_room();
+        if !room {
+            self.unfollowed = self.unfollowed.saturating_add(1);
+        }
+        room
+    }
+
     /// Starts following a TCP handshake of session `id`, if the bounds allow it.
     fn track_tcp(&mut self, ctx: &StreamCtx, id: FlowId, starttls: Option<AppProto>) -> FlowState {
-        if !self.has_room() {
+        if !self.take_room() {
             return FlowState::Ignored;
         }
         self.tracked += 1;
@@ -723,12 +739,22 @@ impl TlsAnalyzer {
             }
             let after = t.parsers.buffered();
             *buffered = buffered.saturating_sub(before).saturating_add(after);
-            if *buffered > config.max_buffered
-                && let Parsers::Tls { client, server } = &mut t.parsers
-            {
-                let parser = if from_server { server } else { client };
-                let held = parser.buffered();
-                parser.abandon();
+            if *buffered > config.max_buffered {
+                // Over the bound: the direction just fed gives up what it was rebuilding.
+                let held = match &mut t.parsers {
+                    Parsers::Tls { client, server } => {
+                        let parser = if from_server { server } else { client };
+                        let held = parser.buffered();
+                        parser.abandon();
+                        held
+                    }
+                    Parsers::Dtls { client, server } => {
+                        let parser = if from_server { server } else { client };
+                        let held = parser.buffered();
+                        parser.abandon();
+                        held
+                    }
+                };
                 *buffered = buffered.saturating_sub(held);
             }
         }
@@ -758,8 +784,11 @@ impl TlsAnalyzer {
         let mut old = *old;
         if old.frame == ctx.frame {
             // Same frame: the rest of the events go to the current session.
-            let Self { config, .. } = self;
-            Self::apply_skipping(config, &mut old, from_server, events, at, out);
+            let decoded = old.decoded;
+            Self::apply_skipping(&self.config, &mut old, from_server, events, at, out);
+            self.buffered = self
+                .buffered
+                .saturating_add(old.decoded.saturating_sub(decoded));
             self.flows.insert(ctx.id, FlowState::Tracked(Box::new(old)));
             return;
         }
@@ -851,11 +880,11 @@ impl TlsAnalyzer {
         };
         self.close(ctx.id, *t, out);
         let state = match watch {
-            Some(w) => {
-                self.tracked += 1;
+            Some(w) if self.watched < self.config.max_flows => {
+                self.watched += 1;
                 FlowState::Watch(Box::new(w))
             }
-            None => FlowState::Done,
+            _ => FlowState::Done,
         };
         self.flows.insert(ctx.id, state);
     }
@@ -879,7 +908,7 @@ impl TlsAnalyzer {
         }
         let found = w.client.watch(data);
         if w.client.broken {
-            self.tracked = self.tracked.saturating_sub(1);
+            self.watched = self.watched.saturating_sub(1);
             self.flows.insert(ctx.id, FlowState::Done);
             return;
         }
@@ -888,9 +917,8 @@ impl TlsAnalyzer {
             return;
         }
         let (client_ep, server_ep, starttls) = (w.client_ep, w.server_ep, w.starttls);
-        // The watch slot becomes the slot of the new session.
-        self.tracked = self.tracked.saturating_sub(1);
-        if !self.has_room() {
+        self.watched = self.watched.saturating_sub(1);
+        if !self.take_room() {
             self.flows.insert(ctx.id, FlowState::Done);
             return;
         }
@@ -956,7 +984,7 @@ impl TlsAnalyzer {
             }
             return;
         };
-        if !self.has_room() {
+        if !self.take_room() {
             if !first {
                 self.flows.insert(pf.id, FlowState::Done);
             }
@@ -998,7 +1026,7 @@ impl TlsAnalyzer {
     fn forget(&mut self, id: FlowId, state: FlowState, out: &mut dyn RecordSink<WebRecord>) {
         match state {
             FlowState::Tracked(t) => self.close(id, *t, out),
-            FlowState::Watch(_) => self.tracked = self.tracked.saturating_sub(1),
+            FlowState::Watch(_) => self.watched = self.watched.saturating_sub(1),
             FlowState::Clear(_) => self.clear = self.clear.saturating_sub(1),
             _ => {}
         }
@@ -1123,6 +1151,10 @@ impl Analyzer<WebRecord> for TlsAnalyzer {
         }
         self.clear = 0;
         self.tracked = 0;
+        self.watched = 0;
+        if self.unfollowed > 0 {
+            out.emit(WebRecord::TlsUnfollowed(std::mem::take(&mut self.unfollowed)));
+        }
     }
 }
 

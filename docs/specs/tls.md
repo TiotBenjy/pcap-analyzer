@@ -36,10 +36,18 @@ Analyseur `tls` (détection par contenu sur flux TCP réassemblé, et DTLS sur U
   `ClientHello` en clair après une session TCP aboutie (le client reste suivi enregistrement par enregistrement,
   sans tampon ; un enregistrement chiffré qui imiterait les six premiers octets d'un `ClientHello` a une
   probabilité d'environ 2^-30), une nouvelle poignée de main DTLS (autre aléa client) sur le même flux UDP.
-  Une renégociation TLS est chiffrée : elle n'est pas vue. Une seule nouvelle session par trame.
+  Une renégociation TLS est chiffrée : elle n'est pas vue. Une seule nouvelle session par trame. Limite connue :
+  un `ClientHello` dont l'en-tête d'enregistrement (5 octets) ou les 6 premiers octets du message sont coupés
+  entre deux segments TCP n'est pas reconnu sur une connexion surveillée (aucun octet de corps n'est gardé) ; la
+  connexion reste surveillée pour l'enregistrement suivant. Identifiants des sessions : ADR-064.
 - Bornes (ADR-023) : poignées de main suivies (262 144) et octets en tampon (256 Mio) partagés entre les shards
-  (part fixe par shard, au moins 4 096 et 8 Mio) ; les connexions TCP surveillées après leur session comptent
-  dans les poignées de main suivies. Rien n'extrait de secret de session ni n'aide à déchiffrer.
+  (part fixe par shard, au moins 4 096 et 8 Mio) ; les connexions TCP surveillées après leur session ont leur
+  propre borne, de même valeur (au-delà, la connexion n'est plus surveillée). Une poignée de main refusée faute de
+  place est comptée (`meta` `tls.sessions_unfollowed`, somme des shards). Au-delà des octets en tampon, le sens
+  qui vient d'être lu abandonne ce qu'il réassemblait (TLS comme DTLS). En DTLS, seuls les octets reçus sont
+  gardés (fragments tels quels, assemblés une fois le message complet), au plus la taille maximale d'un message
+  plus 8 Kio par sens ; `message_seq` ne reboucle pas (après 65 535, plus aucun message n'est remis).
+  Rien n'extrait de secret de session ni n'aide à déchiffrer.
 
 API : `/tls/stats` (versions, suites top 15, matrice version x suite, SNI top), `/tls/sessions` (paginé, filtres
 version/suite/SNI/serveur), `/tls/sessions/{id}`, `/tls/certificates` (+ téléchargement DER/PEM).

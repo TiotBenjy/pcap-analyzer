@@ -208,6 +208,36 @@ macro_rules! json {
 
 netsift_store_core::write_record!(TlsSessionRow, "tls_sessions");
 
+/// `meta` key: handshakes not followed for lack of room (analyzer bounds), summed over shards.
+pub const META_UNFOLLOWED: &str = "tls.sessions_unfollowed";
+
+/// Handshakes a shard did not follow, added to [`META_UNFOLLOWED`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TlsUnfollowedRow(pub u64);
+
+netsift_store_core::write_record!(TlsUnfollowedRow, "tls_unfollowed");
+
+impl TlsUnfollowedRow {
+    fn insert(&self, conn: &Connection) -> Result<()> {
+        conn.prepare_cached(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE \
+             SET value = CAST(CAST(value AS INTEGER) + CAST(excluded.value AS INTEGER) AS TEXT)",
+        )?
+        .execute(params![META_UNFOLLOWED, self.0.to_string()])?;
+        Ok(())
+    }
+
+    /// Handshakes not followed in the session (0 when the key is absent).
+    pub fn read(conn: &Connection) -> Result<u64> {
+        let value: Option<String> = conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", [META_UNFOLLOWED], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        Ok(value.and_then(|v| v.parse().ok()).unwrap_or(0))
+    }
+}
+
 impl TlsSessionRow {
     /// Approximate heap footprint (writer batch bounds).
     pub fn approx_size(&self) -> usize {

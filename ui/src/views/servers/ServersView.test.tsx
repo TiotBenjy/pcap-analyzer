@@ -123,6 +123,17 @@ it('sends the search to the API', async () => {
   );
 });
 
+it('says that nothing matches the search rather than that nothing was detected', async () => {
+  const user = setupUser();
+  renderApp(`/sessions/${ID}/servers`);
+  await screen.findByRole('table', { name: 'DNS servers' });
+  vi.mocked(serversApi.getServers).mockResolvedValue(overview());
+  await user.type(screen.getByRole('searchbox'), 'no-such-server');
+  expect(await screen.findByText('No server matches the search or the address categories.')).toBeInTheDocument();
+  expect(screen.getByText('No DNS server matches the search or the categories')).toBeInTheDocument();
+  expect(screen.queryByText('No DNS server detected')).toBeNull();
+});
+
 it('presents a session imported before the view as not analyzed', async () => {
   vi.mocked(serversApi.getServers).mockResolvedValue(overview({ analyzed: false }));
   renderApp(`/sessions/${ID}/servers`);

@@ -9,7 +9,6 @@ import {
   HTTP_STATUS_COLORS,
   OTHER_COLOR,
   rankColor,
-  SERVER_ROLE,
   tlsVersionColor,
 } from './palette';
 
@@ -55,13 +54,11 @@ describe('palette', () => {
       expect(CATEGORICAL).toContain(colorFor(c));
     }
   });
-  it('gives every address category a color and a shape, distinct for the legend categories', () => {
+  it('gives every address category a color, distinct for the legend categories', () => {
     expect(Object.keys(ADDRESS_CATEGORIES).sort()).toEqual([...ADDRESS_CATEGORY_ORDER].sort());
     const legend = ['private', 'public', 'broadcast', 'multicast', 'link_local', 'loopback'] as const;
     expect(new Set(legend.map((c) => ADDRESS_CATEGORIES[c].color)).size).toBe(legend.length);
     for (const c of legend) expect(ADDRESS_CATEGORIES[c].color).not.toBe(OTHER_COLOR);
-    // The server role is a shape only.
-    expect(Object.values(ADDRESS_CATEGORIES).map((c) => c.shape)).not.toContain(SERVER_ROLE.shape);
   });
 });
 

@@ -27,4 +27,9 @@ neighbors: Array<NetworkNeighbor>,
 /**
  * Server roles (Servers view, ADR-017), in display order.
  */
-roles: Array<ServerRole>, };
+roles: Array<ServerRole>, 
+/**
+ * False when the Servers view was not analyzed for this session (imported before it,
+ * ADR-013): no role then says nothing about the host.
+ */
+roles_analyzed: boolean, };

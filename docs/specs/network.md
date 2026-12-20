@@ -19,8 +19,9 @@ repliées en fin d'import par l'étape `network`, migration `0900_network.sql`) 
 ## Rendu (sigma.js + graphology)
 
 - ForceAtlas2 dans un Web Worker, figé après convergence ; `nodeReducer`/`edgeReducer` pour le thème et le survol.
-- Catégories de nœud (couleur + forme, légende fixe) : LAN, Serveur, Public, Broadcast, Multicast, Link-local,
-  Loopback. Taille de nœud bornée (4–18 px) selon le volume (échelle log).
+- Catégories de nœud (couleur, légende fixe) : LAN, Public, Broadcast, Multicast, Link-local, Loopback, CGNAT,
+  Autres. Pas de forme par catégorie ni pour les serveurs (P7.7) : sigma ne dessine que des disques sans programme
+  de nœud dédié, et la légende, l'infobulle et le panneau du nœud (rôles serveur) suffisent. Taille de nœud bornée (4–18 px) selon le volume (échelle log).
 - **Libellés** : jamais tous affichés. Seuls les nœuds importants (degré ou volume) au repos
   (`labelRenderedSizeThreshold`, `labelDensity` réglés), tous les libellés au survol/voisinage, recherche qui
   centre et surligne. C'est la correction directe du principal défaut de la référence (libellés empilés illisibles).

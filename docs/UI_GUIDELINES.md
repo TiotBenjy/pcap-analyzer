@@ -49,7 +49,7 @@ quelle que soit la quantité de données. Les captures de `docs/reference/` serv
   famille. Une nuance claire ou foncée d'une même teinte ne distingue pas deux séries : vérifié au validateur de
   palette, aucune ne garde l'écart minimal en clair et en sombre.
 - Catégories d'adresses : LAN, Public, Broadcast, Multicast, Link-local, Loopback, CGNAT, puis « Autres » en gris
-  (réservées, non spécifiées, hôtes regroupés) — couleur et forme de nœud définies une seule fois
+  (réservées, non spécifiées, hôtes regroupés) — couleur définie une seule fois
   (`ADDRESS_CATEGORIES`), une seule légende (`components/AddressLegend.tsx`) dans Connections et Network.
 - Parties sans couleur attitrée (systèmes d'exploitation, valeurs de la capture) : `rankColor(i)`, la palette dans
   son ordre, jamais recyclée ; au-delà de sept parties, les suivantes sont regroupées en **une seule** partie

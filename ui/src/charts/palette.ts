@@ -3,8 +3,6 @@
 
 import type { AddressCategory } from '../api/types/AddressCategory';
 
-export type NodeShape = 'circle' | 'square' | 'triangle' | 'diamond';
-
 /** Categorical palette, fixed order, colorblind-friendly. The last entry is reserved for "Other". */
 export const CATEGORICAL = [
   '#2563eb',
@@ -163,21 +161,21 @@ export const SEQUENTIAL = ['#dbeafe', '#93c5fd', '#3b82f6', '#1d4ed8', '#1e3a8a'
 export const SEQUENTIAL_DARK = ['#172554', '#1e3a8a', '#1d4ed8', '#3b82f6', '#93c5fd'] as const;
 
 /**
- * Address categories (`AddressCategory`, backend labels) for network legends: color and node shape
- * are defined once. Labels come from the dictionaries (`addressCategories.<label>`; `private` is
+ * Address categories (`AddressCategory`, backend labels) for network legends: the color is defined
+ * once (nodes are discs, docs/specs/network.md). Labels come from the dictionaries (`addressCategories.<label>`; `private` is
  * shown as "LAN"). CGNAT shares a hue with nothing else; unspecified and reserved addresses
  * (documentation ranges...) use the "Other" grey.
  */
-export const ADDRESS_CATEGORIES: Readonly<Record<AddressCategory, { color: string; shape: NodeShape }>> = {
-  private: { color: CATEGORICAL[0], shape: 'circle' },
-  public: { color: CATEGORICAL[2], shape: 'circle' },
-  broadcast: { color: CATEGORICAL[4], shape: 'triangle' },
-  multicast: { color: CATEGORICAL[1], shape: 'triangle' },
-  link_local: { color: CATEGORICAL[6], shape: 'diamond' },
-  loopback: { color: CATEGORICAL[5], shape: 'diamond' },
-  cgnat: { color: CATEGORICAL[3], shape: 'circle' },
-  unspecified: { color: OTHER_COLOR, shape: 'diamond' },
-  reserved: { color: OTHER_COLOR, shape: 'circle' },
+export const ADDRESS_CATEGORIES: Readonly<Record<AddressCategory, { color: string }>> = {
+  private: { color: CATEGORICAL[0] },
+  public: { color: CATEGORICAL[2] },
+  broadcast: { color: CATEGORICAL[4] },
+  multicast: { color: CATEGORICAL[1] },
+  link_local: { color: CATEGORICAL[6] },
+  loopback: { color: CATEGORICAL[5] },
+  cgnat: { color: CATEGORICAL[3] },
+  unspecified: { color: OTHER_COLOR },
+  reserved: { color: OTHER_COLOR },
 };
 
 /** Legend order of the address categories. */
@@ -197,9 +195,3 @@ export const ADDRESS_CATEGORY_ORDER: readonly AddressCategory[] = [
 export const LEGEND_CATEGORIES: readonly AddressCategory[] = ADDRESS_CATEGORY_ORDER.filter(
   (c) => ADDRESS_CATEGORIES[c].color !== OTHER_COLOR,
 );
-
-/**
- * The server role is not an address category: it is drawn with its own shape, keeping the color
- * of the address category (a public server stays amber).
- */
-export const SERVER_ROLE = { shape: 'square' } as const satisfies { shape: NodeShape };

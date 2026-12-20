@@ -202,8 +202,11 @@ fn mail_literals_apop_and_sasl_identities() {
     // A literal over the bound: ignored, and the session goes on.
     s.client_send(b"a3 LOGIN alice {999999}\r\n");
     s.server_send(b"a3 BAD too long\r\n");
-    s.client_send(b"a4 LOGOUT\r\n");
-    s.server_send(b"* BYE\r\na4 OK LOGOUT completed\r\n");
+    // A literal refused by the server: the next line is a command, not the literal.
+    s.client_send(b"a4 LOGIN {5}\r\n");
+    s.server_send(b"a4 NO literals refused\r\n");
+    s.client_send(b"a5 LOGOUT\r\n");
+    s.server_send(b"* BYE\r\na5 OK LOGOUT completed\r\n");
     s.close();
     fx::pop3_apop(
         &mut sc,

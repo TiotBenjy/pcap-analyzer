@@ -83,6 +83,7 @@ fn message_len(buf: &[u8]) -> Result<Option<usize>, ()> {
 impl fmt::Debug for BerStream {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BerStream")
+            .field("max", &self.max)
             .field("buffered", &self.buf.len())
             .field("skip", &self.skip)
             .field("broken", &self.broken)

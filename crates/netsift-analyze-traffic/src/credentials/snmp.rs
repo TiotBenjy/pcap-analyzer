@@ -131,7 +131,7 @@ pub(crate) fn orient_by_pdu(
 /// `last` (`read` when none was seen), and a request updates `last`.
 pub(crate) fn access(pdu: &str, last: &mut &'static str) -> &'static str {
     let access = match pdu {
-        "response" | "report" => return *last,
+        "response" | "report" => return last,
         "set-request" => "write",
         "trap" | "trap-v2" | "inform-request" => "notify",
         _ => "read",

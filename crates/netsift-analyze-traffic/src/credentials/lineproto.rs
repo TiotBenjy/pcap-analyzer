@@ -218,6 +218,14 @@ impl LineFlow {
     pub(crate) fn server_line(&mut self, line: &[u8], out: &mut dyn RecordSink<TrafficRecord>) {
         let text = bounded(line, super::text::MAX_LINE);
         let text = text.trim_end();
+        if let Some(lit) = &self.literal
+            && self.outcome(text, Some(&lit.tag)).is_some()
+        {
+            // The server refused the command instead of asking for the literal (or `LITERAL+`
+            // bytes were rejected): the next client line is a new command.
+            self.literal = None;
+            return;
+        }
         if self.sasl.is_some() {
             if let Some(challenge) = self.challenge(text) {
                 // Only a well-formed base64 challenge goes into a hashcat line.

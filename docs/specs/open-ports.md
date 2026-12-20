@@ -15,7 +15,7 @@ dont le début est hors capture) ; port UDP « répondant » = réponse depuis c
 initiales du gestionnaire, `mqtt` sur un CONNACK répondant au CONNECT du client, P6.9, `ftp`, `smtp`, `pop3`, `imap`, `ldap`, `sip`
 (TCP et UDP) et `snmp` (UDP) sur un port non connu, reconnus par contenu, ADR-056...), nb de clients, premier/dernier ts,
 bannière éventuelle (SSH, FTP, SMTP, ≤ 256 octets).
-API : `/ports/stats` (top ports par nb d'hôtes), `/ports` (groupé par hôte, filtres catégorie/port/service/texte).
+API : `/open-ports/stats` (top ports par nb d'hôtes), `/open-ports` (groupé par hôte, filtres catégorie/port/service/texte).
 
 Limite de la détection `mqtt` : le CONNECT doit être complet dans le premier envoi du client (pour un CONNECT
 plus long que le préfixe lu, ses champs jusqu'au nom d'utilisateur), et le CONNACK en tête du premier envoi du

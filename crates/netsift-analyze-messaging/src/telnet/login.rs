@@ -72,8 +72,9 @@ const USER_PROMPTS: [&str; 11] = [
     "usuario",
     "nom d'utilisateur",
 ];
-/// Words of a password prompt (lower case): English, French, German, Spanish, Portuguese, Dutch.
-const PASSWORD_WORDS: [&str; 9] = [
+/// Words of a password prompt (lower case): English, French, German, Spanish, Portuguese, Dutch,
+/// then (P7.1) Italian, Nordic, Polish, Czech, Turkish, Russian and passphrases.
+const PASSWORD_WORDS: [&str; 20] = [
     "password",
     "passwd",
     "passcode",
@@ -83,7 +84,21 @@ const PASSWORD_WORDS: [&str; 9] = [
     "contraseña",
     "senha",
     "wachtwoord",
+    "passphrase",
+    "pass phrase",
+    "parola",
+    "lösenord",
+    "passord",
+    "adgangskode",
+    "salasana",
+    "hasło",
+    "heslo",
+    "şifre",
+    "пароль",
 ];
+/// Short words of a secret prompt, recognized only as a whole word before the colon (`PIN:`,
+/// `Code :`, `Enter OTP:`), never inside another word (`barcode:`, `spin:`).
+const SECRET_CODE_WORDS: [&str; 4] = ["pin", "code", "otp", "token"];
 /// Words of a server line that rejects a login (lower case).
 const REJECTED: [&str; 6] = [
     "incorrect",
@@ -106,6 +121,7 @@ fn prompt(line: &[u8]) -> Prompt {
     }
     if PASSWORD_WORDS.iter().any(|w| bare.ends_with(w))
         || (colon && PASSWORD_WORDS.iter().any(|w| bare.contains(w)))
+        || (colon && SECRET_CODE_WORDS.iter().any(|w| ends_with_word(bare, w)))
     {
         return Prompt::Password;
     }
@@ -113,6 +129,12 @@ fn prompt(line: &[u8]) -> Prompt {
         return Prompt::Shell;
     }
     Prompt::Other
+}
+
+/// `text` ends with the whole word `word` (no letter or digit just before it).
+fn ends_with_word(text: &str, word: &str) -> bool {
+    text.strip_suffix(word)
+        .is_some_and(|head| !head.chars().next_back().is_some_and(char::is_alphanumeric))
 }
 
 /// Result announced by a complete server line, if any.
@@ -453,6 +475,18 @@ mod tests {
         assert_eq!(prompt("Contraseña:".as_bytes()), Prompt::Password);
         assert_eq!(prompt(b"Nom d'utilisateur : "), Prompt::User);
         assert_eq!(prompt(b"Benutzername:"), Prompt::User);
+        // Other languages and short secret words (P7.1).
+        assert_eq!(prompt("Hasło:".as_bytes()), Prompt::Password);
+        assert_eq!(prompt("Пароль: ".as_bytes()), Prompt::Password);
+        assert_eq!(prompt(b"Enter passphrase for key:"), Prompt::Password);
+        assert_eq!(prompt(b"PIN:"), Prompt::Password);
+        assert_eq!(prompt(b"Code : "), Prompt::Password);
+        assert_eq!(prompt(b"Enter OTP:"), Prompt::Password);
+        assert_eq!(prompt(b"Access token:"), Prompt::Password);
+        // Only a whole word before a colon.
+        assert_eq!(prompt(b"spin:"), Prompt::Other);
+        assert_eq!(prompt(b"barcode:"), Prompt::Other);
+        assert_eq!(prompt(b"PIN code reset"), Prompt::Other);
         // A user word without colon is no prompt (`last login`...).
         assert_eq!(prompt(b"Welcome user"), Prompt::Other);
         assert_eq!(prompt(b"password policy changed today"), Prompt::Other);

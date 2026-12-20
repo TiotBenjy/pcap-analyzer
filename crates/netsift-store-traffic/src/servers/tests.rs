@@ -242,6 +242,59 @@ fn evidence_of_every_role() {
     );
 }
 
+/// Flows and clients of the open ports of a role, from the source view.
+fn open_port_evidence(conn: &Connection) -> Vec<String> {
+    rows(
+        conn,
+        "SELECT ip || ' ' || role || ' ' || count || ' ' || clients || ' ' || example \
+         FROM server_evidence_source WHERE kind = 'open_port' ORDER BY 1",
+    )
+}
+
+#[test]
+fn open_ports_read_their_flows_in_one_pass_without_an_index() {
+    let conn = db();
+    conn.execute_batch(OTHERS).unwrap();
+    conn.execute_batch(
+        "INSERT INTO open_ports (ip, transport, port, evidence, first_ts, last_ts) VALUES
+             ('192.168.1.6', 17, 53, 'udp_reply', 500, 510),
+             ('192.168.1.6', 6, 53, 'syn_ack', 500, 510),
+             ('192.168.1.7', 6, 445, 'syn_ack', 500, 510);
+         INSERT INTO flows (id, transport, src_ip, src_port, dst_ip, dst_port, first_ts, last_ts)
+         VALUES (10, 17, '192.168.1.30', 40010, '192.168.1.6', 53, 500, 510),
+                (11, 17, '192.168.1.30', 40011, '192.168.1.6', 53, 500, 510),
+                (12, 6, '192.168.1.31', 40012, '192.168.1.6', 53, 500, 510),
+                (13, 6, '192.168.1.31', 40013, '192.168.1.6', 445, 500, 510);",
+    )
+    .unwrap();
+    let indexed = open_port_evidence(&conn);
+    assert_eq!(
+        indexed,
+        [
+            "192.168.1.5 ldap 2 2 389/tcp",
+            "192.168.1.6 dns 1 1 53/tcp",
+            "192.168.1.6 dns 2 1 53/udp",
+            "192.168.1.7 smb 0 0 445/tcp",
+        ]
+    );
+    // A session read before its step `indexes`: same rows, `flows` read once (not once per port).
+    conn.execute_batch("DROP INDEX flows_service; DROP INDEX flows_dst_port;")
+        .unwrap();
+    assert_eq!(open_port_evidence(&conn), indexed);
+    let plan: Vec<String> = conn
+        .prepare("EXPLAIN QUERY PLAN SELECT * FROM server_evidence_source WHERE kind = 'open_port'")
+        .unwrap()
+        .query_map([], |r| r.get(3))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let on_flows: Vec<&String> = plan.iter().filter(|d| d.contains("flows")).collect();
+    assert!(
+        on_flows.len() == 1 && on_flows.iter().all(|d| d.starts_with("SCAN flows")),
+        "{plan:#?}"
+    );
+}
+
 #[test]
 fn many_servers_of_one_role_never_hide_another_role() {
     let conn = db();

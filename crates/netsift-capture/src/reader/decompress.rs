@@ -13,11 +13,15 @@
 //! - `Unsupported`: valid but outside our bounds (window too large, dictionary, legacy LZ4).
 //!
 //! Skippable frames (same layout in zstd and LZ4) are skipped by streaming, never buffered.
+//! `ruzstd` still has internal `panic!`s and assertions on some corrupt blocks: a panic while
+//! decoding a zstd stream is caught and reported as a corrupt stream (`InvalidData`), so a
+//! hostile chunk never ends the import.
 //! Known limit: `ruzstd` releases the last window of a zstd frame only when the frame ends, so
 //! a truncated zstd file loses up to one window of decoded data before its truncation point.
 
 use std::hash::Hasher as _;
 use std::io::{self, Cursor, Read};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use ruzstd::decoding::errors::{FrameDecoderError, FrameHeaderError};
 use ruzstd::decoding::{BlockDecodingStrategy, FrameDecoder};
@@ -327,7 +331,9 @@ impl<R: Read> Read for ZstdReader<R> {
         if self.done || buf.is_empty() {
             return Ok(0);
         }
-        let result = self.read_inner(buf);
+        // The decoder state is dropped below after a panic, never used again.
+        let result = catch_unwind(AssertUnwindSafe(|| self.read_inner(buf)))
+            .unwrap_or_else(|_| Err(corrupt("zstd decoder failure")));
         // Any error, or the end, is final.
         if matches!(result, Ok(0) | Err(_)) {
             self.done = true;
@@ -591,6 +597,33 @@ mod tests {
         assert_eq!(h, [2, 3, 4, 5]);
         keep_tail(&mut h, &[6, 7, 8, 9, 10], 4);
         assert_eq!(h, [7, 8, 9, 10]);
+    }
+
+    /// Source that panics once read past its prefix, inside `ruzstd`, as its internal `panic!`s
+    /// do on some corrupt blocks.
+    struct PanicAfter(Cursor<Vec<u8>>);
+
+    impl Read for PanicAfter {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let n = self.0.read(buf)?;
+            assert!(n > 0, "decoder bug");
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn a_panic_of_the_zstd_decoder_is_a_corrupt_stream() {
+        // Frame header (no checksum, window descriptor 0x58: 1 MiB) and the header of a last raw
+        // block of 16 bytes whose content is missing: ruzstd reads past the prefix.
+        let mut bytes = ZSTD_MAGIC.to_vec();
+        bytes.extend([0x00, 0x58, 0x81, 0x00, 0x00]);
+        let mut reader = ZstdReader::new(PanicAfter(Cursor::new(bytes)));
+        let mut buf = [0u8; 64];
+        let err = reader.read(&mut buf).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(err.to_string(), "zstd decoder failure");
+        // Final, like any other error.
+        assert_eq!(reader.read(&mut buf).unwrap(), 0);
     }
 
     #[test]

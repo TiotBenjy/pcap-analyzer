@@ -2,9 +2,10 @@
 //!
 //! `catalog.db` only lists the sessions: each `sessions/<id>/session.db` holds its own data and
 //! the facts of its import in `meta` (`import.source`, `import.group`, `import.state`). When the
-//! catalog cannot be opened any more ([`is_damaged`]), [`rebuild`] moves it aside (never deletes
-//! it: `catalog.db.damaged-<seconds>`, with its `-wal` and `-shm` files), creates a new one and
-//! registers every session folder again under its own id. Nothing in `sessions/` is written.
+//! catalog cannot be opened any more ([`is_damaged`]), [`rebuild`] builds a new one aside
+//! (`catalog.rebuild/`) that registers every session folder again under its own id, then moves the
+//! damaged one aside (never deletes it: `catalog.db.damaged-<seconds>`, with its `-wal` and `-shm`
+//! files) and puts the new one in its place. Nothing in `sessions/` is written.
 //!
 //! What a session folder cannot tell is lost: a name given by the user (the default name of the
 //! import is used: its group label, else the name of its source), the sources added by later
@@ -54,16 +55,48 @@ pub struct Rebuilt {
     pub skipped: Vec<PathBuf>,
 }
 
-/// Moves the catalog of `data_dir` aside and builds a new one from the session folders (see the
-/// module documentation).
+/// Folder of `data_dir` where the new catalog is built before it replaces the damaged one.
+const SCRATCH: &str = "catalog.rebuild";
+
+/// Builds a new catalog from the session folders of `data_dir`, then moves the damaged one aside
+/// and puts the new one in its place (see the module documentation). The new catalog is built in
+/// [`SCRATCH`] first: if the rebuild fails, the damaged catalog stays where it was and no partial
+/// catalog is ever taken for a sound one.
 pub fn rebuild(data_dir: &Path) -> Result<Rebuilt> {
     let catalog_path = data_dir.join(CATALOG_DB);
-    let moved_to = move_aside(&catalog_path)?;
-    let catalog = Catalog::open(data_dir)?;
+    let scratch = data_dir.join(SCRATCH);
+    // Left by a rebuild interrupted earlier.
+    remove_scratch(&scratch);
+    let (sessions, skipped) = match build_in(data_dir, &scratch) {
+        Ok(built) => built,
+        Err(e) => {
+            remove_scratch(&scratch);
+            return Err(e);
+        }
+    };
+    let moved_to = move_aside(&catalog_path).inspect_err(|_| remove_scratch(&scratch))?;
+    move_with_sides(&scratch.join(CATALOG_DB), &catalog_path)?;
+    remove_scratch(&scratch);
+    Ok(Rebuilt {
+        moved_to,
+        sessions,
+        skipped,
+    })
+}
+
+/// A new catalog in `scratch` listing the session folders of `data_dir`; the catalog is closed
+/// when this returns.
+fn build_in(data_dir: &Path, scratch: &Path) -> Result<(Vec<SessionId>, Vec<PathBuf>)> {
+    std::fs::create_dir(scratch).map_err(|e| StoreError::io(scratch, e))?;
+    let catalog = Catalog::open(scratch)?;
     let mut sessions = Vec::new();
     let mut skipped = Vec::new();
     let root = data_dir.join(SESSIONS_DIR);
-    let entries = std::fs::read_dir(&root).map_err(|e| StoreError::io(&root, e))?;
+    let entries = match std::fs::read_dir(&root) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((sessions, skipped)),
+        Err(e) => return Err(StoreError::io(&root, e)),
+    };
     let mut dirs: Vec<(SessionId, PathBuf)> = entries
         .take(MAX_ENTRIES)
         .flatten()
@@ -87,11 +120,20 @@ pub fn rebuild(data_dir: &Path) -> Result<Rebuilt> {
             }
         }
     }
-    Ok(Rebuilt {
-        moved_to,
-        sessions,
-        skipped,
-    })
+    Ok((sessions, skipped))
+}
+
+/// Removes the scratch folder of a rebuild (never through a link: a link itself is removed).
+fn remove_scratch(scratch: &Path) {
+    match std::fs::symlink_metadata(scratch) {
+        Ok(m) if m.is_dir() => {
+            let _ = std::fs::remove_dir_all(scratch);
+        }
+        Ok(_) => {
+            let _ = std::fs::remove_file(scratch);
+        }
+        Err(_) => {}
+    }
 }
 
 /// Renames `catalog.db` (and its `-wal`, `-shm`) to `catalog.db.damaged-<seconds>[-n]`.
@@ -123,20 +165,28 @@ fn move_aside(catalog: &Path) -> Result<PathBuf> {
             ));
         }
     };
-    if catalog.exists() {
-        std::fs::rename(catalog, &target).map_err(|e| StoreError::io(catalog, e))?;
-    }
-    for side in ["-wal", "-shm"] {
-        let mut from = catalog.as_os_str().to_owned();
-        from.push(side);
-        let from = PathBuf::from(from);
-        if from.exists() {
-            let mut to = target.as_os_str().to_owned();
-            to.push(side);
-            std::fs::rename(&from, PathBuf::from(to)).map_err(|e| StoreError::io(&from, e))?;
+    move_with_sides(catalog, &target)?;
+    Ok(target)
+}
+
+/// Renames the SQLite database `from` to `to`, its `-wal` and `-shm` files first: the database
+/// never stands without the journal it needs, nor `to` with the journal of another database.
+fn move_with_sides(from: &Path, to: &Path) -> Result<()> {
+    let side = |path: &Path, suffix: &str| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(suffix);
+        PathBuf::from(name)
+    };
+    for suffix in ["-wal", "-shm"] {
+        let (side_from, side_to) = (side(from, suffix), side(to, suffix));
+        if side_from.exists() {
+            std::fs::rename(&side_from, &side_to).map_err(|e| StoreError::io(&side_from, e))?;
         }
     }
-    Ok(target)
+    if from.exists() {
+        std::fs::rename(from, to).map_err(|e| StoreError::io(from, e))?;
+    }
+    Ok(())
 }
 
 /// The catalog entry of a session folder, from its database (read-only).
@@ -334,6 +384,48 @@ mod tests {
         assert_eq!(get(&appending).state, SessionState::Importing);
         assert!(catalog.get(&unreadable).unwrap().is_none());
         assert_eq!(rebuilt.sessions.len(), 4);
+    }
+
+    #[test]
+    fn a_failed_rebuild_leaves_the_damaged_catalog_in_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path();
+        std::fs::write(data.join(CATALOG_DB), vec![0x5a; 8192]).unwrap();
+        std::fs::write(data.join("catalog.db-wal"), b"x").unwrap();
+        // The session folders cannot be listed.
+        std::fs::write(data.join(SESSIONS_DIR), b"not a folder").unwrap();
+        assert!(rebuild(data).is_err());
+        assert_eq!(std::fs::read(data.join(CATALOG_DB)).unwrap(), vec![0x5a; 8192]);
+        assert!(data.join("catalog.db-wal").is_file());
+        assert!(!data.join(SCRATCH).exists());
+        let names: Vec<String> = std::fs::read_dir(data)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            names.iter().all(|n| !n.contains("damaged")),
+            "nothing moved aside: {names:?}"
+        );
+    }
+
+    #[test]
+    fn a_rebuild_interrupted_earlier_is_started_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path();
+        let id = {
+            let catalog = Catalog::open(data).unwrap();
+            let s = catalog.create("Office", &[], 0).unwrap();
+            put_meta(&catalog, &s.id, &[("import.state", "ready")]);
+            s.id
+        };
+        std::fs::write(data.join(CATALOG_DB), b"damaged").unwrap();
+        std::fs::create_dir_all(data.join(SCRATCH)).unwrap();
+        std::fs::write(data.join(SCRATCH).join(CATALOG_DB), b"partial").unwrap();
+        let rebuilt = rebuild(data).unwrap();
+        assert_eq!(rebuilt.sessions, std::slice::from_ref(&id));
+        assert!(!data.join(SCRATCH).exists());
+        let catalog = Catalog::open(data).unwrap();
+        assert_eq!(catalog.get(&id).unwrap().unwrap().state, SessionState::Ready);
     }
 
     #[test]

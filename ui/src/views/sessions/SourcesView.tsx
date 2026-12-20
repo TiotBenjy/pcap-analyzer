@@ -151,7 +151,7 @@ interface TableProps<T> {
 
 function ChunkTable({ query, oneDay }: TableProps<ChunkInfo>) {
   const { t } = useTranslation();
-  const tsWidth = oneDay ? 96 : 168;
+  const tsWidth = oneDay ? 84 : 168;
   const columns = useMemo<ColumnDef<ChunkInfo, unknown>[]>(
     () => [
       {
@@ -167,7 +167,7 @@ function ChunkTable({ query, oneDay }: TableProps<ChunkInfo>) {
         meta: { card: 'title' },
         accessorFn: (c) => baseName(c.path),
         header: t('views.sources.col.name'),
-        size: 240,
+        size: 264,
         cell: ({ row }) => (
           <MiddleTruncate text={baseName(row.original.path)} title={row.original.path} className="font-mono text-meta" />
         ),

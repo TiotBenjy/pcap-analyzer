@@ -106,8 +106,19 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: windows
-      - run: cargo check --workspace --all-targets --locked
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # Erreurs reprises en annotations (lisibles sans être connecté, contrairement aux journaux).
+      - name: cargo check
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo check --workspace --all-targets --locked --message-format=short 2>&1 | tee check.log \
+            || { bash scripts/ci/annotate.sh check.log; exit 1; }
+      - name: cargo clippy
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo clippy --workspace --all-targets --locked --message-format=short -- -D warnings 2>&1 \
+            | tee clippy.log || { bash scripts/ci/annotate.sh clippy.log; exit 1; }
 
   deny:
     name: Licences et avis de sécurité

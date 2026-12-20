@@ -12,6 +12,12 @@ GEOIP_SRC="${NETSIFT_DATA_DIR:-.data}/geoip/dbip-country-lite.mmdb"
 GEOIP_DST="apps/desktop/resources/geoip/dbip-country-lite.mmdb"
 if [ -f "$GEOIP_SRC" ] && { [ ! -f "$GEOIP_DST" ] || [ "$GEOIP_SRC" -nt "$GEOIP_DST" ]; }; then
   cp -pv "$GEOIP_SRC" "$GEOIP_DST"
+  # Son mois DB-IP avec elle (sinon aucun : la fraîcheur suit alors la date de construction).
+  if [ -f "${GEOIP_SRC%.mmdb}.month" ]; then
+    cp -pv "${GEOIP_SRC%.mmdb}.month" "${GEOIP_DST%.mmdb}.month"
+  else
+    rm -f "${GEOIP_DST%.mmdb}.month"
+  fi
 fi
 [ -f "$GEOIP_DST" ] || echo ">> Pas de base GeoIP (./x.sh geoip) : le bundle n'aura pas de pays."
 

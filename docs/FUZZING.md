@@ -152,3 +152,31 @@ cargo-fuzz 0.13.2, ASan + `debug-assertions`, corpus vivant hérité d'une campa
 
 Les cibles d'analyseurs (`analyzers`, `pipeline`) tournent à 200 à 360 exécutions par seconde :
 30 min y restent une campagne courte, à prolonger quand la machine est libre.
+
+### 2026-12-20 — P7.9, 20 min par cible
+
+Campagne bornée pendant que d'autres agents travaillaient : 20 min par cible (`./x.sh fuzz <cible> 1200`),
+deux cibles à la fois sous `nice -n 15`, graines neuves (`./x.sh fuzz corpus`), sans corpus vivant hérité ;
+`credential_text` et `gss` (P7.5) ensuite, après leur fusion dans `main` ; nightly-2026-11-10, cargo-fuzz 0.13.2,
+ASan + `debug-assertions`.
+**Aucun crash, aucun timeout, aucun dépassement mémoire** (pic RSS : 614 Mo, cible `pipeline`).
+
+| Cible | Exécutions | cov | ft | Corpus | Exéc./s |
+|---|---:|---:|---:|---:|---:|
+| `analyzers` | 301 661 | 19 365 | 60 166 | 5 330 | 251 |
+| `capture` | 301 769 | 3 370 | 10 797 | 1 187 | 251 |
+| `credential_text` | 1 622 272 | 2 356 | 12 902 | 3 245 | 1 350 |
+| `documents` | 1 545 000 | 872 | 2 624 | 897 | 1 286 |
+| `ftp` | 467 746 | 3 202 | 14 773 | 1 623 | 389 |
+| `gss` | 18 200 728 | 671 | 1 673 | 551 | 15 154 |
+| `pipeline` | 146 644 | 29 224 | 109 457 | 4 830 | 122 |
+
+- `capture` : aucun des `panic!` internes de `ruzstd` atteint (fichiers zstd mutés compris). Ils restent
+  possibles (assertions des blocs et des tables FSE de `ruzstd` 0.9) : depuis P7.9, le lecteur zstd attrape une
+  panique pendant le décodage et la rapporte comme un flux corrompu (`InvalidData`, chunk `malformed`), sans
+  arrêter l'import, avec un avertissement dans le journal (nom du fichier et message de la panique ; le crochet de
+  panique par défaut l'affiche aussi sur stderr, car il est global au processus). Sous libFuzzer, le crochet de panique de `libfuzzer-sys` interrompt quand même le processus :
+  une telle panique reste un crash de la cible, à rapporter en amont avec l'entrée minimisée.
+- `analyzers` et `pipeline` dépassent la couverture de la campagne P4.1 (cov 13 358 et 14 385) : de nouveaux
+  analyseurs sont arrivés depuis, et le débit (120 à 250 exécutions par seconde) reste la limite de ces cibles.
+- Les corpus et graines de la campagne ont été supprimés après lecture des bilans (rien n'est commité).

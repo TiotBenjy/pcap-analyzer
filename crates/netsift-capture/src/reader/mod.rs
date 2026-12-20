@@ -62,7 +62,9 @@ const MAX_LEADING_SKIP: u64 = 1024 * 1024;
 /// variants by magic number.
 pub fn open(path: &Path) -> Result<Box<dyn PacketSource>, CaptureError> {
     let file = File::open(path)?;
-    from_reader(file)
+    // File name only: what a log line may show of the capture.
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+    open_stream(file, name)
 }
 
 /// Same as [`open`] on any byte stream (tests, in-memory data).
@@ -71,6 +73,14 @@ pub fn open(path: &Path) -> Result<Box<dyn PacketSource>, CaptureError> {
 /// compressed bytes when the stream is gzip, zstd or LZ4.
 pub fn from_reader<R: Read + Send + 'static>(
     reader: R,
+) -> Result<Box<dyn PacketSource>, CaptureError> {
+    open_stream(reader, None)
+}
+
+/// [`from_reader`] with the file name of the stream, for the log line of a zstd decoder failure.
+fn open_stream<R: Read + Send + 'static>(
+    reader: R,
+    name: Option<String>,
 ) -> Result<Box<dyn PacketSource>, CaptureError> {
     let counter = Arc::new(AtomicU64::new(0));
     let mut counted = CountingReader {
@@ -91,7 +101,7 @@ pub fn from_reader<R: Read + Send + 'static>(
     let stream = Cursor::new(prefix).chain(counted);
     let mut decoder: Box<dyn Read + Send> = match codec {
         Codec::Gzip => Box::new(MultiGzDecoder::new(stream)),
-        Codec::Zstd => Box::new(ZstdReader::new(stream)),
+        Codec::Zstd => Box::new(ZstdReader::new(stream).named(name)),
         Codec::Lz4 => Box::new(Lz4Reader::new(stream)),
     };
     let inner = match read_inner_prefix(&mut decoder, codec) {

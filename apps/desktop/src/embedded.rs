@@ -16,15 +16,24 @@ use serde::Serialize;
 use tokio::sync::oneshot;
 
 /// Longest wait for the API at exit: open connections ([`netsift_api::SHUTDOWN_GRACE`]), then
-/// the cancelled imports flushing their writer ([`netsift_api::IMPORT_GRACE`]) and the stopped
+/// the cancelled imports flushing their writer ([`netsift_api::IMPORT_GRACE`]) while the update
+/// download removes its file ([`netsift_api::DOWNLOAD_GRACE`], at the same time), and the stopped
 /// builds of range databases ([`netsift_api::RANGE_GRACE`]), plus a margin. Past it the process
 /// exits anyway; an import still running is recovered as `incomplete` at the next start.
 pub const STOP_LIMIT: Duration = Duration::from_secs(
     netsift_api::SHUTDOWN_GRACE.as_secs()
-        + netsift_api::IMPORT_GRACE.as_secs()
+        + max_secs(netsift_api::IMPORT_GRACE, netsift_api::DOWNLOAD_GRACE)
         + netsift_api::RANGE_GRACE.as_secs()
         + 2,
 );
+
+const fn max_secs(a: Duration, b: Duration) -> u64 {
+    if a.as_secs() > b.as_secs() {
+        a.as_secs()
+    } else {
+        b.as_secs()
+    }
+}
 
 /// Endpoint handed to the UI. Serialized field names match `ui/src/api/client.ts`.
 #[derive(Debug, Clone, Serialize)]
@@ -244,7 +253,11 @@ mod tests {
     }
 
     #[test]
-    fn stop_limit_covers_both_grace_periods() {
-        assert!(STOP_LIMIT > netsift_api::SHUTDOWN_GRACE + netsift_api::IMPORT_GRACE);
+    fn stop_limit_covers_every_grace_period() {
+        let api = netsift_api::SHUTDOWN_GRACE + netsift_api::RANGE_GRACE;
+        assert!(STOP_LIMIT > api + netsift_api::IMPORT_GRACE);
+        assert!(STOP_LIMIT > api + netsift_api::DOWNLOAD_GRACE);
+        assert_eq!(max_secs(Duration::from_secs(2), Duration::from_secs(7)), 7);
+        assert_eq!(max_secs(Duration::from_secs(7), Duration::from_secs(2)), 7);
     }
 }

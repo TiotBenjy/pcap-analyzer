@@ -3,7 +3,11 @@
 # embarqué par le bundle Tauri (`bundle.resources`). Mois courant, ou mois précédent si celui du
 # mois n'est pas encore publié. Échoue si aucune base valide n'est obtenue : une release ne part
 # jamais sans base (ADR-012). Portable : Linux, macOS (date BSD) et Git Bash sous Windows.
+# Écrit aussi le mois DB-IP de la base (`dbip-country-lite.month`, lié à son `build_epoch`) : la
+# fraîcheur affichée par l'application (ADR-026) suit le mois publié, pas la date de construction.
 set -euo pipefail
+# shellcheck source=scripts/lib/geoip.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../lib/geoip.sh"
 DEST="apps/desktop/resources/geoip"; mkdir -p "$DEST"
 FINAL="$DEST/dbip-country-lite.mmdb"
 TMP="$(mktemp -d "$DEST/.download.XXXXXX")"
@@ -34,6 +38,11 @@ for YM in "$CURRENT" "$PREVIOUS"; do
     fi
     mv -f "$TMP/db.mmdb" "$FINAL"
     echo "GeoIP: $FINAL"
+    if geoip_write_month "$FINAL" "$YM"; then
+      echo "GeoIP: mois $YM (${FINAL%.mmdb}.month)"
+    else
+      echo "Mois de la base non enregistré (build_epoch illisible) : fraîcheur d'après la date de construction." >&2
+    fi
     exit 0
   fi
 done

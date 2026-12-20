@@ -15,7 +15,6 @@ netsift-store-core.workspace = true
 netsift-store-local.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
 ts-rs.workspace = true
 
 [dev-dependencies]
@@ -25,6 +24,7 @@ netsift-api-traffic.workspace = true
 netsift-engine.workspace = true
 netsift-fixtures.workspace = true
 tempfile = "3.27.0"
+tokio.workspace = true
 tower.workspace = true
 
 [lints]

@@ -216,7 +216,8 @@ acceptée : la remplacer par une nouvelle qui la référence.
     commande `set_ui_language`. Le dialogue est natif et non dans l'UI, pour qu'une webview figée
     n'empêche jamais de quitter ;
   - arrêt à `RunEvent::Exit` : signal d'arrêt de l'API, puis attente bornée par `STOP_LIMIT`
-    (`SHUTDOWN_GRACE` + `IMPORT_GRACE` + `RANGE_GRACE` + 2 s, soit 16 s). Les imports annulés passent `incomplete`. Au-delà
+    (`SHUTDOWN_GRACE` + `IMPORT_GRACE` + `RANGE_GRACE` + 2 s, soit 16 s ; depuis P7.9, le téléchargement de mise à jour a sa
+    propre borne `DOWNLOAD_GRACE`, 5 s, attendue en même temps que `IMPORT_GRACE`). Les imports annulés passent `incomplete`. Au-delà
     du délai, le processus quitte et la session restée `importing` est récupérée au démarrage suivant (vérifié
     en P7.4 et gardé : la marquer `incomplete` à la sortie écrirait dans le catalogue pendant que le writer de
     l'import écrit encore la session, et la fin d'un ajout interrompu, `append::end`, demande la session
@@ -1070,8 +1071,12 @@ acceptée : la remplacer par une nouvelle qui la référence.
     publiée »).
 - Conséquences :
   - le bandeau ne revient ni chaque mois après une mise à jour ni après un téléchargement sans nouveauté ;
-  - une base du bundle générée la veille du mois de sa publication est vue comme du mois précédent tant
-    qu'elle n'a pas été téléchargée par l'application (un téléchargement l'enregistre) ;
+  - une base du bundle générée la veille du mois de sa publication était vue comme du mois précédent tant
+    qu'elle n'avait pas été téléchargée par l'application. Complément P7.9 : `scripts/ci/geoip.sh` (et
+    `./x.sh geoip` en dev, copié par `./x.sh desktop`) écrit le même enregistrement à côté de la base du
+    bundle (`resources/geoip/dbip-country-lite.month`, mois DB-IP et `build_epoch` lu dans les métadonnées
+    mmdb par `scripts/lib/geoip.sh`) ; la fraîcheur lit l'enregistrement de la base utilisée, celui du bundle
+    pour la base du bundle, avec la même règle (même `build_epoch`, jamais un mois antérieur à sa génération) ;
   - les tests utilisent un serveur HTTP local ; la réponse réelle de DB-IP au `HEAD` reste vérifiée à la main
     (un refus du `HEAD` compterait comme un échec, donc silencieux).
 
@@ -1928,7 +1933,7 @@ acceptée : la remplacer par une nouvelle qui la référence.
     l'erreur `start-failed` ;
   - **vie du thread** : un thread par surveillance (`netsift-watch`, 16 au plus), endormi entre deux passages.
     L'arrêt du serveur (`begin_shutdown`) arrête les surveillances et annule leur ajout ; aucune ne démarre
-    ensuite (contrôle sous le verrou du registre) ; `wait_imports` attend leurs threads dans `IMPORT_GRACE`,
+    ensuite (contrôle sous le verrou du registre) ; `wait_jobs` attend leurs threads dans `IMPORT_GRACE`,
     donc dans le `STOP_LIMIT` du desktop (ADR-012). Le desktop demande confirmation avant de quitter tant
     qu'une surveillance tourne, même au repos (`ServerMonitor::running_watches`), puisqu'elle ne sera pas
     relancée ;

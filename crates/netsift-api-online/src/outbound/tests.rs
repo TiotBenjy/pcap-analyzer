@@ -755,11 +755,12 @@ async fn concurrent_downloads_to_one_target_never_mix() {
 
 #[tokio::test]
 async fn network_errors_never_carry_the_url() {
-    // A port nothing listens on (bound, then closed).
-    let closed = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
+    // A port nothing listens on: bound without `listen`, so connections are refused, and held for
+    // the whole test. A port bound then closed could be handed out again by the kernel, to the
+    // `Env` server below or to a test of another process, which then answers 404.
+    let reserved = tokio::net::TcpSocket::new_v4().unwrap();
+    reserved.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let closed = reserved.local_addr().unwrap().port();
     let signed = format!("http://127.0.0.1:{closed}/asset?sig=secret-marker&jwt=secret-marker");
     let client = local_client();
     let err = client.get_bytes(&signed, 100, |_, _| {}).await.unwrap_err();
@@ -776,6 +777,7 @@ async fn network_errors_never_carry_the_url() {
         .unwrap_err();
     assert!(matches!(err, OutboundError::Network(_)), "{err}");
     assert!(!format!("{err} {err:?}").contains("secret-marker"));
+    drop(reserved);
 }
 
 #[test]

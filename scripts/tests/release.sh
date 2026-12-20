@@ -2,7 +2,8 @@
 # Tests for scripts/release.sh (sourced, main is not run): SemVer ordering, release kind (bump or
 # publication of the current version), GitHub remote parsing, workspace version rewrite, argument
 # validation, release titles (validation, tag message written and printed, release name read back
-# by release.yml), the guards of a rerun (release already merged on main, tag on origin), and the
+# by release.yml), the guards of a rerun (release already merged on main, tag on origin, tag only
+# local: its commit shown and checked before any push, also by --dry-run), and the
 # version bump itself (apply_version) on a throwaway repository: Cargo.lock,
 # fuzz/Cargo.lock and the UI lockfile follow the new version. That last part needs cargo and npm
 # (gate container, CI runners) and is skipped without them; it never touches this repository.
@@ -174,6 +175,54 @@ gc push -q origin refs/tags/v0.1.0
 check "tag present on origin" test "$(remote_tag_state "$GITREPO" v0.1.0)" = present
 gc remote set-url origin "$TMP/missing.git"
 check "unreachable origin is an error" test "$(remote_tag_state "$GITREPO" v0.1.0)" = error
+
+# --- Tag present only locally: its commit is shown, the push only offered after a check ---
+merge_commit="$(release_merged "$GITREPO" 0.1.0)"
+report_of() { local_tag_report "$GITREPO" "$1" "$2"; }
+gc tag v0.1.0-local "$merge_commit"
+check "local tag on the release merge: its commit" \
+  grep -qF "$(gc log -1 --format='%h %s' "$merge_commit")" <<< "$(report_of v0.1.0-local 0.1.0)"
+check "local tag on the release merge: recognized" \
+  grep -qF "= la fusion de la release 0.1.0 sur main." <<< "$(report_of v0.1.0-local 0.1.0)"
+check "local tag: check before the push" \
+  grep -qF "Vérifier ce commit avant tout push : git -C $(shell_quote "$GITREPO") show --stat v0.1.0-local" \
+  <<< "$(report_of v0.1.0-local 0.1.0)"
+check "local tag: push command still given" \
+  grep -qF "push origin v0.1.0-local" <<< "$(report_of v0.1.0-local 0.1.0)"
+gc tag v0.1.0-elsewhere main
+check "local tag on another commit than the merged release: warning" \
+  grep -qF "ATTENTION : la release 0.1.0 est fusionnée sur main en ${merge_commit:0:12}" \
+  <<< "$(report_of v0.1.0-elsewhere 0.1.0)"
+gc checkout -q -b side
+gc commit -q --allow-empty -m "feat: off main"
+gc tag v7.0.0 side
+gc checkout -q main
+check "local tag off main: warning" grep -qF "ATTENTION : ce commit n'est pas sur main." <<< "$(report_of v7.0.0 7.0.0)"
+gc tag v7.0.1 main
+check "local tag on main without release merge: warning" \
+  grep -qF "ATTENTION : main ne contient pas la release 7.0.1" <<< "$(report_of v7.0.1 7.0.1)"
+
+# The same report from release.sh --dry-run, on a throwaway checkout of main pushed to a bare origin.
+DRY="$TMP/dry"
+mkdir -p "$DRY/scripts" "$DRY/ui"
+cp "$ROOT/scripts/release.sh" "$ROOT/scripts/check-version.sh" "$DRY/scripts/"
+printf '[workspace.package]\nversion = "0.1.0"\n' > "$DRY/Cargo.toml"
+printf '{\n  "name": "ui",\n  "version": "0.1.0"\n}\n' > "$DRY/ui/package.json"
+dg() { git -C "$DRY" -c user.name=t -c user.email=t@example.invalid "$@"; }
+dg init -q -b main
+dg add -A
+dg commit -q -m "feat: start"
+git init -q --bare "$TMP/dry-origin.git"
+dg remote add origin "$TMP/dry-origin.git"
+dg push -q origin main
+dg tag v0.2.0 main
+dry_out="$(bash "$DRY/scripts/release.sh" 0.2.0 --dry-run 2>&1)"
+dry_rc=$?
+check "dry run with a local tag fails" test "$dry_rc" -ne 0
+check "dry run with a local tag: its commit" grep -qF "$(dg log -1 --format='%h feat: start')" <<< "$dry_out"
+check "dry run with a local tag: check before the push" grep -qF "Vérifier ce commit avant tout push" <<< "$dry_out"
+check "dry run with a local tag: not a release merge" grep -qF "main ne contient pas la release 0.2.0" <<< "$dry_out"
+check "dry run pushes nothing" test -z "$(git -C "$TMP/dry-origin.git" tag)"
 
 # --- apply_version on a throwaway repository ------------------------------------------
 # Same layout as this repository: a workspace of netsift-* crates, fuzz/ outside it with its own

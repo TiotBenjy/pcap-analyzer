@@ -7,6 +7,7 @@ import {
   acceptedFromAboutToml,
   alternatives,
   assemble,
+  bundledDevPackages,
   cargoPackages,
   chooseLicenses,
   fontPackages,
@@ -14,8 +15,10 @@ import {
   normalizeText,
   npmPackages,
   OUTPUT_JSON,
+  parseShipped,
   referenceTexts,
   sourceUrl,
+  splitBuildOnly,
   type ThirdPartyLicenses,
   tomlStringArray,
 } from './third-party-licenses';
@@ -141,6 +144,32 @@ describe('npm packages', () => {
     rmSync(join(dir, 'node_modules/x/LICENSE'));
     expect(() => npmPackages(dir, ACCEPTED, reference)).toThrow(/no reference text for BSD-3-Clause/);
   });
+
+  it('adds the part of development packages copied into the bundle, license cut before bundled ones', () => {
+    dir = mkdtempSync(join(tmpdir(), 'licenses-'));
+    lock({
+      'node_modules/tailwindcss': { version: '4.1.16', license: 'MIT', dev: true },
+      'node_modules/vite': { version: '7.3.8', license: 'MIT', dev: true },
+    });
+    write('node_modules/tailwindcss/LICENSE', 'MIT License\nCopyright (c) Tailwind Labs, Inc.');
+    write('node_modules/vite/LICENSE.md', '# Vite core license\nMIT Vite\n\n# Licenses of bundled dependencies\nOthers');
+    expect(npmPackages(dir, ACCEPTED, reference)).toEqual([]);
+    const dev = bundledDevPackages(dir, ACCEPTED, []);
+    expect(dev.map((p) => [p.name, p.version, p.license, p.part, p.texts.map((t) => t.text)])).toEqual([
+      ['tailwindcss', '4.1.16', 'MIT', 'preflight.css (base styles)', ['MIT License\nCopyright (c) Tailwind Labs, Inc.']],
+      ['vite', '7.3.8', 'MIT', 'modulepreload polyfill and preload helper', ['# Vite core license\nMIT Vite']],
+    ]);
+    const txt = noticesText(assemble(dev));
+    expect(txt).toContain('tailwindcss 4.1.16 (npm package, preflight.css (base styles) only) - MIT - [1]');
+    expect(txt).not.toContain('Others');
+    // Already a production package: listed whole, not twice.
+    const whole = { name: 'vite', version: '7.3.8', source: 'npm' as const, declared: 'MIT', license: 'MIT', texts: [] };
+    expect(bundledDevPackages(dir, ACCEPTED, [whole]).map((p) => p.name)).toEqual(['tailwindcss']);
+    write('node_modules/vite/LICENSE.md', 'MIT Vite');
+    expect(() => bundledDevPackages(dir, ACCEPTED, [])).toThrow(/not found in LICENSE.md/);
+    lock({ 'node_modules/vite': { version: '7.3.8', license: 'MIT', dev: true } });
+    expect(() => bundledDevPackages(dir, ACCEPTED, [])).toThrow(/tailwindcss: not in package-lock.json/);
+  });
 });
 
 describe('crates', () => {
@@ -169,6 +198,21 @@ describe('crates', () => {
       ['y', 'MIT', 'MIT', 1],
     ]);
     expect(referenceTexts(about).get('MIT')).toEqual({ title: 'MIT License', text: 'MIT template' });
+  });
+
+  it('names apart the crates that only run at build time', () => {
+    const shipped = parseShipped('x@1.0.0\n\nnetsift-desktop@0.6.0\n');
+    const split = splitBuildOnly(cargoPackages(about, ACCEPTED), shipped);
+    expect(split.shipped.map((p) => p.name)).toEqual(['x']);
+    expect(split.buildOnly).toEqual([{ name: 'y', version: '0.2.0', declared: 'MIT' }]);
+    const txt = noticesText(assemble(split.shipped), split.buildOnly);
+    expect(txt).toContain('Packages (1)');
+    expect(txt).toContain('Build tools, not included (1)');
+    expect(txt).toContain('\ny 0.2.0 - MIT\n');
+    expect(txt).not.toContain('MIT template');
+    // Another version of a shipped crate is not shipped.
+    expect(splitBuildOnly(cargoPackages(about, ACCEPTED), parseShipped('x@1.0.1\ny@0.2.0')).buildOnly.map((c) => c.name)).toEqual(['x']);
+    expect(() => splitBuildOnly(cargoPackages(about, ACCEPTED), new Set())).toThrow(/no shipped crate/);
   });
 
   it('fails on a crate without license text', () => {
@@ -232,6 +276,12 @@ describe('outputs', () => {
     expect(committed.packages.some((p) => p.source === 'npm' && p.name === 'react')).toBe(true);
     expect(committed.packages.some((p) => p.source === 'cargo' && p.name === 'tauri')).toBe(true);
     expect(committed.packages.some((p) => p.source === 'font' && p.name === 'IBM Plex Sans')).toBe(true);
+    // Procedural macros run at build time: not listed as shipped.
+    for (const macro of ['serde_derive', 'thiserror-impl', 'tauri-macros']) {
+      expect(committed.packages.some((p) => p.source === 'cargo' && p.name === macro), macro).toBe(false);
+    }
+    expect(committed.packages.find((p) => p.name === 'tailwindcss')?.part).toBe('preflight.css (base styles)');
+    expect(committed.packages.find((p) => p.name === 'vite')?.part).toBe('modulepreload polyfill and preload helper');
   });
 });
 

@@ -15,6 +15,7 @@ lz4_flex = { version = "0.14.2", default-features = false, features = ["std", "s
 ruzstd = "0.9.1"
 sha2 = "0.11.1"
 thiserror.workspace = true
+tracing.workspace = true
 twox-hash = { version = "2.1.5", default-features = false, features = ["xxhash32"] }
 
 [lints]
@@ -26,5 +27,6 @@ lz4_flex = { version = "0.14.2", features = ["frame"] }
 netsift-fixtures.workspace = true
 proptest = "1.12.0"
 tempfile = "3.27.0"
+tracing-subscriber.workspace = true
 # zstd content checksums of hand-built frames in the tests.
 twox-hash = { version = "2.1.5", default-features = false, features = ["xxhash32", "xxhash64"] }

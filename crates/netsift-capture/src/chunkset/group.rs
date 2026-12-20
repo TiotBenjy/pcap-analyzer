@@ -2,10 +2,10 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use super::checks::{self, Anomaly, AnomalyKind, ContinuityConfig};
-use super::inventory::{Fingerprint, Inventory, InventoryEntry};
+use super::inventory::{CaptureMeta, Fingerprint, Inventory, InventoryEntry};
 use super::naming;
 
 /// How a group was recognized, by decreasing priority.
@@ -316,6 +316,11 @@ pub fn group_entries(entries: Vec<InventoryEntry>) -> Grouping {
                 .push((i, Some(num.unwrap_or(0))));
         }
     }
+    // tcpdump -G with -C: one -C run per period, its numbers restarting at each one. Left to the
+    // common-prefix fallback below, which keeps them together in the order of their packets.
+    for key in timed_rotations(&pool, &rotations) {
+        rotations.remove(&key);
+    }
     for ((_, label), members) in rotations {
         take_group(
             &mut pool,
@@ -371,6 +376,74 @@ pub fn group_entries(entries: Vec<InventoryEntry>) -> Grouping {
         groups,
         ungrouped: pool.into_iter().flatten().collect(),
     }
+}
+
+/// Bases of tcpdump `-C` runs that are the periods of one tcpdump `-G -C` capture: in a directory, at
+/// least two bases of the same [`naming::digit_shape`] whose files follow one another in time: every
+/// first packet of a base before every first packet of the next one and, when the last packets are
+/// known (inventory `full_scan`), none of them after the first packet of the next base. Runs that
+/// interleave are separate captures of the same moment (one per interface, `eth0.pcap*` and
+/// `eth1.pcap*`) and stay separate sets; a base without any packet keeps its own set too.
+///
+/// Without `full_scan` (import, folder watch), only first packets are known: a run that starts
+/// after the first packet of the last file of another run of the same shape is taken for its next
+/// period, even if that file goes on after it.
+fn timed_rotations(
+    pool: &[Option<InventoryEntry>],
+    rotations: &BTreeMap<(PathBuf, String), Vec<Numbered>>,
+) -> Vec<(PathBuf, String)> {
+    let mut shapes: BTreeMap<(&Path, String), Vec<Span<'_>>> = BTreeMap::new();
+    for (key, members) in rotations {
+        let Some(shape) = naming::digit_shape(&key.1) else {
+            continue;
+        };
+        let metas: Vec<&CaptureMeta> = members
+            .iter()
+            .filter_map(|&(i, _)| pool.get(i)?.as_ref()?.capture())
+            .collect();
+        let firsts = metas.iter().filter_map(|m| m.first_ts);
+        let (Some(first), Some(last_first)) = (firsts.clone().min(), firsts.max()) else {
+            continue;
+        };
+        let end = metas
+            .iter()
+            .filter_map(|m| m.scan.as_ref().and_then(|s| s.max_ts.or(s.last_ts)))
+            .max();
+        shapes
+            .entry((key.0.as_path(), shape))
+            .or_default()
+            .push(Span {
+                key,
+                first,
+                last_first,
+                end,
+            });
+    }
+    let mut timed = Vec::new();
+    for mut spans in shapes.into_values() {
+        if spans.len() < 2 {
+            continue;
+        }
+        spans.sort_by_key(|s| (s.first, s.last_first, s.key));
+        if spans.windows(2).all(|w| match w {
+            [a, b] => a.last_first < b.first && a.end.is_none_or(|end| end <= b.first),
+            _ => true,
+        }) {
+            timed.extend(spans.into_iter().map(|s| s.key.clone()));
+        }
+    }
+    timed
+}
+
+/// Time span of a tcpdump `-C` run, see [`timed_rotations`].
+struct Span<'a> {
+    key: &'a (PathBuf, String),
+    /// Earliest first packet of its files.
+    first: i64,
+    /// Latest first packet of its files.
+    last_first: i64,
+    /// Latest packet of its files, when the inventory read them in full.
+    end: Option<i64>,
 }
 
 /// Moves `members` out of the pool into a new group when the group qualifies (at least one
@@ -628,6 +701,192 @@ mod tests {
                 (GroupKind::CommonPrefix, "cap".into(), vec!["cap.pcap"]),
             ]
         );
+    }
+
+    #[test]
+    fn tcpdump_time_and_size_rotation_is_one_set() {
+        // tcpdump -G 60 -C 1 -w 'cap-%H%M.pcap': each period numbers its own -C files; a period
+        // short enough has a single file.
+        let entries = vec![
+            capture("cap-1201.pcap1", 70),
+            capture("cap-1200.pcap", 10),
+            capture("cap-1202.pcap", 130),
+            capture("cap-1200.pcap2", 30),
+            capture("cap-1201.pcap", 60),
+            capture("cap-1200.pcap1", 20),
+            capture("cap-1200.pcap10", 40),
+            // Being written: not a capture yet.
+            other("cap-1202.pcap1", EntryKind::Empty),
+        ];
+        let grouping = group_entries(entries);
+        assert_eq!(
+            summary(&grouping),
+            vec![(
+                GroupKind::CommonPrefix,
+                "cap".into(),
+                vec![
+                    "cap-1200.pcap",
+                    "cap-1200.pcap1",
+                    "cap-1200.pcap2",
+                    "cap-1200.pcap10",
+                    "cap-1201.pcap",
+                    "cap-1201.pcap1",
+                    "cap-1202.pcap",
+                ]
+            )]
+        );
+        assert!(grouping.groups[0].members.iter().all(|m| m.seq.is_none()));
+        assert_eq!(
+            grouping
+                .ungrouped
+                .iter()
+                .map(|e| e.name.as_str())
+                .collect::<Vec<_>>(),
+            ["cap-1202.pcap1"]
+        );
+    }
+
+    #[test]
+    fn tcpdump_runs_of_the_same_moment_stay_separate_sets() {
+        // Two interfaces, one -C run each: their files interleave in time.
+        let entries = vec![
+            capture("eth0.pcap", 10),
+            capture("eth0.pcap1", 30),
+            capture("eth1.pcap", 11),
+            capture("eth1.pcap1", 31),
+            // Same shape in another directory: never joined across directories.
+            capture_at("/e/cap-1200.pcap", 1),
+            capture_at("/e/cap-1200.pcap1", 2),
+            capture_at("/f/cap-1201.pcap", 3),
+            capture_at("/f/cap-1201.pcap1", 4),
+        ];
+        let grouping = group_entries(entries);
+        assert_eq!(
+            summary(&grouping),
+            vec![
+                (
+                    GroupKind::TcpdumpRotation,
+                    "cap-1200.pcap".into(),
+                    vec!["cap-1200.pcap", "cap-1200.pcap1"]
+                ),
+                (
+                    GroupKind::TcpdumpRotation,
+                    "cap-1201.pcap".into(),
+                    vec!["cap-1201.pcap", "cap-1201.pcap1"]
+                ),
+                (
+                    GroupKind::TcpdumpRotation,
+                    "eth0.pcap".into(),
+                    vec!["eth0.pcap", "eth0.pcap1"]
+                ),
+                (
+                    GroupKind::TcpdumpRotation,
+                    "eth1.pcap".into(),
+                    vec!["eth1.pcap", "eth1.pcap1"]
+                ),
+            ]
+        );
+        // A period whose first packet equals the last one of the previous period: not ordered,
+        // kept apart.
+        let grouping = group_entries(vec![
+            capture("cap-1200.pcap", 1),
+            capture("cap-1200.pcap1", 5),
+            capture("cap-1201.pcap", 5),
+            capture("cap-1201.pcap1", 6),
+        ]);
+        assert_eq!(grouping.groups.len(), 2);
+        assert!(
+            grouping
+                .groups
+                .iter()
+                .all(|g| g.kind == GroupKind::TcpdumpRotation)
+        );
+    }
+
+    /// Capture read in full by the inventory (`full_scan`): first and last packets known.
+    fn scanned(name: &str, first_ts: i64, last_ts: i64) -> InventoryEntry {
+        let mut e = capture(name, first_ts);
+        if let EntryKind::Capture(meta) = &mut e.kind {
+            meta.scan = Some(crate::chunkset::ChunkStats {
+                packets: 2,
+                first_ts: Some(first_ts),
+                last_ts: Some(last_ts),
+                min_ts: Some(first_ts),
+                max_ts: Some(last_ts),
+                complete: true,
+                ..crate::chunkset::ChunkStats::default()
+            });
+        }
+        e
+    }
+
+    #[test]
+    fn a_run_that_starts_before_the_end_of_another_is_not_its_next_period() {
+        // eth0 rotates fast; eth1, silent until after the first packet of the last file of eth0,
+        // starts while that file still runs.
+        let kinds = |g: &Grouping| -> Vec<(GroupKind, String)> {
+            g.groups.iter().map(|g| (g.kind, g.label.clone())).collect()
+        };
+        let separate = vec![
+            (GroupKind::TcpdumpRotation, "eth0.pcap".to_owned()),
+            (GroupKind::TcpdumpRotation, "eth1.pcap".to_owned()),
+        ];
+        let full = group_entries(vec![
+            scanned("eth0.pcap", 10, 19),
+            scanned("eth0.pcap1", 20, 60),
+            scanned("eth1.pcap", 30, 70),
+            scanned("eth1.pcap1", 71, 80),
+        ]);
+        assert_eq!(kinds(&full), separate);
+        // Ending exactly at the first packet of the next run still follows it.
+        let touching = group_entries(vec![
+            scanned("cap-1200.pcap", 10, 19),
+            scanned("cap-1200.pcap1", 20, 30),
+            scanned("cap-1201.pcap", 30, 40),
+            scanned("cap-1201.pcap1", 41, 50),
+        ]);
+        assert_eq!(
+            kinds(&touching),
+            vec![(GroupKind::CommonPrefix, "cap".into())]
+        );
+        // First packets only (import, folder watch): the end of eth0.pcap1 is unknown, the runs
+        // are taken for two periods (documented limit).
+        let probed = group_entries(vec![
+            capture("eth0.pcap", 10),
+            capture("eth0.pcap1", 20),
+            capture("eth1.pcap", 30),
+            capture("eth1.pcap1", 71),
+        ]);
+        assert_eq!(
+            kinds(&probed),
+            vec![(GroupKind::CommonPrefix, "eth".into())]
+        );
+    }
+
+    #[test]
+    fn a_watched_time_and_size_rotation_gives_one_set_per_pass() {
+        // tcpdump -G -C written while a folder watch lists it: each pass groups only the files
+        // closed since the previous one, whatever the number of periods they cover.
+        let passes = [
+            vec![capture("cap-1200.pcap", 10), capture("cap-1200.pcap1", 20)],
+            vec![
+                capture("cap-1200.pcap2", 30),
+                capture("cap-1201.pcap", 60),
+                capture("cap-1201.pcap1", 70),
+            ],
+            vec![capture("cap-1201.pcap2", 80)],
+            vec![capture("cap-1202.pcap", 120)],
+        ];
+        let mut order = Vec::new();
+        for (i, files) in passes.into_iter().enumerate() {
+            let grouping = group_entries(files);
+            assert_eq!(grouping.groups.len(), 1, "pass {i}: {:#?}", grouping.groups);
+            assert_eq!(grouping.ungrouped, [], "pass {i}");
+            let group = &grouping.groups[0];
+            order.extend(group.members.iter().map(|m| m.entry.first_ts()));
+        }
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+        assert_eq!(order.len(), 7);
     }
 
     #[test]

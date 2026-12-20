@@ -755,30 +755,14 @@ phase 7 cite les points qu'elle traite ; un point traité est retiré d'ici à l
 
 Robustesse et sécurité :
 
-- Bornes par shard au lieu de globales (ADR-023) : Telnet 32 Mio (P5.9, 2026-11-23), FTP sur une paire très chargée
-  (P5.8, 2026-11-23) ; pas de plafond disque global des bases de plages (P5.2b, 2026-11-22).
-- Desktop : session restée `importing` si le writer dépasse `STOP_LIMIT` (récupérée au lancement suivant), démarrage
-  refusé sur `catalog.db` corrompu sans réparation dans l'app, second lancement pendant l'arrêt de l'API (~15 s) qui
-  quitte sans fenêtre (vague 2.B, 2026-11-08) ; arrêt pendant des constructions de plages en file (P5.2b, 2026-11-22).
-- GeoIP hors Unix : pas d'identifiant de fichier (inode 0), un remplacement externe de même taille et même date
-  reste invisible pour `/server-info` (G1 et vague 2.B, 2026-11-08) ; pas de test d'une coupure en cours de corps
-  d'un téléchargement (G1, 2026-11-08).
-- Sessions et API : chemins UNC Windows (P5.2b, 2026-11-22).
 - Fixtures : nommage tcpdump `-G` combiné à `-C` (vague 1.A, 2026-11-08).
 
 Performance hors vague 6.B :
 
-- Fin d'import 44,5 s (index, DNS, FTS HTTP, réseau) et writer pendant la lecture 41 s ; neuf requêtes entre 150 et
-  300 ms ; premier `setOption` ECharts environ 90 ms et mesures dans WebKitGTK ; miniatures sans phase propre dans la
-  progression (sous « Finalisation n/N », aussi P3.6) ; plan Probe/Lookup choisi sur la catégorie seule (P4.8,
-  2026-11-15).
-- Repli `server_evidence_source` très lent sans `flows_service` ; repli `LIKE` sans pliage de casse Unicode ;
-  définitions d'index invalides détectées par le texte d'erreur ; test « import sans étapes » qui retouche une base
-  finie au lieu d'arrêter le writer ; pic disque en fin d'import (WAL de la taille des index) ; rapports de bench en
-  français (P4.2, 2026-11-15).
-- Étape réseau lente au-delà de 2 M conversations (33 s, P3.9, 2026-11-14) ; coût de `lift` à mesurer au prochain
-  bench et `Credential` non boxé (P5.23, 2026-12-03) ; coût de la migration 2400 à la première ouverture d'une grosse
-  session ancienne (P5.12, 2026-12-06) ; recherche `q` de Telnet linéaire en volume de texte (P5.9, 2026-11-23).
+- Premier `setOption` ECharts environ 90 ms et mesures dans WebKitGTK (P4.8, 2026-11-15) ; plan Probe/Lookup choisi
+  sur la catégorie seule (P4.8, 2026-11-15) ; suivis de P7.6 dans `docs/PERFORMANCE.md` (construction des 211 index,
+  requêtes entre 150 et 300 ms à remesurer au repos, repliage de l'étape réseau, aperçus HTTP hors de
+  `http_transactions`, écritures pendant la lecture).
 
 Compléments d'analyse :
 
@@ -891,25 +875,37 @@ P7.6 3700).
       256 Mio), tailles zstd vérifiées. Suivis : espace après l'ellipse de `MiddleTruncate` (P7.7) ; pas de chunk zstd dans
       la démo et nommage `-G` + `-C` (P7.9).
 
-### Vague 7.B — Bornes, analyse et performance (parallèle, après 7.A) — en cours
+### Vague 7.B — Bornes, analyse et performance (parallèle, après 7.A) — en cours (P7.5)
 
-- [~] **P7.4** `fix/global-bounds` — Bornes par shard de Telnet et FTP rendues globales (ADR-023), plafond disque des
+- [x] **P7.4** `fix/global-bounds` — Bornes par shard de Telnet et FTP rendues globales (ADR-023), plafond disque des
       bases de plages, points « Desktop » et « GeoIP hors Unix » du reliquat, chemins UNC Windows.
+      Fusionnée le 2026-12-20 (compléments d'ADR-012, 015, 023, 030, 032, 059) : `SharedBudget`/`Lease` (Telnet 64 Mio,
+      FTP 4 096 contrôles et 1 024 flux de données, double restitution détectée), plafond de 2 Gio des bases de plages
+      (`--range-cache-mib`), arrêt qui attend les constructions, réparation d'un `catalog.db` corrompu depuis les dossiers
+      de sessions (bascule reprise au lancement), marqueur `desktop-stopping`, empreinte GeoIP par hachage, chemins
+      verbatim/UNC, périphériques et noms réservés refusés ; job CI `windows-check`. Gardé : session `importing` au-delà
+      de `STOP_LIMIT` récupérée au lancement suivant. À vérifier à la main sur un bundle : dialogue de réparation du
+      catalogue et second lancement pendant l'arrêt.
 - [~] **P7.5** `feat/http-credentials` — Compléments HTTP (aperçu de 64 Kio, plusieurs `Content-Encoding`, compteurs
       de méthodes sous recherche, connexion prise en cours) et Credentials (formulaires JSON, HTTP Digest, SASL
       NTLM/GSS dans LDAP et SMTP, littéraux IMAP, APOP, SNMP Set distinct). Après P7.1.
-- [~] **P7.6** `perf/import-tail` — Points « Performance hors vague 6.B » du reliquat : fin d'import, requêtes entre
+- [x] **P7.6** `perf/import-tail` — Points « Performance hors vague 6.B » du reliquat : fin d'import, requêtes entre
       150 et 300 ms, phase des miniatures, repli `server_evidence_source`, pic disque du WAL, étape réseau au-delà de
       2 M conversations, coût de `lift`, migration 2400, recherche Telnet.
+      Fusionnée le 2026-12-20 (migration 3700) : étapes hors index 24,5 -> 17,5 s (DNS, FTS, réseau), `GET /sessions`
+      en cache (3,5 s -> 34 ms pour 1 000), `/open-ports/stats` en un parcours, étape `thumbnails`, repli
+      `server_evidence_source` 0,6 s, WAL de fin d'import 596 -> 167 Mo, recherche courte non ASCII par `GLOB` plié,
+      `ROLLBACK` sur échec de `COMMIT`, `netsift bench steps`. Suivis dans `docs/PERFORMANCE.md`.
 
-### Vague 7.C — Interface et protocoles (parallèle, après 7.B)
+### Vague 7.C — Interface et protocoles (parallèle, après 7.B) — en cours
 
 - [ ] **P7.7** `feat/views-followups` — Points « UI et vues » du reliquat (Connections, Network, DNS, SSDP, SMB,
-      Credentials, Pictures, SIP, Telnet, composants) et i18n, plus les suivis de P6.12 et P6.13.
-- [ ] **P7.8** `feat/protocol-followups` — Points « Compléments d'analyse » restants : DTLS et plusieurs sessions TLS par
+      Credentials, Pictures, SIP, Telnet, composants) et i18n, plus les suivis de P6.12 et P6.13. Après P7.5 (vue
+      Credentials).
+- [~] **P7.8** `feat/protocol-followups` — Points « Compléments d'analyse » restants : DTLS et plusieurs sessions TLS par
       flux, MQTT sur WebSocket, SMB1, DHCPv6 et options, FTP `LPRT`/`LPSV`, SSDP, SIP, ARP, IBM MQ, libellés stockés,
       limites de Save PCAP.
-- [ ] **P7.9** `chore/tooling-followups` — Points « Outillage, release et dépendances » du reliquat (sauf le hook, réservé
+- [~] **P7.9** `chore/tooling-followups` — Points « Outillage, release et dépendances » du reliquat (sauf le hook, réservé
       à l'utilisateur) et campagnes de fuzz longues. Tests instables vus pendant la vague 7.A : capture
       `overview-import-range` (dialogue de progression encore ouvert après Échap, 1920 px), `netsift-engine::watch
       stop_ends_the_watch_and_cancel_cancels_the_append`, `netsift-api-online outbound::tests::network_errors_never_carry_the_url`.

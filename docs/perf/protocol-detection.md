@@ -55,7 +55,10 @@ Le budget `MAX_TABLE_BYTES` ne compte que les données, identiques dans toutes l
 les mêmes flux ; une première livraison plus grande que le budget compte pour 8 Kio (ce qui est lu). Pire cas
 d'une table : 1 Mio de données (au plus 2 Mio de capacité), 2 Mio de positions et environ 150 Kio d'en-têtes, soit
 environ 23 Mio par shard pour les six tables, plus environ 5 Mio de suivi STARTTLS. Ces bornes sont par shard :
-au-delà, un flux n'est pas reconnu, et le résultat peut dépendre du nombre de shards. En pratique, un flux binaire
+au-delà, un flux n'est pas reconnu, et le résultat peut dépendre du nombre de shards. Les tables ne reçoivent pas
+toutes les mêmes flux (FTP n'examine pas les canaux de données qu'il a appariés, TLS pas un flux qui commence par du
+TLS) : une fois une borne atteinte, deux analyseurs peuvent donc rendre des verdicts différents sur un même flux ; en
+deçà, le verdict est le même partout. En pratique, un flux binaire
 (TLS, RTP...) est rejeté sur son premier segment, et un flux reconnu libère ses tampons dès le verdict.
 
 UDP : un flux sans port connu n'est examiné que sur ses 4 premiers datagrammes (`UDP_TRIES`), puis sur tous s'il a

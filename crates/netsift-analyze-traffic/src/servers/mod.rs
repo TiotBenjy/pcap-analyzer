@@ -358,7 +358,10 @@ impl Analyzer<TrafficRecord> for ServersAnalyzer {
         let dhcpv6_ports = matches!(
             (sport, dport),
             (dhcpv6::CLIENT_PORT, dhcpv6::SERVER_PORT)
-                | (dhcpv6::SERVER_PORT, dhcpv6::CLIENT_PORT | dhcpv6::SERVER_PORT)
+                | (
+                    dhcpv6::SERVER_PORT,
+                    dhcpv6::CLIENT_PORT | dhcpv6::SERVER_PORT
+                )
         );
         if dhcp_ports {
             if let Some(msg) = dhcp::parse(pkt.payload) {

@@ -247,7 +247,10 @@ fn messages_page_of(
     let cursor = request.cursor.as_deref().map(decode_cursor).transpose()?;
     let limit = request.effective_limit();
     let fetch = i64::from(limit) + 1;
-    let mut conds = others.sql().map(|w| format!(" AND {w}")).unwrap_or_default();
+    let mut conds = others
+        .sql()
+        .map(|w| format!(" AND {w}"))
+        .unwrap_or_default();
     if cursor.is_some() {
         // `ts >= ?` bounds the index range, the rest breaks the ties by id.
         conds.push_str(" AND m.ts >= ? AND (m.ts > ? OR m.id > ?)");
@@ -790,7 +793,9 @@ pub fn conflict_signs(conn: &Connection, ip: &str, range: Option<TimeRange>) -> 
         "SELECT sender_mac, ts FROM arp_messages \
          WHERE sender_ip = ?1 AND ts >= ?2 AND ts <= ?3 AND +binds = 1 ORDER BY ts LIMIT ?4",
     )?;
-    let cap = i64::try_from(MAX_SIGN_MESSAGES).unwrap_or(i64::MAX).saturating_add(1);
+    let cap = i64::try_from(MAX_SIGN_MESSAGES)
+        .unwrap_or(i64::MAX)
+        .saturating_add(1);
     let mut rows = stmt.query(params![ip, lo, hi, cap])?;
     let (mut seen, mut prev): (usize, Option<(Option<String>, i64)>) = (0, None);
     let mut close = false;

@@ -374,7 +374,10 @@ mod tests {
         let (d, events) = run(&dgs);
         assert_eq!(
             events,
-            vec![Event::Handshake(tls_form(11, &a)), Event::Handshake(tls_form(14, &b))]
+            vec![
+                Event::Handshake(tls_form(11, &a)),
+                Event::Handshake(tls_form(14, &b))
+            ]
         );
         assert_eq!(d.buffered(), 0);
     }
@@ -434,7 +437,11 @@ mod tests {
         let big = vec![0u8; 2000];
         let (d, events) = run(&[
             record(HANDSHAKE, 0, &fragment(11, 0, &big, 0, 2000)),
-            record(HANDSHAKE, 0, &[1, 0, 0, 10, 0, 0, 0, 0, 8, 0, 0, 8, 1, 2, 3, 4, 5, 6, 7, 8]),
+            record(
+                HANDSHAKE,
+                0,
+                &[1, 0, 0, 10, 0, 0, 0, 0, 8, 0, 0, 8, 1, 2, 3, 4, 5, 6, 7, 8],
+            ),
             record(HANDSHAKE, 0, &[1, 0, 0])[..10].to_vec(),
             vec![HANDSHAKE, 0xfe],
         ]);

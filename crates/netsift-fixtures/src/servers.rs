@@ -7,8 +7,8 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 use crate::packet::Host;
 use crate::proto::dhcp::{DhcpMessage, DhcpType};
-use crate::proto::dns::{DnsAnswer, DnsData, DnsType};
 use crate::proto::dhcpv6::{self, Dhcpv6Message};
+use crate::proto::dns::{DnsAnswer, DnsData, DnsType};
 use crate::proto::{kerberos, ntp};
 use crate::scenario::{DnsExchange, Scenario, TcpOptions};
 use crate::scenarios::hosts;
@@ -337,6 +337,12 @@ pub fn dhcpv6_and_ntp_broadcast(sc: &mut Scenario) {
 
     let everyone = Host::broadcast_v4([192, 168, 1, 255]);
     for t in [10, 74] {
-        sc.udp(hosts::router(), everyone, 123, 123, &ntp::broadcast(3, [203, 0, 113, 123], t));
+        sc.udp(
+            hosts::router(),
+            everyone,
+            123,
+            123,
+            &ntp::broadcast(3, [203, 0, 113, 123], t),
+        );
     }
 }

@@ -360,7 +360,11 @@ mod tests {
         iaprefix.extend_from_slice(&86400u32.to_be_bytes());
         iaprefix.push(56);
         iaprefix.extend_from_slice(&prefix.octets());
-        let ia_pd = [&[0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0][..], &opt(26, &iaprefix)].concat();
+        let ia_pd = [
+            &[0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0][..],
+            &opt(26, &iaprefix),
+        ]
+        .concat();
         let dns: Ipv6Addr = "2001:db8:1::53".parse().unwrap();
         let mut out = vec![7, 0xab, 0xcd, 0xef];
         for o in [
@@ -369,7 +373,12 @@ mod tests {
             opt(3, &ia_na),
             opt(25, &ia_pd),
             opt(23, &dns.octets()),
-            opt(39, &[1, 2, b'p', b'c', 7, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 0]),
+            opt(
+                39,
+                &[
+                    1, 2, b'p', b'c', 7, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 0,
+                ],
+            ),
             opt(7, &[255]),
             opt(13, &[0, 0]),
         ] {
@@ -389,7 +398,10 @@ mod tests {
             m.server_duid.as_deref().map(duid_mac),
             Some(Some([2, 0, 0, 0, 0, 1]))
         );
-        assert_eq!(m.addresses, vec!["2001:db8:1::42".parse::<Ipv6Addr>().unwrap()]);
+        assert_eq!(
+            m.addresses,
+            vec!["2001:db8:1::42".parse::<Ipv6Addr>().unwrap()]
+        );
         assert_eq!(m.valid_s, Some(7200));
         assert_eq!(m.prefixes.len(), 1);
         assert_eq!(m.prefixes[0].len, 56);
@@ -432,7 +444,10 @@ mod tests {
         assert!(m.malformed && m.client_duid.is_none());
         let mut big = vec![1, 0, 0, 1];
         big.extend(opt(1, &[7; 400]));
-        assert_eq!(parse(&big).unwrap().client_duid.unwrap().len(), MAX_DUID_LEN);
+        assert_eq!(
+            parse(&big).unwrap().client_duid.unwrap().len(),
+            MAX_DUID_LEN
+        );
         let mut many = vec![11, 0, 0, 1];
         for _ in 0..300 {
             many.extend(opt(8, &[0, 0]));

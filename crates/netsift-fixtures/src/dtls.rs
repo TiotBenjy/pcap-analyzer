@@ -93,7 +93,13 @@ pub fn handshake(sc: &mut Scenario, client: Host, server: Host, client_port: u16
         )
     };
     let mut server_seq = 0u16;
-    send(sc, client, server, to_server, &[ch(&[], client_seq, record_seq)]);
+    send(
+        sc,
+        client,
+        server,
+        to_server,
+        &[ch(&[], client_seq, record_seq)],
+    );
     if spec.hello_verify {
         let cookie = [0xc0; 20];
         send(
@@ -116,7 +122,13 @@ pub fn handshake(sc: &mut Scenario, client: Host, server: Host, client_port: u16
         server_seq += 1;
         client_seq += 1;
         record_seq += 1;
-        send(sc, client, server, to_server, &[ch(&cookie, client_seq, record_seq)]);
+        send(
+            sc,
+            client,
+            server,
+            to_server,
+            &[ch(&cookie, client_seq, record_seq)],
+        );
     }
     let sh = tls::server_hello_body(&ServerHello {
         version: 0x0303,
@@ -219,14 +231,26 @@ pub fn handshake(sc: &mut Scenario, client: Host, server: Host, client_port: u16
         client,
         server,
         to_server,
-        &[dtls::record(dtls::APPLICATION_DATA, legacy, 1, 1, &[0xa1; 50])],
+        &[dtls::record(
+            dtls::APPLICATION_DATA,
+            legacy,
+            1,
+            1,
+            &[0xa1; 50],
+        )],
     );
     send(
         sc,
         server,
         client,
         to_client,
-        &[dtls::record(dtls::APPLICATION_DATA, legacy, 1, 1, &[0xa2; 70])],
+        &[dtls::record(
+            dtls::APPLICATION_DATA,
+            legacy,
+            1,
+            1,
+            &[0xa2; 70],
+        )],
     );
 }
 
@@ -234,9 +258,21 @@ pub fn handshake(sc: &mut Scenario, client: Host, server: Host, client_port: u16
 /// DTLS 1.2 handshakes from the same port (one UDP flow, two sessions).
 pub fn showcase(sc: &mut Scenario, client: Host, server: Host) {
     let port = sc.ephemeral_port();
-    handshake(sc, client, server, port, &DtlsSpec::new("sensor.example.test", dtls::DTLS_1_2));
+    handshake(
+        sc,
+        client,
+        server,
+        port,
+        &DtlsSpec::new("sensor.example.test", dtls::DTLS_1_2),
+    );
     let port = sc.ephemeral_port();
-    handshake(sc, client, server, port, &DtlsSpec::new("gw.example.test", dtls::DTLS_1_3));
+    handshake(
+        sc,
+        client,
+        server,
+        port,
+        &DtlsSpec::new("gw.example.test", dtls::DTLS_1_3),
+    );
     let port = sc.ephemeral_port();
     let mut first = DtlsSpec::new("lamp.example.test", dtls::DTLS_1_2);
     first.hello_verify = false;

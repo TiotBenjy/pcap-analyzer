@@ -212,8 +212,14 @@ impl TlsSession {
 /// Record parsers of both sides of a handshake.
 #[derive(Debug)]
 enum Parsers {
-    Tls { client: DirParser, server: DirParser },
-    Dtls { client: DtlsDir, server: DtlsDir },
+    Tls {
+        client: DirParser,
+        server: DirParser,
+    },
+    Dtls {
+        client: DtlsDir,
+        server: DtlsDir,
+    },
 }
 
 impl Parsers {
@@ -577,9 +583,8 @@ impl TlsAnalyzer {
         }
         let version = t.server_hello.as_ref().map(ServerHello::version);
         let tls13 = version.is_some_and(is_tls13);
-        let side_done = |app: bool, from_server: bool| {
-            app || (!tls13 && t.parsers.encrypted(from_server))
-        };
+        let side_done =
+            |app: bool, from_server: bool| app || (!tls13 && t.parsers.encrypted(from_server));
         let fatal = t.alert.is_some_and(|a| a.is_fatal());
         let outcome = if t.server_hello.as_ref().is_some_and(|sh| !sh.retry)
             && !fatal
@@ -928,9 +933,9 @@ impl TlsAnalyzer {
                 let from_server = pf.dir != t.client_dir;
                 let new_random = !from_server
                     && dtls::hello_type(data) == Some(1)
-                    && t.client_hello
-                        .as_ref()
-                        .is_some_and(|ch| dtls::client_random(data).is_some_and(|r| r != ch.random));
+                    && t.client_hello.as_ref().is_some_and(|ch| {
+                        dtls::client_random(data).is_some_and(|r| r != ch.random)
+                    });
                 if !new_random || t.frame == ctx.frame {
                     self.handshake(&stream, pf.dir, data, out);
                     return;

@@ -16,8 +16,8 @@ use netsift_analyze::tls::stream::{DirParser, Event};
 use netsift_analyze::tls::{TlsAnalyzer, cert, fingerprint, hello};
 use netsift_analyze::{Analyzer, Record, lift};
 use netsift_fuzz::{
-    BASE_TS_NS, CLIENT_IP, Fanout, MAX_ITEMS, SERVER_IP, Segment, Sink, analyzer_config, finish,
-    drive_stream, segments, udp_frame,
+    BASE_TS_NS, CLIENT_IP, Fanout, MAX_ITEMS, SERVER_IP, Segment, Sink, analyzer_config,
+    drive_stream, finish, segments, udp_frame,
 };
 
 /// Handshake message bound of the analyzer's default settings.
@@ -51,7 +51,11 @@ fn datagrams(segs: &[Segment<'_>]) {
     let mut events = Vec::new();
     for seg in segs.iter().take(MAX_ITEMS) {
         let _ = (dtls::hello_type(seg.data), dtls::client_random(seg.data));
-        let side = if seg.to_server { &mut client } else { &mut server };
+        let side = if seg.to_server {
+            &mut client
+        } else {
+            &mut server
+        };
         side.feed(seg.data, *MAX_MESSAGE, &mut events);
         let _ = side.buffered();
     }

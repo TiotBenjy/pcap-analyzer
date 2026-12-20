@@ -175,7 +175,13 @@ pub fn parse(data: &[u8]) -> Option<Message> {
     let options = data.get(FIXED_LEN.saturating_add(4)..).unwrap_or_default();
     let mut collected = Collected::default();
     let mut budget = MAX_OPTIONS;
-    walk(options, &mut collected, &mut budget, &mut msg.malformed, true);
+    walk(
+        options,
+        &mut collected,
+        &mut budget,
+        &mut msg.malformed,
+        true,
+    );
     if let Some(value) = collected.overload {
         msg.overload = Some(value);
         // RFC 2131 4.1: the options field, then `file`, then `sname`.
@@ -183,7 +189,13 @@ pub fn parse(data: &[u8]) -> Option<Message> {
             if value & flag != 0
                 && let Some(field) = data.get(at..at.saturating_add(len))
             {
-                walk(field, &mut collected, &mut budget, &mut msg.malformed, false);
+                walk(
+                    field,
+                    &mut collected,
+                    &mut budget,
+                    &mut msg.malformed,
+                    false,
+                );
             }
         }
     }

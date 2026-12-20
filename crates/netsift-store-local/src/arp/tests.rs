@@ -221,7 +221,10 @@ fn successive_owners_are_told_apart() {
     assert_eq!(overlap(vec![(0, 10), (11, 20)]), None);
     assert_eq!(overlap(vec![(11, 20), (0, 11)]), Some((11, 11)));
     // Instants covered twice lie between the second start and the second end.
-    assert_eq!(overlap(vec![(0, 100), (50, 60), (90, 200)]), Some((50, 100)));
+    assert_eq!(
+        overlap(vec![(0, 100), (50, 60), (90, 200)]),
+        Some((50, 100))
+    );
     let facts = |spans_overlap, close_messages| SignFacts {
         spans_overlap,
         close_messages,
@@ -243,18 +246,31 @@ fn simultaneous_means_messages_close_in_time() {
     for ts in [0, 1_000 * S] {
         row(ts, "reply", (1, 1), 10, false).insert(&conn).unwrap();
     }
-    row(500 * S, "reply", (1, 66), 10, false).insert(&conn).unwrap();
+    row(500 * S, "reply", (1, 66), 10, false)
+        .insert(&conn)
+        .unwrap();
     let ip = v4(1).to_string();
     let f = conflict_signs(&conn, &ip, None).unwrap();
     assert!(f.spans_overlap);
     assert_eq!(f.close_messages, Some(false));
-    assert_eq!(conflicts(&conn, 10, 16, None).unwrap().0[0].signs, vec!["successive"]);
+    assert_eq!(
+        conflicts(&conn, 10, 16, None).unwrap().0[0].signs,
+        vec!["successive"]
+    );
     // A reply of the router 20 s after the other card: both answer.
-    row(520 * S, "reply", (1, 1), 10, false).insert(&conn).unwrap();
-    assert_eq!(conflict_signs(&conn, &ip, None).unwrap().close_messages, Some(true));
+    row(520 * S, "reply", (1, 1), 10, false)
+        .insert(&conn)
+        .unwrap();
+    assert_eq!(
+        conflict_signs(&conn, &ip, None).unwrap().close_messages,
+        Some(true)
+    );
     // Outside a range that keeps only the first two messages.
     let early = TimeRange::new(0, 510 * S);
-    assert_eq!(conflict_signs(&conn, &ip, early).unwrap().close_messages, Some(false));
+    assert_eq!(
+        conflict_signs(&conn, &ip, early).unwrap().close_messages,
+        Some(false)
+    );
 }
 
 /// The signs read every MAC address of the conflict, not only those the list shows.
@@ -269,7 +285,11 @@ fn signs_read_beyond_the_listed_sides() {
     let (items, _) = conflicts(&conn, 10, 16, None).unwrap();
     assert_eq!(items[0].sides.len(), 16);
     assert_eq!(items[0].mac_count, 20);
-    assert!(items[0].signs.contains(&"unsolicited"), "{:?}", items[0].signs);
+    assert!(
+        items[0].signs.contains(&"unsolicited"),
+        "{:?}",
+        items[0].signs
+    );
 }
 
 /// The address filter reads both address indexes in order: same pages as the plain condition,

@@ -178,7 +178,8 @@ impl DirParser {
             }
             if kind == HANDSHAKE
                 && whole_header
-                && let Some(&[1, a, b, c, 3, v]) = data.get(pos..).and_then(|d| d.first_chunk::<6>())
+                && let Some(&[1, a, b, c, 3, v]) =
+                    data.get(pos..).and_then(|d| d.first_chunk::<6>())
             {
                 let msg_len = u32::from_be_bytes([0, a, b, c]);
                 if v <= 4 && (38..=0x00ff_ffff).contains(&msg_len) {

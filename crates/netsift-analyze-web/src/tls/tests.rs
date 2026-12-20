@@ -649,7 +649,10 @@ fn dtls12_with_hello_verify_and_fragmented_certificate() {
     assert_eq!(s.alpn(), Some("coap"));
     assert_eq!(s.client.port, 50_000);
     assert_eq!(s.server.port, fx::COAPS_PORT);
-    assert_eq!(s.cipher.unwrap().id, wire::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256);
+    assert_eq!(
+        s.cipher.unwrap().id,
+        wire::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256
+    );
     assert_eq!(s.outcome, Outcome::Complete);
     assert_eq!(s.cert_status, CertStatus::Present);
     assert_eq!(s.certificates.len(), 1);
@@ -665,8 +668,15 @@ fn dtls13_and_two_handshakes_on_one_flow() {
     use netsift_fixtures::dtls as fx;
     let sessions = dtls_sessions(|sc| fx::showcase(sc, hosts::workstation(), hosts::tls_server()));
     assert_eq!(sessions.len(), 4, "{sessions:?}");
-    assert!(sessions.iter().all(|s| s.dtls && s.outcome == Outcome::Complete));
-    let gw = sessions.iter().find(|s| s.sni() == Some("gw.example.test")).unwrap();
+    assert!(
+        sessions
+            .iter()
+            .all(|s| s.dtls && s.outcome == Outcome::Complete)
+    );
+    let gw = sessions
+        .iter()
+        .find(|s| s.sni() == Some("gw.example.test"))
+        .unwrap();
     assert_eq!(gw.version(), Some(0xfefc));
     assert_eq!(gw.offered_version(), Some(0xfefc));
     assert_eq!(gw.cert_status, CertStatus::Encrypted);
@@ -691,7 +701,13 @@ fn dtls_flow_seen_from_the_server_first() {
     use netsift_fixtures::dtls::{self as fx, DtlsSpec};
     let mut sc = Scenario::new();
     let spec = DtlsSpec::new("late.example.test", wire::dtls::DTLS_1_2);
-    fx::handshake(&mut sc, hosts::workstation(), hosts::tls_server(), 50_001, &spec);
+    fx::handshake(
+        &mut sc,
+        hosts::workstation(),
+        hosts::tls_server(),
+        50_001,
+        &spec,
+    );
     // The two client hellos and the HelloVerifyRequest were not captured.
     sc.remove_packets(0..3);
     let (sessions, _) = analyze(sc.packets());
@@ -709,8 +725,24 @@ fn hostile_datagrams_are_not_dtls() {
     // Plain UDP, a TLS-looking record, a DTLS record of a later epoch, a truncated hello.
     sc.udp(c, s, 40_000, 5684, b"hello");
     sc.udp(c, s, 40_001, 5684, &[22, 3, 3, 0, 4, 1, 0, 0, 0]);
-    sc.udp(c, s, 40_002, 5684, &[22, 0xfe, 0xfd, 0, 1, 0, 0, 0, 0, 0, 0, 0, 12, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    sc.udp(c, s, 40_003, 5684, &[22, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 200, 1, 0, 0, 200, 0, 0, 0, 0, 0, 0, 0, 50]);
+    sc.udp(
+        c,
+        s,
+        40_002,
+        5684,
+        &[
+            22, 0xfe, 0xfd, 0, 1, 0, 0, 0, 0, 0, 0, 0, 12, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    );
+    sc.udp(
+        c,
+        s,
+        40_003,
+        5684,
+        &[
+            22, 0xfe, 0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 200, 1, 0, 0, 200, 0, 0, 0, 0, 0, 0, 0, 50,
+        ],
+    );
     let (sessions, _) = analyze(sc.packets());
     assert_eq!(sessions, Vec::new());
 }
@@ -738,8 +770,20 @@ fn several_tls_sessions_on_one_connection() {
     });
     // First handshake: refused by a warning alert, the client retries on the same connection.
     feed(&mut tls, &mut out, 3, Direction::ToServer, &hello);
-    feed(&mut tls, &mut out, 4, Direction::ToClient, &wire::alert_record(1, 112));
-    feed(&mut tls, &mut out, 5, Direction::ToServer, &[hello.clone(), hello.clone()].concat());
+    feed(
+        &mut tls,
+        &mut out,
+        4,
+        Direction::ToClient,
+        &wire::alert_record(1, 112),
+    );
+    feed(
+        &mut tls,
+        &mut out,
+        5,
+        Direction::ToServer,
+        &[hello.clone(), hello.clone()].concat(),
+    );
     // Second handshake completes.
     let finished = [
         wire::change_cipher_spec_record(),
@@ -747,11 +791,23 @@ fn several_tls_sessions_on_one_connection() {
         wire::application_data_record(30, 1),
     ]
     .concat();
-    feed(&mut tls, &mut out, 6, Direction::ToClient, &[server_hello.clone(), finished.clone()].concat());
+    feed(
+        &mut tls,
+        &mut out,
+        6,
+        Direction::ToClient,
+        &[server_hello.clone(), finished.clone()].concat(),
+    );
     feed(&mut tls, &mut out, 7, Direction::ToServer, &finished);
     // Encrypted traffic, a renegotiation (encrypted handshake record), then a new handshake in
     // clear in the middle of a segment.
-    feed(&mut tls, &mut out, 8, Direction::ToServer, &wire::encrypted_handshake_record(60));
+    feed(
+        &mut tls,
+        &mut out,
+        8,
+        Direction::ToServer,
+        &wire::encrypted_handshake_record(60),
+    );
     let mut segment = wire::application_data_record(100, 2);
     segment.extend_from_slice(&hello);
     feed(&mut tls, &mut out, 9, Direction::ToServer, &segment);

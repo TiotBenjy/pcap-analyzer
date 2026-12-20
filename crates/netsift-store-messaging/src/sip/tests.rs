@@ -945,7 +945,11 @@ fn a_status_shows_the_reason_of_its_latest_response() {
     r.reason = Some("Nobody".to_owned());
     r.insert(&conn).unwrap();
     finalized(&conn);
-    for range in [None, TimeRange::new(0, 3 * D), TimeRange::new(H + 1, 2 * D + 1)] {
+    for range in [
+        None,
+        TimeRange::new(0, 3 * D),
+        TimeRange::new(H + 1, 2 * D + 1),
+    ] {
         let mut by_bucket = SipStatsRows::default();
         buckets::message_stats(&conn, 10, range, &mut by_bucket).unwrap();
         let mut scanned = SipStatsRows::default();

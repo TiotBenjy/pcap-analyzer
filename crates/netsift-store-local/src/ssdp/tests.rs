@@ -676,9 +676,15 @@ fn devices_with_equal_counts_keep_one_order_whatever_the_insertion_order() {
         let conn = db();
         for (i, uuid) in uuids.iter().enumerate() {
             let last = u8::try_from(10 + i).unwrap();
-            notify(i64::try_from(i).unwrap(), last, uuid, "upnp:rootdevice", "alive")
-                .insert(&conn)
-                .unwrap();
+            notify(
+                i64::try_from(i).unwrap(),
+                last,
+                uuid,
+                "upnp:rootdevice",
+                "alive",
+            )
+            .insert(&conn)
+            .unwrap();
         }
         let mut out = Vec::new();
         let mut request = PageRequest::first(1);

@@ -14,7 +14,11 @@ pub const RELAY_REPL: u8 = 13;
 /// One option: code, length, value.
 pub fn option(code: u16, value: &[u8]) -> Vec<u8> {
     let mut out = code.to_be_bytes().to_vec();
-    out.extend_from_slice(&u16::try_from(value.len()).expect("short option").to_be_bytes());
+    out.extend_from_slice(
+        &u16::try_from(value.len())
+            .expect("short option")
+            .to_be_bytes(),
+    );
     out.extend_from_slice(value);
     out
 }

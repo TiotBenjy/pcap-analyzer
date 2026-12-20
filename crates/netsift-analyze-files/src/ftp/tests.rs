@@ -669,7 +669,14 @@ fn long_passive_and_long_port_are_paired() {
     let t = transfers(&out);
     let got: Vec<_> = t
         .iter()
-        .map(|t| (t.path.as_deref(), t.mode_command, t.bytes, t.data_flow.is_some()))
+        .map(|t| {
+            (
+                t.path.as_deref(),
+                t.mode_command,
+                t.bytes,
+                t.data_flow.is_some(),
+            )
+        })
         .collect();
     assert_eq!(
         got,

@@ -4,8 +4,10 @@
 //! Sensitive: never logged, masked in the UI (see `docs/specs/credentials.md`).
 //!
 //! - [`text`]: bounded line splitting, bounded strings, base64.
+//! - [`token`]: tokens sent where a user name is expected.
 
 pub mod text;
+pub mod token;
 
 use std::fmt;
 

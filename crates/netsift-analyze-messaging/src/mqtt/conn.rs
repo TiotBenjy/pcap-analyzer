@@ -21,6 +21,7 @@ use super::{
 };
 use crate::analyzer::RecordSink;
 use crate::record::{Credential, MessagingRecord, SecretState};
+use netsift_analyze_core::credential::token::looks_like_token;
 
 /// Packets stored per connection; beyond, only counters and aggregates.
 pub const MAX_STORED: u32 = 10_000;
@@ -672,6 +673,7 @@ impl Conn {
                 server_keep_alive: None,
                 session_expiry: None,
                 username: None,
+                username_token: None,
                 password: None,
                 password_len: None,
                 auth_method: None,
@@ -1012,7 +1014,17 @@ impl Conn {
         r.keep_alive = Some(c.keep_alive);
         r.session_expiry = c.properties.session_expiry;
         r.auth_method = c.properties.auth_method.as_deref().map(clean);
-        r.username = c.username.as_ref().map(|u| clean(&u.value));
+        // A token sent as the user name is a secret (P7.1, ADR-057): kept apart, never listed.
+        match c.username.as_ref().map(|u| clean(&u.value)) {
+            Some(token) if looks_like_token(&token) => {
+                r.username = None;
+                r.username_token = Some(token);
+            }
+            name => {
+                r.username = name;
+                r.username_token = None;
+            }
+        }
         let rendered = c.password.as_deref().map(render_secret);
         r.password = rendered.as_ref().map(|(s, _)| s.clone());
         r.password_len = c.password.as_ref().map(|_| c.password_len);
@@ -1037,49 +1049,74 @@ impl Conn {
         if let Some(slot) = self.alias_max.get_mut(Dir::Broker.index()) {
             *slot = c.properties.topic_alias_maximum.unwrap_or(0);
         }
-        if r.username.is_some() || r.password.is_some() || r.auth_method.is_some() {
-            let mut details = vec![
-                ("version".to_owned(), self.version.label().to_owned()),
-                (
-                    "client_id".to_owned(),
-                    r.client_id.clone().unwrap_or_default(),
-                ),
-                ("transport".to_owned(), r.transport.as_str().to_owned()),
-            ];
-            if let Some((_, encoding)) = &rendered {
-                details.push(("password_encoding".to_owned(), (*encoding).to_owned()));
-            }
-            if let Some(m) = &r.auth_method {
-                details.push(("auth_method".to_owned(), m.clone()));
-            }
-            let plaintext = r.password.is_some();
-            self.credential = Some(Box::new(Credential {
-                source_protocol: "mqtt",
-                kind: "mqtt",
-                flow_id: Some(r.flow_id),
-                client: Some(r.client),
-                server: Some(r.server),
-                ts,
-                username: r.username.clone(),
-                domain: None,
-                workstation: None,
-                secret_state: if plaintext {
-                    SecretState::Plaintext
-                } else {
-                    SecretState::MetadataOnly
-                },
-                secret: r.password.clone(),
-                hashcat_mode: None,
-                hashcat_line: None,
-                details,
-            }));
-        }
+        let encoding = rendered.map(|(_, e)| e);
+        self.credential = self.connect_credential(ts, encoding);
         self.charge_connect(shared, out);
         if self.store_slot() {
             let mut row = self.base_row(seq, ts, dir, header);
             row.props.clone_from(&self.row.connect_props);
             Self::emit_row(out, Box::new(row));
         }
+    }
+
+    /// Credential of the CONNECT just read, when it carries a user name, a password or an
+    /// authentication method. `password_encoding`: how the password was rendered.
+    fn connect_credential(
+        &self,
+        ts: i64,
+        password_encoding: Option<&'static str>,
+    ) -> Option<Box<Credential>> {
+        let r = &self.row;
+        if r.username.is_none()
+            && r.username_token.is_none()
+            && r.password.is_none()
+            && r.auth_method.is_none()
+        {
+            return None;
+        }
+        let mut details = vec![
+            ("version".to_owned(), self.version.label().to_owned()),
+            (
+                "client_id".to_owned(),
+                r.client_id.clone().unwrap_or_default(),
+            ),
+            ("transport".to_owned(), r.transport.as_str().to_owned()),
+        ];
+        if let Some(encoding) = password_encoding {
+            details.push(("password_encoding".to_owned(), encoding.to_owned()));
+        }
+        if let Some(m) = &r.auth_method {
+            details.push(("auth_method".to_owned(), m.clone()));
+        }
+        // The token of the user name is the secret when there is no password; with one, it stays
+        // in the connection detail only.
+        let secret = r.password.clone().or_else(|| r.username_token.clone());
+        if r.username_token.is_some() {
+            details.push(("username".to_owned(), "token".to_owned()));
+        }
+        if r.password.is_none() && r.username_token.is_some() {
+            details.push(("secret_field".to_owned(), "username".to_owned()));
+        }
+        Some(Box::new(Credential {
+            source_protocol: "mqtt",
+            kind: "mqtt",
+            flow_id: Some(r.flow_id),
+            client: Some(r.client),
+            server: Some(r.server),
+            ts,
+            username: r.username.clone(),
+            domain: None,
+            workstation: None,
+            secret_state: if secret.is_some() {
+                SecretState::Plaintext
+            } else {
+                SecretState::MetadataOnly
+            },
+            secret,
+            hashcat_mode: None,
+            hashcat_line: None,
+            details,
+        }))
     }
 
     /// Charges what the CONNECT keeps for the whole connection. Identity values (protocol name,
@@ -1094,6 +1131,7 @@ impl Conn {
             len(&r.protocol_name),
             len(&r.client_id),
             len(&r.username),
+            len(&r.username_token),
             len(&r.password),
             len(&r.auth_method),
         ]

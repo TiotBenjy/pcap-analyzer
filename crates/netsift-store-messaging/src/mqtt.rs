@@ -64,6 +64,8 @@ pub struct MqttConnectionRow {
     pub server_keep_alive: Option<u16>,
     pub session_expiry: Option<u32>,
     pub username: Option<String>,
+    /// User name that has the shape of a token. Sensitive: stored in `mqtt_username_tokens`.
+    pub username_token: Option<String>,
     /// Sensitive: stored in `mqtt_connect_secrets`.
     pub password: Option<String>,
     pub password_len: Option<u32>,
@@ -111,6 +113,10 @@ impl fmt::Debug for MqttConnectionRow {
             .field("client_ip", &self.client_ip)
             .field("server_ip", &self.server_ip)
             .field("client_id", &self.client_id)
+            .field(
+                "username_token",
+                &self.username_token.as_ref().map(|_| "<redacted>"),
+            )
             .field("password", &self.password.as_ref().map(|_| "<redacted>"))
             .field("login", &self.login)
             .finish_non_exhaustive()
@@ -316,11 +322,11 @@ fn insert_connection(conn: &Connection, c: &MqttConnectionRow) -> Result<()> {
              disconnect_by, disconnect_reason, broker_software, packets_c2s, packets_s2c, \
              publish_c2s, publish_s2c, payload_bytes_c2s, payload_bytes_s2c, subscribe_count, \
              pings, last_ping_ts, bytes_c2s, bytes_s2c, stored_packets, packets_truncated, \
-             malformed, protocol_errors, gaps, state_dropped) \
+             malformed, protocol_errors, gaps, state_dropped, username_token) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
              ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, \
              ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, ?46, ?47, ?48, ?49, ?50, ?51, \
-             ?52, ?53, ?54, ?55, ?56, ?57, ?58, ?59, ?60, ?61) ON CONFLICT (flow_id) DO NOTHING",
+             ?52, ?53, ?54, ?55, ?56, ?57, ?58, ?59, ?60, ?61, ?62) ON CONFLICT (flow_id) DO NOTHING",
         )?
         .execute(params![
             c.flow_id,
@@ -384,15 +390,30 @@ fn insert_connection(conn: &Connection, c: &MqttConnectionRow) -> Result<()> {
             c.protocol_errors,
             c.gaps,
             c.state_dropped,
+            c.username_token.is_some(),
         ])?;
-    if inserted > 0
-        && let Some(password) = &c.password
-    {
+    if inserted > 0 {
+        insert_secrets(conn, c)?;
+    }
+    Ok(())
+}
+
+/// The secrets of a connection just inserted, apart from it: its password and the token sent as
+/// its user name.
+fn insert_secrets(conn: &Connection, c: &MqttConnectionRow) -> Result<()> {
+    if let Some(password) = &c.password {
         conn.prepare_cached(
             "INSERT INTO mqtt_connect_secrets (flow_id, password) VALUES (?1, ?2) \
              ON CONFLICT (flow_id) DO NOTHING",
         )?
         .execute(params![c.flow_id, password])?;
+    }
+    if let Some(token) = &c.username_token {
+        conn.prepare_cached(
+            "INSERT INTO mqtt_username_tokens (flow_id, token) VALUES (?1, ?2) \
+             ON CONFLICT (flow_id) DO NOTHING",
+        )?
+        .execute(params![c.flow_id, token])?;
     }
     Ok(())
 }

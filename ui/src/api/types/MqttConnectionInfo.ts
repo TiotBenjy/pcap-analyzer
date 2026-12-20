@@ -26,7 +26,12 @@ version: MqttVersion | null, bridge: boolean,
 /**
  * Picked up in the middle: no CONNECT, version guessed.
  */
-partial: boolean, client_id: string | null, assigned_client_id: string | null, username: string | null, has_password: boolean, auth: MqttAuth | null, 
+partial: boolean, client_id: string | null, assigned_client_id: string | null, username: string | null, 
+/**
+ * The user name had the shape of a token: `username` is `null` and the token is served by
+ * the detail only, as a secret (P7.1, ADR-057).
+ */
+username_token: boolean, has_password: boolean, auth: MqttAuth | null, 
 /**
  * `null` without CONNACK.
  */

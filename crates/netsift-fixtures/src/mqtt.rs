@@ -695,6 +695,32 @@ pub fn brute_force(
     s.close();
 }
 
+/// Access token sent as the user name by [`token_sessions`] (a JWT, P7.1).
+pub const USERNAME_JWT: &str =
+    "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0aGVybW8tNyJ9.W8vK2mQ7pX4nR9tB3cZ6hJ1dF5gS0aE";
+/// Access token sent as the user name, with a password, by [`token_sessions`].
+pub const USERNAME_TOKEN: &str = "8sYtq8IG2BJjK5oGPVyp";
+
+/// Two devices that authenticate with an access token as the user name (P7.1): one without
+/// password ([`USERNAME_JWT`]), one with a password ([`USERNAME_TOKEN`] and `password`), and one
+/// ordinary user name for comparison (`thermo-8`).
+pub fn token_sessions(sc: &mut Scenario, client: Host, broker: Host, password: &str) {
+    let m = Mqtt::V311;
+    for (id, user, pass) in [
+        ("thermo-7", USERNAME_JWT, None),
+        ("thermo-9", USERNAME_TOKEN, Some(password)),
+        ("thermo-8", "thermo-8", Some(password)),
+    ] {
+        let mut s = sc.tcp_open(client, broker, &TcpOptions::new(PORT));
+        s.client_send(&ConnectSpec::v311(id).login(user, pass).encode());
+        s.server_send(&m.connack(false, 0, None));
+        s.client_send(&m.publish("plant/thermo/temperature", b"21.0"));
+        s.client_send(&m.disconnect(None, None));
+        s.close();
+        sc.advance(100 * NS_PER_MS);
+    }
+}
+
 /// Size of the large message of [`gateway_session`].
 pub const LARGE_PAYLOAD: usize = 1024 * 1024;
 

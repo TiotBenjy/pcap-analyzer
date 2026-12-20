@@ -1218,3 +1218,58 @@ fn ws_detection_and_heads_are_bounded() {
     let (out, _) = records_with(&sc, &MessagingConfig::default());
     assert_eq!(out.conns.len(), 1);
 }
+
+#[test]
+fn a_token_sent_as_the_user_name_is_a_secret() {
+    let mut sc = Scenario::new();
+    fx::token_sessions(
+        &mut sc,
+        mqtt_hosts::sensor(),
+        mqtt_hosts::broker(),
+        "tk-pass-fixture",
+    );
+    let out = records(&sc);
+    assert_eq!(out.conns.len(), 3);
+    let by_id = |id: &str| {
+        out.conns
+            .iter()
+            .find(|c| c.client_id.as_deref() == Some(id))
+            .unwrap()
+    };
+    let jwt = by_id("thermo-7");
+    assert_eq!(jwt.username, None);
+    assert_eq!(jwt.username_token.as_deref(), Some(fx::USERNAME_JWT));
+    assert_eq!(jwt.auth, Some(AuthKind::Username));
+    let both = by_id("thermo-9");
+    assert_eq!(both.username, None);
+    assert_eq!(both.username_token.as_deref(), Some(fx::USERNAME_TOKEN));
+    // An ordinary user name stays one.
+    let plain = by_id("thermo-8");
+    assert_eq!(plain.username.as_deref(), Some("thermo-8"));
+    assert_eq!(plain.username_token, None);
+    // Debug never prints a token.
+    let shown = format!("{:?}", out.conns);
+    assert!(!shown.contains(fx::USERNAME_JWT) && !shown.contains(fx::USERNAME_TOKEN));
+    // Credentials: the token alone is the secret; with a password, the password is.
+    let cred = |flow| out.creds.iter().find(|c| c.flow_id == Some(flow)).unwrap();
+    let c = cred(jwt.flow_id);
+    assert_eq!(c.username, None);
+    assert_eq!(c.secret_state, SecretState::Plaintext);
+    assert_eq!(c.secret.as_deref(), Some(fx::USERNAME_JWT));
+    assert!(
+        c.details
+            .contains(&("secret_field".to_owned(), "username".to_owned()))
+    );
+    let c = cred(both.flow_id);
+    assert_eq!(c.username, None);
+    assert_eq!(c.secret.as_deref(), Some("tk-pass-fixture"));
+    assert!(
+        c.details
+            .contains(&("username".to_owned(), "token".to_owned()))
+    );
+    for c in &out.creds {
+        let details = format!("{:?}", c.details);
+        assert!(!details.contains(fx::USERNAME_JWT) && !details.contains(fx::USERNAME_TOKEN));
+    }
+    assert_eq!(cred(plain.flow_id).username.as_deref(), Some("thermo-8"));
+}

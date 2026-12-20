@@ -19,7 +19,11 @@ ws_host: string | null, ws_subprotocol: string | null, ws_close_code: number | n
 /**
  * UTF-8 text, else `hex:` and its hexadecimal. Sensitive: masked by default.
  */
-password: string | null, password_len: number | null, will: MqttWill | null, connect_props: Array<MqttProperty>, connack_ts_us: number | null, session_present: boolean | null, connack_props: Array<MqttProperty>, disconnect_ts_us: number | null, disconnect_by: MqttDir | null, disconnect_reason: number | null, broker_software: string | null, pings: number, last_ping_ts_us: number | null, packets_c2s: number, packets_s2c: number, bytes_c2s: number, bytes_s2c: number, subscribe_count: number, stored_packets: number, protocol_errors: number, gaps: number, 
+password: string | null, password_len: number | null, 
+/**
+ * Token sent as the user name (`connection.username_token`). Sensitive: masked by default.
+ */
+username_token: string | null, will: MqttWill | null, connect_props: Array<MqttProperty>, connack_ts_us: number | null, session_present: boolean | null, connack_props: Array<MqttProperty>, disconnect_ts_us: number | null, disconnect_by: MqttDir | null, disconnect_reason: number | null, broker_software: string | null, pings: number, last_ping_ts_us: number | null, packets_c2s: number, packets_s2c: number, bytes_c2s: number, bytes_s2c: number, subscribe_count: number, stored_packets: number, protocol_errors: number, gaps: number, 
 /**
  * Topics, aliases and subscriptions not kept for lack of memory budget.
  */

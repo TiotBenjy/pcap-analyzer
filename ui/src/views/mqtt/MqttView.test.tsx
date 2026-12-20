@@ -92,6 +92,7 @@ function info(overrides: Partial<MqttConnectionInfo> = {}): MqttConnectionInfo {
     client_id: 'sensor-01',
     assigned_client_id: null,
     username: 'sensor-01',
+    username_token: false,
     has_password: true,
     auth: 'password',
     login: 'accepted',
@@ -173,6 +174,7 @@ function detail(): MqttConnectionDetail {
     auth_method: null,
     password: SECRET,
     password_len: 14,
+    username_token: null,
     will: {
       topic: 'plant/line1/sensor-01/status',
       qos: 1,
@@ -371,6 +373,30 @@ describe('MQTT view', () => {
     expect(payload.querySelector('script')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Show Password' }));
     expect(document.body.textContent).toContain(SECRET);
+  });
+
+  it('shows a token sent as the user name masked, with its badge', async () => {
+    const TOKEN = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0In0.c2ln';
+    vi.mocked(mqttApi.listMqttConnections).mockResolvedValue(
+      page([info({ username: null, username_token: true, has_password: false, auth: 'username' })]),
+    );
+    vi.mocked(mqttApi.getMqttConnection).mockResolvedValue({
+      ...detail(),
+      connection: info({ username: null, username_token: true, has_password: false, auth: 'username' }),
+      password: null,
+      password_len: null,
+      username_token: TOKEN,
+    });
+    const user = setupUser();
+    renderApp(`/sessions/${ID}/mqtt`);
+    const list = await screen.findByRole('list', { name: 'MQTT connections' });
+    expect(within(list).getByText('Token')).toBeInTheDocument();
+    await user.click(within(list).getAllByRole('button', { expanded: false })[0] as HTMLElement);
+    await screen.findByTestId('mqtt-transcript');
+    expect(document.body.textContent).not.toContain(TOKEN);
+    expect(screen.getByText('User name (token)')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show User name (token)' }));
+    expect(document.body.textContent).toContain(TOKEN);
   });
 
   it('filters the connections from a signal and removes the chip', async () => {

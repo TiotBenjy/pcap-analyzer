@@ -99,7 +99,7 @@ pub enum Signal {
     Wildcard,
     /// At least [`AUTH_FAILURES`] rejected connections of one client to one broker.
     AuthFailures,
-    /// A password in clear text.
+    /// A password, or a token sent as the user name (P7.1), in clear text.
     CleartextCredentials,
 }
 
@@ -147,7 +147,7 @@ impl Signal {
                  WHERE r.client_ip = c.client_ip AND r.server_ip = c.server_ip \
                  AND r.server_port = c.server_port AND r.login = 'rejected') >= 5"
             }
-            Self::CleartextCredentials => "c.has_password = 1",
+            Self::CleartextCredentials => "(c.has_password = 1 OR c.username_token = 1)",
         }
     }
 }
@@ -326,6 +326,8 @@ pub struct ConnectionEntry {
     pub server_keep_alive: Option<u16>,
     pub session_expiry: Option<u32>,
     pub username: Option<String>,
+    /// The user name had the shape of a token: it is in the detail only (P7.1, ADR-057).
+    pub username_token: bool,
     pub has_password: bool,
     pub password_len: Option<u32>,
     pub auth_method: Option<String>,
@@ -413,6 +415,7 @@ fn connection_entry(r: &Row<'_>) -> rusqlite::Result<ConnectionEntry> {
         server_keep_alive: r.get("server_keep_alive")?,
         session_expiry: r.get("session_expiry")?,
         username: r.get("username")?,
+        username_token: r.get("username_token")?,
         has_password: r.get("has_password")?,
         password_len: r.get("password_len")?,
         auth_method: r.get("auth_method")?,
@@ -509,12 +512,13 @@ pub struct ConnectionTopic {
     pub retained: u64,
 }
 
-/// A connection with its password (sensitive: detail route only), subscriptions and topics.
-/// `Debug` hides the password.
+/// A connection with its password and the token sent as its user name (sensitive: detail route
+/// only), subscriptions and topics. `Debug` hides both.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ConnectionDetail {
     pub entry: ConnectionEntry,
     pub password: Option<String>,
+    pub username_token: Option<String>,
     pub subscriptions: Vec<SubscriptionEntry>,
     pub topics: Vec<ConnectionTopic>,
 }
@@ -524,6 +528,10 @@ impl std::fmt::Debug for ConnectionDetail {
         f.debug_struct("ConnectionDetail")
             .field("entry", &self.entry)
             .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field(
+                "username_token",
+                &self.username_token.as_ref().map(|_| "<redacted>"),
+            )
             .field("subscriptions", &self.subscriptions.len())
             .field("topics", &self.topics.len())
             .finish()
@@ -533,15 +541,20 @@ impl std::fmt::Debug for ConnectionDetail {
 /// The connection of flow `flow_id`, `None` when unknown.
 pub fn connection_detail(conn: &Connection, flow_id: i64) -> Result<Option<ConnectionDetail>> {
     let sql = format!(
-        "SELECT {CONNECTION_SELECT}, x.password AS secret FROM {CONNECTION_FROM} \
-         LEFT JOIN mqtt_connect_secrets x ON x.flow_id = c.flow_id WHERE c.flow_id = ?1"
+        "SELECT {CONNECTION_SELECT}, x.password AS secret, t.token AS token \
+         FROM {CONNECTION_FROM} LEFT JOIN mqtt_connect_secrets x ON x.flow_id = c.flow_id \
+         LEFT JOIN mqtt_username_tokens t ON t.flow_id = c.flow_id WHERE c.flow_id = ?1"
     );
     let row = conn
         .query_row(&sql, params![flow_id], |r| {
-            Ok((connection_entry(r)?, r.get::<_, Option<String>>("secret")?))
+            Ok((
+                connection_entry(r)?,
+                r.get::<_, Option<String>>("secret")?,
+                r.get::<_, Option<String>>("token")?,
+            ))
         })
         .optional()?;
-    let Some((entry, password)) = row else {
+    let Some((entry, password, username_token)) = row else {
         return Ok(None);
     };
     let subscriptions = conn
@@ -581,6 +594,7 @@ pub fn connection_detail(conn: &Connection, flow_id: i64) -> Result<Option<Conne
     Ok(Some(ConnectionDetail {
         entry,
         password,
+        username_token,
         subscriptions,
         topics,
     }))

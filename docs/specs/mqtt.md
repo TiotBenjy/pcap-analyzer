@@ -191,6 +191,24 @@ ADR-032) : alias, accusés et compteurs n'ont besoin d'aucun état partagé.
   sinon `hex:` suivi de l'hexadécimal en minuscules ; détail `password_encoding`). Nom seul : état
   `metadata-only`. Authentification étendue 5.0 (méthode `SCRAM-SHA-256`, `GS2-KRB5`...) : entrée
   `metadata-only` avec la méthode, sans aucune donnée d'authentification.
+- Jeton passé en nom d'utilisateur (P7.1, ADR-057) : un nom qui a la forme d'un jeton
+  (`netsift_analyze_core::credential::token::looks_like_token`) est un secret. Critère, sur la seule forme
+  de la valeur (20 caractères au moins) : JWT (trois segments base64url séparés par des points, le premier
+  commence par `eyJ`) ; préfixe connu (`ghp_`, `gho_`, `ghs_`, `ghu_`, `github_pat_`, `glpat-`, `xoxa-`,
+  `xoxb-`, `xoxp-`, `Bearer `, `SharedAccessSignature `) suivi d'au moins 16 caractères ; ou chaîne
+  aléatoire : uniquement `A-Z a-z 0-9 - _ . ~ + / =`, dont le plus long morceau entre `-`, `_`, `.` et `~`
+  fait au moins 20 caractères avec majuscules, minuscules et chiffres et change de classe (majuscule,
+  minuscule, chiffre, autre) entre au moins 45 % de ses caractères voisins, ou au moins 32 caractères avec
+  lettres et chiffres et 30 % de changements (clés hexadécimales). Un nom ordinaire ne l'est jamais :
+  mots (`LivingRoomSensor2024A`), adresses e-mail, chemins et noms Azure (`@`, `/`, `?`, espaces), UUID et
+  noms à adresse MAC (morceaux de moins de 20 caractères). Le jeton n'est alors ni dans
+  `mqtt_connections.username` (NULL, `username_token` = 1), ni dans les listes, compteurs, clients et
+  recherche : il est dans `mqtt_username_tokens`, servi par la route de détail seulement, affiché masqué
+  (`SecretValue`, « Nom d'utilisateur (jeton) ») avec un badge « Jeton » dans la liste. Identifiant : sans
+  mot de passe, le jeton est le secret (état `plaintext`, détail `secret_field` = `username`) ; avec un mot de
+  passe, le secret reste le mot de passe et le jeton n'est que dans le détail de la connexion (détail
+  `username` = `token`). Le signalement `cleartext-credentials` compte aussi ces connexions. Sessions
+  importées avant P7.1 : noms gardés tels quels (ADR-013).
 - Détails (non secrets) : `version`, `client_id`, `transport` (`tcp`, `ws`), `result` (`accepted`,
   `rejected`), `connack` (code et libellé), `auth_method`.
 - Repli des observations identiques par l'empreinte existante (un capteur qui se reconnecte toutes les
@@ -280,6 +298,8 @@ de `tls_sessions`).
   `packets_truncated`, `malformed`, `protocol_errors`, `gaps`.
 - `mqtt_connect_secrets` (`flow_id`, `password`) : à part pour qu'aucune liste ni compteur ne lise le
   secret ; servi seulement par la route de détail d'une connexion (comme `telnet_transcripts.secrets`).
+- `mqtt_username_tokens` (`flow_id`, `token`) et `mqtt_connections.username_token` (migration
+  `3200_secret_masking.sql`) : jeton passé en nom d'utilisateur, même traitement que le mot de passe.
 - `mqtt_packets` : `id` (pagination), `flow_id`, `seq` (unique avec `flow_id`), `ts`, `dir` (`c` client
   vers broker, `b` broker vers client), `ptype` (1 à 15), `flags`, `packet_id`, `qos`, `retain`, `dup`,
   `topic`, `topic_alias`, `topic_source` (`name`, `alias`, `unresolved`), `size` (paquet entier),
@@ -377,7 +397,7 @@ ni loopback, link-local, multicast, broadcast).
 | `exposed-broker` | Broker d'adresse non publique avec au moins une connexion acceptée depuis une adresse client publique | Un broker local est joignable depuis Internet (redirection de port, exposition) |
 | `wildcard` | Abonnement dont le filtre est `#`, `+/#`, `$SYS/#` ou `$share/<groupe>/#` | Un client lit tous les messages du broker (supervision, collecte ou reconnaissance) |
 | `auth-failures` | Au moins 5 connexions refusées (codes 4, 5, 0x86, 0x87, 0x8A, 0x8C) d'une même adresse client vers un même broker | Essais d'identifiants répétés |
-| `cleartext-credentials` | Connexion en clair qui porte un mot de passe | Lien vers Credentials filtré sur `mqtt` |
+| `cleartext-credentials` | Connexion en clair qui porte un mot de passe ou un jeton en nom d'utilisateur | Lien vers Credentials filtré sur `mqtt` |
 
 ## Filtre temporel (ADR-030)
 

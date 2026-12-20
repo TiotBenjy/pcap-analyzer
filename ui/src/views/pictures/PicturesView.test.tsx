@@ -162,6 +162,21 @@ it('opens the viewer with metadata, navigation and download', async () => {
   expect(within(dialog).getByRole('button', { name: 'Next image' })).toHaveFocus();
 });
 
+it('shows an FTP file without the HTTP host and declared type', async () => {
+  vi.mocked(objectsApi.listPictures).mockResolvedValue(
+    page([picture({ source: 'ftp', host: null, declared_type: null, url: null, uri: '/pub/scan.jpg', server_port: 21 })]),
+  );
+  const user = setupUser();
+  renderApp(`/sessions/${ID}/pictures`);
+  await user.click(await screen.findByRole('button', { name: /^scan\.jpg, / }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByText('FTP path')).toBeInTheDocument();
+  expect(within(dialog).getByText('/pub/scan.jpg')).toBeInTheDocument();
+  expect(within(dialog).queryByText('Host')).toBeNull();
+  expect(within(dialog).queryByText('Declared type')).toBeNull();
+  expect(within(dialog).queryByText('Unknown')).toBeNull();
+});
+
 it('shows invisible characters of a name and copies the raw URL', async () => {
   const url = 'http://images.example.test/gallery/invoice\u202egpj.exe';
   vi.mocked(objectsApi.listPictures).mockResolvedValue(

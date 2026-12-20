@@ -272,7 +272,12 @@ export function DataTable<T>({
                         <button
                           type="button"
                           onClick={header.column.getToggleSortingHandler()}
-                          className={cn('inline-flex max-w-full items-center gap-1 hover:text-fg', right && 'flex-row-reverse')}
+                          // A button centers its lines: a two-line header ("Whole session" under the
+                          // label) follows the alignment of its column instead.
+                          className={cn(
+                            'inline-flex max-w-full items-center gap-1 hover:text-fg',
+                            right ? 'flex-row-reverse text-right' : 'text-left',
+                          )}
                         >
                           <span className="truncate">{flexRender(header.column.columnDef.header, header.getContext())}</span>
                           {sorted === 'asc' && <ArrowUp aria-hidden size={14} strokeWidth={1.75} />}

@@ -45,6 +45,7 @@ import { Timestamp } from '../../components/Timestamp';
 import { WholeSessionLine } from '../../components/WholeSession';
 import { CaptureText } from '../../components/CaptureText';
 import { visibleText } from '../../lib/visibleText';
+import { type ActiveFilter, activeFilter } from './filter';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -96,8 +97,8 @@ export default function ServersView() {
     [allCategories, categories, q],
   );
   const query = useServers(sessionId, filters, viewable);
-  // A search or a category filter: an empty role says that nothing matches, not that nothing was seen.
-  const filtered = q !== '' || !allCategories;
+  // A search or a category filter: an empty role says what does not match, not that nothing was seen.
+  const filter = activeFilter(q !== '', !allCategories);
   const data = query.data;
   const total = data === undefined ? null : data.roles.reduce((n, r) => n + r.total, 0);
 
@@ -142,14 +143,14 @@ export default function ServersView() {
           ) : (
             <div className="flex flex-col gap-3">
               <RoleBadges roles={data.roles} labels={roleLabels} />
-              {filtered && total === 0 && <p className="text-meta text-muted">{t('views.servers.noMatch')}</p>}
+              {filter !== null && total === 0 && <p className="text-meta text-muted">{t(`views.servers.noMatch.${filter}`)}</p>}
             </div>
           )}
         </Card>
         {data?.analyzed === true && data.signals.length > 0 && (
           <SignalsCard signals={data.signals} total={data.signals_total} labels={roleLabels} />
         )}
-        {data?.analyzed === true && <RoleGrid roles={data.roles} labels={roleLabels} signals={data.signals} filtered={filtered} />}
+        {data?.analyzed === true && <RoleGrid roles={data.roles} labels={roleLabels} signals={data.signals} filter={filter} />}
       </SessionGate>
     </div>
   );
@@ -187,12 +188,12 @@ function RoleGrid({
   roles,
   labels,
   signals,
-  filtered,
+  filter,
 }: {
   roles: readonly RoleServers[];
   labels: Record<ServerRole, string>;
   signals: readonly ServerSignal[];
-  filtered: boolean;
+  filter: ActiveFilter | null;
 }) {
   const byAddress = useMemo(() => rolesByAddress(roles), [roles]);
   const signaled = useMemo(() => new Set(signals.map((s) => serverKey(s.role, s.endpoint.ip))), [signals]);
@@ -200,13 +201,13 @@ function RoleGrid({
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
       {ordered.map((r) => (
-        <RoleCard key={r.role} role={r} labels={labels} byAddress={byAddress} signaled={signaled} filtered={filtered} />
+        <RoleCard key={r.role} role={r} labels={labels} byAddress={byAddress} signaled={signaled} filter={filter} />
       ))}
     </div>
   );
 }
 
-function RoleCard({ role, labels, byAddress, signaled, filtered }: ServerListProps & { filtered: boolean }) {
+function RoleCard({ role, labels, byAddress, signaled, filter }: ServerListProps & { filter: ActiveFilter | null }) {
   const { t } = useTranslation();
   const wide = useMediaQuery(MD_QUERY);
   const Icon = ROLE_ICONS[role.role];
@@ -236,7 +237,10 @@ function RoleCard({ role, labels, byAddress, signaled, filtered }: ServerListPro
             description={t('views.servers.roleNotRunText', { role: label })}
           />
         ) : empty ? (
-          <EmptyState icon={Icon} title={t(filtered ? 'views.servers.emptyFiltered' : 'views.servers.empty', { role: label })} />
+          <EmptyState
+            icon={Icon}
+            title={filter === null ? t('views.servers.empty', { role: label }) : t(`views.servers.emptyFiltered.${filter}`, { role: label })}
+          />
         ) : wide ? (
           <ServerTable role={role} labels={labels} byAddress={byAddress} signaled={signaled} />
         ) : (

@@ -483,8 +483,9 @@ function SessionsPanel({ sessionId, stats, oneDay }: PanelProps) {
 }
 
 /**
- * Columns of the sessions table. Below `WIDE_TABLE_QUERY`, client and ALPN are hidden (they are
- * in the details) and the others narrower, so that JA3, JA4 and the certificate stay in view.
+ * Columns of the sessions table. Below `WIDE_TABLE_QUERY`, client, ALPN and JA3 are hidden (they
+ * are in the details; JA4 stays, the newer fingerprint) and the others narrower, so that JA4 and
+ * the certificate name stay readable.
  */
 function useSessionColumns(oneDay: boolean, wide: boolean): ColumnDef<TlsSessionItem, unknown>[] {
   const { t } = useTranslation();
@@ -589,7 +590,7 @@ function useSessionColumns(oneDay: boolean, wide: boolean): ColumnDef<TlsSession
       },
     ];
     return all
-      .filter((c) => wide || (c.id !== 'client' && c.id !== 'alpn'))
+      .filter((c) => wide || (c.id !== 'client' && c.id !== 'alpn' && c.id !== 'ja3'))
       .map((c) => {
         const narrow = c.id === undefined ? undefined : NARROW_SIZES[c.id];
         return wide || narrow === undefined ? c : { ...c, size: narrow };
@@ -600,18 +601,19 @@ function useSessionColumns(oneDay: boolean, wide: boolean): ColumnDef<TlsSession
 /**
  * Column widths below `WIDE_TABLE_QUERY`: 970 px in all with the time of a one-day capture, so that
  * the table fits a 1280 px window beside the sidebar, last cell padding included, and the
- * certificate keeps room for its name beside an issue badge ("Self-signed", "Auto-signé").
+ * certificate keeps room for a host name beside an issue badge ("Self-signed", "Auto-signé"). A
+ * JA3 hash cut to two characters told nothing: its column gives its room to the SNI and the
+ * certificate (P7.7).
  */
 const NARROW_SIZES: Readonly<Record<string, number>> = {
   server: 150,
-  sni: 120,
+  sni: 140,
   // Room for a whole "TLS 1.2" badge.
   version: 80,
   suite: 150,
-  // Hashes are truncated with a copy button anyway: they give their room to the certificate.
-  ja3: 80,
+  // A hash is truncated with a copy button anyway.
   ja4: 112,
-  certificate: 190,
+  certificate: 250,
 };
 
 function CertificateCell({ item }: { item: TlsSessionItem }) {

@@ -27,7 +27,9 @@ export function MiddleTruncate({ text, title, className }: { text: string; title
       dir={needsIsolation(text) ? 'ltr' : undefined}
       className={cn('flex min-w-0', className)}
     >
-      <span className="min-w-0 truncate">
+      {/* Right-aligned: once cut, the ellipsis ends where the tail begins, without the blank of
+          the last glyph that did not fit (an untruncated head is as wide as its text). */}
+      <span className="min-w-0 truncate text-right">
         <CaptureText value={head} isolate={false} />
       </span>
       <span className="shrink-0 whitespace-pre">

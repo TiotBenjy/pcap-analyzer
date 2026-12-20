@@ -314,19 +314,22 @@ function Name({ announce }: { announce: SmbAnnounceInfo }) {
 /** Columns of the host announcements; a card shows the count on its first line, the roles on a line of their own. */
 function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDef<SmbAnnounceInfo, unknown>[] {
   const times = (a: SmbAnnounceInfo) => t('views.smb.announce.times', { count: Number(a.announce_count) });
+  // Under a range the count column widens for "Whole session" (48 px): the name, source, OS and
+  // roles give that room, not the comment, which would be cut to a word (990 px in both cases).
+  const size = (normal: number, under: number) => (ranged ? under : normal);
   return [
     {
       id: 'name',
       header: t('views.smb.announce.server'),
       accessorFn: (a) => a.server_name,
-      size: 145,
+      size: size(145, 137),
       meta: { card: 'title' },
       cell: ({ row }) => <Name announce={row.original} />,
     },
     {
       id: 'source',
       header: t('views.smb.announce.source'),
-      size: 120,
+      size: size(120, 112),
       cell: ({ row }) => <Endpoint endpoint={row.original.source} />,
     },
     {
@@ -344,7 +347,7 @@ function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDe
       id: 'os',
       header: t('views.smb.announce.os'),
       accessorFn: (a) => a.os_label,
-      size: 200,
+      size: size(200, 176),
       cell: ({ row }) => {
         const a = row.original;
         return (
@@ -357,7 +360,7 @@ function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDe
     {
       id: 'roles',
       header: t('views.smb.announce.roles'),
-      size: 170,
+      size: size(170, 162),
       meta: { card: 'block' },
       cell: ({ row }) => <Roles roles={row.original.roles} />,
     },
@@ -365,7 +368,7 @@ function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDe
       id: 'comment',
       header: t('views.smb.announce.comment'),
       accessorFn: (a) => a.comment,
-      size: ranged ? 97 : 145,
+      size: 145,
       cell: ({ row }) =>
         row.original.comment === '' ? null : (
           <span data-testid="truncatable" className="block truncate text-muted" title={visibleText(row.original.comment)}>
@@ -378,7 +381,7 @@ function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDe
       // Folded per host: under a range the count stays that of the session.
       header: wholeSessionHeader(t('views.smb.announce.count'), ranged),
       accessorFn: (a) => Number(a.announce_count),
-      size: ranged ? 128 : 80,
+      size: size(80, 128),
       meta: { align: 'right', card: 'action' },
       cell: ({ row }) =>
         wide ? (

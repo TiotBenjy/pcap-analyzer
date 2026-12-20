@@ -29,7 +29,7 @@ async function categories({ page, D, view }: ShotContext): Promise<void> {
   if (view === 'servers-empty') {
     // LAN servers off: the roles served only on the LAN say that none matches the categories.
     await page.getByRole('checkbox', { name: D.addressCategories.private }).uncheck();
-    await expect(page.getByText(filled(D.views.servers.emptyFiltered, { role: 'LDAP' }))).toBeVisible();
+    await expect(page.getByText(filled(D.views.servers.emptyFiltered.categories, { role: 'LDAP' }))).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('group', { name: D.views.servers.categories })).toBeHidden();
   }

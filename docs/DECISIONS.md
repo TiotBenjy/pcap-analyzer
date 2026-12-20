@@ -1203,7 +1203,10 @@ acceptée : la remplacer par une nouvelle qui la référence.
   `GROUP BY` SQL coûtait 8 s à 6 jours ; mémoire bornée par passes, catégories et ports lus par clé
   primaire). Les compteurs de modules des vues agrégées sont servis par une route à part,
   `GET /sessions/{id}/modules`, qui attend la base ; `/summary` ne l'attend jamais (compteurs `pending`) et
-  garde ses temps de P5.2a à chaque zoom. Un test compare, sur des sessions importées, la base d'une plage
+  garde ses temps de P5.2a à chaque zoom. Depuis P7.4, une borne globale (2 Gio par défaut, configurable) limite
+  la taille totale des bases de toutes les sessions (les moins récemment utilisées et non lues d'abord, la base
+  qui vient d'être construite toujours gardée), et l'arrêt du serveur interrompt les constructions en cours ou en
+  file puis attend leur fin avant de supprimer le dossier temporaire d'un serveur `--read-only`. Un test compare, sur des sessions importées, la base d'une plage
   couvrante et la session table par table. Suivi : construire les tables du graphe seulement à la première
   requête Network (non retenu en l'état : le fichier publié est immuable). Mesures : `docs/perf/time-filter.md`,
   « Filtre temporel (P5.2b) ».

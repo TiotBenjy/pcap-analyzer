@@ -441,6 +441,37 @@ async fn a_read_only_server_keeps_the_ranges_in_a_directory_removed_at_its_end()
 }
 
 #[tokio::test]
+async fn a_stopping_read_only_server_ends_its_range_builds_before_removing_their_directory() {
+    let env = Env::many();
+    let path = env.burst("/connections", 1);
+    let builds = &env.state.ranges;
+    let ((status, _), ()) = tokio::join!(env.raw(&path), async {
+        // The shutdown comes while the build runs on its blocking thread (or right after it,
+        // on a fast machine: the end is the same).
+        let start = std::time::Instant::now();
+        while builds.builds() == 0 && start.elapsed() < std::time::Duration::from_secs(5) {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        env.state.begin_shutdown();
+    });
+    assert!(env.state.wait_range_builds(crate::RANGE_GRACE).await);
+    let scratch = env.state.range_scratch_path().unwrap();
+    let left: Vec<_> = std::fs::read_dir(scratch.join(&env.id))
+        .map(|d| d.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    // A build stopped midway leaves nothing; a finished one its published database only.
+    let finished = status == StatusCode::OK;
+    assert_eq!(left.len(), usize::from(finished), "{left:?}");
+    env.state.remove_range_scratch();
+    assert!(!scratch.exists());
+    // No new build once stopping.
+    let built = builds.builds();
+    let (status, _) = env.raw(&env.burst("/connections", 2)).await;
+    assert_ne!(status, StatusCode::OK);
+    assert_eq!(builds.builds(), built);
+}
+
+#[tokio::test]
 async fn a_writable_server_keeps_the_ranges_with_the_session() {
     let env = Env::writable();
     env.json(&env.burst("/connections", 1)).await;

@@ -534,7 +534,14 @@ ADR-030 (`docs/DECISIONS.md`).
 - **Cache** (`RangeCache`, un par processus dans l'état de l'API) : une seule construction à la fois par
   fichier (les requêtes concurrentes l'attendent), au plus 2 constructions simultanées tous fichiers confondus,
   4 plages gardées par session (les moins récemment utilisées supprimées, date de modification du fichier
-  mise à jour à chaque lecture). Une plage est bornée à la période capturée avant de nommer son fichier (deux
+  mise à jour à chaque lecture) et, toutes sessions confondues, 2 Gio au plus sur le disque (P7.4,
+  `RangeCache::max_total_bytes`, option `--range-cache-mib` de `netsift serve`, `Server::with_range_cache_bytes`) :
+  après chaque construction, les bases les moins récemment utilisées qu'aucune requête ne lit sont supprimées
+  jusqu'à repasser sous la borne, dans tous les dossiers `sessions/*/ranges/` (bases des lancements précédents
+  comprises) ou dans le dossier temporaire d'un serveur `--read-only`. Une base en cours de lecture n'est jamais
+  supprimée ; la base qui vient d'être construite est toujours gardée et servie, même seule au-dessus de la
+  borne (sa requête la lit), et part à l'éviction suivante une fois inutilisée. Les fichiers partiels ne
+  comptent pas. Une plage est bornée à la période capturée avant de nommer son fichier (deux
   plages qui ne diffèrent qu'hors de la session partagent une base ; une plage disjointe donne une base vide).
   Le fichier publié est revérifié sous le verrou avant de lancer une construction (course avec le
   renommage) ; une garde libère les requêtes en attente et retire la construction si elle panique ; le dossier
@@ -549,6 +556,10 @@ ADR-030 (`docs/DECISIONS.md`).
   l'attendent sont annulées, sans rien laisser sur le disque ; une requête qui reste la reprend.
 - **Serveur `--read-only`** : jamais d'écriture dans le dossier de données ; les bases de plage vont dans un
   dossier temporaire du processus (créé à la première plage, supprimé à l'arrêt), avec les mêmes règles.
+- **Arrêt du serveur** (P7.4) : le signal d'arrêt arrête aussi le cache (`RangeCache::shutdown`) ; les
+  constructions en cours ou en file s'interrompent comme si leurs requêtes étaient parties (fichier partiel
+  supprimé) et aucune ne démarre plus. Le serveur attend leur fin (`RANGE_GRACE`, 1 s, comptée dans le
+  `STOP_LIMIT` du desktop) avant de supprimer le dossier temporaire d'un serveur `--read-only`.
   Une session qui attend des migrations répond 409 comme avant.
 - **Sémantique retenue** (tableau « Connections, Open Ports, Servers, Network ») : quand la base de la plage
   permet une valeur de la plage, c'est elle qui est servie (clients des ports, preuves ponctuelles des

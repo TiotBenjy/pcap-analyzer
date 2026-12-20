@@ -90,3 +90,216 @@ fn a_build_that_panics_releases_its_waiters() {
         Some(Outcome::Failed(_))
     ));
 }
+
+/// Sets the time of last use of every range database of `dir` to `age` seconds after the epoch,
+/// in name order plus `step` each (deterministic LRU order, whatever the clock resolution).
+fn age_files(dir: &Path, age: u64) {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some(EXTENSION))
+        .collect();
+    files.sort();
+    for (i, f) in files.iter().enumerate() {
+        let t = SystemTime::UNIX_EPOCH + Duration::from_secs(age + i as u64);
+        std::fs::File::options()
+            .write(true)
+            .open(f)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+}
+
+fn db_files(dir: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|r| {
+            r.map(|e| e.unwrap().path())
+                .filter(|p| p.extension().and_then(|e| e.to_str()) == Some(EXTENSION))
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    files
+}
+
+fn range(i: i64) -> TimeRange {
+    TimeRange::new(i * 10, i * 10 + 5).unwrap()
+}
+
+#[test]
+fn the_total_size_is_bounded_over_every_session() {
+    let tmp = tempfile::tempdir().unwrap();
+    let session = session(&tmp);
+    let (one, two) = (tmp.path().join("one"), tmp.path().join("two"));
+    let cache = RangeCache::new(BUILDER);
+    cache
+        .open(&session, &one, range(1), &CancelFlag::new())
+        .unwrap();
+    let size = std::fs::metadata(&db_files(&one)[0]).unwrap().len();
+    // Room for two databases and a half.
+    cache.set_max_total_bytes(size * 5 / 2);
+    cache
+        .open(&session, &one, range(2), &CancelFlag::new())
+        .unwrap();
+    assert_eq!(db_files(&one).len(), 2);
+    age_files(&one, 1_000);
+    let oldest = db_files(&one)[0].clone();
+    // A third database, in another session: the least recently used one goes.
+    cache
+        .open(&session, &two, range(3), &CancelFlag::new())
+        .unwrap();
+    assert_eq!(db_files(&two).len(), 1);
+    assert_eq!(db_files(&one).len(), 1);
+    assert!(!oldest.exists());
+    let total: u64 = [&one, &two]
+        .iter()
+        .flat_map(|d| db_files(d))
+        .map(|f| std::fs::metadata(f).unwrap().len())
+        .sum();
+    assert!(total <= cache.max_total_bytes());
+}
+
+#[test]
+fn a_database_read_now_is_never_evicted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let session = session(&tmp);
+    let dir = tmp.path().join("ranges");
+    let cache = RangeCache::new(BUILDER);
+    cache.set_max_total_bytes(1);
+    let reading = cache
+        .open(&session, &dir, range(1), &CancelFlag::new())
+        .unwrap();
+    age_files(&dir, 1_000);
+    let read = db_files(&dir)[0].clone();
+    cache
+        .open(&session, &dir, range(2), &CancelFlag::new())
+        .unwrap();
+    assert!(read.exists(), "read by a request: kept above the bound");
+    drop(reading);
+    age_files(&dir, 1_000);
+    // Unused now: the next eviction removes it (the newest one stays, alone above the bound).
+    cache
+        .open(&session, &dir, range(3), &CancelFlag::new())
+        .unwrap();
+    let files = db_files(&dir);
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(!read.exists());
+}
+
+#[test]
+fn a_database_alone_above_the_bound_is_published_and_served() {
+    let tmp = tempfile::tempdir().unwrap();
+    let session = session(&tmp);
+    let dir = tmp.path().join("ranges");
+    let cache = RangeCache::new(BUILDER);
+    cache.set_max_total_bytes(1);
+    let view = cache
+        .open(&session, &dir, range(1), &CancelFlag::new())
+        .unwrap();
+    assert!(is_range_db(view.conn()).unwrap());
+    drop(view);
+    assert_eq!(db_files(&dir).len(), 1);
+    // Opened again without a build: still there until the next eviction.
+    cache
+        .open(&session, &dir, range(1), &CancelFlag::new())
+        .unwrap();
+    assert_eq!(cache.builds(), 1);
+}
+
+#[test]
+fn databases_of_earlier_runs_count_through_the_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let session = session(&tmp);
+    let root = tmp.path().join("sessions");
+    let earlier = root.join("earlier").join("ranges");
+    std::fs::create_dir_all(&earlier).unwrap();
+    let old = earlier.join("1_2_0000000000000000.db");
+    std::fs::File::create(&old)
+        .unwrap()
+        .set_len(1 << 20)
+        .unwrap();
+    let partial_of_another_run = earlier.join("1_2_0000000000000000.7-0000.db.partial");
+    std::fs::write(&partial_of_another_run, b"x").unwrap();
+    let ours = root.join("now").join("ranges");
+    std::fs::create_dir_all(ours.parent().unwrap()).unwrap();
+    let cache = RangeCache::new(BUILDER);
+    cache.set_max_total_bytes(1 << 20);
+    cache.set_root(root.clone(), "ranges");
+    cache
+        .open(&session, &ours, range(1), &CancelFlag::new())
+        .unwrap();
+    assert!(!old.exists(), "unused database of an earlier run removed");
+    assert!(
+        partial_of_another_run.exists(),
+        "a recent partial file is never touched"
+    );
+    assert_eq!(db_files(&ours).len(), 1);
+}
+
+/// A build that runs until it is abandoned (at most 10 s).
+fn slow_build(
+    _session_db: &Path,
+    file: &Path,
+    _range: TimeRange,
+    abandoned: &(dyn Fn() -> bool + Sync),
+) -> Result<()> {
+    std::fs::write(file, b"partial").map_err(|e| StoreError::io(file, e))?;
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_secs(10) {
+        if abandoned() {
+            return Err(StoreError::Cancelled);
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Err(StoreError::RangeBuild("never abandoned".to_owned()))
+}
+
+#[test]
+fn a_shutdown_stops_running_and_queued_builds() {
+    let tmp = tempfile::tempdir().unwrap();
+    let session = session(&tmp);
+    let dir = tmp.path().join("ranges");
+    let cache = Arc::new(RangeCache::new(RangeBuilder {
+        version: 1,
+        build: slow_build,
+    }));
+    // Two builds run (`MAX_BUILDS`), one waits for its turn, one request waits for a running one.
+    let requests: Vec<_> = [1, 2, 3, 1]
+        .into_iter()
+        .map(|i| {
+            let (cache, dir, path) = (Arc::clone(&cache), dir.clone(), tmp.path().join("s"));
+            std::thread::spawn(move || {
+                let session = Session::open(path, OpenMode::ReadWrite).unwrap();
+                cache
+                    .open(&session, &dir, range(i), &CancelFlag::new())
+                    .map(|_| ())
+            })
+        })
+        .collect();
+    let start = std::time::Instant::now();
+    while cache.active_builds() < 3 {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "builds not started"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    cache.shutdown();
+    assert!(cache.wait_idle(Duration::from_secs(5)));
+    for r in requests {
+        assert!(matches!(r.join().unwrap(), Err(StoreError::Cancelled)));
+    }
+    assert_eq!(cache.active_builds(), 0);
+    assert_eq!(
+        std::fs::read_dir(&dir).unwrap().count(),
+        0,
+        "nothing left in the directory: it can be removed"
+    );
+    // No new build once stopped.
+    assert!(matches!(
+        cache.open(&session, &dir, range(4), &CancelFlag::new()),
+        Err(StoreError::Cancelled)
+    ));
+    assert_eq!(cache.builds(), 2);
+}

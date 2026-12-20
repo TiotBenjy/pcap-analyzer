@@ -16,11 +16,14 @@ use serde::Serialize;
 use tokio::sync::oneshot;
 
 /// Longest wait for the API at exit: open connections ([`netsift_api::SHUTDOWN_GRACE`]), then
-/// the cancelled imports flushing their writer ([`netsift_api::IMPORT_GRACE`]), plus a margin.
-/// Past it the process exits anyway; an import still running is recovered as `incomplete` at
-/// the next start.
+/// the cancelled imports flushing their writer ([`netsift_api::IMPORT_GRACE`]) and the stopped
+/// builds of range databases ([`netsift_api::RANGE_GRACE`]), plus a margin. Past it the process
+/// exits anyway; an import still running is recovered as `incomplete` at the next start.
 pub const STOP_LIMIT: Duration = Duration::from_secs(
-    netsift_api::SHUTDOWN_GRACE.as_secs() + netsift_api::IMPORT_GRACE.as_secs() + 2,
+    netsift_api::SHUTDOWN_GRACE.as_secs()
+        + netsift_api::IMPORT_GRACE.as_secs()
+        + netsift_api::RANGE_GRACE.as_secs()
+        + 2,
 );
 
 /// Endpoint handed to the UI. Serialized field names match `ui/src/api/client.ts`.

@@ -2697,6 +2697,45 @@ acceptée : la remplacer par une nouvelle qui la référence.
     équivalence fichier unique, chunks et 1, 4, 7 shards (`netsift-engine/tests/ingest/detection.rs`), fixtures
     `netsift_fixtures::detection`.
 
+## ADR-057 — Secrets masqués avant stockage hors des colonnes de secrets
+
+- Contexte : P7.1. Des secrets restaient en clair dans des colonnes ordinaires, lues par les listes, la recherche
+  et les index FTS : chaîne de requête des URI HTTP (`?password=`, `token=`, `api_key=`) dans
+  `http_transactions` (`uri`, `query`), son FTS et les en-têtes `Referer` / `Location` ; aperçu d'un formulaire
+  posté ; jeton passé en nom d'utilisateur MQTT (`mqtt_connections.username`) ; paramètres Digest et mots de passe
+  d'URI SIP dans le brut d'un message malformé ou coupé. Deux options : masquer à l'affichage (l'UI) ou avant
+  stockage (l'analyseur).
+- Décision :
+  - **avant stockage**, dans l'analyseur : la base, l'API, la recherche, les rapports et les exports ne voient
+    jamais ces valeurs. Masquer à l'affichage aurait laissé les secrets dans les index de recherche (un `q` qui
+    les trouve) et dans chaque nouveau lecteur de ces colonnes ;
+  - **les identifiants sont lus avant le masquage** : un mot de passe passé en query ou en formulaire, un jeton
+    MQTT sans mot de passe restent dans Credentials (secret masqué par défaut dans l'UI, servi par la route de
+    détail) ; le jeton MQTT a sa table à part (`mqtt_username_tokens`, migration `3200_secret_masking.sql`),
+    servie par le détail de la connexion seulement, comme `mqtt_connect_secrets` ;
+  - **le nom reste visible, la valeur devient `<masked>`** (même marqueur que SIP) : `?user=bob&password=<masked>`
+    garde la forme de la requête pour l'analyse. HTTP : liste de noms sensibles comparés sans casse après
+    décodage (`docs/specs/http.md`), query et fragment, cible de la requête, `Referer`, `Location`,
+    `Content-Location`, aperçu d'un corps `application/x-www-form-urlencoded`. Les en-têtes `Authorization` et
+    `Cookie` restent stockés et masqués à l'affichage (leur valeur sert à l'analyse des sessions et n'est pas
+    dans un index de liste) ;
+  - **jeton en nom d'utilisateur** : critère de forme seul, sans dictionnaire, dans le socle
+    (`netsift_analyze_core::credential::token`, réutilisable par d'autres protocoles) : JWT, préfixe connu, ou
+    chaîne aléatoire (longueur, classes de caractères et changements de classe) ; il évite les faux positifs sur
+    les noms ordinaires au prix de quelques jetons non reconnus (`docs/specs/mqtt.md`) ;
+  - **sessions anciennes** : rien n'est réécrit (une migration SQL ne peut pas rejouer le masquage de
+    l'analyseur, et réécrire `http_transactions` et son FTS à l'ouverture coûterait autant qu'un réimport) ; le
+    réimport masque. Les colonnes ajoutées valent leur défaut (ADR-013).
+- Conséquences :
+  - une recherche HTTP ne trouve plus une valeur masquée (seulement le nom du paramètre) ; une URI masquée n'est
+    plus rejouable telle quelle depuis la vue ;
+  - un jeton MQTT n'apparaît plus dans les clients, la recherche ni les compteurs de noms ; le signalement
+    `cleartext-credentials` le compte ;
+  - tests : masquage unitaire et sur pcaps synthétiques (`http_mix::secret_queries`, `mqtt::token_sessions`,
+    `sip::sip_malformed_secrets`), absence des secrets dans les journaux pendant l'import
+    (`netsift-engine/tests/credentials_logs.rs`) et pendant que l'API les sert, listes, détails, exports,
+    erreurs et rapport compris (`netsift-api/tests/secrets_logs.rs`).
+
 ## ADR-059 — Lecture des captures : codec enregistré, liens confinés au dossier, mémoire des lecteurs bornée
 
 - Contexte : P7.3, reliquat de la lecture compressée (P5.7, ADR-029) et des captures hostiles (vague 2.A).

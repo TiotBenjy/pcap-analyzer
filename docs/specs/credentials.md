@@ -23,7 +23,7 @@ Chaque protocole concerné émet un `Credential` (variante `Credential` de l'enu
 | LDAP simple bind | `ldap` | DN et secret |
 | SIP Digest (Authorization / Proxy-Authorization) | `sip-digest` | identifiant, domaine et URI, sans matériel de récupération (`docs/specs/sip.md`) |
 | Telnet | `telnet` | reconstitution de la saisie (phase 5) |
-| MQTT (CONNECT) | `mqtt` | nom d'utilisateur et mot de passe en clair (`plaintext`), nom seul ou méthode d'authentification 5.0 en `metadata-only` ; résultat du CONNACK (`docs/specs/mqtt.md`) |
+| MQTT (CONNECT) | `mqtt` | nom d'utilisateur et mot de passe en clair (`plaintext`), nom seul ou méthode d'authentification 5.0 en `metadata-only` ; jeton passé en nom d'utilisateur : secret, jamais nom (P7.1, ADR-057) ; résultat du CONNACK (`docs/specs/mqtt.md`) |
 | NTLM (depuis SMB/HTTP) | `ntlm` | métadonnées (domaine, compte, station) et matériel de défi/réponse |
 
 FTP, SMTP, POP3, IMAP et LDAP sont lus sur leurs ports connus et, sur une connexion TCP dont aucun port n'est

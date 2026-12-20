@@ -209,18 +209,18 @@ fn write_synced(path: &Path, data: &[u8]) -> std::io::Result<()> {
     file.sync_data()
 }
 
-/// Flushes the entries of directory `dir` to the disk (no-op where a directory cannot be
-/// opened as a file).
+/// Flushes the entries of directory `dir` to the disk.
+#[cfg(unix)]
 fn sync_dir(dir: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        std::fs::File::open(dir)?.sync_all()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = dir;
-        Ok(())
-    }
+    std::fs::File::open(dir)?.sync_all()
+}
+
+/// No-op where a directory cannot be opened as a file (Windows: its entries are written with
+/// the file).
+#[cfg(not(unix))]
+#[expect(clippy::unnecessary_wraps, reason = "same signature as on Unix")]
+fn sync_dir(_dir: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 #[cfg(test)]

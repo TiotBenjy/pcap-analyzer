@@ -333,12 +333,14 @@ fn the_search_keeps_the_servers_by_address_prefix_or_name() {
         "INSERT INTO hosts (ip, names, category, first_ts, last_ts) VALUES
              ('198.51.100.1', '[\"Web.Example.test\"]', 'public', 0, 1),
              ('198.51.100.2', '[]', 'public', 0, 1),
-             ('192.168.1.80', '[\"intranet.corp\"]', 'private', 0, 1);
+             ('192.168.1.80', '[\"intranet.corp\"]', 'private', 0, 1),
+             ('192.168.1.81', '[\"Café.lan\",\"print\"]', 'private', 0, 1);
          INSERT INTO http_transactions (flow_id, seq, client_ip, client_port, server_ip,
              server_port, ts, end_ts, method_group, status_key, status_class, resp_ts) VALUES
              (1, 0, '10.0.0.1', 1, '198.51.100.1', 80, 1, 1, 'GET', 200, '2xx', 1),
              (2, 0, '10.0.0.1', 1, '198.51.100.2', 80, 3, 3, 'GET', 200, '2xx', 3),
-             (3, 0, '10.0.0.1', 1, '192.168.1.80', 80, 5, 5, 'GET', 200, '2xx', 5);",
+             (3, 0, '10.0.0.1', 1, '192.168.1.80', 80, 5, 5, 'GET', 200, '2xx', 5),
+             (4, 0, '10.0.0.1', 1, '192.168.1.81', 80, 7, 7, 'GET', 200, '2xx', 7);",
     )
     .unwrap();
     materialize_roles(&conn).unwrap();
@@ -366,6 +368,10 @@ fn the_search_keeps_the_servers_by_address_prefix_or_name() {
         )
     );
     assert_eq!(found("corp").0, ["192.168.1.80"]);
+    // Any letter is folded, not only ASCII ones (P7.7); the JSON between two names never matches.
+    assert_eq!(found("CAFÉ").0, ["192.168.1.81"]);
+    assert_eq!(found("lan\",\"print").0, Vec::<String>::new());
+    assert_eq!(found("\"").0, Vec::<String>::new());
 }
 
 #[test]

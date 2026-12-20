@@ -318,6 +318,9 @@ fn active_filters_match_the_former_filter() {
                     };
                     let mut got: Vec<i64> = all(&conn, &filter, 7).iter().map(|e| e.id).collect();
                     got.sort_unstable();
+                    let text_filter = |v: Option<&String>| {
+                        v.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty())
+                    };
                     let params = (
                         text_filter(filter.from.as_ref()),
                         text_filter(filter.to.as_ref()),

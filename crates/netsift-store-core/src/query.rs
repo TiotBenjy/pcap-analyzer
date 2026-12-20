@@ -180,6 +180,25 @@ impl Contains {
     }
 }
 
+/// Condition true when one of the names of `column`, a JSON array of strings (`hosts.names`;
+/// a constant name of the caller, never input), contains `q` folded as [`Contains`]: any letter
+/// with a one-character case form, not only ASCII (`lower()` of SQLite folds ASCII only), and
+/// never the JSON syntax around the names (`","` matches no host). The raw array is tested first,
+/// a cheap filter that only lets the hosts with a candidate reach `json_each`, unless `q` holds a
+/// character that JSON escapes (`"`, `\`, controls), absent from the raw text. Returns the SQL
+/// and its parameters.
+pub fn names_contain(column: &str, q: &str) -> (String, Vec<Value>) {
+    let contains = Contains::new(q);
+    let (test, mut params) = contains.any_of(&["value"]);
+    let each = format!("EXISTS (SELECT 1 FROM json_each({column}) WHERE {test})");
+    if q.chars().any(|c| c == '"' || c == '\\' || c.is_control()) {
+        return (each, params);
+    }
+    let (raw, raw_params) = contains.any_of(&[column]);
+    params.splice(0..0, raw_params);
+    (format!("({raw} AND {each})"), params)
+}
+
 /// `GLOB` pattern that matches any text containing `q`, case-insensitively for every character
 /// with a one-character upper or lower case (`ab` -> `*[aA][bB]*`, `é` -> `*[éÉ]*`).
 pub fn glob_contains(q: &str) -> String {
@@ -590,6 +609,37 @@ pub fn conversation_flows_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_are_searched_folded_and_one_by_one() {
+        let conn = Connection::open_in_memory().unwrap();
+        let found = |names: &str, q: &str| -> bool {
+            let (sql, params) = names_contain("?", q);
+            let mut all = Vec::new();
+            for p in params {
+                all.push(Value::Text(names.to_owned()));
+                all.push(p);
+            }
+            // Each `?` of the column comes before the pattern it is tested against.
+            conn.query_row(
+                &format!("SELECT {sql}"),
+                rusqlite::params_from_iter(all),
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        let names = r#"["Café.local","printer \"A\""]"#;
+        assert!(found(names, "CAFÉ"), "case folded beyond ASCII");
+        assert!(found(names, "café"));
+        assert!(found(names, "PRINTER"));
+        assert!(found(names, "\"a"), "a quote, escaped in the raw JSON");
+        assert!(
+            !found(names, "\",\""),
+            "never the JSON syntax between names"
+        );
+        assert!(!found(names, "local\",\"printer"));
+        assert!(!found("[]", "a"));
+    }
 
     #[test]
     fn glob_patterns_fold_every_letter_and_quote_wildcards() {

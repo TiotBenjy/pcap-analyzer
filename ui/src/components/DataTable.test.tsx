@@ -73,6 +73,136 @@ describe('DataTable', () => {
     }
   });
 
+  it('never sorts cards: below 768 px the rows keep the order of the data', async () => {
+    setViewportWide(true);
+    const sortable: ColumnDef<Row, unknown>[] = [
+      { id: 'host', accessorKey: 'host', header: 'Host', meta: { card: 'title' } },
+      { id: 'bytes', accessorKey: 'bytes', header: 'Bytes', meta: { align: 'right' } },
+    ];
+    const view = <DataTable columns={sortable} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" cards />;
+    const { rerender } = render(view);
+    // Descending sort on the table (numbers sort descending first).
+    await setupUser().click(screen.getByRole('button', { name: 'Bytes' }));
+    const hosts = () => screen.getAllByText(/^[ab]\.test$/).map((el) => el.textContent);
+    expect(hosts()).toEqual(['b.test', 'a.test']);
+    setViewportWide(false);
+    rerender(view);
+    expect(screen.queryByRole('button', { name: 'Bytes' })).toBeNull();
+    expect(hosts()).toEqual(['a.test', 'b.test']);
+  });
+
+  it('puts block columns on a line of their own, labelled for assistive technologies only', () => {
+    setViewportWide(false);
+    const withBlock: ColumnDef<Row, unknown>[] = [
+      ...columns,
+      { id: 'ports', header: 'Ports', meta: { card: 'block' }, cell: () => <span>80/tcp 443/tcp</span> },
+    ];
+    render(<DataTable columns={withBlock} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" cards />);
+    const card = within(within(screen.getByRole('list', { name: 'Flows' })).getAllByRole('listitem')[0] as HTMLElement);
+    const terms = card.getAllByRole('term');
+    expect(terms.map((t) => t.textContent)).toEqual(['Bytes', 'Ports']);
+    expect(terms[1]).toHaveClass('sr-only');
+    expect(card.getByText('80/tcp 443/tcp')).toBeInTheDocument();
+  });
+
+  it('lets a short list of cards flow in the page instead of scrolling inside it', () => {
+    setViewportWide(false);
+    render(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" cards maxHeight={300} />);
+    const container = screen.getByTestId('datatable');
+    expect(container.style.maxHeight).toBe('');
+    expect(container).not.toHaveClass('overflow-auto');
+  });
+
+  it('says that columns are out of sight when the table is wider than its container', () => {
+    setViewportWide(true);
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(900);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
+    try {
+      render(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" cards />);
+      expect(screen.getByTestId('datatable-scroll-hint')).toHaveTextContent('Scroll sideways for more columns');
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
+  it('shows no scroll hint when every column fits, nor on cards', () => {
+    setViewportWide(true);
+    const { unmount } = render(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" cards />);
+    expect(screen.queryByTestId('datatable-scroll-hint')).toBeNull();
+    unmount();
+    setViewportWide(false);
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(900);
+    try {
+      render(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" cards />);
+      expect(screen.queryByTestId('datatable-scroll-hint')).toBeNull();
+    } finally {
+      scroll.mockRestore();
+    }
+  });
+
+  it('leaves out of a card the pairs and blocks with nothing to show', () => {
+    setViewportWide(false);
+    const sparse: ColumnDef<Row, unknown>[] = [
+      ...columns,
+      // An empty value (accessor), and an emptiness the column declares.
+      { id: 'comment', header: 'Comment', accessorFn: (r) => (r.id === '1' ? '' : 'note') },
+      {
+        id: 'banner',
+        header: 'Banner',
+        meta: { card: 'block', empty: (r) => r.id === '1' },
+        cell: ({ row }) => <span>{row.original.id === '1' ? 'None' : 'SSH-2.0'}</span>,
+      },
+    ];
+    render(<DataTable columns={sparse} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" cards />);
+    const [first, second] = within(screen.getByRole('list', { name: 'Flows' })).getAllByRole('listitem') as HTMLElement[];
+    expect(within(first as HTMLElement).getAllByRole('term').map((t) => t.textContent)).toEqual(['Bytes']);
+    expect(within(first as HTMLElement).queryByText('None')).toBeNull();
+    expect(within(second as HTMLElement).getAllByRole('term').map((t) => t.textContent)).toEqual(['Bytes', 'Comment', 'Banner']);
+  });
+
+  it('shows no scroll hint for an overflow that only hides the padding of the last cell', () => {
+    setViewportWide(true);
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(410);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
+    try {
+      render(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" />);
+      expect(screen.queryByTestId('datatable-scroll-hint')).toBeNull();
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
+  it('follows its scroll container when the table is remounted under a wrapper', () => {
+    setViewportWide(true);
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(400);
+    const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
+    try {
+      const { rerender } = render(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" />);
+      expect(screen.queryByTestId('datatable-scroll-hint')).toBeNull();
+      const before = screen.getByTestId('datatable');
+      // Clickable rows wrap the table: a new scroll container, now too narrow, is measured.
+      scroll.mockReturnValue(900);
+      rerender(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" onRowClick={() => undefined} />);
+      expect(screen.getByTestId('datatable')).not.toBe(before);
+      expect(screen.getByTestId('datatable-scroll-hint')).toBeInTheDocument();
+    } finally {
+      scroll.mockRestore();
+      client.mockRestore();
+    }
+  });
+
+  it('grows in the page with `flow` until it is virtualized', () => {
+    setViewportWide(true);
+    const { unmount } = render(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" maxHeight={300} flow />);
+    expect(screen.getByTestId('datatable').style.maxHeight).toBe('');
+    unmount();
+    const many = Array.from({ length: 201 }, (_, i) => ({ id: String(i), host: `h${i}.test`, bytes: i, secret: '' }));
+    render(<DataTable columns={columns} data={many} getRowId={(r) => r.id} ariaLabel="Flows" maxHeight={300} flow />);
+    expect(screen.getByTestId('datatable').style.maxHeight).toBe('300px');
+  });
+
   it('keeps the table below 768 px without cards (scrolling inside its container)', () => {
     setViewportWide(false);
     render(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" />);

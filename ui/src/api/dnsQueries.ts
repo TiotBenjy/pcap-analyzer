@@ -6,9 +6,10 @@ import { type DnsFilter, getDnsMessages, getDnsPairs, getDnsServers, getDnsStats
 // Query hooks of the DNS view, under the session detail key (invalidating a session refreshes
 // them). `enabled`: false while the session is importing or failed (the routes answer 409).
 
-/** Rows per page of the grouped table and of an expanded pair. */
+/** Rows per page of the grouped table. */
 export const PAIRS_PAGE = 50;
-export const MESSAGES_PAGE = 50;
+/** Transactions of a pair per page: shown in the flow of the page, more on request. */
+export const MESSAGES_PAGE = 20;
 /** Servers plotted on the map (most queried first). */
 export const MAP_SERVERS = 500;
 

@@ -39,7 +39,7 @@ export const tlsEn = {
     noServerHello: 'No ServerHello',
   },
   filters: {
-    search: 'Server name or address',
+    search: 'Server or address',
     version: 'Version',
     suite: 'Cipher suite',
     anyVersion: 'All versions',
@@ -240,7 +240,7 @@ export const tlsFr: Widen<typeof tlsEn> = {
     noServerHello: 'Sans ServerHello',
   },
   filters: {
-    search: 'Nom de serveur ou adresse',
+    search: 'Serveur ou adresse',
     version: 'Version',
     suite: 'Suite de chiffrement',
     anyVersion: 'Toutes les versions',

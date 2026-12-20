@@ -275,6 +275,23 @@ describe('TLS view', () => {
     expect(screen.getByRole('combobox', { name: 'Cipher suite' })).toHaveValue('');
   });
 
+  it('lists the versions in a native list below 768 px', async () => {
+    setViewportWide(false);
+    renderApp(`/sessions/${ID}/tls`);
+    const select = await screen.findByRole('combobox', { name: 'Version' });
+    expect(screen.queryByRole('radio', { name: 'TLS 1.3' })).toBeNull();
+    await setupUser().selectOptions(select, 'TLS 1.3');
+    await waitFor(() => {
+      expect(tlsApi.listTlsSessions).toHaveBeenLastCalledWith(
+        ID,
+        expect.objectContaining({ version: 772 }),
+        expect.anything(),
+        expect.anything(),
+        null,
+      );
+    });
+  });
+
   it('opens the session details with hellos and certificates', async () => {
     renderApp(`/sessions/${ID}/tls`);
     const table = await screen.findByRole('table', { name: 'TLS sessions' });

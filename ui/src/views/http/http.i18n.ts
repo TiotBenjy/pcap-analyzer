@@ -148,7 +148,7 @@ export const httpFr: typeof httpEn = {
     size: 'Taille',
     status: 'Statut',
   },
-  searchPlaceholder: 'Hôte, chemin ou agent',
+  searchPlaceholder: 'Hôte, chemin, agent',
   hostChip: 'Hôte\u00a0: {{host}}',
   statusChip: 'Statut\u00a0: {{status}}',
   removeFilter: 'Retirer le filtre {{label}}',

@@ -205,6 +205,8 @@ export interface LayoutReport {
   overlaps: string[];
   outside: string[];
   untitled: string[];
+  /** Visible text fields whose placeholder is wider than the field. */
+  clippedPlaceholders: string[];
 }
 
 export async function inspectLayout(page: Page): Promise<LayoutReport> {
@@ -245,6 +247,7 @@ export async function inspectLayout(page: Page): Promise<LayoutReport> {
       overlaps: [],
       outside: [],
       untitled: [],
+      clippedPlaceholders: [],
     };
 
     const label = (el: Element) => (el.textContent ?? '').trim().slice(0, 40);
@@ -296,6 +299,22 @@ export async function inspectLayout(page: Page): Promise<LayoutReport> {
 
     for (const el of document.querySelectorAll('[data-testid="truncatable"]')) {
       if (!el.hasAttribute('title')) report.untitled.push(label(el));
+    }
+
+    // A placeholder names what a field takes: cut, it reads as something else. Its room is the
+    // content box of the field, less the clear button that Chromium reserves in a search field.
+    const ctx = document.createElement('canvas').getContext('2d');
+    const SEARCH_BUTTON = 16;
+    for (const input of document.querySelectorAll('input[placeholder]')) {
+      if (!(input instanceof HTMLInputElement) || ctx === null || input.placeholder === '' || input.value !== '') continue;
+      if (input.getClientRects().length === 0) continue;
+      const cs = getComputedStyle(input);
+      ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      const box = input.getBoundingClientRect().width;
+      const edges = ['borderLeftWidth', 'borderRightWidth', 'paddingLeft', 'paddingRight'] as const;
+      const room = box - edges.reduce((n, k) => n + parseFloat(cs[k]), 0) - (input.type === 'search' ? SEARCH_BUTTON : 0);
+      const text = ctx.measureText(input.placeholder).width;
+      if (text > room + 1) report.clippedPlaceholders.push(`"${input.placeholder}" (${Math.round(text)} > ${Math.round(room)} px)`);
     }
     return report;
   });
@@ -417,6 +436,7 @@ async function capture(page: Page, { view, shot, lang, theme, width, secrets }: 
     expect(r.overlaps, `overlapping chart labels (${when})`).toEqual([]);
     expect(r.outside, `chart labels outside their SVG (${when})`).toEqual([]);
     expect(r.untitled, `truncatable elements without title (${when})`).toEqual([]);
+    expect(r.clippedPlaceholders, `placeholders cut by their field (${when})`).toEqual([]);
   };
   await settled(page);
   await check(`${HEIGHT}px high`);

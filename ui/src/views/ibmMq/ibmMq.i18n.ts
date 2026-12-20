@@ -252,7 +252,7 @@ export const ibmMqEn = {
   queueManagers: {
     title: 'Queue managers',
     label: 'IBM MQ queue managers',
-    search: 'Search address, queue manager, channel',
+    search: 'Search address, manager, channel',
     col: {
       qmgr: 'Queue manager',
       endpoint: 'Address',
@@ -660,7 +660,7 @@ export const ibmMqFr: typeof ibmMqEn = {
   tls: {
     title: 'Chiffré',
     label: 'Sessions TLS IBM MQ',
-    search: 'Chercher adresse, nom de serveur, canal',
+    search: 'Chercher adresse, serveur, canal',
     note: "Sessions TLS vers le port 1414 ou annonçant un canal IBM MQ par leur nom de serveur ; le contenu n'est pas déchiffré.",
     col: {
       start: 'Début',

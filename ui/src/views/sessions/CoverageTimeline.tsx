@@ -2,13 +2,15 @@ import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'rea
 import { useTranslation } from 'react-i18next';
 import { baseName, formatClock, formatCount, formatDuration, formatMonthDay, formatPeriod, formatTimestamp, sameLocalDay } from '../../lib/format';
 import { CATEGORICAL, OTHER_COLOR } from '../../charts/palette';
-import { type Coverage, ticks } from './coverage';
+import { type Coverage, coverageScale } from './coverage';
 
 const PAD = 8; // horizontal padding inside the SVG, px
 const TOP = 12; // band reserved for missing-file markers
 const LANE = 20;
 const LANE_GAP = 4;
-const MIN_PX_PER_CHUNK = 6;
+const MIN_PX_PER_CHUNK = 6; // a chunk of median duration, px (the drawing scrolls beyond the container)
+const BREAK_PX = 28; // a long time gap, shortened on the axis
+const MIN_HOLE_PX = 6; // the hole of a missing file
 const MAX_WIDTH = 40_000;
 const TICK_SPACING = 180;
 const EDGE = 56; // px from an edge under which a tick label is aligned inward
@@ -22,10 +24,11 @@ const ISSUE = { fill: CATEGORICAL[2], fillOpacity: 0.85 } as const;
 const OVERLAP = { fill: CATEGORICAL[3], fillOpacity: 0.25, stroke: CATEGORICAL[3] } as const;
 
 /**
- * Chunk coverage timeline (custom SVG): one segment per chunk, hatched time gaps, highlighted
- * overlaps, markers for missing sequence numbers. Text lives outside the SVG (axis and legend in
- * HTML), details are in `<title>` tooltips. Scrolls horizontally inside its own container when
- * there are too many chunks for the width.
+ * Chunk coverage timeline (custom SVG): one segment per chunk, hatched time gaps (long ones
+ * shortened on the axis), highlighted overlaps, the hole of a missing file outlined under its
+ * marker. Text lives outside the SVG (axis and legend in HTML), details are in `<title>`
+ * tooltips. Scrolls horizontally inside its own container when the chunks would be too thin for
+ * the width (docs/specs/captures.md).
  */
 interface CoverageTimelineProps {
   coverage: Coverage;
@@ -56,10 +59,21 @@ export function CoverageTimeline({ coverage, detailsId }: CoverageTimelineProps)
   }, []);
 
   const base = available > 0 ? available : FALLBACK_WIDTH;
-  const width = Math.max(base, Math.min(coverage.segments.length * MIN_PX_PER_CHUNK + 2 * PAD, MAX_WIDTH));
+  const scale = useMemo(
+    () =>
+      coverageScale(coverage, {
+        available: base,
+        pad: PAD,
+        breakPx: BREAK_PX,
+        minChunkPx: MIN_PX_PER_CHUNK,
+        maxWidth: MAX_WIDTH,
+        tickSpacing: TICK_SPACING,
+      }),
+    [coverage, base],
+  );
+  const { width, x } = scale;
+  const shortened = scale.pieces.some((p) => p.broken);
   const height = TOP + coverage.lanes * LANE + (coverage.lanes - 1) * LANE_GAP + 4;
-  const span = Math.max(1, coverage.end - coverage.start);
-  const x = (us: number) => PAD + ((us - coverage.start) / span) * (width - 2 * PAD);
   const laneY = (lane: number) => TOP + lane * (LANE + LANE_GAP);
   const bandBottom = height - 2;
 
@@ -86,7 +100,7 @@ export function CoverageTimeline({ coverage, detailsId }: CoverageTimelineProps)
     missing: coverage.missing.reduce((n, m) => n + Math.max(1, m.last - m.first + 1), 0),
   });
 
-  const axis = ticks(coverage.start, coverage.end, width - 2 * PAD, TICK_SPACING);
+  const axis = scale.ticks;
   const sameDay = sameLocalDay(coverage.start, coverage.end);
   const tickLabel = (us: number) => {
     if (axis.step < 60_000_000) return formatClock(us);
@@ -174,11 +188,26 @@ export function CoverageTimeline({ coverage, detailsId }: CoverageTimelineProps)
             {coverage.missing.map((m, i) => {
               const mx = Math.min(Math.max(x(m.at), PAD), width - PAD);
               const range = m.first === m.last ? `#${m.first}` : `#${m.first}-${m.last}`;
+              // The hole of the file spans its neighbours' bounds; a hole narrower than MIN_HOLE_PX
+              // is widened around its middle so that it stays visible.
+              const x0 = x(m.start);
+              const x1 = x(m.end);
+              const hw = Math.max(MIN_HOLE_PX, x1 - x0);
+              const hx = Math.min(Math.max(x1 - x0 >= MIN_HOLE_PX ? x0 : (x0 + x1 - hw) / 2, 0), width - hw);
               return (
                 <g key={`missing-${i}`} data-testid="coverage-missing" className="stroke-danger fill-danger">
                   <title>{t('views.sources.missingTitle', { range })}</title>
+                  <rect
+                    data-testid="coverage-missing-hole"
+                    x={hx}
+                    y={TOP}
+                    width={hw}
+                    height={bandBottom - TOP}
+                    fillOpacity={0.15}
+                    strokeWidth={1.5}
+                    strokeDasharray="3 2"
+                  />
                   <path d={`M ${mx - 5} 1 L ${mx + 5} 1 L ${mx} ${TOP - 2} Z`} strokeWidth={1} />
-                  <line x1={mx} y1={TOP - 2} x2={mx} y2={bandBottom} strokeWidth={1.5} strokeDasharray="3 2" />
                 </g>
               );
             })}
@@ -203,8 +232,9 @@ export function CoverageTimeline({ coverage, detailsId }: CoverageTimelineProps)
       <p id={summaryId} className="sr-only">
         {summary}
       </p>
-      {(coverage.crowded || coverage.outliers > 0) && (
+      {(coverage.crowded || coverage.outliers > 0 || shortened) && (
         <div className="flex flex-col gap-0.5 text-meta text-muted">
+          {shortened && <p>{t('views.sources.shortened')}</p>}
           {coverage.crowded && <p>{t('views.sources.crowded')}</p>}
           {coverage.outliers > 0 && <p>{t('views.sources.outliers', { count: coverage.outliers })}</p>}
         </div>
@@ -224,8 +254,8 @@ export function CoverageTimeline({ coverage, detailsId }: CoverageTimelineProps)
         </LegendItem>
         <LegendItem label={t('views.sources.legendMissing')}>
           <g className="stroke-danger fill-danger">
-            <path d="M 3 1 L 13 1 L 8 6 Z" strokeWidth={1} />
-            <line x1="8" y1="6" x2="8" y2="12" strokeWidth={1.5} strokeDasharray="3 2" />
+            <path d="M 3 1 L 13 1 L 8 5 Z" strokeWidth={1} />
+            <rect x="5" y="6" width="6" height="5.5" fillOpacity={0.15} strokeWidth={1} strokeDasharray="2 1.5" />
           </g>
         </LegendItem>
       </ul>

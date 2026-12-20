@@ -1,8 +1,9 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../i18n';
+import { setViewportWide } from '../test/renderApp';
 import { setupUser } from '../test/user';
-import { ExpandableList } from './ExpandableList';
+import { ExpandableList, FLOW_ROWS } from './ExpandableList';
 
 interface Item {
   id: string;
@@ -14,10 +15,10 @@ const ITEMS: Item[] = [
   { id: 'b', name: 'Second' },
 ];
 
-function renderList(overrides: { hasMore?: boolean; onLoadMore?: () => void } = {}) {
+function renderList(overrides: { hasMore?: boolean; onLoadMore?: () => void; items?: Item[] } = {}) {
   return render(
     <ExpandableList
-      items={ITEMS}
+      items={overrides.items ?? ITEMS}
       getKey={(i) => i.id}
       ariaLabel="Items"
       header={<div>Name</div>}
@@ -27,11 +28,18 @@ function renderList(overrides: { hasMore?: boolean; onLoadMore?: () => void } = 
       hasMore={overrides.hasMore ?? false}
       loadingMore={false}
       onLoadMore={overrides.onLoadMore ?? vi.fn()}
+      maxHeight={480}
     />,
   );
 }
 
+const many = (n: number): Item[] => Array.from({ length: n }, (_, i) => ({ id: `i${i}`, name: `Item ${i}` }));
+
 describe('ExpandableList', () => {
+  afterEach(() => {
+    setViewportWide(false);
+  });
+
   it('expands and folds a row in place', async () => {
     const user = setupUser();
     renderList();
@@ -75,5 +83,29 @@ describe('ExpandableList', () => {
     renderList({ hasMore: true, onLoadMore });
     await user.click(screen.getByRole('button', { name: 'Load more' }));
     expect(onLoadMore).toHaveBeenCalled();
+  });
+
+  it('flows in the page below 768 px, even with more pages: they load on request only', () => {
+    setViewportWide(false);
+    const onLoadMore = vi.fn();
+    renderList({ items: many(150), hasMore: true, onLoadMore });
+    const box = screen.getByTestId('expandable-list-scroll');
+    expect(box.style.maxHeight).toBe('');
+    expect(box).not.toHaveClass('overflow-y-auto');
+    // Every loaded row is drawn (no virtualization), and nothing loads by itself.
+    expect(screen.getAllByRole('listitem')).toHaveLength(150);
+    expect(onLoadMore).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Load more' })).toBeInTheDocument();
+  });
+
+  it('from 768 px, lets a short complete list flow and scrolls a long one in its box', () => {
+    setViewportWide(true);
+    const { unmount } = renderList({ items: many(FLOW_ROWS) });
+    expect(screen.getByTestId('expandable-list-scroll').style.maxHeight).toBe('');
+    unmount();
+    renderList({ items: many(FLOW_ROWS + 1) });
+    const box = screen.getByTestId('expandable-list-scroll');
+    expect(box.style.maxHeight).toBe('480px');
+    expect(box).toHaveClass('overflow-y-auto');
   });
 });

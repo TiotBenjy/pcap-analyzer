@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
-import { defineShots, NO_SESSION, pattern, rangedPath, sessionView } from '../support/shots';
+import { IMPORT_SESSION_ID, mockImportProgress } from '../support/anomalyMocks';
+import { defineShots, filled, NO_SESSION, pattern, rangedPath, sessionView } from '../support/shots';
 
 defineShots({
   overview: {
@@ -32,6 +33,34 @@ defineShots({
     },
   },
   'overview-range': { path: async (page) => rangedPath(page, 'overview') },
+  'overview-import-range': {
+    // Header of a session view under a time range while an import is followed: range chip and
+    // import indicator side by side (the narrowest header of the app).
+    path: async (page) => rangedPath(page, 'overview'),
+    mock: async (page) => {
+      await mockImportProgress(page);
+      // The event stream stays open (a running import): a finished one would be forgotten when its
+      // dialog closes. Registered last, this route wins over the finished stream of the mock.
+      await page.route(`**/api/v1/sessions/${IMPORT_SESSION_ID}/events`, async () => {
+        await new Promise<void>((resolve) => page.once('close', () => resolve()));
+      });
+    },
+    check: async ({ page, D }) => {
+      // The import is followed from the Captures list, then the view is reopened by the history.
+      await page.evaluate(() => {
+        window.location.hash = '#/captures';
+      });
+      await page.getByRole('button', { name: filled(D.views.captures.progress, { name: 'office-ring-buffer' }) }).click();
+      const dialog = page.getByRole('dialog', { name: D.views.import.titleProgress });
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      await page.goBack();
+      await page.locator('#main h1').first().waitFor();
+      await expect(page.getByTestId('time-range-chip')).toBeVisible();
+      await expect(page.getByTestId('import-indicator')).toBeVisible();
+    },
+  },
   'overview-range-dialog': {
     path: async (page) => rangedPath(page, 'overview'),
     check: async ({ page, D }) => {

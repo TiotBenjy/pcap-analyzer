@@ -8,13 +8,9 @@ import { parseSessionPath } from '../app/session';
 import { cn } from '../lib/cn';
 import { formatPreciseTimestamp, sameLocalDay, timeZoneLabel } from '../lib/format';
 import { rangeText } from '../lib/timeRange';
-import { useMediaQuery } from '../lib/useMediaQuery';
+import { SM_QUERY, useMediaQuery } from '../lib/useMediaQuery';
 import { Button } from './Button';
 import { TimeRangeDialog } from './TimeRangeDialog';
-
-/** Below this width the chip shows times only (or dates only for a range over several days). */
-const SM_QUERY = '(min-width: 640px)';
-
 
 /**
  * Active time range of the session views, in the header (docs/specs/time-filter.md): the range
@@ -25,6 +21,7 @@ export function TimeRangeChip() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { range, setRange } = useTimeRange();
   const [editing, setEditing] = useState(false);
+  // Below 640 px the chip shows times only (or dates only for a range over several days).
   const wide = useMediaQuery(SM_QUERY);
   const sessionId = parseSessionPath(pathname)?.sessionId ?? null;
   const session = useSession(sessionId ?? '', sessionId !== null && range !== null);

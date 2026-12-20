@@ -174,6 +174,7 @@ export function QueueManagersTab({
       {
         id: 'channels',
         accessorFn: (m) => m.channel_count,
+        meta: { empty: (m) => m.channel_count === 0 },
         header: t('views.ibmMq.queueManagers.col.channels'),
         size: 200,
         cell: ({ row }) => <Names names={row.original.channels} total={row.original.channel_count} max={2} />,

@@ -561,7 +561,7 @@ export const mqttFr: typeof mqttEn = {
   connections: {
     title: 'Connexions',
     label: 'Connexions MQTT',
-    search: 'Rechercher adresse, client, utilisateur',
+    search: 'Adresse, client, utilisateur',
     loginLabel: 'Résultat',
     logins: {
       all: 'Tous les résultats',

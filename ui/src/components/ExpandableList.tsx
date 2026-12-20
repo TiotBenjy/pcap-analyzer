@@ -4,11 +4,17 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from './Button';
 import { cn } from '../lib/cn';
+import { MD_QUERY, useMediaQuery } from '../lib/useMediaQuery';
 import { visibleText } from '../lib/visibleText';
 import { NoHostLink } from './NoHostLink';
 
-/** Lists longer than this (or with more pages to load) are virtualized. */
+/** Lists longer than this (or with more pages to load) are virtualized, from 768 px. */
 export const VIRTUALIZE_FROM = 100;
+/**
+ * From 768 px, a complete list of at most this many rows flows in the page: an expanded row
+ * then never pushes the others out of a box that scrolls on its own.
+ */
+export const FLOW_ROWS = 25;
 const ESTIMATED_ROW = 44;
 /** Next page is requested when the last rendered row is this close to the end. */
 const PREFETCH_ROWS = 20;
@@ -30,12 +36,15 @@ interface ExpandableListProps<T> {
   hasMore: boolean;
   loadingMore: boolean;
   onLoadMore: () => void;
+  /** Height of the box that scrolls a long list, from 768 px (never below: the list flows). */
   maxHeight?: number;
 }
 
 /**
- * Rows that expand in place, loaded page by page. Virtualized (rows of any height, measured)
- * when long; the list scrolls inside its own container, never the page horizontally.
+ * Rows that expand in place, loaded page by page. Below 768 px, and from 768 px for a short
+ * complete list, the rows flow in the page (more pages on request): no scrolling box inside the
+ * scrolling page. Otherwise a long list scrolls in its own box, virtualized (rows of any height,
+ * measured), loading the next page near its end.
  */
 export function ExpandableList<T>({
   items,
@@ -54,7 +63,9 @@ export function ExpandableList<T>({
   const scrollRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<ReadonlySet<string | number>>(new Set());
   const baseId = useId();
-  const virtual = hasMore || items.length > VIRTUALIZE_FROM;
+  const wide = useMediaQuery(MD_QUERY);
+  const flow = !wide || (!hasMore && items.length <= FLOW_ROWS);
+  const virtual = !flow && (hasMore || items.length > VIRTUALIZE_FROM);
   // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual is not memo-safe by design
   const virtualizer = useVirtualizer({
     count: virtual ? items.length : 0,
@@ -133,7 +144,12 @@ export function ExpandableList<T>({
   return (
     <div className="flex min-w-0 flex-col">
       {header}
-      <div ref={scrollRef} className="relative min-w-0 overflow-y-auto overscroll-contain" style={{ maxHeight }}>
+      <div
+        ref={scrollRef}
+        data-testid="expandable-list-scroll"
+        className={cn('relative min-w-0', !flow && 'overflow-y-auto overscroll-contain')}
+        {...(flow ? {} : { style: { maxHeight } })}
+      >
         <div role="list" aria-label={ariaLabel} style={virtual ? { paddingTop: padTop, paddingBottom: padBottom } : undefined}>
           {virtual
             ? virtualItems.map((v) => {

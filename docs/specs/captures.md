@@ -74,9 +74,13 @@ suivre l'import et vérifier la continuité des chunks.
    surveillée dans le tableau et les cartes. La liste est rafraîchie toutes les 3 s tant qu'une surveillance
    est active.
 5. Détail de session (onglet « Sources » accessible depuis l'Overview) : frise de couverture des chunks
-   (un segment par chunk, trous en hachures, chevauchements en surbrillance), tableau des chunks, anomalies.
+   (un segment par chunk, trous en hachures, chevauchements en surbrillance, trou d'un fichier manquant encadré en
+   rouge sous son repère), tableau des chunks, anomalies. Un long trou temporel (au moins 10 % de la session et huit
+   chunks de durée médiane) est raccourci sur l'axe à une largeur fixe, sa durée dans son infobulle, pour que les
+   chunks autour gardent leur largeur.
 
-Responsive : sous 768 px, le tableau des sessions passe en cartes ; la frise reste lisible (défilement horizontal interne).
+Responsive : sous 768 px, le tableau des sessions passe en cartes ; la frise reste lisible : un chunk de durée médiane
+garde au moins 6 px, la frise défilant horizontalement dans son conteneur au-delà.
 
 ## Critères d'acceptation
 

@@ -9,8 +9,8 @@ import {
   useReactTable,
 } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ArrowDown, ArrowUp } from 'lucide-react';
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, ChevronsRight, type LucideIcon } from 'lucide-react';
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/cn';
 import { MD_QUERY, useMediaQuery } from '../lib/useMediaQuery';
@@ -25,9 +25,15 @@ declare module '@tanstack/react-table' {
     align?: 'left' | 'right';
     /**
      * Place of the column in the cards drawn below 768 px (`cards`): `title` on the first line,
-     * `action` at its end, `hidden` left out; a labelled line by default.
+     * `action` at its end, `block` on a line of its own without a visible label (badges, banners),
+     * `hidden` left out; by default a short "label value" pair, pairs flowing on shared lines.
      */
-    card?: 'title' | 'action' | 'hidden';
+    card?: 'title' | 'action' | 'block' | 'hidden';
+    /**
+     * True when a row has nothing to show in this column: its card leaves the pair (or the block)
+     * out. By default, a column whose value (`accessorFn`) is null, empty text or an empty list.
+     */
+    empty?: (row: TData) => boolean;
   }
 }
 
@@ -36,36 +42,52 @@ export const VIRTUALIZE_THRESHOLD = 200;
 const ROW_HEIGHT = 32;
 /** First guess of a card height, measured once drawn. */
 const CARD_HEIGHT = 96;
+/** Overflow hidden by no more than this is the padding of the last cell: no scroll hint for it. */
+const SCROLL_HINT_SLACK = 12;
 
 interface DataTableProps<T> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- TanStack column value types are heterogeneous
   columns: ColumnDef<T, any>[];
   data: readonly T[];
   getRowId: (row: T, index: number) => string;
-  /** Maximum height of the scroll container, in px. */
+  /**
+   * Maximum height of the scroll container, in px. Cards below 768 px ignore it unless virtualized:
+   * a short list of cards flows in the page instead of scrolling inside it.
+   */
   maxHeight?: number;
+  /**
+   * The table grows with its rows, in the page, until it is virtualized: for a list paginated by
+   * the server (« Load more » under it), which would otherwise scroll inside a box above its button.
+   */
+  flow?: boolean;
   emptyText?: string;
+  /** Icon of the empty state. */
+  emptyIcon?: LucideIcon;
   onRowClick?: (row: T) => void;
   /** Accessible table name. */
   ariaLabel: string;
   /**
    * Below 768 px, draws one card per row instead of the table (docs/UI_GUIDELINES.md): `title`
-   * and `action` columns on the first line, the others as labelled lines (`meta.card`).
+   * and `action` columns on the first line, the others as labelled pairs (`meta.card`). Cards are
+   * never sorted: they keep the order of `data`.
    */
   cards?: boolean;
 }
 
 /**
  * Generic table: sticky header, resizable columns, client-side sorting, virtualization above
- * 200 rows. Horizontal overflow scrolls inside the container, never the page. With `cards`, rows
- * become stacked cards below 768 px, so that no column hides in a horizontal scroll.
+ * 200 rows. Horizontal overflow scrolls inside the container, never the page, with a hint under
+ * the table while columns are out of sight. With `cards`, rows become stacked cards below 768 px,
+ * so that no column hides in a horizontal scroll.
  */
 export function DataTable<T>({
   columns,
   data,
   getRowId,
   maxHeight = 560,
+  flow = false,
   emptyText,
+  emptyIcon,
   onRowClick,
   ariaLabel,
   cards = false,
@@ -75,13 +97,21 @@ export function DataTable<T>({
   const asCards = cards && !wide;
   const [sorting, setSorting] = useState<SortingState>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // The scroll container is also kept in state: it is remounted when the table switches between
+  // modes or gains a wrapper, and the overflow observer must follow it.
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  const attachScroll = useCallback((el: HTMLDivElement | null) => {
+    scrollRef.current = el;
+    setScrollEl(el);
+  }, []);
 
   // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Table is not memo-safe by design
   const table = useReactTable({
     columns,
     data: data as T[],
     getRowId,
-    state: { sorting },
+    // Cards have no sortable header: they keep the order of the data.
+    state: { sorting: asCards ? NO_SORTING : sorting },
     onSortingChange: setSorting,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
@@ -90,6 +120,7 @@ export function DataTable<T>({
   });
 
   const rows = table.getRowModel().rows;
+  const overflowing = useHorizontalOverflow(scrollEl, !asCards && data.length > 0);
   const virtual = rows.length > VIRTUALIZE_THRESHOLD;
   const virtualizer = useVirtualizer({
     count: virtual ? rows.length : 0,
@@ -103,7 +134,7 @@ export function DataTable<T>({
   }, [asCards, virtualizer]);
 
   if (data.length === 0) {
-    return <EmptyState title={emptyText ?? t('common.noData')} />;
+    return <EmptyState {...(emptyIcon === undefined ? {} : { icon: emptyIcon })} title={emptyText ?? t('common.noData')} />;
   }
 
   const items = virtual ? virtualizer.getVirtualItems() : [];
@@ -137,7 +168,12 @@ export function DataTable<T>({
   if (asCards) {
     const headers = new Map(table.getFlatHeaders().map((h) => [h.column.id, h]));
     return wrap(
-      <div ref={scrollRef} className="relative w-full min-w-0 overflow-auto" style={{ maxHeight }} data-testid="datatable">
+      <div
+        ref={attachScroll}
+        className={cn('relative w-full min-w-0', virtual && 'overflow-auto')}
+        {...(virtual ? { style: { maxHeight } } : {})}
+        data-testid="datatable"
+      >
         <ul aria-label={ariaLabel} className="divide-y divide-line">
           {padTop > 0 && <li aria-hidden style={{ height: padTop }} />}
           {visible.map(({ row, pos }) => {
@@ -145,7 +181,7 @@ export function DataTable<T>({
             const place = (c: (typeof cells)[number]) => c.column.columnDef.meta?.card;
             const title = cells.filter((c) => place(c) === 'title');
             const actions = cells.filter((c) => place(c) === 'action');
-            const lines = cells.filter((c) => place(c) === undefined);
+            const lines = cells.filter((c) => (place(c) === undefined || place(c) === 'block') && !isEmptyCell(c));
             return (
               <li
                 key={row.id}
@@ -174,14 +210,18 @@ export function DataTable<T>({
                   </div>
                 )}
                 {lines.length > 0 && (
-                  <dl className="grid min-w-0 grid-cols-[minmax(0,8rem)_minmax(0,1fr)] gap-x-3 gap-y-1 text-meta">
+                  <dl className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 text-meta">
                     {lines.map((c) => {
                       const header = headers.get(c.column.id);
-                      return (
-                        <div key={c.id} className="contents">
-                          <dt className="min-w-0 truncate text-muted">
-                            {header === undefined ? null : flexRender(c.column.columnDef.header, header.getContext())}
-                          </dt>
+                      const label = header === undefined ? null : flexRender(c.column.columnDef.header, header.getContext());
+                      return place(c) === 'block' ? (
+                        <div key={c.id} className="min-w-0 basis-full">
+                          <dt className="sr-only">{label}</dt>
+                          <dd className="min-w-0">{renderCell(c)}</dd>
+                        </div>
+                      ) : (
+                        <div key={c.id} className="flex max-w-full min-w-0 items-baseline gap-1.5">
+                          <dt className="shrink-0 text-muted">{label}</dt>
                           <dd className="min-w-0 truncate">{renderCell(c)}</dd>
                         </div>
                       );
@@ -198,96 +238,144 @@ export function DataTable<T>({
   }
 
   return wrap(
-    <div ref={scrollRef} className="relative w-full min-w-0 overflow-auto" style={{ maxHeight }} data-testid="datatable">
-      <table
-        aria-label={ariaLabel}
-        aria-rowcount={rows.length + 1}
-        className="w-full table-fixed border-collapse text-table"
-        style={{ minWidth: table.getTotalSize() }}
+    <div className="flex w-full min-w-0 flex-col">
+      <div
+        ref={attachScroll}
+        className="relative w-full min-w-0 overflow-auto"
+        {...(flow && !virtual ? {} : { style: { maxHeight } })}
+        data-testid="datatable"
       >
-        <thead className="sticky top-0 z-10 bg-surface">
-          {table.getHeaderGroups().map((hg) => (
-            <tr key={hg.id}>
-              {hg.headers.map((header) => {
-                const sorted = header.column.getIsSorted();
-                const right = header.column.columnDef.meta?.align === 'right';
-                return (
-                  <th
-                    key={header.id}
-                    scope="col"
-                    style={{ width: header.getSize() }}
-                    aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : 'none'}
-                    className={cn(
-                      'relative h-8 border-b border-line px-3 text-meta font-medium text-muted select-none',
-                      right ? 'text-right' : 'text-left',
-                    )}
-                  >
-                    {header.isPlaceholder ? null : header.column.getCanSort() ? (
-                      <button
-                        type="button"
-                        onClick={header.column.getToggleSortingHandler()}
-                        className={cn('inline-flex max-w-full items-center gap-1 hover:text-fg', right && 'flex-row-reverse')}
-                      >
+        <table
+          aria-label={ariaLabel}
+          aria-rowcount={rows.length + 1}
+          className="w-full table-fixed border-collapse text-table"
+          style={{ minWidth: table.getTotalSize() }}
+        >
+          <thead className="sticky top-0 z-10 bg-surface">
+            {table.getHeaderGroups().map((hg) => (
+              <tr key={hg.id}>
+                {hg.headers.map((header) => {
+                  const sorted = header.column.getIsSorted();
+                  const right = header.column.columnDef.meta?.align === 'right';
+                  return (
+                    <th
+                      key={header.id}
+                      scope="col"
+                      style={{ width: header.getSize() }}
+                      aria-sort={sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : 'none'}
+                      className={cn(
+                        'relative h-8 border-b border-line px-3 text-meta font-medium text-muted select-none',
+                        right ? 'text-right' : 'text-left',
+                      )}
+                    >
+                      {header.isPlaceholder ? null : header.column.getCanSort() ? (
+                        <button
+                          type="button"
+                          onClick={header.column.getToggleSortingHandler()}
+                          className={cn('inline-flex max-w-full items-center gap-1 hover:text-fg', right && 'flex-row-reverse')}
+                        >
+                          <span className="truncate">{flexRender(header.column.columnDef.header, header.getContext())}</span>
+                          {sorted === 'asc' && <ArrowUp aria-hidden size={14} strokeWidth={1.75} />}
+                          {sorted === 'desc' && <ArrowDown aria-hidden size={14} strokeWidth={1.75} />}
+                        </button>
+                      ) : (
                         <span className="truncate">{flexRender(header.column.columnDef.header, header.getContext())}</span>
-                        {sorted === 'asc' && <ArrowUp aria-hidden size={14} strokeWidth={1.75} />}
-                        {sorted === 'desc' && <ArrowDown aria-hidden size={14} strokeWidth={1.75} />}
-                      </button>
-                    ) : (
-                      <span className="truncate">{flexRender(header.column.columnDef.header, header.getContext())}</span>
-                    )}
-                    {header.column.getCanResize() && (
-                      <div
-                        aria-hidden
-                        onMouseDown={header.getResizeHandler()}
-                        onTouchStart={header.getResizeHandler()}
-                        className={cn(
-                          'absolute top-0 right-0 h-full w-1 cursor-col-resize touch-none hover:bg-accent',
-                          header.column.getIsResizing() && 'bg-accent',
-                        )}
-                      />
-                    )}
-                  </th>
-                );
-              })}
-            </tr>
-          ))}
-        </thead>
-        <tbody>
-          {padTop > 0 && (
-            <tr aria-hidden>
-              <td colSpan={colCount} style={{ height: padTop }} />
-            </tr>
-          )}
-          {visible.map(({ row, pos }) => (
-            <tr
-              key={row.id}
-              style={{ height: ROW_HEIGHT }}
-              aria-rowindex={pos + 2}
-              {...clickProps(row.original)}
-              className={cn(
-                'border-b border-line last:border-b-0',
-                onRowClick !== undefined && 'cursor-pointer hover:bg-subtle focus-visible:bg-subtle',
-              )}
-            >
-              {row.getVisibleCells().map((cell) => (
-                <td
-                  key={cell.id}
-                  className={cn('truncate px-3', cell.column.columnDef.meta?.align === 'right' && 'text-right')}
-                >
-                  {renderCell(cell)}
-                </td>
-              ))}
-            </tr>
-          ))}
-          {padBottom > 0 && (
-            <tr aria-hidden>
-              <td colSpan={colCount} style={{ height: padBottom }} />
-            </tr>
-          )}
-        </tbody>
-      </table>
+                      )}
+                      {header.column.getCanResize() && (
+                        <div
+                          aria-hidden
+                          onMouseDown={header.getResizeHandler()}
+                          onTouchStart={header.getResizeHandler()}
+                          className={cn(
+                            'absolute top-0 right-0 h-full w-1 cursor-col-resize touch-none hover:bg-accent',
+                            header.column.getIsResizing() && 'bg-accent',
+                          )}
+                        />
+                      )}
+                    </th>
+                  );
+                })}
+              </tr>
+            ))}
+          </thead>
+          <tbody>
+            {padTop > 0 && (
+              <tr aria-hidden>
+                <td colSpan={colCount} style={{ height: padTop }} />
+              </tr>
+            )}
+            {visible.map(({ row, pos }) => (
+              <tr
+                key={row.id}
+                data-index={pos}
+                // Rows taller than one line (wrapped badges) are measured, as cards are.
+                ref={virtual ? virtualizer.measureElement : undefined}
+                style={{ height: ROW_HEIGHT }}
+                aria-rowindex={pos + 2}
+                {...clickProps(row.original)}
+                className={cn(
+                  'border-b border-line last:border-b-0',
+                  onRowClick !== undefined && 'cursor-pointer hover:bg-subtle focus-visible:bg-subtle',
+                )}
+              >
+                {row.getVisibleCells().map((cell) => (
+                  <td
+                    key={cell.id}
+                    // Vertical padding: a cell that wraps (badges) keeps its distance to the row lines.
+                    className={cn('truncate px-3 py-1', cell.column.columnDef.meta?.align === 'right' && 'text-right')}
+                  >
+                    {renderCell(cell)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+            {padBottom > 0 && (
+              <tr aria-hidden>
+                <td colSpan={colCount} style={{ height: padBottom }} />
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {overflowing && (
+        <p data-testid="datatable-scroll-hint" className="flex items-center gap-1.5 border-t border-line px-3 py-1.5 text-meta text-muted">
+          <ChevronsRight aria-hidden size={14} strokeWidth={1.75} className="shrink-0" />
+          <span className="min-w-0">{t('common.scrollColumns')}</span>
+        </p>
+      )}
     </div>
   );
+}
+
+const NO_SORTING: SortingState = [];
+
+/** True while the content of the element is wider than the element (columns out of sight). */
+function useHorizontalOverflow(el: HTMLElement | null, enabled: boolean): boolean {
+  const [overflowing, setOverflowing] = useState(false);
+  useEffect(() => {
+    if (!enabled || el === null) return undefined;
+    const check = () => {
+      setOverflowing(el.scrollWidth > el.clientWidth + SCROLL_HINT_SLACK);
+    };
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    // Column resizing changes the width of the table, not of its container.
+    if (el.firstElementChild !== null) ro.observe(el.firstElementChild);
+    return () => {
+      ro.disconnect();
+    };
+  }, [el, enabled]);
+  return enabled && overflowing;
+}
+
+/** A cell with nothing to show (`meta.empty`, or an empty value): its card leaves it out. */
+function isEmptyCell<T>(cell: Cell<T, unknown>): boolean {
+  const empty = cell.column.columnDef.meta?.empty;
+  if (empty !== undefined) return empty(cell.row.original);
+  if (cell.column.accessorFn === undefined) return false;
+  const value = cell.getValue();
+  return value === null || value === undefined || value === '' || (Array.isArray(value) && value.length === 0);
 }
 
 /**

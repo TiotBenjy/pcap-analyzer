@@ -26,6 +26,7 @@ import { StatCard } from '../../components/StatCard';
 import type { en } from '../../i18n/en';
 import { cn } from '../../lib/cn';
 import { formatCount } from '../../lib/format';
+import { useElementWidth } from '../../lib/useElementWidth';
 import { MD_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
 import { isViewable } from '../connections/session';
 import { SessionGate } from '../connections/SessionGate';
@@ -242,10 +243,32 @@ function End({ end }: { end: CredentialEndpoint | null }) {
   return <Endpoint endpoint={end.endpoint} port={end.port} show="both" />;
 }
 
-/** Aggregated client -> protocol -> server paths (readable list instead of a node graph). */
+/**
+ * Container width from which the path columns fit without cutting an address or its port (an
+ * IPv6 address with a port and a name); two-line cards below, as on a phone.
+ */
+const PATHS_TABLE_MIN_WIDTH = 760;
+
+/**
+ * Aggregated client -> protocol -> server paths (readable list instead of a node graph). Not a
+ * `DataTable`: each row reads as a path (arrows between its ends), on two lines when narrow,
+ * which labelled card lines would lose; the layout follows the width of the card, not of the
+ * window (the sidebar takes 240 px from 1024 px).
+ */
 function PathsBlock({ query }: { query: Query<CredentialPaths> }) {
+  const [ref, width] = useElementWidth();
+  const md = useMediaQuery(MD_QUERY);
+  // Without layout information (first render, tests), the viewport decides.
+  const wide = md && (width === 0 || width >= PATHS_TABLE_MIN_WIDTH);
+  return (
+    <div ref={ref} className="min-w-0">
+      <Paths query={query} wide={wide} />
+    </div>
+  );
+}
+
+function Paths({ query, wide }: { query: Query<CredentialPaths>; wide: boolean }) {
   const { t } = useTranslation();
-  const wide = useMediaQuery(MD_QUERY);
   if (query.isPending) return <Loading />;
   if (query.isError || query.data === undefined)
     return <ErrorState message={t('views.credentials.loadError')} onRetry={() => void query.refetch()} />;

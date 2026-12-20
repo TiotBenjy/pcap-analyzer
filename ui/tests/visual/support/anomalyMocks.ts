@@ -9,7 +9,7 @@ import type { SessionSummary } from '../../../src/api/types/SessionSummary';
 //    of identical warnings (grouped on one line each) and the end of the import;
 //  - `sources-backwards`: the demo session's anomalies plus backward steps within its chunks.
 
-const IMPORT_ID = '01JZZZZZZZZZZZZZZZZZZZZZZZ';
+export const IMPORT_SESSION_ID = '01JZZZZZZZZZZZZZZZZZZZZZZZ';
 const T0 = Date.UTC(2026, 10, 8, 12) * 1000;
 
 /** `timestamp_backwards` as the API sends it (`*_ns` detail keys converted to `*_us`). */
@@ -45,7 +45,7 @@ export async function mockImportProgress(page: Page): Promise<void> {
       const res = await route.fetch();
       const body = (await res.json()) as { items: SessionSummary[] };
       const importing: SessionSummary = {
-        id: IMPORT_ID,
+        id: IMPORT_SESSION_ID,
         name: 'office-ring-buffer',
         sources: ['/captures/office'],
         created_us: T0,
@@ -82,7 +82,7 @@ export async function mockImportProgress(page: Page): Promise<void> {
     ...WARNINGS.map((w): ImportEvent => ({ type: 'warning', ...w })),
     { type: 'done', state: 'ready', packets: 23_600_000, flows: 1_250_000, anomalies: 582, duration_s: 251 },
   ];
-  await page.route(`**/api/v1/sessions/${IMPORT_ID}/events`, (route) =>
+  await page.route(`**/api/v1/sessions/${IMPORT_SESSION_ID}/events`, (route) =>
     route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' }, body: sse(events) }),
   );
 }

@@ -1,10 +1,11 @@
 import { getRouteApi, Link } from '@tanstack/react-router';
 import type { EChartsCoreOption } from 'echarts/core';
-import { FileText, FolderTree, KeyRound, Lock } from 'lucide-react';
+import type { ColumnDef } from '@tanstack/react-table';
+import type { TFunction } from 'i18next';
+import { ArrowRight, FileText, FolderTree, KeyRound, Lock } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useViewRange } from '../../app/timeRange';
-import { cn } from '../../lib/cn';
 import { NAV_ITEMS } from '../../app/nav';
 import { useSession } from '../../api/sessionQueries';
 import { useSmbAnnounces, useSmbAuth, useSmbStats } from '../../api/smbQueries';
@@ -16,13 +17,13 @@ import { CHART_HEIGHT } from '../../charts/sizes';
 import { Badge } from '../../components/Badge';
 import { Card } from '../../components/Card';
 import { Chart } from '../../components/Chart';
-import { EmptyState } from '../../components/EmptyState';
+import { DataTable } from '../../components/DataTable';
 import { Endpoint } from '../../components/Endpoint';
 import { ErrorState } from '../../components/ErrorState';
 import { PageHeader } from '../../components/PageHeader';
 import { SegmentedControl } from '../../components/SegmentedControl';
 import { Skeleton } from '../../components/Skeleton';
-import { WholeSessionHeader } from '../../components/WholeSession';
+import { wholeSessionHeader } from '../../components/wholeSessionHeader';
 import type { en } from '../../i18n/en';
 import { formatCount } from '../../lib/format';
 import { MD_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
@@ -295,75 +296,105 @@ function Name({ announce }: { announce: SmbAnnounceInfo }) {
   );
 }
 
+/** Columns of the host announcements; a card shows the count on its first line, the roles on a line of their own. */
+function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDef<SmbAnnounceInfo, unknown>[] {
+  const times = (a: SmbAnnounceInfo) => t('views.smb.announce.times', { count: Number(a.announce_count) });
+  return [
+    {
+      id: 'name',
+      header: t('views.smb.announce.server'),
+      accessorFn: (a) => a.server_name,
+      size: 145,
+      meta: { card: 'title' },
+      cell: ({ row }) => <Name announce={row.original} />,
+    },
+    {
+      id: 'source',
+      header: t('views.smb.announce.source'),
+      size: 120,
+      cell: ({ row }) => <Endpoint endpoint={row.original.source} />,
+    },
+    {
+      id: 'destination',
+      header: t('views.smb.announce.destination'),
+      accessorFn: (a) => a.dst_name,
+      size: 130,
+      cell: ({ row }) => (
+        <span data-testid="truncatable" className="block truncate font-mono text-meta" title={visibleText(row.original.dst_name)}>
+          <CaptureText value={row.original.dst_name} />
+        </span>
+      ),
+    },
+    {
+      id: 'os',
+      header: t('views.smb.announce.os'),
+      accessorFn: (a) => a.os_label,
+      size: 200,
+      cell: ({ row }) => {
+        const a = row.original;
+        return (
+          <span data-testid="truncatable" className="block truncate" title={visibleText(`${a.os_label} (${a.os_version})`)}>
+            <CaptureText value={a.os_label} />
+          </span>
+        );
+      },
+    },
+    {
+      id: 'roles',
+      header: t('views.smb.announce.roles'),
+      size: 170,
+      meta: { card: 'block' },
+      cell: ({ row }) => <Roles roles={row.original.roles} />,
+    },
+    {
+      id: 'comment',
+      header: t('views.smb.announce.comment'),
+      accessorFn: (a) => a.comment,
+      size: ranged ? 97 : 145,
+      cell: ({ row }) =>
+        row.original.comment === '' ? null : (
+          <span data-testid="truncatable" className="block truncate text-muted" title={visibleText(row.original.comment)}>
+            <CaptureText value={row.original.comment} />
+          </span>
+        ),
+    },
+    {
+      id: 'count',
+      // Folded per host: under a range the count stays that of the session.
+      header: wholeSessionHeader(t('views.smb.announce.count'), ranged),
+      accessorFn: (a) => Number(a.announce_count),
+      size: ranged ? 128 : 80,
+      meta: { align: 'right', card: 'action' },
+      cell: ({ row }) =>
+        wide ? (
+          formatCount(row.original.announce_count)
+        ) : (
+          <span className="num text-meta text-muted">
+            {ranged ? t('timeRange.wholeSessionColumn', { label: times(row.original) }) : times(row.original)}
+          </span>
+        ),
+    },
+  ];
+}
+
 function AnnounceTable({ query }: { query: ListQuery<SmbAnnounceInfo> }) {
   const { t } = useTranslation();
   const wide = useMediaQuery(MD_QUERY);
-  // Announcements are folded per host: under a range their count stays that of the session.
   const ranged = useViewRange() !== null;
+  const columns = useMemo(() => announceColumns(t, ranged, wide), [t, ranged, wide]);
   return (
     <Block query={query}>
-      {(items) => {
-        if (items.length === 0) return <EmptyState icon={FolderTree} title={t('views.smb.announce.empty')} />;
-        if (!wide)
-          return (
-            <ul aria-label={t('views.smb.announce.label')} className="divide-y divide-line">
-              {items.map((a) => (
-                <li key={`${a.source.ip}-${a.server_name}-${a.dst_name}`} className="flex min-w-0 flex-col gap-1.5 px-3 py-2.5">
-                  <div className="flex min-w-0 items-center justify-between gap-2">
-                    <Name announce={a} />
-                    <span className="num shrink-0 text-meta text-muted">
-                      {ranged
-                        ? t('timeRange.wholeSessionColumn', {
-                            label: t('views.smb.announce.times', { count: Number(a.announce_count) }),
-                          })
-                        : t('views.smb.announce.times', { count: Number(a.announce_count) })}
-                    </span>
-                  </div>
-                  <div className="flex min-w-0 items-center gap-1.5 text-meta text-muted">
-                    <Endpoint endpoint={a.source} />
-                    <span aria-hidden>→</span>
-                    <span className="truncate font-mono"><CaptureText value={a.dst_name} /></span>
-                  </div>
-                  <span className="truncate" title={visibleText(`${a.os_label} (${a.os_version})`)}><CaptureText value={a.os_label} /></span>
-                  <Roles roles={a.roles} />
-                  {a.comment !== '' && <span className="truncate text-meta text-muted" title={visibleText(a.comment)}><CaptureText value={a.comment} /></span>}
-                </li>
-              ))}
-            </ul>
-          );
-        return (
-          <div className="relative min-w-0 overflow-x-auto">
-            <table aria-label={t('views.smb.announce.label')} className="w-full table-fixed border-collapse text-table">
-              <thead>
-                <tr className="border-b border-line text-left text-meta text-muted">
-                  <th scope="col" className="w-[16%] px-3 py-2 font-medium sm:px-4">{t('views.smb.announce.server')}</th>
-                  <th scope="col" className="w-[15%] px-3 py-2 font-medium">{t('views.smb.announce.source')}</th>
-                  <th scope="col" className="w-[13%] px-3 py-2 font-medium">{t('views.smb.announce.destination')}</th>
-                  <th scope="col" className="w-[16%] px-3 py-2 font-medium">{t('views.smb.announce.os')}</th>
-                  <th scope="col" className="px-3 py-2 font-medium">{t('views.smb.announce.roles')}</th>
-                  <th scope="col" className="w-[14%] px-3 py-2 font-medium">{t('views.smb.announce.comment')}</th>
-                  <th scope="col" className={cn('px-3 py-2 text-right font-medium sm:pr-4', ranged ? 'w-24 xl:w-32' : 'w-20')}>
-                    <WholeSessionHeader label={t('views.smb.announce.count')} ranged={ranged} className="xl:whitespace-nowrap" />
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((a) => (
-                  <tr key={`${a.source.ip}-${a.server_name}-${a.dst_name}`} className="border-b border-line align-top last:border-b-0">
-                    <td className="px-3 py-2 sm:px-4"><Name announce={a} /></td>
-                    <td className="px-3 py-2"><Endpoint endpoint={a.source} /></td>
-                    <td className="truncate px-3 py-2 font-mono text-meta" title={visibleText(a.dst_name)}><CaptureText value={a.dst_name} /></td>
-                    <td className="px-3 py-2"><span className="block truncate" title={visibleText(`${a.os_label} (${a.os_version})`)}><CaptureText value={a.os_label} /></span></td>
-                    <td className="px-3 py-2"><Roles roles={a.roles} /></td>
-                    <td className="truncate px-3 py-2 text-muted" title={visibleText(a.comment)}><CaptureText value={a.comment} /></td>
-                    <td className="num px-3 py-2 text-right sm:pr-4">{formatCount(a.announce_count)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        );
-      }}
+      {(items) => (
+        <DataTable
+          columns={columns}
+          data={items}
+          getRowId={(a) => `${a.source.ip}-${a.server_name}-${a.dst_name}`}
+          ariaLabel={t('views.smb.announce.label')}
+          emptyText={t('views.smb.announce.empty')}
+          emptyIcon={FolderTree}
+          cards
+        />
+      )}
     </Block>
   );
 }
@@ -381,9 +412,96 @@ function Phase({ value }: { value: string | null }) {
   return <Badge tone="warning">{t(tokenKey('phase', value), { defaultValue: value })}</Badge>;
 }
 
+function authColumns(t: TFunction, wide: boolean): ColumnDef<SmbAuthInfo, unknown>[] {
+  const accountText = (s: SmbAuthInfo) => [s.domain, s.account].filter((v) => v !== null && v !== '').join(' / ') || '-';
+  return [
+    {
+      id: 'client',
+      header: t('views.smb.auth.client'),
+      size: 170,
+      meta: { card: 'title' },
+      // A card reads "client -> server" on its first line; the table has a column for each.
+      cell: ({ row }) =>
+        wide ? (
+          <Endpoint endpoint={row.original.client} port={row.original.client_port} />
+        ) : (
+          <span className="flex min-w-0 items-center gap-1.5 font-normal">
+            <Endpoint endpoint={row.original.client} port={row.original.client_port} />
+            <ArrowRight aria-hidden size={14} strokeWidth={1.75} className="shrink-0 text-faint" />
+            <Endpoint endpoint={row.original.server} port={row.original.server_port} />
+          </span>
+        ),
+    },
+    {
+      id: 'server',
+      header: t('views.smb.auth.server'),
+      size: 170,
+      meta: { card: 'hidden' },
+      cell: ({ row }) => <Endpoint endpoint={row.original.server} port={row.original.server_port} />,
+    },
+    {
+      id: 'protocol',
+      header: t('views.smb.auth.protocol'),
+      accessorFn: (s) => s.dialect ?? s.protocol,
+      size: 160,
+      cell: ({ row }) => {
+        const s = row.original;
+        return (
+          // The badge goes under the dialect rather than cutting it.
+          <span className="flex min-w-0 flex-wrap items-center gap-1 text-meta">
+            <span data-testid="truncatable" className="max-w-full truncate" title={visibleText(s.dialect ?? s.protocol)}>
+              <CaptureText value={s.dialect ?? s.protocol.toUpperCase()} />
+            </span>
+            <Encrypted count={s.encrypted} />
+          </span>
+        );
+      },
+    },
+    {
+      id: 'domain',
+      header: t('views.smb.auth.domain'),
+      accessorFn: (s) => s.domain ?? '',
+      size: 125,
+      meta: { card: 'hidden' },
+      cell: ({ row }) => <MonoText value={row.original.domain ?? ''} />,
+    },
+    {
+      id: 'account',
+      header: t('views.smb.auth.account'),
+      accessorFn: (s) => s.account ?? '',
+      size: 125,
+      // A card shows "domain / account" under this label.
+      cell: ({ row }) => <MonoText value={wide ? (row.original.account ?? '') : accountText(row.original)} />,
+    },
+    {
+      id: 'signing',
+      header: t('views.smb.auth.signing'),
+      accessorFn: (s) => s.signing,
+      size: 110,
+      cell: ({ row }) => <Signing value={row.original.signing} />,
+    },
+    {
+      id: 'phase',
+      header: t('views.smb.auth.phase'),
+      accessorFn: (s) => s.ntlm_phase ?? '',
+      size: 130,
+      cell: ({ row }) => <Phase value={row.original.ntlm_phase} />,
+    },
+  ];
+}
+
+function MonoText({ value }: { value: string }) {
+  return (
+    <span data-testid="truncatable" className="block truncate font-mono text-meta" title={visibleText(value)}>
+      <CaptureText value={value} />
+    </span>
+  );
+}
+
 function AuthPanel({ query, sessionId, hasAuth }: { query: ListQuery<SmbAuthInfo>; sessionId: string; hasAuth: boolean }) {
   const { t } = useTranslation();
   const wide = useMediaQuery(MD_QUERY);
+  const columns = useMemo(() => authColumns(t, wide), [t, wide]);
   return (
     <div className="flex flex-col gap-2">
       {hasAuth && (
@@ -399,67 +517,17 @@ function AuthPanel({ query, sessionId, hasAuth }: { query: ListQuery<SmbAuthInfo
       )}
       <Card flush>
         <Block query={query}>
-          {(items) => {
-            if (items.length === 0) return <EmptyState icon={KeyRound} title={t('views.smb.auth.empty')} />;
-            if (!wide)
-              return (
-                <ul aria-label={t('views.smb.auth.label')} className="divide-y divide-line">
-                  {items.map((s) => (
-                    <li key={s.flow_id} className="flex min-w-0 flex-col gap-1.5 px-3 py-2.5">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <Endpoint endpoint={s.client} port={s.client_port} />
-                        <span aria-hidden>→</span>
-                        <Endpoint endpoint={s.server} port={s.server_port} />
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5 text-meta">
-                        <span className="text-muted"><CaptureText value={s.dialect ?? s.protocol.toUpperCase()} /></span>
-                        <Encrypted count={s.encrypted} />
-                        <Signing value={s.signing} />
-                        <Phase value={s.ntlm_phase} />
-                      </div>
-                      <span className="font-mono text-meta">
-                        <CaptureText value={[s.domain, s.account].filter((v) => v !== null && v !== '').join(' / ') || '-'} />
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              );
-            return (
-              <div className="relative min-w-0 overflow-x-auto">
-                <table aria-label={t('views.smb.auth.label')} className="w-full table-fixed border-collapse text-table">
-                  <thead>
-                    <tr className="border-b border-line text-left text-meta text-muted">
-                      <th scope="col" className="w-[18%] px-3 py-2 font-medium sm:px-4">{t('views.smb.auth.client')}</th>
-                      <th scope="col" className="w-[18%] px-3 py-2 font-medium">{t('views.smb.auth.server')}</th>
-                      <th scope="col" className="w-[12%] px-3 py-2 font-medium">{t('views.smb.auth.protocol')}</th>
-                      <th scope="col" className="px-3 py-2 font-medium">{t('views.smb.auth.domain')}</th>
-                      <th scope="col" className="px-3 py-2 font-medium">{t('views.smb.auth.account')}</th>
-                      <th scope="col" className="w-[12%] px-3 py-2 font-medium">{t('views.smb.auth.signing')}</th>
-                      <th scope="col" className="w-[12%] px-3 py-2 font-medium sm:pr-4">{t('views.smb.auth.phase')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {items.map((s) => (
-                      <tr key={s.flow_id} className="border-b border-line align-top last:border-b-0">
-                        <td className="px-3 py-2 sm:px-4"><Endpoint endpoint={s.client} port={s.client_port} /></td>
-                        <td className="px-3 py-2"><Endpoint endpoint={s.server} port={s.server_port} /></td>
-                        <td className="px-3 py-2 text-meta">
-                          <span className="flex min-w-0 flex-wrap items-center gap-1">
-                            <span className="truncate" title={visibleText(s.dialect ?? s.protocol)}><CaptureText value={s.dialect ?? s.protocol.toUpperCase()} /></span>
-                            <Encrypted count={s.encrypted} />
-                          </span>
-                        </td>
-                        <td className="truncate px-3 py-2 font-mono text-meta" title={visibleText(s.domain ?? '')}><CaptureText value={s.domain ?? ''} /></td>
-                        <td className="truncate px-3 py-2 font-mono text-meta" title={visibleText(s.account ?? '')}><CaptureText value={s.account ?? ''} /></td>
-                        <td className="px-3 py-2"><Signing value={s.signing} /></td>
-                        <td className="px-3 py-2 sm:pr-4"><Phase value={s.ntlm_phase} /></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            );
-          }}
+          {(items) => (
+            <DataTable
+              columns={columns}
+              data={items}
+              getRowId={(s) => String(s.flow_id)}
+              ariaLabel={t('views.smb.auth.label')}
+              emptyText={t('views.smb.auth.empty')}
+              emptyIcon={KeyRound}
+              cards
+            />
+          )}
         </Block>
       </Card>
     </div>

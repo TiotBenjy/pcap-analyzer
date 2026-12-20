@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DnsFilter } from '../../api/dns';
 import { useDnsMessages } from '../../api/dnsQueries';
@@ -26,33 +25,14 @@ interface MessagesPanelProps {
   wide: boolean;
 }
 
-/** True while rows of the scrolling list are hidden below its visible part. */
-function useHiddenBelow(el: HTMLElement | null, pages: number): boolean {
-  const [hidden, setHidden] = useState(false);
-  useEffect(() => {
-    if (el === null) return;
-    const check = () => {
-      setHidden(el.scrollTop + el.clientHeight < el.scrollHeight - 1);
-    };
-    check();
-    el.addEventListener('scroll', check, { passive: true });
-    const ro = new ResizeObserver(check);
-    ro.observe(el);
-    return () => {
-      el.removeEventListener('scroll', check);
-      ro.disconnect();
-    };
-  }, [el, pages]);
-  return hidden;
-}
-
-/** Transactions of one pair, in time order, with the filters of the view. */
+/**
+ * Transactions of one pair, in time order, with the filters of the view: a short page in the
+ * flow of the page, more on request (no box that scrolls on its own inside the list of pairs).
+ */
 export function MessagesPanel({ sessionId, pair, filter, wide }: MessagesPanelProps) {
   const { t } = useTranslation();
   const messages = useDnsMessages(sessionId, pair.id, filter, true);
   const label = t('views.dns.messages.label', { client: pair.client.ip, server: pair.server.ip });
-  const [scroller, setScroller] = useState<HTMLElement | null>(null);
-  const hidden = useHiddenBelow(scroller, messages.data?.pages.length ?? 0);
 
   if (messages.isPending) return <Skeleton height={64} />;
   if (messages.isError) {
@@ -73,7 +53,6 @@ export function MessagesPanel({ sessionId, pair, filter, wide }: MessagesPanelPr
     <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
       <span className="num text-meta text-muted">
         {t('views.dns.table.shown', { shown: formatCount(items.length), total: formatCount(total) })}
-        {hidden && <span className="ml-2">{t('views.dns.messages.scrollHint')}</span>}
       </span>
       {messages.hasNextPage && (
         <Button
@@ -92,11 +71,7 @@ export function MessagesPanel({ sessionId, pair, filter, wide }: MessagesPanelPr
   if (!wide) {
     return (
       <div className="min-w-0">
-        <ul
-          ref={setScroller}
-          aria-label={label}
-          className="relative flex max-h-[28rem] flex-col divide-y divide-line overflow-y-auto rounded-md border border-line bg-surface"
-        >
+        <ul aria-label={label} className="flex flex-col divide-y divide-line rounded-md border border-line bg-surface">
           {items.map((m) => (
             <li key={m.id} className="flex min-w-0 flex-col gap-1 px-2.5 py-2">
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -116,10 +91,7 @@ export function MessagesPanel({ sessionId, pair, filter, wide }: MessagesPanelPr
 
   return (
     <div className="min-w-0">
-      <div
-        ref={setScroller}
-        className="relative max-h-[28rem] w-full min-w-0 overflow-auto rounded-md border border-line bg-surface"
-      >
+      <div className="relative w-full min-w-0 overflow-x-auto rounded-md border border-line bg-surface">
         <table aria-label={label} className="w-full table-fixed border-collapse text-table">
           <colgroup>
             <col className="w-44" />
@@ -129,7 +101,7 @@ export function MessagesPanel({ sessionId, pair, filter, wide }: MessagesPanelPr
             <col className="w-[30%]" />
             <col className="w-20" />
           </colgroup>
-          <thead className="sticky top-0 z-10 bg-surface">
+          <thead className="bg-surface">
             <tr className="border-b border-line text-left text-meta text-muted">
               <th scope="col" className="h-8 px-2.5 font-medium">
                 {t('views.dns.messages.time')}

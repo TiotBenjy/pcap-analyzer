@@ -14,8 +14,8 @@ use netsift_capture::PacketSource;
 use netsift_capture::chunkset::{Anomaly, ChunkGroup, ChunkSetSource, ChunkStats};
 use netsift_store::session::BLOBS_DIR;
 use netsift_store::{
-    AnomalyRow, Catalog, MetaRow, OpenMode, SessionId, SessionState, StoreError, StoreRecord,
-    StoreSender, StoreWriter, WriterStats,
+    AnomalyRow, Catalog, MetaRow, OpenMode, SessionId, SessionState, StepProgress, StoreError,
+    StoreRecord, StoreSender, StoreWriter, WriterStats,
 };
 
 use crate::append::Extension;
@@ -27,6 +27,7 @@ use crate::pipeline::{
     ShardSetup, Shared, WriterFault, run_decoder, run_reader, run_shard,
 };
 use crate::plan::{GroupSelection, InputPlan, kind_name, plan_files, plan_input};
+use crate::thumbs::THUMBNAILS_STEP;
 use crate::translate::{anomaly_row_with, chunk_rows_at, shift_anomaly_row};
 
 /// Summary of a finished import (state `ready` or `incomplete`).
@@ -429,24 +430,21 @@ impl RunCtx<'_> {
         // A send error is reported by `finish` below.
         let _ = sender.send_batch(tail);
         drop(sender);
-        let writer_stats = self
-            .finish_writer(writer, &self.finalizing_progress(&reader), progress)
+        // A cancelled import skips the thumbnails: the API renders what is missing on demand.
+        let thumbnails = !cancelled && failure.is_none();
+        let finalizing = self.finalizing_progress(&reader);
+        let (writer_stats, steps) = self
+            .finish_writer(writer, &finalizing, thumbnails, progress)
             .map_err(|e| e.to_string())?;
         if let Some(reason) = failure {
             return Err(reason);
         }
-        if !cancelled {
-            self.thumbnails();
+        if thumbnails {
+            self.thumbnails(&finalizing, steps, progress);
         }
 
-        let mut anomaly_kinds = BTreeMap::new();
-        for a in anomalies.iter().chain(&junction) {
-            *anomaly_kinds.entry(a.kind.code()).or_insert(0) += 1;
-        }
         let panicked = usize::try_from(panicked).unwrap_or(usize::MAX);
-        if panicked > 0 {
-            anomaly_kinds.insert(ANALYZER_PANICKED, panicked);
-        }
+        let anomaly_kinds = anomaly_kinds(anomalies.iter().chain(&junction), panicked);
         let (flows, hosts) = self.counts().map_err(|e| e.to_string())?;
         let report = IngestReport {
             session: self.session.clone(),
@@ -543,14 +541,24 @@ impl RunCtx<'_> {
     }
 
     /// Waits for the writer (last rows, then end-of-import steps), reporting the steps every
-    /// progress interval from the calling thread, then their end.
+    /// progress interval from the calling thread, then their end. With `thumbnails`, the
+    /// thumbnails count as one more step, run after the writer's ([`THUMBNAILS_STEP`]). Returns
+    /// the last progress of the steps reported.
     fn finish_writer(
         &self,
         writer: StoreWriter,
         base: &Progress,
+        thumbnails: bool,
         progress: &mut dyn FnMut(&Progress),
-    ) -> netsift_store::Result<WriterStats> {
-        let watch = writer.finalize_watch();
+    ) -> netsift_store::Result<(WriterStats, Option<StepProgress>)> {
+        let extra = usize::from(thumbnails);
+        let watch_steps = writer.finalize_watch();
+        let watch = move || {
+            watch_steps.get().map(|s| StepProgress {
+                total: s.total + extra,
+                ..s
+            })
+        };
         let interval = self.options.progress_interval.max(Duration::from_millis(1));
         let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
         thread::scope(|s| {
@@ -561,7 +569,7 @@ impl RunCtx<'_> {
             });
             let mut last = None;
             while let Err(RecvTimeoutError::Timeout) = done_rx.recv_timeout(interval) {
-                let step = watch.get();
+                let step = watch();
                 if step.is_some() && step != last {
                     last = step;
                     progress(&Progress {
@@ -583,20 +591,35 @@ impl RunCtx<'_> {
                 );
             }
             // The end of the steps is always reported, however short they were.
-            if let Some(step) = watch.get().filter(|_| stats.is_ok()) {
+            let end = watch().filter(|_| stats.is_ok());
+            if let Some(step) = end {
                 progress(&Progress {
                     elapsed: self.started.elapsed(),
                     finalize: Some(step),
                     ..base.clone()
                 });
             }
-            stats
+            stats.map(|s| (s, end))
         })
     }
 
-    /// Thumbnails, once `objects` is built (end-of-import steps), outside the shards. A
-    /// cancelled import skips them: the API renders what is missing on demand.
-    fn thumbnails(&self) {
+    /// Thumbnails, once `objects` is built (end-of-import steps), outside the shards, reported as
+    /// the last step ([`THUMBNAILS_STEP`]) after `steps`, the end of the writer's steps.
+    fn thumbnails(
+        &self,
+        base: &Progress,
+        steps: Option<StepProgress>,
+        progress: &mut dyn FnMut(&Progress),
+    ) {
+        let total = steps.map_or(1, |s| s.total.max(1));
+        let mut report = |done, step| {
+            progress(&Progress {
+                elapsed: self.started.elapsed(),
+                finalize: Some(StepProgress { done, total, step }),
+                ..base.clone()
+            });
+        };
+        report(total - 1, Some(THUMBNAILS_STEP));
         let dir = self.catalog.session_dir(self.session);
         match crate::thumbs::generate_pending(&dir, self.cancel, crate::thumbs::PASS_TIME_LIMIT) {
             Ok(r) if r.left > 0 => {
@@ -605,6 +628,7 @@ impl RunCtx<'_> {
             Ok(_) => {}
             Err(e) => tracing::warn!("cannot generate thumbnails: {e}"),
         }
+        report(total, None);
     }
 
     /// Last callback, once everything is written.
@@ -939,4 +963,19 @@ pub(crate) fn meta_rows(pairs: Vec<(&str, String)>) -> Vec<MetaRow> {
 
 fn path_text(p: &Path) -> String {
     p.to_string_lossy().into_owned()
+}
+
+/// Anomalies of an import by kind code, analyzers that panicked included.
+fn anomaly_kinds<'a>(
+    anomalies: impl Iterator<Item = &'a Anomaly>,
+    panicked: usize,
+) -> BTreeMap<&'static str, usize> {
+    let mut kinds = BTreeMap::new();
+    for a in anomalies {
+        *kinds.entry(a.kind.code()).or_insert(0) += 1;
+    }
+    if panicked > 0 {
+        kinds.insert(ANALYZER_PANICKED, panicked);
+    }
+    kinds
 }

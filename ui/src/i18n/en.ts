@@ -165,6 +165,7 @@ export const en = {
         network: 'network graph',
         connections: 'connection counts',
         ports: 'open ports per host',
+        thumbnails: 'image thumbnails',
       },
       waiting: 'Waiting for the first progress event',
       warnings: 'Warnings',

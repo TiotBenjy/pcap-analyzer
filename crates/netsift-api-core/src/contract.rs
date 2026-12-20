@@ -298,7 +298,8 @@ pub struct ImportProgress {
     /// `reading`, `finishing` (last rows written), `finalizing` (end-of-import steps).
     pub phase: String,
     /// End-of-import step running (`finalizing` only): `indexes`, `timeseries`, `dns`,
-    /// `servers`, `objects`, `http`, `network`...; `null` otherwise and after the last step.
+    /// `servers`, `objects`, `http`, `network`..., then `thumbnails` (images of the session,
+    /// last); `null` otherwise and after the last step.
     pub step: Option<String>,
     /// End-of-import steps finished (`finalizing` only, else 0).
     pub steps_done: u32,

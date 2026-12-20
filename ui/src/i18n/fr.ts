@@ -168,6 +168,7 @@ export const fr: Dictionary = {
         network: 'graphe réseau',
         connections: 'décompte des connexions',
         ports: 'ports ouverts par hôte',
+        thumbnails: 'miniatures des images',
       },
       waiting: 'En attente du premier événement de progression',
       warnings: 'Avertissements',

@@ -28,6 +28,7 @@ use netsift_analyze::flow::PacketCtx;
 use netsift_analyze::{Analyzer, AnalyzerId, Record, RecordSink, Registry};
 use netsift_capture::chunkset::Opener;
 use netsift_capture::{CaptureError, CaptureInfo, PacketSource, RawPacket, ReadWarning, reader};
+use netsift_engine::thumbs::THUMBNAILS_STEP;
 use netsift_engine::{
     ANALYZER_PANICKED, CancelToken, EngineError, GroupSelection, INTERRUPTED_DETAIL, IngestOptions,
     IngestReport, Phase, Progress, ingest, recover_interrupted,
@@ -455,6 +456,23 @@ fn progress_reports_reading_then_finishing_then_finalizing_then_done() {
     }
     let last = finalizing.last().unwrap().finalize.unwrap();
     assert_eq!((last.done, last.step), (last.total, None));
+    // The thumbnails are the last step, after those of the writer, counted in the same total.
+    let thumbs = finalizing[finalizing.len() - 2].finalize.unwrap();
+    assert_eq!(
+        (thumbs.done, thumbs.total, thumbs.step),
+        (last.total - 1, last.total, Some(THUMBNAILS_STEP))
+    );
+    assert_eq!(
+        last.total,
+        netsift_store::finalize::SESSION_FINALIZERS.len() + 1
+    );
+    assert!(
+        finalizing
+            .iter()
+            .filter_map(|p| p.finalize)
+            .all(|s| s.total == last.total),
+        "one total for every step"
+    );
     assert_eq!(seen[seen.len() - 2].phase, Phase::Finalizing);
     assert!(
         seen.iter()

@@ -159,10 +159,12 @@ ou `.data/` en mode dev) :
 ```
 sessions/<session_id>/
   session.db          SQLite, WAL, page_size 8192, synchronous=NORMAL pendant l'import
-  blobs/ab/abcdef...  objets extraits (images, documents, certificats DER), SHA-256, dédupliqués
+  blobs/ab/abcdef...  objets extraits (images, documents, certificats DER), SHA-256, dédupliqués ; écrits dans un
+                      `.tmp`, `fsync`, puis renommés (dossiers synchronisés en fin de shard, P7.2)
   thumbs/ab/...       miniatures PNG générées côté Rust (crate `image`, décodeurs purs Rust)
   ranges/*.db         tables des vues agrégées par plage temporelle, 4 dernières plages (ADR-030 ;
-                      dossier temporaire du processus pour un serveur `--read-only`)
+                      dossier temporaire du processus pour un serveur `--read-only`, créé à la première
+                      plage, nouvel essai après un échec de création, supprimé à l'arrêt du serveur)
 catalog.db            liste des sessions (nom, chemins sources, état, tailles)
 exports/              fichiers exportés (seul dossier que l'UI desktop peut ouvrir), listés et supprimables
                       depuis « Paramètres > Fichiers exportés » (ADR-047)

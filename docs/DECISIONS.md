@@ -299,7 +299,13 @@ acceptée : la remplacer par une nouvelle qui la référence.
     (`./x.sh shots`, session de démo créée par la version courante) utilisent ce mode ; le desktop et
     `./x.sh dev` ne l'utilisent pas ;
   - l'UI traduit ces types (`errors.sessionTooNew`, `errors.sessionUpgradeFailed`,
-    `errors.sessionUpgradeNeeded`, `errors.sessionBusy`).
+    `errors.sessionUpgradeNeeded`, `errors.sessionBusy`) ;
+  - complément P7.2 : la liste et le détail d'une session `ready` ou `incomplete` qu'on ne peut pas lire portent
+    le type du problème dans `SessionSummary.problem` (au lieu de zéros silencieux, `Stats::read` propage ses
+    erreurs) ; l'UI affiche un badge « Illisible » dans Captures et, sur chaque onglet, le message traduit au
+    lieu d'appeler ses routes (`isViewable`) ; le flux d'événements d'une telle session se termine par
+    `failed`. Les statistiques de Connections et Open Ports portent `analyzed` (règle des tables ci-dessus),
+    pour un état « non analysé » au lieu d'une vue vide.
 - Conséquences : une session ancienne s'ouvre avec les nouveaux onglets présentés comme non exécutés ;
   il faut la réimporter pour les remplir. Une migration qui ajoute une colonne à une table existante
   laisse cette colonne vide (valeur par défaut) pour les lignes déjà importées : les vues doivent le

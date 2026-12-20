@@ -2700,7 +2700,7 @@ acceptée : la remplacer par une nouvelle qui la référence.
 - Décision :
   - **codec** : `netsift_capture::Compression` (`none`, `gzip`, `zstd`, `lz4`) remplace le booléen de
     `CaptureInfo` (`compressed()` reste une méthode) ; colonne `chunks.codec` (migration
-    `3400_chunk_codec.sql`, `compressed` gardé pour les lecteurs existants, dont le rapport) et
+    `3400_chunk_codec.sql`, `compressed` gardé pour les sessions antérieures) et
     `ChunkInfo.codec` (`ChunkCodec | null`) dans l'API, à la place de `compressed`. Une session antérieure
     reçoit `none` pour un chunk non compressé reconnu et, pour un chunk compressé, le codec de son suffixe
     (ce que l'onglet affichait), sinon `NULL` (« Inconnue ») jusqu'à un réimport ;
@@ -2713,7 +2713,7 @@ acceptée : la remplacer par une nouvelle qui la référence.
     les deux est suivi (dossier de captures supposé non écrit par un adversaire pendant sa lecture) ;
   - **mémoire des lecteurs** : `ReadOptions::reader_memory`, budget commun aux lecteurs ouverts d'une
     fusion (256 Mio par défaut), chaque lecteur réservant le pire cas de son codec d'après l'inventaire
-    (`chunkset::reader_memory` : zstd 32,5 Mio, LZ4 8,3 Mio, gzip 320 Kio, sans compression 256 Kio). Un
+    (`chunkset::reader_memory` : zstd 32,5 Mio, LZ4 8,3 Mio, gzip 352 Kio, sans compression 256 Kio). Un
     chunk n'est ouvert que s'il tient dans le budget ; un lecteur est toujours permis. Au-delà, même
     traitement que `max_open` : `merge_fanout_limit` (avec le nombre de lecteurs alors ouverts) et paquets
     hors ordre comptés par `out_of_order`. Le pire cas plutôt que la fenêtre déclarée : une trame zstd
@@ -2725,8 +2725,11 @@ acceptée : la remplacer par une nouvelle qui la référence.
   - **lecture compressée** : seul le mot `0` termine une trame LZ4 (`0x80000000` est un bloc vide stocké,
     comme dans `lz4frame.c`) ; après une trame ignorable, seule une trame zstd ou LZ4 est acceptée ; la
     taille de contenu déclarée d'une trame zstd est comparée aux octets décodés même sans somme de contrôle.
-- Conséquences : le type `ChunkInfo` change (`codec` au lieu de `compressed`), le schéma gagne une colonne ;
+- Conséquences : rupture de l'API HTTP, le champ `ChunkInfo.compressed` (booléen) disparaît au profit de
+  `ChunkInfo.codec` (`"none" | "gzip" | "zstd" | "lz4" | null`) ; un client qui lisait `compressed` lit
+  `codec !== null && codec !== "none"`. Le schéma gagne une colonne ;
   la vue Sources affiche le codec après le format (colonne « Format », infobulle « Compression : … » ; une
   colonne à part dépassait la largeur du tableau à 1280 px). Une fusion de plus de 7 chunks zstd qui se chevauchent sort
-  des paquets hors ordre là où elle aurait pu consommer jusqu'à 2 Gio. Le rapport affiche encore « z »
-  pour un chunk compressé, sans le codec.
+  des paquets hors ordre là où elle aurait pu consommer jusqu'à 2 Gio. Le rapport (fichiers sources)
+  affiche le codec après le format (`pcapng, zstd`), « compressé » pour un chunk compressé d'une session
+  antérieure dont le nom ne donnait pas le codec.

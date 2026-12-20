@@ -589,3 +589,97 @@ fn read_errors_in_an_unchanged_source_are_reported() {
     assert_eq!(report.packets, u64::try_from(index).unwrap());
     assert_eq!(read(&dest).len(), index);
 }
+
+/// A flow export includes the fragments that arrive before their first fragment (kept in read
+/// order, the flow's packets behind them waiting), not those of another datagram between the
+/// same hosts, and the ICMP errors about the flow, even just after its last packet.
+#[test]
+fn flow_export_includes_early_fragments_and_icmp_errors() {
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+    let (ws, srv) = (hosts::workstation(), server());
+    let mine = craft::udp_frame(&ws, &srv, 6100, 7100, &[1u8; 300]);
+    let other = craft::udp_frame(&ws, &srv, 6101, 7100, &[2u8; 300]);
+    let frags = |frame: &[u8], id: u32| {
+        let payload = craft::ip_payload(frame).unwrap().to_vec();
+        craft::fragment_frames(frame, id, &FragSpec::even(&payload, 128))
+    };
+    let (mine_f, other_f) = (frags(&mine, 0x5151), frags(&other, 0x5252));
+    assert!(mine_f.len() >= 3);
+    let before = craft::udp_frame(&ws, &srv, 6100, 7100, b"first");
+    let after = craft::udp_frame(&srv, &ws, 7100, 6100, b"answer");
+    let unreachable = craft::icmp_unreachable_frame(&srv, &ws, &after);
+    let unrelated = craft::icmp_unreachable_frame(&srv, &ws, &other);
+    // Read order: a datagram, the tail fragments of both datagrams, a packet of the flow, the
+    // first fragments, the answer, then the ICMP errors after the flow's last packet.
+    let mut order: Vec<(bool, Vec<u8>)> = vec![(true, before)];
+    order.extend(mine_f[1..].iter().rev().map(|f| (true, f.clone())));
+    order.extend(other_f[1..].iter().map(|f| (false, f.clone())));
+    order.push((true, craft::udp_frame(&srv, &ws, 7100, 6100, b"between")));
+    order.push((false, other_f[0].clone()));
+    order.push((true, mine_f[0].clone()));
+    order.push((true, after));
+    order.push((true, unreachable));
+    order.push((false, unrelated));
+    let mut packets = Vec::new();
+    let mut expected = Vec::new();
+    for (i, (keep, data)) in order.into_iter().enumerate() {
+        // The ICMP errors come 2 s after the flow.
+        let gap = if i >= 9 + mine_f.len() { 2_000 * MS } else { 0 };
+        packets.push(craft::packet(T0 + i64::try_from(i).unwrap() * MS + gap, data.clone()));
+        if keep {
+            expected.push(data);
+        }
+    }
+    let file = tmp.path().join("frag.pcap");
+    write_file(&file, &packets, &netsift_fixtures::Encoding::pcap()).unwrap();
+    let session = session(&catalog, &import(&catalog, &file));
+    let id = flow_id(&session, 6100, 7100, 17);
+    let got = export(
+        &session,
+        ExportSelection::Flow { id },
+        &tmp.path().join("f.pcapng"),
+    );
+    let data: Vec<Vec<u8>> = got.iter().map(|p| p.data.to_vec()).collect();
+    assert_eq!(data, expected);
+}
+
+/// Each packet keeps the snaplen of its own pcapng interface, not only the first one's.
+#[test]
+fn every_interface_keeps_its_snaplen() {
+    use netsift_fixtures::writer::PcapNgOptions;
+    use netsift_fixtures::{FileFormat, Interface};
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+    let t = traffic();
+    let packets: Vec<Packet> = t
+        .packets
+        .iter()
+        .enumerate()
+        .map(|(i, p)| Packet {
+            interface: u32::try_from(i % 2).unwrap(),
+            ..p.clone()
+        })
+        .collect();
+    let interfaces = vec![
+        Interface {
+            snaplen: 65_535,
+            ..Interface::ethernet()
+        },
+        Interface {
+            snaplen: 4_096,
+            ..Interface::ethernet()
+        },
+    ];
+    let encoding = Encoding::from(FileFormat::PcapNg(PcapNgOptions {
+        interfaces,
+        ..PcapNgOptions::default()
+    }));
+    let file = tmp.path().join("two.pcapng");
+    write_file(&file, &packets, &encoding).unwrap();
+    let session = session(&catalog, &import(&catalog, &file));
+    let dest = tmp.path().join("two-out.pcapng");
+    let got = export(&session, ExportSelection::Session, &dest);
+    assert_eq!(got.len(), packets.len());
+    assert!(got.iter().enumerate().all(|(i, p)| p.snaplen == [65_535, 4_096][i % 2]));
+}

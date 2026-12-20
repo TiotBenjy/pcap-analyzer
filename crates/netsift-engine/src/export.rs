@@ -21,12 +21,23 @@
 //! the following fragments of the same datagram (source, destination, identification) are
 //! included when their first fragment was. Since the flow table dates a reassembled datagram by
 //! its last fragment, the first fragments of a flow can precede `first_ts`: fragments are
-//! accepted up to [`FRAGMENT_SLACK_NS`] before it. Not included: fragments that arrive before
-//! their first fragment, and ICMP errors about the flow (they belong to an ICMP flow).
+//! accepted up to [`FRAGMENT_SLACK_NS`] before it. A fragment between the flow's two hosts that
+//! arrives before its first fragment is held, with the packets of the flow read after it, until
+//! that first fragment says whether the datagram is the flow's (kept in read order) or not
+//! (dropped); held at most [`FRAGMENT_SLACK_NS`] (the reassembly timeout), and at most 4,096
+//! fragments and 16 MiB at once (beyond, such a fragment is left out).
+//!
+//! ICMP errors about the flow (`ICMPv4` destination unreachable, source quench, redirect, time
+//! exceeded, parameter problem; `ICMPv6` types 1 to 4), whose quoted datagram has the flow's
+//! protocol and endpoints in either direction, are included up to [`ICMP_SLACK_NS`] after the
+//! flow's last packet (a port unreachable answers the last datagram). The flow table counts them
+//! in an ICMP flow: they are in the export of both.
 //!
 //! The flow is found by its 5-tuple and time span, never by recomputing its id. Limit: two
 //! successive flows with the same 5-tuple whose spans overlap (port reused at once, identical
-//! timestamps) cannot be told apart: exporting either gives the packets of both.
+//! timestamps) cannot be told apart: exporting either gives the packets of both. Telling them
+//! apart needs the frame index of each packet read, which the export cannot recompute when it
+//! skips the chunks outside the window (the import's merge numbers the packets of every chunk).
 //!
 //! Timestamps going backwards: [`ChunkSetSource`] delivers each file in file order, so when the
 //! import did not read the packets in timestamp order (`read_in_time_order`: `out_of_order`,
@@ -36,7 +47,7 @@
 //! and the 5-tuple select the packets, which may then include an earlier flow with the same
 //! 5-tuple in the chunks read.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter};
 use std::net::IpAddr;
@@ -60,8 +71,14 @@ use crate::options::CancelToken;
 pub const FRAGMENT_SLACK_NS: i64 = 30_000_000_000;
 /// Suffix of the file being written.
 pub const PART_SUFFIX: &str = ".part";
+/// How long after a flow's last timestamp an ICMP error about it is still included.
+pub const ICMP_SLACK_NS: i64 = 5_000_000_000;
 /// Fragmented datagrams of a flow being followed at once (bounded memory).
 const MAX_FRAGMENT_KEYS: usize = 4096;
+/// Fragments held while waiting for their first fragment, and their bytes (bounded memory):
+/// beyond, a fragment that arrives before its first fragment is left out.
+const MAX_HELD_PACKETS: usize = 4096;
+const MAX_HELD_BYTES: usize = 16 * 1024 * 1024;
 /// Minimum time between two progress callbacks.
 const PROGRESS_EVERY: Duration = Duration::from_millis(200);
 /// Write buffer of the output file.
@@ -138,8 +155,6 @@ pub enum ExportError {
 /// A checked export, ready to run.
 pub struct ExportPlan {
     group: ChunkGroup,
-    /// Link type of the first interface and snaplen of each member (by member index).
-    sources: Vec<Option<(u32, u32)>>,
     /// Chunks to read, checked again after reading.
     needed: Vec<ChunkRow>,
     /// Inclusive bounds of the packet timestamps read.
@@ -182,20 +197,15 @@ pub fn plan_export(session: &Session, selection: &Selection) -> Result<ExportPla
             } else {
                 i64::MIN
             };
-            ((from, flow.last_ts), Some(filter))
+            ((from, flow.last_ts.saturating_add(ICMP_SLACK_NS)), Some(filter))
         }
     };
     let rows = all_chunks(session)?;
     let mut members = Vec::with_capacity(rows.len());
-    let mut sources = Vec::with_capacity(rows.len());
     let mut needed = Vec::new();
     for row in rows {
         if is_needed(&row, window) {
             let entry = check(&row)?;
-            sources.push(Some((
-                row.linktypes.first().copied().unwrap_or(0),
-                row.snaplen.unwrap_or(0),
-            )));
             members.push(ChunkMember {
                 entry,
                 seq: None,
@@ -203,7 +213,6 @@ pub fn plan_export(session: &Session, selection: &Selection) -> Result<ExportPla
             });
             needed.push(row);
         } else {
-            sources.push(None);
             members.push(placeholder(&row));
         }
     }
@@ -215,7 +224,6 @@ pub fn plan_export(session: &Session, selection: &Selection) -> Result<ExportPla
     };
     Ok(ExportPlan {
         group,
-        sources,
         needed,
         window,
         filter,
@@ -293,19 +301,21 @@ impl ExportPlan {
             if packet.ts_ns < from {
                 continue;
             }
-            if let Some(filter) = self.filter.as_mut()
-                && !filter.matches(&packet)
-            {
-                continue;
+            match self.filter.as_mut() {
+                None => write(&mut writer, &packet)?,
+                Some(filter) => {
+                    filter.offer(packet);
+                    while let Some(p) = filter.ready() {
+                        write(&mut writer, &p)?;
+                    }
+                }
             }
-            let snaplen = self.snaplen(&packet);
-            writer.write_packet(
-                packet.linktype,
-                snaplen,
-                packet.ts_ns,
-                packet.orig_len,
-                &packet.data,
-            )?;
+        }
+        if let Some(filter) = self.filter.as_mut() {
+            filter.finish();
+            while let Some(p) = filter.ready() {
+                write(&mut writer, &p)?;
+            }
         }
         let report = ExportReport {
             packets: writer.packets(),
@@ -341,21 +351,28 @@ impl ExportPlan {
         Ok(report)
     }
 
-    /// Snaplen of the interface of `packet`: the chunk's when the packet comes from its first
-    /// interface (the only one whose snaplen the import records), else 0 (unknown).
-    fn snaplen(&self, packet: &RawPacket) -> u32 {
-        let Some((linktype, snaplen)) = usize::try_from(packet.chunk_id)
-            .ok()
-            .and_then(|i| self.sources.get(i).copied().flatten())
-        else {
-            return 0;
-        };
-        let fits = snaplen == 0 || u32::try_from(packet.data.len()).is_ok_and(|l| l <= snaplen);
-        if packet.linktype == linktype && fits {
-            snaplen
-        } else {
-            0
-        }
+}
+
+/// Writes `packet` with the snaplen of its interface.
+fn write<W: io::Write>(writer: &mut PcapNgWriter<W>, packet: &RawPacket) -> Result<(), WriteError> {
+    writer.write_packet(
+        packet.linktype,
+        snaplen(packet),
+        packet.ts_ns,
+        packet.orig_len,
+        &packet.data,
+    )
+}
+
+/// Snaplen written for the interface of `packet`: that of its source interface, every interface
+/// of a pcapng chunk included, or 0 (unknown) when the packet holds more bytes than it allows (a
+/// malformed source).
+fn snaplen(packet: &RawPacket) -> u32 {
+    let fits = u32::try_from(packet.data.len()).is_ok_and(|l| l <= packet.snaplen);
+    if packet.snaplen == 0 || fits {
+        packet.snaplen
+    } else {
+        0
     }
 }
 
@@ -499,16 +516,43 @@ fn placeholder(row: &ChunkRow) -> ChunkMember {
     }
 }
 
-/// Packets of one flow, both directions (see the module documentation).
+/// Identity of a fragmented datagram: (source, destination, identification).
+type FragKey = (IpAddr, IpAddr, u32);
+
+/// A packet read for a flow export, in read order.
+struct Queued {
+    packet: RawPacket,
+    /// A fragment held until its first fragment says whether it belongs to the flow: its
+    /// datagram, and whether it is the last fragment.
+    held: Option<(FragKey, bool)>,
+}
+
+/// What [`FlowFilter::classify`] says of a packet.
+enum Verdict {
+    Take,
+    Skip,
+    /// A fragment of the flow's hosts and protocol whose first fragment was not seen yet; `bool`:
+    /// it is the last fragment.
+    Hold(FragKey, bool),
+}
+
+/// Packets of one flow, both directions (see the module documentation). Packets come out in
+/// read order ([`Self::ready`]): behind a held fragment, the packets taken wait for it.
 struct FlowFilter {
     proto: u8,
     a: (IpAddr, u16),
     b: (IpAddr, u16),
     first_ts: i64,
+    last_ts: i64,
     /// Packets older than `first_ts` are rejected (only when the session was read in order).
     strict_start: bool,
     /// Fragmented datagrams whose first fragment matched: (source, destination, id).
-    fragments: HashSet<(IpAddr, IpAddr, u32)>,
+    fragments: HashSet<FragKey>,
+    queue: VecDeque<Queued>,
+    /// Fragments held in `queue` by datagram, and their bytes.
+    held: HashMap<FragKey, usize>,
+    held_packets: usize,
+    held_bytes: usize,
 }
 
 impl FlowFilter {
@@ -518,8 +562,13 @@ impl FlowFilter {
             a: (flow.src_ip, flow.src_port),
             b: (flow.dst_ip, flow.dst_port),
             first_ts: flow.first_ts,
+            last_ts: flow.last_ts,
             strict_start,
             fragments: HashSet::new(),
+            queue: VecDeque::new(),
+            held: HashMap::new(),
+            held_packets: 0,
+            held_bytes: 0,
         }
     }
 
@@ -527,22 +576,132 @@ impl FlowFilter {
         (src == self.a && dst == self.b) || (src == self.b && dst == self.a)
     }
 
-    fn matches(&mut self, packet: &RawPacket) -> bool {
+    fn hosts(&self, src: IpAddr, dst: IpAddr) -> bool {
+        (src == self.a.0 && dst == self.b.0) || (src == self.b.0 && dst == self.a.0)
+    }
+
+    /// Takes the next packet read.
+    fn offer(&mut self, packet: RawPacket) {
+        self.expire(packet.ts_ns);
+        match self.classify(&packet) {
+            Verdict::Skip => {}
+            Verdict::Take => self.queue.push_back(Queued {
+                packet,
+                held: None,
+            }),
+            Verdict::Hold(key, last) => {
+                if self.held_packets >= MAX_HELD_PACKETS
+                    || self.held_bytes.saturating_add(packet.data.len()) > MAX_HELD_BYTES
+                {
+                    return;
+                }
+                self.held_packets += 1;
+                self.held_bytes = self.held_bytes.saturating_add(packet.data.len());
+                *self.held.entry(key).or_default() += 1;
+                self.queue.push_back(Queued {
+                    packet,
+                    held: Some((key, last)),
+                });
+            }
+        }
+    }
+
+    /// The next packet to write, in read order, if no held fragment is before it.
+    fn ready(&mut self) -> Option<RawPacket> {
+        if self.queue.front().is_some_and(|q| q.held.is_none()) {
+            self.queue.pop_front().map(|q| q.packet)
+        } else {
+            None
+        }
+    }
+
+    /// End of the read: the fragments still held are not the flow's.
+    fn finish(&mut self) {
+        self.queue.retain(|q| q.held.is_none());
+        self.held.clear();
+        self.held_packets = 0;
+        self.held_bytes = 0;
+    }
+
+    /// Drops the held fragments at the front older than the reassembly timeout of the flow
+    /// table: their datagram can no longer be completed.
+    fn expire(&mut self, now: i64) {
+        while let Some(Queued {
+            packet,
+            held: Some((key, _)),
+        }) = self.queue.front()
+        {
+            if packet.ts_ns.saturating_add(FRAGMENT_SLACK_NS) >= now {
+                break;
+            }
+            let key = *key;
+            if !self.unhold(key, false) {
+                self.queue.pop_front();
+            }
+        }
+    }
+
+    /// Settles the held fragments of `key`: kept (their first fragment matched) or dropped.
+    /// False when none was held.
+    fn unhold(&mut self, key: FragKey, keep: bool) -> bool {
+        if self.held.remove(&key).is_none() {
+            return false;
+        }
+        let mut completed = false;
+        let (mut packets, mut bytes) = (0usize, 0usize);
+        self.queue.retain_mut(|q| match q.held {
+            Some((k, last)) if k == key => {
+                packets += 1;
+                bytes = bytes.saturating_add(q.packet.data.len());
+                completed |= last;
+                q.held = None;
+                keep
+            }
+            _ => true,
+        });
+        self.held_packets = self.held_packets.saturating_sub(packets);
+        self.held_bytes = self.held_bytes.saturating_sub(bytes);
+        if keep && completed {
+            self.fragments.remove(&key);
+        }
+        true
+    }
+
+    fn classify(&mut self, packet: &RawPacket) -> Verdict {
         let decoded = dissect::decode(packet.linktype, &packet.data);
         let Some(ip) = decoded.ip().copied() else {
-            return false;
+            return Verdict::Skip;
         };
+        let too_early = self.strict_start && packet.ts_ns < self.first_ts;
         let Some(fragment) = ip.fragment else {
-            // Same conditions as the flow table: decoded without error, ports or 0.
-            let too_early = self.strict_start && packet.ts_ns < self.first_ts;
-            if decoded.error.is_some() || too_early || ip.protocol != self.proto {
-                return false;
+            if decoded.error.is_some() || too_early {
+                return Verdict::Skip;
             }
+            // Same conditions as the flow table: decoded without error, ports or 0.
             let (sport, dport) = decoded.ports().unwrap_or((0, 0));
-            return self.tuple((ip.src, sport), (ip.dst, dport));
+            if ip.protocol == self.proto
+                && packet.ts_ns <= self.last_ts
+                && self.tuple((ip.src, sport), (ip.dst, dport))
+            {
+                return Verdict::Take;
+            }
+            // An ICMP error about the flow, a little after its last packet at most.
+            let quoted = decoded
+                .transport
+                .and_then(|t| quoted_tuple(&t, decoded.payload));
+            return match quoted {
+                Some((proto, src, dst))
+                    if proto == self.proto
+                        && packet.ts_ns <= self.last_ts.saturating_add(ICMP_SLACK_NS)
+                        && self.tuple(src, dst) =>
+                {
+                    Verdict::Take
+                }
+                _ => Verdict::Skip,
+            };
         };
-        if fragment.next_header != self.proto {
-            return false;
+        if fragment.next_header != self.proto || packet.ts_ns > self.last_ts {
+            return Verdict::Skip;
         }
         let key = (ip.src, ip.dst, fragment.id);
         if fragment.is_first() {
@@ -552,24 +711,126 @@ impl FlowFilter {
                 _ => (0, 0),
             };
             if !self.tuple((ip.src, sport), (ip.dst, dport)) {
-                return false;
+                self.unhold(key, false);
+                return Verdict::Skip;
             }
             if fragment.more && self.fragments.len() < MAX_FRAGMENT_KEYS {
                 self.fragments.insert(key);
             }
-            true
-        } else if fragment.more {
-            self.fragments.contains(&key)
+            self.unhold(key, true);
+            Verdict::Take
+        } else if self.fragments.contains(&key) {
+            if !fragment.more {
+                // Last fragment: the datagram is complete.
+                self.fragments.remove(&key);
+            }
+            Verdict::Take
+        } else if self.hosts(ip.src, ip.dst) && self.fragments.len() < MAX_FRAGMENT_KEYS {
+            // Before its first fragment (datagrams sent out of order): held until it comes.
+            Verdict::Hold(key, !fragment.more)
         } else {
-            // Last fragment: the datagram is complete.
-            self.fragments.remove(&key)
+            Verdict::Skip
         }
     }
+}
+
+/// Protocol and endpoints of the datagram quoted by an ICMP error (destination unreachable,
+/// source quench, redirect, time exceeded, parameter problem: RFC 792) or an `ICMPv6` error
+/// (types 1 to 4: RFC 4443 section 2.4): its IP header and at least its first 8 bytes, which
+/// hold the ports of TCP and UDP. Ports 0 for another protocol, as in the flow table; `None` for
+/// a quote too short, of a non-first fragment, or of another IP version than the error's.
+fn quoted_tuple(transport: &Transport, quoted: &[u8]) -> Option<(u8, (IpAddr, u16), (IpAddr, u16))> {
+    let v4 = match transport {
+        Transport::Icmpv4(i) if matches!(i.icmp_type, 3 | 4 | 5 | 11 | 12) => true,
+        Transport::Icmpv6(i) if (1..=4).contains(&i.icmp_type) => false,
+        _ => return None,
+    };
+    let byte = |i: usize| quoted.get(i).copied();
+    let (proto, src, dst, ports_at) = if v4 {
+        let first = byte(0)?;
+        let header = usize::from(first & 0x0F) * 4;
+        if first >> 4 != 4 || header < 20 {
+            return None;
+        }
+        // Fragment offset: only a first fragment quotes the ports.
+        if u16::from_be_bytes([byte(6)?, byte(7)?]) & 0x1FFF != 0 {
+            return None;
+        }
+        let src: [u8; 4] = quoted.get(12..16)?.try_into().ok()?;
+        let dst: [u8; 4] = quoted.get(16..20)?.try_into().ok()?;
+        (byte(9)?, IpAddr::from(src), IpAddr::from(dst), header)
+    } else {
+        if byte(0)? >> 4 != 6 {
+            return None;
+        }
+        let src: [u8; 16] = quoted.get(8..24)?.try_into().ok()?;
+        let dst: [u8; 16] = quoted.get(24..40)?.try_into().ok()?;
+        (byte(6)?, IpAddr::from(src), IpAddr::from(dst), 40)
+    };
+    let (sport, dport) = if matches!(proto, 6 | 17) {
+        let p = quoted.get(ports_at..ports_at.checked_add(4)?)?;
+        (
+            u16::from_be_bytes([*p.first()?, *p.get(1)?]),
+            u16::from_be_bytes([*p.get(2)?, *p.get(3)?]),
+        )
+    } else {
+        (0, 0)
+    };
+    Some((proto, (src, sport), (dst, dport)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icmp_errors_quote_their_datagram() {
+        use netsift_analyze::dissect::IcmpInfo;
+        let icmp = |icmp_type| IcmpInfo {
+            icmp_type,
+            code: 0,
+            id: None,
+            sequence: None,
+        };
+        let mut v4 = vec![0x45, 0, 0, 40, 0, 1, 0, 0, 64, 17, 0, 0, 10, 0, 0, 1, 10, 0, 0, 2];
+        v4.extend([0x17, 0x70, 0x00, 0x35, 0, 8, 0, 0]);
+        let tuple = (
+            17,
+            ("10.0.0.1".parse().unwrap(), 6000),
+            ("10.0.0.2".parse().unwrap(), 53),
+        );
+        assert_eq!(quoted_tuple(&Transport::Icmpv4(icmp(3)), &v4), Some(tuple));
+        assert_eq!(quoted_tuple(&Transport::Icmpv4(icmp(11)), &v4), Some(tuple));
+        // An echo reply quotes nothing; an ICMPv6 error does not quote IPv4.
+        assert_eq!(quoted_tuple(&Transport::Icmpv4(icmp(0)), &v4), None);
+        assert_eq!(quoted_tuple(&Transport::Icmpv6(icmp(1)), &v4), None);
+        // A quote too short for the ports, of a non-first fragment, or of a bad header length.
+        assert_eq!(quoted_tuple(&Transport::Icmpv4(icmp(3)), &v4[..22]), None);
+        let mut later = v4.clone();
+        later[7] = 16;
+        assert_eq!(quoted_tuple(&Transport::Icmpv4(icmp(3)), &later), None);
+        let mut short = v4.clone();
+        short[0] = 0x44;
+        assert_eq!(quoted_tuple(&Transport::Icmpv4(icmp(3)), &short), None);
+        // Another protocol: ports 0.
+        let mut gre = v4.clone();
+        gre[9] = 47;
+        assert_eq!(
+            quoted_tuple(&Transport::Icmpv4(icmp(3)), &gre).map(|t| (t.1.1, t.2.1)),
+            Some((0, 0))
+        );
+        // IPv6: next header 6, ports after the fixed header.
+        let mut v6 = vec![0x60, 0, 0, 0, 0, 20, 6, 64];
+        v6.extend([0x20, 0x01, 0x0d, 0xb8].iter().chain(&[0; 11]).chain(&[1]));
+        v6.extend([0x20, 0x01, 0x0d, 0xb8].iter().chain(&[0; 11]).chain(&[2]));
+        v6.extend([0x9c, 0x40, 0x00, 0x50, 0, 0, 0, 0]);
+        let got = quoted_tuple(&Transport::Icmpv6(icmp(1)), &v6).unwrap();
+        assert_eq!((got.0, got.1.1, got.2.1), (6, 40_000, 80));
+        assert_eq!(got.2.0, "2001:db8::2".parse::<IpAddr>().unwrap());
+        for n in 0..v6.len() {
+            let _ = quoted_tuple(&Transport::Icmpv6(icmp(1)), &v6[..n]);
+        }
+    }
 
     #[test]
     fn part_path_appends_the_suffix() {

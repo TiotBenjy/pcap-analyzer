@@ -5,14 +5,17 @@
 //! | GET | `/sessions/{id}/http/stats` | [`HttpStats`] |
 //! | GET | `/sessions/{id}/http/transactions?limit&cursor&sort&order&method&status&host&q` | `Page<HttpTransactionSummary>` |
 //! | GET | `/sessions/{id}/http/transactions/{tid}` | [`HttpTransactionDetail`] |
+//! | GET | `/sessions/{id}/http/methods?status&host&q` | [`HttpMethodCounts`] |
 //! | GET | `/sessions/{id}/http/headers/stats` | [`HttpHeaderStats`] |
 //! | GET | `/sessions/{id}/http/headers?limit&cursor&method&name&q` | `Page<HttpTransactionSummary>` |
+//! | GET | `/sessions/{id}/http/headers/methods?name&q` | [`HttpMethodCounts`] |
 //!
 //! Filters: `method` and `status` are comma-separated lists (absent: no filter, empty: nothing
 //! matches); methods are the groups of [`netsift_store_web::http::METHOD_GROUPS`], statuses are
 //! classes (`2xx`, `none`...) or codes (`404`). `q` searches the host, target and user agent
 //! (transactions) or the header names and values (headers); `name` keeps transactions having a
-//! header of that name. Header values are returned as captured: the UI masks the sensitive
+//! header of that name. The `methods` routes count the method groups of the transactions matching
+//! the other filters of the same list (the counters of the method toggles under a search). Header values are returned as captured: the UI masks the sensitive
 //! ones (`Authorization`, `Cookie`...) by default; they are never logged.
 //!
 //! Same session rules as the overview: 404 unknown session, 409 while importing or failed.
@@ -44,8 +47,10 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
         .route("/sessions/{id}/http/stats", get(stats))
         .route("/sessions/{id}/http/transactions", get(transactions))
         .route("/sessions/{id}/http/transactions/{tid}", get(transaction))
+        .route("/sessions/{id}/http/methods", get(transaction_methods))
         .route("/sessions/{id}/http/headers/stats", get(header_stats))
         .route("/sessions/{id}/http/headers", get(headers))
+        .route("/sessions/{id}/http/headers/methods", get(header_methods))
 }
 
 /// A label and its number of transactions (or header lines).
@@ -100,6 +105,17 @@ pub struct HttpHeaderStats {
     pub methods: Vec<HttpCount>,
     /// Header names (lower case) by number of lines, most used first (at most 200).
     pub names: Vec<HttpCount>,
+}
+
+/// `GET /sessions/{id}/http/methods` and `/http/headers/methods`: method groups of the
+/// transactions matching the other filters of a list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct HttpMethodCounts {
+    /// Transactions matching the filters, every method group together.
+    pub transactions: u64,
+    /// Method groups present, in display order.
+    pub methods: Vec<HttpCount>,
 }
 
 /// Row of the transaction lists.
@@ -286,6 +302,19 @@ struct TransactionsQuery {
 }
 
 #[derive(Debug, Default, Deserialize)]
+struct TransactionMethodsQuery {
+    status: Option<String>,
+    host: Option<String>,
+    q: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct HeaderMethodsQuery {
+    name: Option<String>,
+    q: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
 struct HeadersQuery {
     limit: Option<u32>,
     cursor: Option<String>,
@@ -444,6 +473,59 @@ async fn transaction(
     })
     .await
     .map(Json)
+}
+
+fn method_counts(
+    state: &AppState,
+    id: &netsift_store_core::SessionId,
+    filter: HttpFilter,
+    range: RangeParams,
+) -> Result<HttpMethodCounts, ApiError> {
+    let (_, session) = open_ready(state, id)?;
+    let filter = HttpFilter {
+        range: range.resolve(&session)?,
+        ..filter
+    };
+    let methods = counts(store::filtered_method_counts(session.conn(), &filter)?);
+    Ok(HttpMethodCounts {
+        transactions: methods.iter().map(|m| m.count).sum(),
+        methods,
+    })
+}
+
+async fn transaction_methods(
+    State(state): State<Arc<AppState>>,
+    UrlPath(id): UrlPath<String>,
+    ApiQuery(query): ApiQuery<TransactionMethodsQuery>,
+    ApiRange(range): ApiRange,
+) -> Result<Json<HttpMethodCounts>, ApiError> {
+    let id = parse_id(&id)?;
+    let filter = HttpFilter {
+        statuses: statuses(query.status.as_deref())?,
+        host: non_empty(query.host),
+        q: non_empty(query.q),
+        ..HttpFilter::default()
+    };
+    blocking(&state, move |s| method_counts(s, &id, filter, range))
+        .await
+        .map(Json)
+}
+
+async fn header_methods(
+    State(state): State<Arc<AppState>>,
+    UrlPath(id): UrlPath<String>,
+    ApiQuery(query): ApiQuery<HeaderMethodsQuery>,
+    ApiRange(range): ApiRange,
+) -> Result<Json<HttpMethodCounts>, ApiError> {
+    let id = parse_id(&id)?;
+    let filter = HttpFilter {
+        header_name: non_empty(query.name),
+        header_q: non_empty(query.q),
+        ..HttpFilter::default()
+    };
+    blocking(&state, move |s| method_counts(s, &id, filter, range))
+        .await
+        .map(Json)
 }
 
 async fn header_stats(

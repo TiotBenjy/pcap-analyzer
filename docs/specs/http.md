@@ -73,7 +73,9 @@ Analyseur `http` sur le flux TCP réassemblé (détection par contenu, pas seule
   l'ouverture WebSocket (ADR-044, `docs/specs/mqtt.md`).
 
 API : `/http/stats` (méthodes, classes de statut, statuts, content-types top 10 + autres, top hosts,
-top user-agents), `/http/transactions` (paginé, filtres méthode/statut/host/texte), `/http/transactions/{id}`.
+top user-agents), `/http/transactions` (paginé, filtres méthode/statut/host/texte), `/http/transactions/{id}`,
+`/http/methods?status=&host=&q=` (méthodes des transactions qui passent les autres filtres de la liste : compteurs
+des bascules de méthode sous une recherche, P7.5).
 
 ## Mise en page
 
@@ -82,7 +84,8 @@ top user-agents), `/http/transactions` (paginé, filtres méthode/statut/host/te
 2. Rangée « Tops » (remplace le nuage de mots) : Hôtes les plus contactés, User-Agents, Noms d'en-têtes
    rares/notables — listes classées avec barre de proportion, 10 entrées, « voir tout » vers la liste filtrée.
 3. Barre de filtres : bascules de méthode avec compteurs (GET, POST, HEAD, OPTIONS, PUT, PATCH, DELETE, CONNECT,
-   autres), Tout activer / Tout désactiver, recherche texte.
+   autres), Tout activer / Tout désactiver, recherche texte. Les compteurs suivent la recherche et les filtres de
+   statut et d'hôte (`/http/methods`), ceux de la session sans filtre.
 4. Liste des transactions (virtualisée) : heure, client `Endpoint`, serveur `Endpoint` + host, méthode (badge),
    chemin (mono, tronqué), statut (badge par classe), taille, content-type. Ligne dépliée :
    onglets Requête / Réponse (en-têtes en table clé/valeur mono), Corps (aperçu texte échappé ≤ 64 Kio,

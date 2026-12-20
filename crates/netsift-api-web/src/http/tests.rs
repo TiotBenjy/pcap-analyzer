@@ -281,6 +281,33 @@ async fn header_search_finds_the_cookie_value() {
 }
 
 #[tokio::test]
+async fn method_counters_follow_the_search() {
+    let env = Env::new();
+    let (status, m) = env.get("/http/methods").await;
+    assert_eq!(status, StatusCode::OK, "{m}");
+    assert_eq!(m["transactions"], 5);
+    let (_, m) = env.get("/http/methods?q=logo").await;
+    assert_eq!(
+        m,
+        serde_json::json!({ "transactions": 1, "methods": [{ "key": "GET", "count": 1 }] })
+    );
+    let (_, m) = env.get("/http/methods?status=2xx,3xx").await;
+    assert_eq!(
+        m["methods"],
+        serde_json::json!([{ "key": "GET", "count": 2 }, { "key": "POST", "count": 1 }])
+    );
+    let (_, m) = env.get("/http/headers/methods?name=Authorization").await;
+    assert_eq!(
+        m,
+        serde_json::json!({ "transactions": 1, "methods": [{ "key": "POST", "count": 1 }] })
+    );
+    let (_, m) = env.get("/http/headers/methods?q=cdef98").await;
+    assert_eq!(m["methods"], serde_json::json!([{ "key": "GET", "count": 1 }]));
+    let (status, _) = env.get("/http/methods?status=2x").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn unknown_sessions_are_not_found() {
     let env = Env::new();
     let uri = "/api/v1/sessions/01JC0000000000000000000000/http/stats";

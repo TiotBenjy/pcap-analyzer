@@ -2,8 +2,8 @@ import { getRouteApi, useNavigate } from '@tanstack/react-router';
 import { ArrowLeftRight } from 'lucide-react';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { type HttpListParams, type HttpSort, METHOD_GROUPS } from '../../api/http';
-import { useHttpStats, useHttpTransactions } from '../../api/httpQueries';
+import { type HttpListParams, type HttpMethodCountParams, type HttpSort, METHOD_GROUPS } from '../../api/http';
+import { useHttpMethodCounts, useHttpStats, useHttpTransactions } from '../../api/httpQueries';
 import type { HttpTransactionSummary } from '../../api/types/HttpTransactionSummary';
 import type { ChartEvents } from '../../charts/EChartsRenderer';
 import { Badge } from '../../components/Badge';
@@ -64,6 +64,16 @@ export default function HttpView() {
     return p;
   }, [disabled, status, host, q, sort]);
   const list = useHttpTransactions(sessionId, params, viewable);
+  // The method counters follow the other filters of the list (search, status, host).
+  const counted = useMemo<HttpMethodCountParams>(() => {
+    const p: HttpMethodCountParams = {};
+    if (status !== null) p.statuses = [status];
+    if (host !== null) p.host = host;
+    if (q !== '') p.q = q;
+    return p;
+  }, [status, host, q]);
+  const filtered = Object.keys(counted).length > 0;
+  const methodCounts = useHttpMethodCounts(sessionId, counted, viewable && filtered);
 
   const gate = useSessionGate(session);
   const s = stats.data;
@@ -144,7 +154,7 @@ export default function HttpView() {
           filters={
             <>
               <FilterBar
-                filters={methodFilters(s?.methods, disabled, t('views.http.otherMethods'))}
+                filters={methodFilters(filtered ? (methodCounts.data?.methods ?? s?.methods) : s?.methods, disabled, t('views.http.otherMethods'))}
                 onToggle={(id, active) => {
                   setDisabled((prev) => {
                     const next = new Set(prev);

@@ -14,6 +14,7 @@ vi.mock('../../api/sessions');
 vi.mock('../../api/http', async (importOriginal) => ({
   ...(await importOriginal<typeof httpApi>()),
   getHttpStats: vi.fn(),
+  getHttpMethodCounts: vi.fn(),
   listHttpTransactions: vi.fn(),
   getHttpTransaction: vi.fn(),
 }));
@@ -119,6 +120,23 @@ describe('HTTP view', () => {
     await waitFor(() => {
       expect(lastListParams()?.sort).toBe('size');
     });
+  });
+
+  it('counts the methods of the searched transactions', async () => {
+    vi.mocked(httpApi.getHttpMethodCounts).mockResolvedValue({ transactions: 1, methods: [{ key: 'POST', count: 1 }] });
+    renderApp(`/sessions/${SESSION_ID}/http`);
+    await screen.findByRole('list', { name: 'HTTP transactions' });
+    const bar = within(screen.getByTestId('filterbar-inline'));
+    await waitFor(() => {
+      expect(bar.getByRole('switch', { name: /GET/ })).toHaveTextContent('GET2');
+    });
+    expect(httpApi.getHttpMethodCounts).not.toHaveBeenCalled();
+    await setupUser().type(screen.getByRole('searchbox'), 'login');
+    await waitFor(() => {
+      expect(bar.getByRole('switch', { name: /POST/ })).toHaveTextContent('POST1');
+      expect(bar.getByRole('switch', { name: /GET/ })).toHaveTextContent('GET0');
+    });
+    expect(vi.mocked(httpApi.getHttpMethodCounts).mock.lastCall?.[1]).toEqual({ q: 'login' });
   });
 
   it('expands a transaction with masked credentials', async () => {

@@ -2,8 +2,8 @@ import { getRouteApi, useRouterState } from '@tanstack/react-router';
 import { ListTree } from 'lucide-react';
 import { type ReactNode, useCallback, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { type HttpHeaderListParams, METHOD_GROUPS } from '../../api/http';
-import { useHttpHeaders, useHttpHeaderStats, useHttpTransaction } from '../../api/httpQueries';
+import { type HttpHeaderListParams, type HttpHeaderMethodCountParams, METHOD_GROUPS } from '../../api/http';
+import { useHttpHeaderMethodCounts, useHttpHeaders, useHttpHeaderStats, useHttpTransaction } from '../../api/httpQueries';
 import type { HttpTransactionSummary } from '../../api/types/HttpTransactionSummary';
 import { Badge } from '../../components/Badge';
 import { Card } from '../../components/Card';
@@ -56,6 +56,15 @@ export default function HttpHeadersView() {
     return p;
   }, [disabled, q, headerName]);
   const list = useHttpHeaders(sessionId, params, viewable);
+  // The method counters follow the other filters of the list (search, header name).
+  const counted = useMemo<HttpHeaderMethodCountParams>(() => {
+    const p: HttpHeaderMethodCountParams = {};
+    if (q !== '') p.q = q;
+    if (headerName !== '') p.name = headerName;
+    return p;
+  }, [q, headerName]);
+  const filtered = Object.keys(counted).length > 0;
+  const methodCounts = useHttpHeaderMethodCounts(sessionId, counted, viewable && filtered);
   const gate = useSessionGate(session);
   const s = stats.data;
   const namesId = useId();
@@ -95,7 +104,7 @@ export default function HttpHeadersView() {
           filters={
             <>
               <FilterBar
-                filters={methodFilters(s?.methods, disabled, t('views.http.otherMethods'))}
+                filters={methodFilters(filtered ? (methodCounts.data?.methods ?? s?.methods) : s?.methods, disabled, t('views.http.otherMethods'))}
                 onToggle={(id, active) => {
                   setDisabled((prev) => {
                     const next = new Set(prev);

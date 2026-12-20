@@ -3,6 +3,7 @@
 import { withRange, type TimeRange } from '../lib/timeRange';
 import { apiGet } from './client';
 import type { HttpHeaderStats } from './types/HttpHeaderStats';
+import type { HttpMethodCounts } from './types/HttpMethodCounts';
 import type { HttpStats } from './types/HttpStats';
 import type { HttpTransactionDetail } from './types/HttpTransactionDetail';
 import type { HttpTransactionSummary } from './types/HttpTransactionSummary';
@@ -84,6 +85,33 @@ export function listHttpTransactions(
 
 export function getHttpTransaction(id: string, tid: number, signal?: AbortSignal): Promise<HttpTransactionDetail> {
   return apiGet(`${sessionPath(id)}/http/transactions/${tid}`, signal);
+}
+
+/** Filters of the method counters of the transaction list (its other filters). */
+export type HttpMethodCountParams = Pick<HttpListParams, 'statuses' | 'host' | 'q'>;
+
+/** Filters of the method counters of the header list. */
+export type HttpHeaderMethodCountParams = Pick<HttpHeaderListParams, 'name' | 'q'>;
+
+/** Method groups of the transactions matching the other filters of the transaction list. */
+export function getHttpMethodCounts(
+  id: string,
+  p: HttpMethodCountParams,
+  signal?: AbortSignal,
+  range: TimeRange | null = null,
+): Promise<HttpMethodCounts> {
+  const path = `${sessionPath(id)}/http/methods${query({ status: p.statuses, host: p.host, q: p.q })}`;
+  return apiGet(withRange(path, range), signal);
+}
+
+/** Method groups of the transactions matching the other filters of the header list. */
+export function getHttpHeaderMethodCounts(
+  id: string,
+  p: HttpHeaderMethodCountParams,
+  signal?: AbortSignal,
+  range: TimeRange | null = null,
+): Promise<HttpMethodCounts> {
+  return apiGet(withRange(`${sessionPath(id)}/http/headers/methods${query({ name: p.name, q: p.q })}`, range), signal);
 }
 
 export function getHttpHeaderStats(id: string, signal?: AbortSignal, range: TimeRange | null = null): Promise<HttpHeaderStats> {

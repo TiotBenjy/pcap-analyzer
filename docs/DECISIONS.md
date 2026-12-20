@@ -2714,11 +2714,17 @@ acceptée : la remplacer par une nouvelle qui la référence.
     détail) ; le jeton MQTT a sa table à part (`mqtt_username_tokens`, migration `3200_secret_masking.sql`),
     servie par le détail de la connexion seulement, comme `mqtt_connect_secrets` ;
   - **le nom reste visible, la valeur devient `<masked>`** (même marqueur que SIP) : `?user=bob&password=<masked>`
-    garde la forme de la requête pour l'analyse. HTTP : liste de noms sensibles comparés sans casse après
-    décodage (`docs/specs/http.md`), query et fragment, cible de la requête, `Referer`, `Location`,
-    `Content-Location`, aperçu d'un corps `application/x-www-form-urlencoded`. Les en-têtes `Authorization` et
-    `Cookie` restent stockés et masqués à l'affichage (leur valeur sert à l'analyse des sessions et n'est pas
-    dans un index de liste) ;
+    garde la forme de la requête pour l'analyse. Le masquage des URI est dans le socle
+    (`netsift_analyze_core::credential::uri`), partagé par HTTP et MQTT : mot de passe de l'autorité, paramètres
+    sensibles du chemin (`;nom=valeur`), de la query et du fragment (séparés par `&` ou `;`), liste de noms
+    comparés sans casse après décodage (`docs/specs/http.md`). HTTP : cible de la requête, `Referer`,
+    `Location`, `Content-Location` et tout en-tête dont la valeur contient une URI ou une query, aperçu d'un
+    corps `application/x-www-form-urlencoded`. MQTT : chemin de la requête WebSocket, paramètres après le `?`
+    d'un nom d'utilisateur (autorisateur personnalisé AWS IoT). Les en-têtes `Authorization`,
+    `Proxy-Authorization`, `Cookie` et `Set-Cookie` restent stockés tels quels et sont indexés par la recherche
+    des en-têtes (`http_headers_fts`) : c'est voulu, une session se retrouve par son cookie. C'est acceptable
+    parce que leur valeur est masquée par défaut à l'affichage, n'apparaît dans aucune liste de transactions et
+    que la recherche suppose de connaître déjà la valeur ;
   - **jeton en nom d'utilisateur** : critère de forme seul, sans dictionnaire, dans le socle
     (`netsift_analyze_core::credential::token`, réutilisable par d'autres protocoles) : JWT, préfixe connu, ou
     chaîne aléatoire (longueur, classes de caractères et changements de classe) ; il évite les faux positifs sur
@@ -2732,7 +2738,7 @@ acceptée : la remplacer par une nouvelle qui la référence.
   - un jeton MQTT n'apparaît plus dans les clients, la recherche ni les compteurs de noms ; le signalement
     `cleartext-credentials` le compte ;
   - tests : masquage unitaire et sur pcaps synthétiques (`http_mix::secret_queries`, `mqtt::token_sessions`,
-    `sip::sip_malformed_secrets`), absence des secrets dans les journaux pendant l'import
+    `mqtt_ws::authorizer_ws`, `sip::sip_malformed_secrets`), absence des secrets dans les journaux pendant l'import
     (`netsift-engine/tests/credentials_logs.rs`) et pendant que l'API les sert, listes, détails, exports,
     erreurs et rapport compris (`netsift-api/tests/secrets_logs.rs`).
 

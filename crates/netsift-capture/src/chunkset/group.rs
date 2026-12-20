@@ -393,13 +393,11 @@ fn timed_rotations(
         let Some(shape) = naming::digit_shape(&key.1) else {
             continue;
         };
-        let firsts = members
+        let firsts: Vec<i64> = members
             .iter()
-            .filter_map(|&(i, _)| pool.get(i)?.as_ref()?.first_ts());
-        let (min, max) = firsts.fold((None, None), |(lo, hi): (Option<i64>, Option<i64>), t| {
-            (Some(lo.map_or(t, |lo| lo.min(t))), Some(hi.map_or(t, |hi| hi.max(t))))
-        });
-        if let (Some(min), Some(max)) = (min, max) {
+            .filter_map(|&(i, _)| pool.get(i)?.as_ref()?.first_ts())
+            .collect();
+        if let (Some(&min), Some(&max)) = (firsts.iter().min(), firsts.iter().max()) {
             shapes
                 .entry((key.0.as_path(), shape))
                 .or_default()

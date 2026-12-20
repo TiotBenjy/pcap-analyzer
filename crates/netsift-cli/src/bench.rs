@@ -158,9 +158,32 @@ fn session_dir(data_dir: &Path, session: Option<&str>) -> Result<PathBuf> {
     ids.pop().context("no session in the data directory")
 }
 
+/// Data folder of the desktop application (`<local data>/NetSift`, `apps/desktop/src/paths.rs`).
+fn app_data_dir() -> Option<PathBuf> {
+    dirs::data_local_dir().map(|d| d.join("NetSift"))
+}
+
+/// Refuses a data folder that is, or is inside, `app_dir`: `bench steps` and `bench sql --exec`
+/// rewrite a session, which must be a bench copy, never one of the user's sessions.
+fn refuse_app_data(data_dir: &Path, app_dir: Option<&Path>) -> Result<()> {
+    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    if let Some(app) = app_dir {
+        let (dir, app) = (canonical(data_dir), canonical(app));
+        if dir.starts_with(&app) {
+            bail!(
+                "refusing to modify a session of the application data folder {}: \
+                 copy the session elsewhere and pass that folder with --data-dir",
+                app.display()
+            );
+        }
+    }
+    Ok(())
+}
+
 fn bench_sql(args: &SqlArgs, out: &mut dyn Write) -> Result<()> {
     let dir = session_dir(&args.data_dir, args.session.as_deref())?;
     if !args.exec.is_empty() {
+        refuse_app_data(&args.data_dir, app_data_dir().as_deref())?;
         let session = netsift_store::Session::open(&dir, netsift_store::OpenMode::ReadWrite)?;
         for sql in &args.exec {
             let t = Instant::now();
@@ -256,6 +279,7 @@ fn sample_disk(data_dir: &Path) -> Result<(Arc<AtomicBool>, std::thread::JoinHan
 
 fn bench_steps(args: &StepsArgs, out: &mut dyn Write) -> Result<()> {
     use netsift_store::finalize::{MARKER_KEY, SESSION_FINALIZERS, finalizers_done};
+    refuse_app_data(&args.data_dir, app_data_dir().as_deref())?;
     let dir = session_dir(&args.data_dir, args.session.as_deref())?;
     let session = netsift_store::Session::open(&dir, netsift_store::OpenMode::ReadWrite)?;
     let conn = session.conn();
@@ -1072,6 +1096,25 @@ fn fill(path: &str, values: &BTreeMap<&str, String>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sessions_of_the_application_data_folder_are_never_modified() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("NetSift");
+        let inside = app.join("sessions");
+        std::fs::create_dir_all(&inside).unwrap();
+        for dir in [&app, &inside] {
+            let err = refuse_app_data(dir, Some(&app)).unwrap_err().to_string();
+            assert!(err.contains("refusing to modify"), "{err}");
+            assert!(err.contains("--data-dir"), "{err}");
+        }
+        // The same folder through a relative path.
+        let relative = app.join("sessions").join("..");
+        assert!(refuse_app_data(&relative, Some(&app)).is_err());
+        let copy = tmp.path().join("bench");
+        refuse_app_data(&copy, Some(&app)).unwrap();
+        refuse_app_data(&app, None).unwrap();
+    }
 
     #[test]
     fn placeholders_and_groups() {

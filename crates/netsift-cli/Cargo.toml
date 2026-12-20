@@ -16,6 +16,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 axum = { workspace = true, optional = true }
 clap.workspace = true
+dirs = { version = "7", optional = true }
 netsift-api.workspace = true
 netsift-engine.workspace = true
 netsift-fixtures = { workspace = true, optional = true }
@@ -39,4 +40,4 @@ tempfile = "3.27.0"
 # `netsift demo-session`: synthetic demo data for screenshots and previews (never in releases).
 demo = ["dep:netsift-fixtures"]
 # `netsift bench`: ingestion and query measurements of docs/PERFORMANCE.md (never in releases).
-bench = ["dep:axum", "dep:serde_json", "dep:tower"]
+bench = ["dep:axum", "dep:dirs", "dep:serde_json", "dep:tower"]

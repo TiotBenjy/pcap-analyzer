@@ -3257,6 +3257,7 @@ dependencies = [
  "anyhow",
  "axum",
  "clap",
+ "dirs",
  "insta",
  "netsift-api",
  "netsift-engine",

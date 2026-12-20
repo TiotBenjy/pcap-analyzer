@@ -304,21 +304,21 @@ function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDe
       id: 'name',
       header: t('views.smb.announce.server'),
       accessorFn: (a) => a.server_name,
-      size: 150,
+      size: 145,
       meta: { card: 'title' },
       cell: ({ row }) => <Name announce={row.original} />,
     },
     {
       id: 'source',
       header: t('views.smb.announce.source'),
-      size: 130,
+      size: 120,
       cell: ({ row }) => <Endpoint endpoint={row.original.source} />,
     },
     {
       id: 'destination',
       header: t('views.smb.announce.destination'),
       accessorFn: (a) => a.dst_name,
-      size: 140,
+      size: 130,
       cell: ({ row }) => (
         <span data-testid="truncatable" className="block truncate font-mono text-meta" title={visibleText(row.original.dst_name)}>
           <CaptureText value={row.original.dst_name} />
@@ -329,7 +329,7 @@ function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDe
       id: 'os',
       header: t('views.smb.announce.os'),
       accessorFn: (a) => a.os_label,
-      size: 180,
+      size: 200,
       cell: ({ row }) => {
         const a = row.original;
         return (
@@ -350,7 +350,7 @@ function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDe
       id: 'comment',
       header: t('views.smb.announce.comment'),
       accessorFn: (a) => a.comment,
-      size: ranged ? 92 : 140,
+      size: ranged ? 97 : 145,
       cell: ({ row }) =>
         row.original.comment === '' ? null : (
           <span data-testid="truncatable" className="block truncate text-muted" title={visibleText(row.original.comment)}>

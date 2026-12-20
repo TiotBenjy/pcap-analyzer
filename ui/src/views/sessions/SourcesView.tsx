@@ -301,7 +301,7 @@ function AnomalyTable({ query, oneDay, chunks }: TableProps<AnomalyInfo> & { chu
         id: 'detail',
         accessorFn: (a) => anomalyDetail(t, a),
         header: t('views.sources.anomalyCol.detail'),
-        size: 300,
+        size: 240,
         enableSorting: false,
         cell: ({ getValue }) => {
           const detail = String(getValue());

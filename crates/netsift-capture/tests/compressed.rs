@@ -605,10 +605,10 @@ fn zstd_sized_frame(
     zstd_frame_with_size(field, single_segment, declared, content, checksum)
 }
 
-/// Width of the Frame_Content_Size field of a zstd frame header (RFC 8878, 3.1.1.1.1.1).
+/// Width of the `Frame_Content_Size` field of a zstd frame header (RFC 8878, 3.1.1.1.1.1).
 #[derive(Debug, Clone, Copy)]
 enum SizeField {
-    /// Frame_Content_Size_flag 0 with Single_Segment_flag: one byte.
+    /// `Frame_Content_Size_flag` 0 with `Single_Segment_flag`: one byte.
     One,
     /// Flag 1: two bytes holding the size minus 256.
     Two,

@@ -204,6 +204,31 @@ impl Env {
         .session
     }
 
+    /// Imports the SIP showcase, on one shard.
+    fn import_sip(&self) -> SessionId {
+        let path = self.captures.join("sip.pcap");
+        if !path.exists() {
+            let mut sc = netsift_fixtures::Scenario::new();
+            netsift_fixtures::sip::sip_showcase(&mut sc);
+            let packets = sc.into_packets();
+            std::fs::write(&path, encode(&packets, &Encoding::pcap()).unwrap()).unwrap();
+        }
+        let options = IngestOptions {
+            name: Some("sip".to_owned()),
+            shards: Some(1),
+            ..IngestOptions::default()
+        };
+        ingest(
+            &self.catalog(),
+            &path,
+            &options,
+            &CancelToken::new(),
+            &mut |_| {},
+        )
+        .unwrap()
+        .session
+    }
+
     /// Asserts that `paths` (relative to the session) answer the same for both sessions, ids
     /// aside; every path that differs is reported.
     async fn same_answers(&self, want_id: &SessionId, got_id: &SessionId, paths: &[&str]) {
@@ -900,6 +925,56 @@ async fn a_session_of_the_build_before_protocol_followups_reads_the_same() {
     .await;
     assert!(!env.outdated(&previous));
     assert!(markers(&env, &previous).contains(&"servers:5".to_owned()));
+}
+
+/// What a build before P7.8 leaves for SSDP: no migration 3902 (devices ordered by their key on
+/// equal counts).
+const BEFORE_3902: &str = "DROP INDEX ssdp_devices_count; \
+    CREATE INDEX ssdp_devices_count ON ssdp_devices (message_count); \
+    DELETE FROM schema_migrations WHERE version = 3902;";
+
+#[tokio::test]
+async fn a_session_before_the_ssdp_device_order_reads_the_same() {
+    let env = Env::new(false);
+    let current = env.import_local_files();
+    let previous = env.import_local_files();
+    env.tamper(&previous, BEFORE_3902);
+    assert!(env.outdated(&previous));
+    env.same_answers(
+        &current,
+        &previous,
+        &["ssdp/stats", "ssdp/devices", "ssdp/devices?limit=2"],
+    )
+    .await;
+    assert!(!env.outdated(&previous));
+}
+
+/// What a build before P7.8 leaves for SIP: no migration 3903 (time of the reason phrase of a
+/// status), the step `sip` in version 2.
+const BEFORE_3903: &str = "DROP INDEX sip_bucket_statuses_bucket; \
+    ALTER TABLE sip_bucket_statuses DROP COLUMN reason_ts; \
+    CREATE INDEX sip_bucket_statuses_bucket \
+    ON sip_bucket_statuses (width, bucket, status, reason, messages); \
+    DELETE FROM schema_migrations WHERE version = 3903; \
+    UPDATE meta SET value = replace(value, 'sip:3', 'sip:2') WHERE key = 'finalizers';";
+
+#[tokio::test]
+async fn a_session_before_the_latest_sip_reason_reads_the_same() {
+    let env = Env::new(false);
+    let current = env.import_sip();
+    let previous = env.import_sip();
+    assert!(markers(&env, &current).contains(&"sip:3".to_owned()));
+    env.tamper(&previous, BEFORE_3903);
+    assert!(env.outdated(&previous));
+    // First opening: migration 3903, then the step `sip` (v3) fills the time of the phrases.
+    env.same_answers(
+        &current,
+        &previous,
+        &["sip/stats", "sip/dialogs", "sip/messages?limit=200", "sip/scanners"],
+    )
+    .await;
+    assert!(!env.outdated(&previous));
+    assert!(markers(&env, &previous).contains(&"sip:3".to_owned()));
 }
 
 /// Undoes migrations 0003, 0101, 0202 and 0302 (time filter): the session looks imported by a

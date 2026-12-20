@@ -47,6 +47,9 @@ pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 /// and mark their session `incomplete`. Past it, the session stays `importing` and is recovered
 /// as `incomplete` by `netsift_engine::recover_interrupted` at the next start.
 pub const IMPORT_GRACE: Duration = Duration::from_secs(10);
+/// At the same time, the update download (stopped by the shutdown signal) gets this long to remove
+/// its temporary file: its own bound, so that it neither shortens nor waits for the imports' one.
+pub const DOWNLOAD_GRACE: Duration = Duration::from_secs(5);
 /// Then the builds of range databases (stopped with the imports, they end within tens of
 /// milliseconds) get this long to remove their partial files, before the directory of a
 /// read-only server goes.
@@ -106,15 +109,56 @@ impl ServerState {
 
     /// Waits (at most `limit`) for every import, watch, export and report thread, and the update download,
     /// to end (a cancelled export or download removes its partial file). True if they all ended.
+    #[cfg(test)]
     pub(crate) async fn wait_imports(&self, limit: Duration) -> bool {
+        self.wait_jobs(limit, limit).await.all()
+    }
+
+    /// Waits for the import, watch, export and report threads (at most `jobs`) and, at the same
+    /// time, for the update download (at most `download`).
+    pub(crate) async fn wait_jobs(&self, jobs: Duration, download: Duration) -> Waited {
         let idle = async {
             self.watches.wait_idle().await;
             self.imports.wait_idle().await;
             self.exports.wait_idle().await;
             self.reports.wait_idle().await;
-            netsift_api_online::wait_download(&self.online).await;
         };
-        tokio::time::timeout(limit, idle).await.is_ok()
+        wait_both(
+            (idle, jobs),
+            (netsift_api_online::wait_download(&self.online), download),
+        )
+        .await
+    }
+}
+
+/// What ended within its bound at the shutdown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Waited {
+    /// Imports, watches, exports and reports.
+    pub jobs: bool,
+    /// Update download.
+    pub download: bool,
+}
+
+impl Waited {
+    #[cfg(test)]
+    fn all(self) -> bool {
+        self.jobs && self.download
+    }
+}
+
+/// Runs both waits concurrently, each one bounded by its own limit.
+async fn wait_both(
+    (jobs, jobs_limit): (impl Future<Output = ()>, Duration),
+    (download, download_limit): (impl Future<Output = ()>, Duration),
+) -> Waited {
+    let (jobs, download) = tokio::join!(
+        tokio::time::timeout(jobs_limit, jobs),
+        tokio::time::timeout(download_limit, download),
+    );
+    Waited {
+        jobs: jobs.is_ok(),
+        download: download.is_ok(),
     }
 }
 
@@ -312,7 +356,7 @@ pub fn recover_interrupted(data_dir: &Path) -> Result<Vec<String>, RecoverError>
 /// Binding is left to the caller so the desktop app can bind `127.0.0.1:0` and read the port.
 /// Shutdown is bounded: SSE streams end at once, open connections get [`SHUTDOWN_GRACE`],
 /// then running imports are cancelled and get [`IMPORT_GRACE`] to mark their session
-/// `incomplete`.
+/// `incomplete` (the update download, [`DOWNLOAD_GRACE`] at the same time).
 pub async fn serve(
     listener: TcpListener,
     config: ApiConfig,
@@ -348,9 +392,15 @@ pub(crate) async fn serve_with(
     }
     // Idempotent; also covers a server that stopped on an I/O error.
     state.begin_shutdown();
-    if !state.wait_imports(IMPORT_GRACE).await {
+    let waited = state.wait_jobs(IMPORT_GRACE, DOWNLOAD_GRACE).await;
+    if !waited.jobs {
         tracing::warn!(
             "an import did not stop in time; it will be marked incomplete at next start"
+        );
+    }
+    if !waited.download {
+        tracing::warn!(
+            "the update download did not stop in time; its temporary file is removed at next start"
         );
     }
     // Builds of range databases were stopped with the imports; their partial files are removed
@@ -363,6 +413,54 @@ pub(crate) async fn serve_with(
     Ok(())
 }
 
+#[cfg(test)]
+mod grace_tests {
+    use std::time::Duration;
+
+    use super::{Waited, wait_both};
+
+    const LONG: Duration = Duration::from_secs(10);
+    const SHORT: Duration = Duration::from_secs(1);
+
+    #[tokio::test(start_paused = true)]
+    async fn jobs_and_download_have_their_own_bound_at_the_same_time() {
+        let start = tokio::time::Instant::now();
+        // A download that never ends stops waiting at its bound; the jobs still get theirs.
+        let waited = wait_both(
+            (tokio::time::sleep(SHORT * 5), LONG),
+            (std::future::pending::<()>(), SHORT),
+        )
+        .await;
+        assert_eq!(
+            waited,
+            Waited {
+                jobs: true,
+                download: false
+            }
+        );
+        assert_eq!(start.elapsed(), SHORT * 5);
+
+        // Jobs past their bound do not take the download's time, nor the reverse.
+        let start = tokio::time::Instant::now();
+        let waited = wait_both(
+            (std::future::pending::<()>(), SHORT),
+            (tokio::time::sleep(SHORT * 3), LONG),
+        )
+        .await;
+        assert_eq!(
+            waited,
+            Waited {
+                jobs: false,
+                download: true
+            }
+        );
+        assert_eq!(start.elapsed(), SHORT * 3);
+        let start = tokio::time::Instant::now();
+        let both = wait_both((async {}, SHORT), (async {}, SHORT)).await;
+        assert!(both.all());
+        assert_eq!(start.elapsed(), Duration::ZERO);
+    }
+}
 #[cfg(test)]
 mod range;
 #[cfg(test)]

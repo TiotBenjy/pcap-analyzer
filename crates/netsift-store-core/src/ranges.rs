@@ -448,8 +448,9 @@ impl RangeCache {
                 let reader = result?;
                 match RangeView::open(&file, &session_db, range, reader) {
                     Ok(view) => return Ok(view),
-                    Err(_) if !file.is_file() => continue,
-                    Err(e) => return Err(e),
+                    Err(e) if file.is_file() => return Err(e),
+                    // Removed meanwhile (another process on the same data folder): again.
+                    Err(_) => {}
                 }
             } else {
                 match flight.wait(cancel) {

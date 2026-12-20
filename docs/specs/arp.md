@@ -86,7 +86,7 @@ première activité, au-delà des 16 que la réponse liste ; P7.8) :
 
 | Signe | Règle | Texte (résumé) |
 |---|---|---|
-| `simultaneous` | des messages de deux MAC à 30 s au plus l'un de l'autre (P7.8 : lus dans l'ordre de `(sender_ip, ts)` sur les seuls instants couverts par deux périodes d'activité, 200 000 au plus ; au-delà, des périodes d'activité qui se chevauchent) | deux cartes répondent en même temps : doublon d'adresse, paire de secours (VRRP, HSRP) ou usurpation |
+| `simultaneous` | des messages de deux MAC à 30 s au plus l'un de l'autre (P7.8 : lus dans l'ordre de `(sender_ip, ts)` sur les seuls instants couverts par deux périodes d'activité, 200 000 au plus par adresse et pour toute la liste des conflits ; au-delà, des périodes d'activité qui se chevauchent) | deux cartes répondent en même temps : doublon d'adresse, paire de secours (VRRP, HSRP) ou usurpation |
 | `successive` | pas de messages de deux MAC à moins de 30 s : périodes disjointes, ou une MAC vue aux deux bouts de la capture et une autre au milieu, loin des deux | l'adresse a changé de carte : bail DHCP réattribué, carte remplacée ou usurpation qui a pris le relais |
 | `gratuitous` | une des MAC a envoyé un ARP gratuit pour cette IP | une annonce force la mise à jour des caches voisins ; normale au démarrage ou lors d'une bascule |
 | `unsolicited` | une des MAC a envoyé des réponses non sollicitées pour cette IP | réponses sans requête : méthode habituelle d'empoisonnement de cache |

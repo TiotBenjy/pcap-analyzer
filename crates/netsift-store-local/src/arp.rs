@@ -692,7 +692,8 @@ pub struct ConflictEntry {
 /// list of a conflict shows fewer ([`conflicts`]`(max_sides)`), the signs read further.
 pub const MAX_SIGN_MACS: u32 = 4096;
 /// Messages of a conflicting address read to tell whether two MAC addresses claimed it at the same
-/// time; beyond, the overlap of their periods of activity decides.
+/// time; beyond, the overlap of their periods of activity decides. Also the messages read for all
+/// the conflicts of a list ([`conflicts`]): once spent, the next conflicts are decided by overlap.
 pub const MAX_SIGN_MESSAGES: usize = 200_000;
 /// Two MAC addresses claim an address "at the same time" when messages of both are at most this
 /// far apart (30 s): a card replaced, or an address leased again, leaves a longer silence.
@@ -756,9 +757,14 @@ fn overlap(mut spans: Vec<(i64, i64)>) -> Option<(i64, i64)> {
 /// Facts of the signs of the conflicting address `ip` (canonical text) over its first
 /// [`MAX_SIGN_MACS`] MAC addresses: hints of their bindings, overlap of their periods, and, when
 /// periods overlap, whether two MAC addresses sent messages close in time (the messages of the
-/// overlap only, read in time order by the index `(sender_ip, ts)`, at most
-/// [`MAX_SIGN_MESSAGES`]).
-pub fn conflict_signs(conn: &Connection, ip: &str, range: Option<TimeRange>) -> Result<SignFacts> {
+/// overlap only, read in time order by the index `(sender_ip, ts)`, at most [`MAX_SIGN_MESSAGES`]
+/// and at most `budget`, which is decreased by the messages read).
+pub fn conflict_signs(
+    conn: &Connection,
+    ip: &str,
+    range: Option<TimeRange>,
+    budget: &mut usize,
+) -> Result<SignFacts> {
     let sql = format!(
         "SELECT b.first_ts, b.last_ts, b.gratuitous > 0, b.unsolicited > 0, \
                 EXISTS (SELECT 1 FROM arp_bindings o WHERE o.mac = b.mac AND o.ip <> b.ip{oa}) \
@@ -794,15 +800,15 @@ pub fn conflict_signs(conn: &Connection, ip: &str, range: Option<TimeRange>) -> 
         "SELECT sender_mac, ts FROM arp_messages \
          WHERE sender_ip = ?1 AND ts >= ?2 AND ts <= ?3 AND +binds = 1 ORDER BY ts LIMIT ?4",
     )?;
-    let cap = i64::try_from(MAX_SIGN_MESSAGES)
-        .unwrap_or(i64::MAX)
-        .saturating_add(1);
+    let limit = MAX_SIGN_MESSAGES.min(*budget);
+    let cap = i64::try_from(limit).unwrap_or(i64::MAX).saturating_add(1);
     let mut rows = stmt.query(params![ip, lo, hi, cap])?;
     let (mut seen, mut prev): (usize, Option<(Option<String>, i64)>) = (0, None);
     let mut close = false;
     while let Some(r) = rows.next()? {
         seen += 1;
-        if seen > MAX_SIGN_MESSAGES {
+        if seen > limit {
+            *budget = budget.saturating_sub(limit);
             return Ok(facts);
         }
         let (mac, ts): (Option<String>, i64) = (r.get(0)?, r.get(1)?);
@@ -817,6 +823,7 @@ pub fn conflict_signs(conn: &Connection, ip: &str, range: Option<TimeRange>) -> 
         }
         prev = Some((mac, ts));
     }
+    *budget = budget.saturating_sub(seen);
     facts.close_messages = Some(close);
     Ok(facts)
 }
@@ -878,6 +885,7 @@ pub fn conflicts(
         ba = and_overlap(range, "b.first_ts", "b.last_ts"),
     );
     let mut out = Vec::with_capacity(heads.len());
+    let mut budget = MAX_SIGN_MESSAGES;
     for (address, mac_count, info) in heads {
         let text = address.to_string();
         let sides = query_ranged(conn, &sides_sql, &[&text, &max_sides], range, |r| {
@@ -895,7 +903,7 @@ pub fn conflicts(
             ip: address,
             info,
             mac_count,
-            signs: signs(conflict_signs(conn, &text, range)?),
+            signs: signs(conflict_signs(conn, &text, range, &mut budget)?),
             sides,
         });
     }

@@ -250,7 +250,7 @@ fn simultaneous_means_messages_close_in_time() {
         .insert(&conn)
         .unwrap();
     let ip = v4(1).to_string();
-    let f = conflict_signs(&conn, &ip, None).unwrap();
+    let f = conflict_signs(&conn, &ip, None, &mut { usize::MAX }).unwrap();
     assert!(f.spans_overlap);
     assert_eq!(f.close_messages, Some(false));
     assert_eq!(
@@ -262,15 +262,23 @@ fn simultaneous_means_messages_close_in_time() {
         .insert(&conn)
         .unwrap();
     assert_eq!(
-        conflict_signs(&conn, &ip, None).unwrap().close_messages,
+        conflict_signs(&conn, &ip, None, &mut { usize::MAX }).unwrap().close_messages,
         Some(true)
     );
     // Outside a range that keeps only the first two messages.
     let early = TimeRange::new(0, 510 * S);
     assert_eq!(
-        conflict_signs(&conn, &ip, early).unwrap().close_messages,
+        conflict_signs(&conn, &ip, early, &mut { usize::MAX }).unwrap().close_messages,
         Some(false)
     );
+    // The two messages of the overlap, read within a budget, or not read beyond it.
+    let mut budget = 2;
+    let f = conflict_signs(&conn, &ip, None, &mut budget).unwrap();
+    assert_eq!((f.close_messages, budget), (Some(true), 0));
+    let mut budget = 1;
+    let f = conflict_signs(&conn, &ip, None, &mut budget).unwrap();
+    assert_eq!((f.close_messages, budget), (None, 0));
+    assert_eq!(signs(f)[0], "simultaneous");
 }
 
 /// The signs read every MAC address of the conflict, not only those the list shows.
@@ -738,4 +746,45 @@ fn timings() {
             count_bindings(&conn, &only, range).unwrap();
         });
     }
+}
+
+/// Forged worst case of the conflict signs (`docs/perf/arp.md`): 100 addresses each claimed in
+/// turn by two MAC addresses, one message every 40 s (never close enough), 10 000 messages each,
+/// and one address claimed the same way by 400 000 messages. Run on demand:
+/// `./x.sh test -p netsift-store-local --run-ignored only sign_timings --no-capture`.
+#[test]
+#[ignore = "measurement, run on demand"]
+fn sign_timings() {
+    const S: i64 = 1_000_000_000;
+    let conn = db();
+    conn.execute_batch("BEGIN").unwrap();
+    let claim = |ip: Ipv4Addr, n: i64, side: u8| {
+        for i in 0..n {
+            let side_mac = u8::try_from(i % 2).unwrap() + side;
+            ArpRow {
+                sender_mac: Some([2, 0, 0, ip.octets()[2], ip.octets()[3], side_mac]),
+                sender_ip: Some(IpAddr::V4(ip)),
+                ..row(i * 40 * S, "reply", (1, 1), 1, true)
+            }
+            .insert(&conn)
+            .unwrap();
+        }
+    };
+    for k in 0..100u8 {
+        claim(Ipv4Addr::new(10, 0, 1, k), 10_000, 0);
+    }
+    claim(Ipv4Addr::new(10, 0, 2, 1), 400_000, 0);
+    conn.execute_batch("COMMIT; ANALYZE").unwrap();
+    let time = |label: &str, f: &dyn Fn()| crate::testutil::time("whole", label, f);
+    time("signs, 10 000 messages", &|| {
+        conflict_signs(&conn, "10.0.1.7", None, &mut { usize::MAX }).unwrap();
+    });
+    time("signs, 400 000 messages", &|| {
+        let facts = conflict_signs(&conn, "10.0.2.1", None, &mut { usize::MAX }).unwrap();
+        assert_eq!(facts.close_messages, None);
+    });
+    time("conflicts, 101 with their signs", &|| {
+        let (list, total) = conflicts(&conn, 100, 16, None).unwrap();
+        assert_eq!((list.len(), total), (100, 101));
+    });
 }

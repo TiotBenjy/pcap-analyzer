@@ -156,16 +156,19 @@ Les cibles d'analyseurs (`analyzers`, `pipeline`) tournent à 200 à 360 exécut
 ### 2026-12-20 — P7.9, 20 min par cible
 
 Campagne bornée pendant que d'autres agents travaillaient : 20 min par cible (`./x.sh fuzz <cible> 1200`),
-deux cibles à la fois sous `nice -n 15`, graines neuves (`./x.sh fuzz corpus`, 2 532 graines), sans corpus vivant
-hérité, nightly-2026-11-10, cargo-fuzz 0.13.2, ASan + `debug-assertions`.
+deux cibles à la fois sous `nice -n 15`, graines neuves (`./x.sh fuzz corpus`), sans corpus vivant hérité ;
+`credential_text` et `gss` (P7.5) ensuite, après leur fusion dans `main` ; nightly-2026-11-10, cargo-fuzz 0.13.2,
+ASan + `debug-assertions`.
 **Aucun crash, aucun timeout, aucun dépassement mémoire** (pic RSS : 614 Mo, cible `pipeline`).
 
 | Cible | Exécutions | cov | ft | Corpus | Exéc./s |
 |---|---:|---:|---:|---:|---:|
 | `analyzers` | 301 661 | 19 365 | 60 166 | 5 330 | 251 |
 | `capture` | 301 769 | 3 370 | 10 797 | 1 187 | 251 |
+| `credential_text` | 1 622 272 | 2 356 | 12 902 | 3 245 | 1 350 |
 | `documents` | 1 545 000 | 872 | 2 624 | 897 | 1 286 |
 | `ftp` | 467 746 | 3 202 | 14 773 | 1 623 | 389 |
+| `gss` | 18 200 728 | 671 | 1 673 | 551 | 15 154 |
 | `pipeline` | 146 644 | 29 224 | 109 457 | 4 830 | 122 |
 
 - `capture` : aucun des `panic!` internes de `ruzstd` atteint (fichiers zstd mutés compris). Ils restent

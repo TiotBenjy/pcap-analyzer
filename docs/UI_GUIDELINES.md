@@ -23,10 +23,16 @@ quelle que soit la quantité de données. Les captures de `docs/reference/` serv
 - Police : Inter (paquet `@fontsource-variable/inter`, embarquée) ; mono : JetBrains Mono (embarquée).
 - Tailles : 12 (méta), 13 (tableaux), 14 (corps), 16 (titres de carte), 20 (titre de page). Pas plus grand.
 - Neutres : échelle `zinc` ; fond app `zinc-50` / sombre `zinc-950` ; surfaces `white` / `zinc-900`.
-- Accent : `blue-600` (sombre `blue-500`), réservé aux éléments actifs, liens et focus.
+- Accent : `blue-600` (sombre `blue-500`), réservé aux éléments actifs, liens et focus. Jamais sur un badge de
+  valeur (méthode SIP, type de message SSDP, sens d'un transfert) : un `Badge` est neutre ou porte un état
+  (succès, avertissement, erreur) ; seul un état en cours (import, surveillance) prend l'accent.
 - Sémantique : succès `emerald-600`, avertissement `amber-600`, erreur `red-600` — en texte ou petites
   pastilles, jamais en grands aplats.
 - Rayons : 6 px (contrôles), 8 px (cartes). Bordures 1 px `zinc-200` / `zinc-800`. Ombre : aucune ou `shadow-xs`.
+- Fond d'une rangée survolée, dépliée ou sélectionnée (`ExpandableList`, `DataTable`, listes faites main, barre
+  latérale) : `bg-subtle/50`, jamais `bg-subtle`, qui est le fond des `Badge` neutres (la pastille disparaîtrait).
+- Voile des dialogues et du tiroir de navigation : `bg-overlay` (zinc-950 à 40 % en clair, noir à 65 % en sombre,
+  plus foncé que le fond `zinc-950` de l'application).
 - Espacements : grille de 4 px ; padding de carte 16 px (12 px en mobile).
 - Thèmes clair et sombre (suit le système, bascule dans les réglages). Contraste AA minimum.
 
@@ -35,16 +41,30 @@ quelle que soit la quantité de données. Les captures de `docs/reference/` serv
 - Catégorielle (8 teintes, ordre fixe, lisible en daltonisme) :
   `#2563eb #0d9488 #d97706 #7c3aed #db2777 #65a30d #0891b2 #737373` (la dernière = « Autres »).
 - Une même catégorie garde la **même couleur dans toute l'application** (ex. HTTP toujours la même teinte) :
-  mapping centralisé dans `ui/src/charts/palette.ts`.
-- Catégories d'adresses (légende réseau) : LAN, Serveur, Public, Broadcast, Multicast, Link-local, Loopback —
-  couleur + forme de nœud, définies une seule fois.
+  mapping centralisé dans `ui/src/charts/palette.ts` (`colorFor`), jamais une couleur choisie dans une vue.
+- Protocoles : une teinte par famille, les protocoles le plus souvent vus ensemble ont la leur. Bleu HTTP ;
+  sarcelle sessions chiffrées (TLS, QUIC, SSH) ; ambre DNS ; violet SMB ; cyan NetBIOS (et NBNS) ; vert
+  configuration et administration (DHCP, SNMP, trames de gestion Wi-Fi) ; rose transport sans application
+  identifiée (autre TCP, autre UDP, ICMP) ; gris « Autres ». La légende et l'infobulle nomment les membres d'une
+  famille. Une nuance claire ou foncée d'une même teinte ne distingue pas deux séries : vérifié au validateur de
+  palette, aucune ne garde l'écart minimal en clair et en sombre.
+- Catégories d'adresses : LAN, Public, Broadcast, Multicast, Link-local, Loopback, CGNAT, puis « Autres » en gris
+  (réservées, non spécifiées, hôtes regroupés) — couleur et forme de nœud définies une seule fois
+  (`ADDRESS_CATEGORIES`), une seule légende (`components/AddressLegend.tsx`) dans Connections et Network.
+- Parties sans couleur attitrée (systèmes d'exploitation, valeurs de la capture) : `rankColor(i)`, la palette dans
+  son ordre, jamais recyclée ; à partir de la huitième partie, le gris « Autres ».
+- Couleur des barres (`BarList`) : une barre n'a de teinte que si sa ligne est une catégorie de la palette
+  (protocole, catégorie d'adresse, sens d'une paire, classe de statut HTTP, méthode HTTP). Un classement d'une
+  seule série (noms, ports, constructeurs, EtherTypes, pays, suites, agents) garde le gris neutre par défaut de
+  `BarList` (`NEUTRAL`) ; « Autres » et « inconnu » prennent `OTHER_COLOR` estompé (`muted`). Un état signalé
+  (scanner SIP) prend la couleur sémantique d'avertissement, avec son libellé.
 - Séquentielle (cartes choroplèthes, heatmaps) : une seule teinte de bleu en 5 paliers.
 
 ## Choisir le bon graphique
 
 | Besoin | Graphique | Règles |
 |---|---|---|
-| Part de ≤ 5 catégories | donut | libellés dans la légende, pas sur le graphique ; total au centre |
+| Part de ≤ 5 catégories | donut | libellés dans la légende, pas sur le graphique ; total au centre (nombre et unité) |
 | Part de > 5 catégories | barres horizontales (`BarList`, HTML) | top 10 + « Autres », libellé tronqué + infobulle, valeur toujours entière |
 | Évolution temporelle | aires empilées / lignes | ≤ 2 000 points, zoom par brush, échelle lin/log |
 | Deux dimensions croisées | heatmap | (remplace les nuages de bulles) |
@@ -95,9 +115,13 @@ Points de rupture : `sm` 640, `md` 768, `lg` 1024, `xl` 1280, `2xl` 1536.
   tient dans son champ à toutes les largeurs, en et fr (vérifié par les captures) : il nomme ce qu'on cherche, sans
   phrase.
 - Filtres d'une carte (recherche `SearchInput`, bascules, listes, puces de filtre actives) : dans la bande
-  `filters` de l'en-tête de `Card`, sous le titre ; les options d'affichage (tri, Top N, mode) restent dans
-  `actions`, à droite du titre. Seuls les filtres qui s'appliquent à plusieurs cartes (Open Ports) restent
-  sous l'en-tête de page.
+  `filters` de l'en-tête de `Card`, sous le titre ; les options d'affichage (tri, Top N, mode, résolution des
+  noms) restent dans `actions`, à droite du titre. Seuls les filtres qui s'appliquent à plusieurs cartes (Open
+  Ports) restent sous l'en-tête de page. Une bande de filtres commence par sa recherche quand la liste se
+  cherche (adresse ou nom : Hosts, Network, Servers) ; les bascules d'un ensemble passent par `FilterBar`, et
+  les bascules propres à la vue hors de l'ensemble (Network : orphelins, IPv6) par son `extra`, qui les range
+  avec les autres dans le menu « Filtres » sous 768 px. Un choix exclusif parmi plus de trois valeurs de la
+  capture (types, hôtes, suites) reste une liste native, comme dans Pictures, TLS et Hosts.
 - Tableaux : en-tête collant, virtualisés (TanStack Virtual) au-delà de 200 lignes, colonnes
   redimensionnables ; sous 768 px, cartes empilées (`DataTable cards` : colonnes `meta.card` `title` et
   `action` sur la première ligne, `block` sur une ligne à elle sans libellé visible (badges, bannières), les
@@ -127,7 +151,10 @@ Points de rupture : `sm` 640, `md` 768, `lg` 1024, `xl` 1280, `2xl` 1536.
   contenir autre chose que du texte : sinon un élément `absolute` sans ancêtre positionné (un libellé
   `sr-only`, par exemple) s'en échappe à sa position statique et allonge la page ou le conteneur parent.
 - Texte long (URL, noms DNS, hash) : `truncate` + infobulle + bouton copier ; police mono pour IP, ports, hash.
-- La sidebar affiche le nombre d'éléments par onglet (badge neutre), estompe les onglets à 0.
+- La sidebar affiche le nombre d'éléments par onglet (badge neutre), estompe les onglets à 0. « Captures » (la
+  liste de toutes les sessions) est en tête, sans intitulé de groupe : il n'appartient pas à la session ouverte
+  (groupe « Session »). L'entrée active est défilée en vue dans la liste (sans faire défiler la page) à chaque
+  changement de vue, de session ou de repli.
 
 ## Composants communs (`ui/src/components/`)
 
@@ -148,12 +175,18 @@ Une vue n'invente pas de composant visuel ad hoc s'il en existe un. En particuli
 - toutes les barres horizontales avec valeurs passent par `BarList` (libellé tronqué + infobulle,
   valeur jamais tronquée, segments pour les deux sens d'une paire, lignes cliquables pour filtrer) ;
 - toute heure de paquet affichée passe par `Timestamp` (`<time>`, heure locale ISO, infobulle à la
-  microseconde avec le fuseau) ; dans un texte (infobulle, phrase), `formatTimestamp`.
-- sous une plage horaire, toute colonne de valeurs repliées à l'import (compteurs, première et
-  dernière vue) passe par `WholeSessionHeader` (`components/WholeSession.tsx`) : en-tête court, ligne
-  « Session entière » en dessous ; dans une `DataTable`, `wholeSessionHeader(label, ranged)`. Sous un
-  compteur de ligne, `WholeSessionLine`. La colonne est assez large pour cette ligne (non rognée à
-  768 px) ;
+  microseconde avec le fuseau) ; dans un texte (infobulle, phrase), `formatTimestamp`. Elle prend la couleur du
+  texte qui l'entoure, sans la forcer : dans une colonne (de `DataTable` ou d'une `ExpandableList` en colonnes),
+  la couleur des valeurs ; dans une ligne de détails secondaire (`text-muted`), celle de la ligne ;
+- `StatCard` : libellé, valeur et indication tronqués avec leur texte entier en infobulle.
+- sous une plage horaire, la mention d'une valeur repliée à l'import (compteurs, première et dernière vue) a
+  **une seule forme** : « Session entière » (majuscule initiale), en texte estompé, à part de la valeur, jamais
+  entre parenthèses ni fondue dans un libellé (`components/WholeSession.tsx`). Colonne : `WholeSessionHeader`
+  (en-tête court, mention sur une seconde ligne ; dans une `DataTable`, `wholeSessionHeader(label, ranged)`),
+  aussi pour un titre de carte (EtherTypes). Carte, détail ou ligne de compteurs : `WholeSessionValue` (la
+  valeur, puis la mention qui passe à la ligne si la place manque) ou `WholeSessionLine` (sous un compteur,
+  `inline` dans une ligne de détails). Infobulle : la mention sur sa propre ligne (Open Ports). La colonne est
+  assez large pour la mention sur une ligne (non rognée à 768 px, pas sur deux lignes à 1280 px) ;
 - toute adresse MAC passe par `MacAddress` (DTO : classe, constructeur, copie) ou `MacText` (texte
   seul) ; tout filtre actif retirable par `FilterChip` ; toute liste de lignes dépliables paginée par
   `ExpandableList` ; tout filtre texte est temporisé par `useDebounced` (`lib/useDebounced.ts`).

@@ -491,8 +491,9 @@ ADR-030 (`docs/DECISIONS.md`).
 - Compteurs repliés sous plage, dans un tableau : en-tête court (« Vu », « Trames ») avec « Session entière »
   en seconde ligne, par `WholeSessionHeader` ou, dans une `DataTable`, `wholeSessionHeader`
   (`components/WholeSession.tsx`) ; exemples : annonces SMB, compteurs Ethernet, liaisons ARP. Sur une carte
-  ou dans un détail, la mention suit le compteur entre parenthèses : « 147 fois (session entière) » (cartes
-  SMB), « Vu 296 fois (session entière) » (cartes et détail Credentials).
+  ou dans un détail, la même mention suit le compteur, estompée et à part (`WholeSessionValue`) :
+  « 147 fois  Session entière » (cartes SMB), « Vu 296 fois  Session entière » (cartes Credentials) ; jamais entre
+  parenthèses (une seule forme, P6.13).
 - Un agrégat fixe qui reçoit une plage sans porter ses bornes `?98` / `?99` est une erreur, jamais une
   réponse non filtrée.
 - Mesures : `docs/perf/time-filter.md`, section « Filtre temporel (P5.2a) ».
@@ -549,12 +550,15 @@ ADR-030 (`docs/DECISIONS.md`).
 - **Sémantique retenue** (tableau « Connections, Open Ports, Servers, Network ») : quand la base de la plage
   permet une valeur de la plage, c'est elle qui est servie (clients des ports, preuves ponctuelles des
   serveurs, ports ouverts et rôles du panneau de nœud, trafic par hôte). Restent des valeurs de session : les
-  octets et paquets d'un flux actif (compté en entier), `first_ts` / `last_ts` d'un port ouvert, les
-  compteurs des preuves repliées (réponses NTP, réponses KDC, annonces SMB), MAC, noms et dates d'un hôte.
+  octets et paquets d'un flux actif (compté en entier), `first_ts` / `last_ts` d'un port ouvert dans Open Ports,
+  les compteurs des preuves repliées (réponses NTP, réponses KDC, annonces SMB), MAC, noms et dates d'un hôte.
+  Dans Servers, la première et la dernière activité d'une preuve repliée (port ouvert, réponses NTP, réponses KDC,
+  annonces, connexions) sont son intervalle coupé à la plage (P6.13, version 3 du constructeur de plages) : la
+  colonne « Dernière activité » ne dépasse jamais la fin de la plage.
 - **UI** : les quatre vues sont dans `timeFilterViews.ts` ; leurs hooks envoient la plage (dialogue des flux
   et panneau de nœud compris). Mentions sous plage : « Les flux actifs dans la plage sont comptés en entier. »
-  sous le titre de Connections et de Network (`components/WholeFlowsNote.tsx`) ; « (session entière) » après
-  la période d'un port dans l'infobulle de son badge (Open Ports) ; Servers : « Session entière » en petit sur
+  sous le titre de Connections et de Network (`components/WholeFlowsNote.tsx`) ; « Session entière » sur
+  sa propre ligne après la période d'un port dans l'infobulle de son badge (Open Ports) ; Servers : « Session entière » en petit sur
   une seconde ligne sous un nombre d'occurrences qui contient une preuve repliée (ligne du serveur et ligne de
   la preuve dans le détail), comme les colonnes SMB et Ethernet, les badges de preuves gardant leur libellé.
 - **Tests** : `crates/netsift-store-traffic/src/ranges/tests.rs` (contenu d'une base, plage couvrante égale aux tables

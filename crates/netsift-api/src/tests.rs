@@ -1678,3 +1678,50 @@ fn walk_size(dir: &Path) -> u64 {
             .sum()
     })
 }
+
+/// The API refuses the device paths the capture layer never reads: both rules (in two crates that
+/// do not depend on each other) agree on every form of Windows path.
+#[test]
+fn device_paths_are_refused_by_the_same_rule_as_the_capture_layer() {
+    for raw in [
+        r"C:\captures\a.pcap",
+        "c:/captures",
+        r"C:\caps\COM1.pcap",
+        r"C:\caps\nul .txt",
+        r"C:\caps\AUX.",
+        r"C:\caps\LPT¹",
+        r"C:\caps\CONSOLE.pcap",
+        r"C:\caps\COM10",
+        r"\\server\share\captures",
+        r"\\server\share\CON",
+        "//server/share/x",
+        r"\\?\C:\captures",
+        r"\\?\C:\caps\CON",
+        r"\\?\C:",
+        r"\\?\UNC\server\share\x",
+        r"\\?\unc\server\share\NUL",
+        r"\\?\Volume{0b1c}\x",
+        r"\\?\Volume{0b1c}",
+        r"\\?\GLOBALROOT\Device\Null",
+        r"\\?\pipe\x",
+        r"\\?\COM1",
+        r"\\?\NUL",
+        r"\\?\PhysicalDrive0",
+        r"\\?\CONIN$",
+        r"\\.\pipe\capture",
+        "//./COM1",
+        r"\??\C:\x",
+        r"\\?/x",
+        r"\captures",
+        "/captures/CON",
+        "captures",
+        r"\\",
+        "",
+    ] {
+        assert_eq!(
+            netsift_api_core::fs::is_device_path(raw),
+            netsift_capture::path::is_device_path(raw),
+            "{raw}"
+        );
+    }
+}

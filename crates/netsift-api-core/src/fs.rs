@@ -49,24 +49,58 @@ fn within(path: &Path, roots: &[PathBuf]) -> bool {
     roots.iter().any(|r| path.starts_with(r))
 }
 
-/// True for a Windows device path (`\\.\pipe\x`, `//./COM1`, `\??\...`, `\\?\GLOBALROOT\...`):
-/// never a capture, and opening one could block. Same rule as
-/// `netsift_capture::path::is_device_path` (this crate does not depend on it). Checked on the
-/// text on every platform: such a path is never absolute elsewhere anyway.
+/// True for a Windows device path (`\\.\pipe\x`, `//./COM1`, `\??\...`, a verbatim path other than
+/// a drive, a share or a volume, such as `\\?\NUL` or `\\?\GLOBALROOT\...`) or a plain Windows path
+/// with a reserved device name (`C:\caps\COM1.pcap`, `\\srv\share\NUL`): never a capture, and opening
+/// one could block. Same rule as `netsift_capture::path::is_device_path` (this crate does not
+/// depend on it; a test of `netsift-api` compares both). Checked on the text on every platform:
+/// such a path is never absolute elsewhere anyway.
 pub fn is_device_path(raw: &str) -> bool {
     let b = raw.as_bytes();
     let sep = |c: &u8| *c == b'\\' || *c == b'/';
+    let disk =
+        |t: &str| matches!(t.as_bytes(), [l, b':', s, ..] if l.is_ascii_alphabetic() && sep(s));
     match b {
-        [b'\\', b'?', b'?', b'\\', ..] => true,
-        [x, y, b'.' | b'?', z, ..] if sep(x) && sep(y) && sep(z) => {
-            // `\\?\` is the verbatim prefix (drive, UNC, volume): a device only through the
-            // object namespace.
-            !b.starts_with(b"\\\\?\\")
-                || b.get(4..14)
-                    .is_some_and(|r| r.eq_ignore_ascii_case(b"GLOBALROOT"))
+        [b'\\', b'\\', b'?', b'\\', ..] => {
+            let rest = raw.get(4..).unwrap_or_default();
+            let starts = |p: &str| {
+                rest.get(..p.len())
+                    .is_some_and(|r| r.eq_ignore_ascii_case(p))
+            };
+            let volume = starts("Volume{")
+                && rest
+                    .find('}')
+                    .is_some_and(|end| rest.as_bytes().get(end + 1) == Some(&b'\\'));
+            !(disk(rest) || starts("UNC\\") || volume)
         }
+        [b'\\', b'?', b'?', b'\\', ..] => true,
+        [x, y, b'.' | b'?', z, ..] if sep(x) && sep(y) && sep(z) => true,
+        [x, y, z, ..] if sep(x) && sep(y) && !sep(z) => raw.split(['\\', '/']).any(reserved_name),
+        _ if disk(raw) => raw.split(['\\', '/']).any(reserved_name),
         _ => false,
     }
+}
+
+/// A device name Windows reserves in a plain path (`CON`, `NUL.txt`, `com1 .pcap`, `AUX.`...).
+fn reserved_name(c: &str) -> bool {
+    let stem = c
+        .split('.')
+        .next()
+        .unwrap_or(c)
+        .trim_end_matches([' ', '.']);
+    let numbered = |p: &str| {
+        stem.chars().count() == 4
+            && stem.get(..3).is_some_and(|s| s.eq_ignore_ascii_case(p))
+            && stem
+                .chars()
+                .nth(3)
+                .is_some_and(|d| d.is_ascii_digit() || matches!(d, '¹' | '²' | '³'))
+    };
+    ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]
+        .iter()
+        .any(|r| stem.eq_ignore_ascii_case(r))
+        || numbered("COM")
+        || numbered("LPT")
 }
 
 /// Syntactic checks, then canonicalization (a missing path is a 404).
@@ -206,6 +240,11 @@ mod device_tests {
             r"\\?/x",
             r"\\?\GLOBALROOT\Device\Null",
             r"\\?\globalroot\x",
+            r"\\?\pipe\x",
+            r"\\?\NUL",
+            r"\\?\PhysicalDrive0",
+            r"C:\caps\COM1.pcap",
+            r"C:\caps\nul .txt",
         ] {
             assert!(is_device_path(raw), "{raw}");
         }
@@ -216,6 +255,8 @@ mod device_tests {
             r"\\?\UNC\server\share\x",
             r"\\?\Volume{0b1c}\x",
             "/captures/a.pcap",
+            "/captures/CON",
+            r"C:\caps\CONSOLE.pcap",
             r"\\",
             "",
         ] {

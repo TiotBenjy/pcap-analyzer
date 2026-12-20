@@ -29,9 +29,10 @@ pub enum WinPathKind {
     VerbatimDisk,
     /// `\\?\UNC\server\share\...`
     VerbatimUnc,
-    /// Another verbatim path (`\\?\Volume{...}\`).
-    VerbatimOther,
-    /// A device (`\\.\pipe\x`, `\\.\COM1`, `\??\...`, `\\?\GLOBALROOT\...`): never a capture.
+    /// A volume by its name: `\\?\Volume{...}\...`.
+    VerbatimVolume,
+    /// A device (`\\.\pipe\x`, `\\.\COM1`, `\??\...`, any other verbatim path such as
+    /// `\\?\pipe\x`, `\\?\NUL` or `\\?\GLOBALROOT\...`): never a capture.
     Device,
     /// Relative, rooted without drive (`\x`), or not a Windows path.
     Other,
@@ -49,18 +50,16 @@ pub fn windows_kind(text: &str) -> WinPathKind {
             if disk_prefix(rest) {
                 WinPathKind::VerbatimDisk
             } else if rest
-                .get(..10)
-                .is_some_and(|p| p.eq_ignore_ascii_case("GLOBALROOT"))
-            {
-                // The object namespace: devices.
-                WinPathKind::Device
-            } else if rest
                 .get(..4)
                 .is_some_and(|p| p.eq_ignore_ascii_case("UNC\\"))
             {
                 WinPathKind::VerbatimUnc
+            } else if volume_prefix(rest) {
+                WinPathKind::VerbatimVolume
             } else {
-                WinPathKind::VerbatimOther
+                // The object namespace (`GLOBALROOT`, `pipe`, `COM1`, `NUL`, `PhysicalDrive0`...):
+                // devices, never files of a capture.
+                WinPathKind::Device
             }
         }
         [b'\\', b'?', b'?', b'\\', ..] => WinPathKind::Device,
@@ -83,10 +82,48 @@ fn disk_prefix(text: &str) -> bool {
     matches!(b, [l, b':', s, ..] if l.is_ascii_alphabetic() && (*s == b'\\' || *s == b'/'))
 }
 
-/// True for a device path (`\\.\`, `//./`, `\??\`, `\\?\GLOBALROOT\`): an import, an append or a
-/// watch never reads one (opening a pipe or a port could block, and none is a capture file).
+/// `Volume{...}\` at the start of the text after a verbatim prefix.
+fn volume_prefix(text: &str) -> bool {
+    text.get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("Volume{"))
+        && text
+            .find('}')
+            .is_some_and(|end| text.as_bytes().get(end + 1) == Some(&b'\\'))
+}
+
+/// True for a device path (`\\.\`, `//./`, `\??\`, a verbatim path other than a drive, a share or a
+/// volume) or a plain path with a reserved device name (`C:\caps\COM1.pcap`, `\\srv\share\NUL`): an
+/// import, an append or a watch never reads one (opening a pipe or a port could block, and none
+/// is a capture file).
 pub fn is_device_path(text: &str) -> bool {
-    windows_kind(text) == WinPathKind::Device
+    match windows_kind(text) {
+        WinPathKind::Device => true,
+        WinPathKind::Disk | WinPathKind::Unc => text.split(['\\', '/']).any(reserved_name),
+        _ => false,
+    }
+}
+
+/// A device name Windows reserves in a plain path (`CON`, `NUL.txt`, `com1 .pcap`, `AUX.`...):
+/// with or without extension, case ignored, trailing spaces and dots ignored.
+fn reserved_name(c: &str) -> bool {
+    let stem = c
+        .split('.')
+        .next()
+        .unwrap_or(c)
+        .trim_end_matches([' ', '.']);
+    let numbered = |p: &str| {
+        stem.chars().count() == 4
+            && stem.get(..3).is_some_and(|s| s.eq_ignore_ascii_case(p))
+            && stem
+                .chars()
+                .nth(3)
+                .is_some_and(|d| d.is_ascii_digit() || matches!(d, '¹' | '²' | '³'))
+    };
+    RESERVED.iter().any(|r| stem.eq_ignore_ascii_case(r))
+        || numbered("COM")
+        || numbered("LPT")
+        || stem.eq_ignore_ascii_case("CONIN$")
+        || stem.eq_ignore_ascii_case("CONOUT$")
 }
 
 /// The plain form of a verbatim path, when it names the same file: `\\?\C:\x` gives `C:\x`,
@@ -131,20 +168,7 @@ fn plain_component(c: &str) -> bool {
     {
         return false;
     }
-    let stem = c.split('.').next().unwrap_or(c).trim_end();
-    let numbered = |p: &str| {
-        stem.len() == 4
-            && stem.get(..3).is_some_and(|s| s.eq_ignore_ascii_case(p))
-            && stem
-                .chars()
-                .nth(3)
-                .is_some_and(|d| d.is_ascii_digit() || matches!(d, '¹' | '²' | '³'))
-    };
-    !(RESERVED.iter().any(|r| stem.eq_ignore_ascii_case(r))
-        || numbered("COM")
-        || numbered("LPT")
-        || stem.eq_ignore_ascii_case("CONIN$")
-        || stem.eq_ignore_ascii_case("CONOUT$"))
+    !reserved_name(c)
 }
 
 /// The verbatim form of a drive or UNC path (`C:\x` gives `\\?\C:\x`, `\\server\share\x` gives
@@ -161,9 +185,10 @@ pub fn to_verbatim(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// True when the Windows path `path` is `root` or inside it, both canonical: their verbatim forms
-/// compared component by component, ASCII case ignored (Windows file names), separators doubled
-/// or trailing ignored.
+/// True when the Windows path `path` is `root` or inside it, both canonical (so with the case of
+/// the names on disk): their verbatim forms compared component by component, separators doubled
+/// or trailing ignored. Case is compared too, except for the drive letter, the `UNC` prefix, the
+/// server and the share, which a canonical form may write either way.
 pub fn windows_within(path: &str, root: &str) -> bool {
     let (path, root) = (to_verbatim(path), to_verbatim(root));
     let parts = |t: &str| -> Vec<String> {
@@ -173,11 +198,21 @@ pub fn windows_within(path: &str, root: &str) -> bool {
             .collect()
     };
     let (path, root) = (parts(&path), parts(&root));
+    // `?` then the drive, or `UNC`, the server and the share: names whose case does not name a
+    // different file.
+    let prefix = if root.get(1).is_some_and(|c| c.eq_ignore_ascii_case("UNC")) {
+        3
+    } else {
+        1
+    };
     path.len() >= root.len()
-        && path
-            .iter()
-            .zip(&root)
-            .all(|(p, r)| p.eq_ignore_ascii_case(r))
+        && path.iter().zip(&root).enumerate().all(|(i, (p, r))| {
+            if i <= prefix {
+                p.eq_ignore_ascii_case(r)
+            } else {
+                p == r
+            }
+        })
 }
 
 /// Canonical form of `path` (every link resolved), as shown and stored: on Windows without the
@@ -216,7 +251,15 @@ mod tests {
             (r"\\?\C:\captures", K::VerbatimDisk),
             (r"\\?\UNC\server\share\x", K::VerbatimUnc),
             (r"\\?\unc\server\share\x", K::VerbatimUnc),
-            (r"\\?\Volume{0b1c}\x", K::VerbatimOther),
+            (r"\\?\Volume{0b1c}\x", K::VerbatimVolume),
+            (r"\\?\volume{0b1c}\", K::VerbatimVolume),
+            (r"\\?\Volume{0b1c}", K::Device),
+            (r"\\?\pipe\x", K::Device),
+            (r"\\?\COM1", K::Device),
+            (r"\\?\NUL", K::Device),
+            (r"\\?\PhysicalDrive0", K::Device),
+            (r"\\?\CONIN$", K::Device),
+            (r"\\?\C:", K::Device),
             (r"\\?\GLOBALROOT\Device\x", K::Device),
             (r"\\.\pipe\capture", K::Device),
             (r"\\.\COM1", K::Device),
@@ -234,6 +277,38 @@ mod tests {
         }
         assert!(is_device_path(r"\\.\pipe\x"));
         assert!(!is_device_path(r"\\server\share"));
+    }
+
+    #[test]
+    fn reserved_names_of_plain_paths_are_devices() {
+        for text in [
+            r"C:\caps\COM1.pcap",
+            r"C:\caps\NUL.txt",
+            r"c:\caps\nul",
+            r"C:\caps\con\a.pcap",
+            r"C:\caps\AUX.",
+            r"C:\caps\PRN .pcap",
+            r"C:\caps\lpt9 ",
+            r"C:\caps\COM¹",
+            "C:/caps/CONOUT$",
+            r"\\srv\share\NUL",
+        ] {
+            assert!(is_device_path(text), "{text}");
+        }
+        for text in [
+            r"C:\caps\CONSOLE.pcap",
+            r"C:\caps\COM10",
+            r"C:\caps\nullable",
+            r"C:\caps\a.con",
+            // A verbatim path names the file itself: a file may be called `CON`.
+            r"\\?\C:\caps\CON",
+            r"\\?\UNC\srv\share\NUL.txt",
+            // Not a Windows path: any name.
+            "/captures/CON",
+            "/captures/nul.pcap",
+        ] {
+            assert!(!is_device_path(text), "{text}");
+        }
     }
 
     #[test]
@@ -281,7 +356,11 @@ mod tests {
             (r"C:\caps\a.pcap", r"C:\caps", true),
             (r"\\?\C:\caps\a.pcap", r"C:\caps", true),
             (r"C:\caps\a.pcap", r"\\?\C:\caps\", true),
-            (r"c:\CAPS\a.pcap", r"C:\caps", true),
+            (r"c:\caps\a.pcap", r"C:\caps", true),
+            (r"C:\CAPS\a.pcap", r"C:\caps", false),
+            (r"\\SRV\Share\caps\a", r"\\srv\share\caps", true),
+            (r"\\?\unc\srv\share\caps\a", r"\\srv\share\caps", true),
+            (r"\\srv\share\Caps\a", r"\\srv\share\caps", false),
             (r"C:\caps", r"C:\caps", true),
             (r"C:\capsule\a.pcap", r"C:\caps", false),
             (r"D:\caps\a.pcap", r"C:\caps", false),

@@ -295,7 +295,6 @@ describe('Sources view', () => {
       'Packets',
       'Size',
       'Format',
-      'Compression',
     ]);
 
     const anomalyTable = screen.getByRole('table', { name: 'Anomalies' });
@@ -317,15 +316,23 @@ describe('Sources view', () => {
     );
     renderApp('/sessions/01JC0FFEE0000000000000000A/sources');
     const chunkTable = await screen.findByRole('table', { name: 'Chunks of the session' });
-    const codecs = within(chunkTable)
+    const formats = within(chunkTable)
       .getAllByRole('row')
       .slice(1)
-      .map((r) => r.lastElementChild?.textContent);
-    expect(codecs).toEqual(['None', 'zstd', 'gzip', 'Unknown']);
+      .map((r) => {
+        const cell = r.lastElementChild?.firstElementChild;
+        return [cell?.textContent, cell?.getAttribute('title')];
+      });
+    expect(formats).toEqual([
+      ['pcapng', 'Compression: None'],
+      ['pcapng zstd', 'Compression: zstd'],
+      ['pcapng gzip', 'Compression: gzip'],
+      ['unknown', 'Compression: Unknown'],
+    ]);
     await i18n.changeLanguage('fr');
     try {
-      expect(await within(chunkTable).findByText('Aucune')).toBeInTheDocument();
-      expect(within(chunkTable).getByText('Inconnue')).toBeInTheDocument();
+      expect(await within(chunkTable).findByTitle('Compression : Aucune')).toBeInTheDocument();
+      expect(within(chunkTable).getByTitle('Compression : Inconnue')).toBeInTheDocument();
     } finally {
       await i18n.changeLanguage('en');
     }

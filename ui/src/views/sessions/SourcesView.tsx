@@ -167,7 +167,7 @@ function ChunkTable({ query, oneDay }: TableProps<ChunkInfo>) {
         meta: { card: 'title' },
         accessorFn: (c) => baseName(c.path),
         header: t('views.sources.col.name'),
-        size: 264,
+        size: 240,
         cell: ({ row }) => (
           <MiddleTruncate text={baseName(row.original.path)} title={row.original.path} className="font-mono text-meta" />
         ),
@@ -226,19 +226,15 @@ function ChunkTable({ query, oneDay }: TableProps<ChunkInfo>) {
         id: 'format',
         accessorFn: (c) => c.format,
         header: t('views.sources.col.format'),
-        size: 80,
-        cell: ({ row }) => <span className="font-mono text-meta">{row.original.format}</span>,
-      },
-      {
-        id: 'codec',
-        accessorFn: (c) => c.codec ?? 'unknown',
-        header: t('views.sources.col.codec'),
-        size: 112,
+        size: 104,
         cell: ({ row }) => {
+          // Codec detected from the content (ADR-059), shown after the format when compressed.
           const codec = row.original.codec;
+          const label = t(`views.sources.codec.${codec ?? 'unknown'}`);
           return (
-            <span className={codec === 'gzip' || codec === 'zstd' || codec === 'lz4' ? 'text-meta' : 'text-meta text-muted'}>
-              {t(`views.sources.codec.${codec ?? 'unknown'}`)}
+            <span className="text-meta" title={t('views.sources.codecTitle', { codec: label })}>
+              <span className="font-mono">{row.original.format}</span>
+              {codec !== null && codec !== 'none' && <span className="text-muted"> {label}</span>}
             </span>
           );
         },

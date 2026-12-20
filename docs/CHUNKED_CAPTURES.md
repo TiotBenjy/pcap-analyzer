@@ -20,8 +20,8 @@ chacune éventuellement suffixée `.gz`, `.zst` ou `.lz4` (insensible à la cass
 compression** sont déterminés par le **magic number**, jamais par l'extension : un `.pcap` compressé
 en zstd est lu, un `.pcap.zst` non compressé aussi. Le suffixe de compression ne sert qu'au nommage
 (motifs ci-dessous, copie compressée d'un fichier). Le codec détecté (`none`, `gzip`, `zstd`, `lz4`) est
-enregistré par chunk (`chunks.codec`, migration 3400, ADR-059) et affiché dans la colonne « Compression »
-de la vue Sources.
+enregistré par chunk (`chunks.codec`, migration 3400, ADR-059) et affiché après le format dans la vue
+Sources.
 
 Compression (`netsift_capture::reader`, ADR-029) : décompression en flux, mémoire bornée, progression
 sur les octets compressés lus. gzip multi-membres ; zstd (trames concaténées, trames ignorables,
@@ -95,8 +95,9 @@ petit fichier coupé avant son premier bloc complet est signalé illisible (`unr
 ## Ce que l'UI montre (vue Captures + en-tête de session)
 
 - Liste des chunks : n°, nom, taille, début, fin, durée, paquets, état (ok / tronqué / doublon / ignoré),
-  format et compression détectés par le contenu (« Aucune », gzip, zstd, LZ4, « Inconnue » pour un fichier
-  non reconnu ou un chunk compressé d'une session antérieure à la migration 3400 sans suffixe connu).
+  format suivi du codec détecté par le contenu quand le chunk est compressé (`pcapng zstd`) ; l'infobulle
+  donne la compression dans tous les cas (« Aucune », gzip, zstd, LZ4, « Inconnue » pour un fichier non
+  reconnu ou un chunk compressé d'une session antérieure à la migration 3400 sans suffixe connu).
 - Frise temporelle de couverture : un segment par chunk, trous et chevauchements mis en évidence.
 - Bandeau d'anomalies résumé (« 2 fichiers manquants dans la séquence, 1 trou de 43 s »), détail dépliable.
 - Horodatages qui reculent : chaque anomalie donne le recul (`précédent - courant`, « recule de 1,2 ms »), le résumé

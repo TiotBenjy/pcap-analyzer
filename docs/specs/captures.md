@@ -76,7 +76,7 @@ suivre l'import et vérifier la continuité des chunks.
 5. Détail de session (onglet « Sources » accessible depuis l'Overview) : frise de couverture des chunks
    (un segment par chunk, trous en hachures, chevauchements en surbrillance, trou d'un fichier manquant encadré en
    rouge sous son repère), tableau des chunks (n°, fichier, état, début, fin, durée, paquets, taille, format,
-   compression détectée par le contenu, `ChunkInfo.codec`, ADR-059), anomalies. Un long trou temporel (au moins 10 % de la session et huit
+   suivi du codec détecté par le contenu s'il est compressé, `ChunkInfo.codec`, ADR-059), anomalies. Un long trou temporel (au moins 10 % de la session et huit
    chunks de durée médiane) est raccourci sur l'axe à une largeur fixe, sa durée dans son infobulle, pour que les
    chunks autour gardent leur largeur.
 

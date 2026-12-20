@@ -2726,6 +2726,7 @@ acceptée : la remplacer par une nouvelle qui la référence.
     comme dans `lz4frame.c`) ; après une trame ignorable, seule une trame zstd ou LZ4 est acceptée ; la
     taille de contenu déclarée d'une trame zstd est comparée aux octets décodés même sans somme de contrôle.
 - Conséquences : le type `ChunkInfo` change (`codec` au lieu de `compressed`), le schéma gagne une colonne ;
-  la vue Sources a une colonne « Compression ». Une fusion de plus de 7 chunks zstd qui se chevauchent sort
+  la vue Sources affiche le codec après le format (colonne « Format », infobulle « Compression : … » ; une
+  colonne à part dépassait la largeur du tableau à 1280 px). Une fusion de plus de 7 chunks zstd qui se chevauchent sort
   des paquets hors ordre là où elle aurait pu consommer jusqu'à 2 Gio. Le rapport affiche encore « z »
   pour un chunk compressé, sans le codec.

@@ -41,9 +41,9 @@ export const sourcesEn = {
     duration: 'Duration',
     packets: 'Packets',
     format: 'Format',
-    codec: 'Compression',
     state: 'State',
   },
+  codecTitle: 'Compression: {{codec}}',
   codec: {
     none: 'None',
     gzip: 'gzip',
@@ -116,9 +116,9 @@ export const sourcesFr: typeof sourcesEn = {
     duration: 'Durée',
     packets: 'Paquets',
     format: 'Format',
-    codec: 'Compression',
     state: 'État',
   },
+  codecTitle: 'Compression : {{codec}}',
   codec: {
     none: 'Aucune',
     gzip: 'gzip',

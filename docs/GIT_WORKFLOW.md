@@ -128,7 +128,9 @@ les vérifications de la CI (`ci.yml`), dans l'ordre, arrêt à la première err
     dans `after`, sinon à la fin), jamais triée alphabétiquement ;
   - `docs/DECISIONS.md` : un ADR à la fin, numéro réservé par l'orchestrateur.
 - Résoudre un conflit sur un point d'assemblage : **garder les deux lignes**, chacune à sa place triée
-  (à la fin pour les étapes de fin d'import et les ADR), puis relancer le gate. Aucun autre arbitrage.
+  (à la fin pour les étapes de fin d'import), puis relancer le gate. Aucun autre arbitrage. Deux ADR ajoutés
+  à la fin de `docs/DECISIONS.md` par deux branches : garder les deux, **dans l'ordre de leurs numéros**
+  (réservés par l'orchestrateur), même si la branche du plus grand a fusionné la première.
 - Numéros réservés : plages de migrations par centaine (`0001-0099` au cœur ; le propriétaire d'une plage
   est le nom de sa première migration `NN00_<nom>.sql`, les suivantes s'appellent `<nom>_<quoi>`, test
   `ranges_have_one_owner`), rangs de démo, ordre de la barre latérale (pas de dix) et numéros d'ADR : quand
@@ -150,6 +152,17 @@ utilisation) : `wt.sh rm` / `merge --cleanup` suppriment le target du worktree r
 `./x.sh clean` ceux dont le chemin a disparu (clones jetables, worktrees supprimés à la main).
 `./x.sh dev` dans un worktree utilise des ports dérivés du nom si `NETSIFT_UI_PORT` n'est pas fixé
 (voir skill `dev-env`). `./x.sh shots` n'expose aucun port et peut tourner en parallèle.
+
+### Pièges connus
+
+- `./x.sh -C <worktree> check` exécute le `x.sh` **de la racine** (celui qu'on appelle) sur le worktree monté :
+  les scripts lancés dans le conteneur (`scripts/ct/*.sh`, dont le gate `check.sh`) sont ceux du worktree, mais
+  pas `x.sh` lui-même. Une branche qui modifie `x.sh` (ou la façon dont il lance le gate) le teste avec
+  `.worktrees/<branche>/x.sh check`.
+- UI : passer `t` (fonction de traduction) en paramètre d'un helper peut faire échouer `tsc` (« Type instantiation
+  is excessively deep », typage des clés i18n) ; passer plutôt les libellés déjà traduits.
+- Le scratchpad d'une session est partagé par l'orchestrateur et tous ses agents : chaque agent préfixe ses
+  fichiers par sa tâche (`<tâche>-check.log`, jamais `check.log`), sinon deux agents écrivent le même journal.
 
 ## Remote et CI
 

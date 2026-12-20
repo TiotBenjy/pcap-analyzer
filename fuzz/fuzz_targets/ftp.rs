@@ -40,6 +40,9 @@ fuzz_target!(|data: &[u8]| {
     drive(&mut analyzers, rest, &mut sink, || {
         assert!(budget.remaining() <= total, "more given back than taken");
     });
+    for b in [&budget, &controls, &data_flows] {
+        assert_eq!(b.surplus(), 0, "more given back than taken");
+    }
     assert_eq!(budget.remaining(), total, "retention budget not given back");
     assert_eq!(
         controls.remaining(),

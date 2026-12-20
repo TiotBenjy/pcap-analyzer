@@ -45,4 +45,5 @@ fuzz_target!(|data: &[u8]| {
         budget.total(),
         "transcript budget not given back"
     );
+    assert_eq!(budget.surplus(), 0, "more given back than taken");
 });

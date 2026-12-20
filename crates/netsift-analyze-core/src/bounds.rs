@@ -31,6 +31,9 @@ pub const fn shard_share(total: usize, shards: usize, min: usize) -> usize {
 pub struct SharedBudget {
     total: usize,
     remaining: AtomicUsize,
+    /// Units given back beyond [`Self::total`]: a bookkeeping error (a unit given back twice),
+    /// which may have let another shard exceed the bound before it was given back.
+    surplus: AtomicUsize,
 }
 
 impl SharedBudget {
@@ -38,6 +41,7 @@ impl SharedBudget {
         Self {
             total,
             remaining: AtomicUsize::new(total),
+            surplus: AtomicUsize::new(0),
         }
     }
 
@@ -69,15 +73,31 @@ impl SharedBudget {
         }
     }
 
-    /// Gives `n` units back. Never above [`Self::total`] (a unit given back twice is lost, not
-    /// created).
+    /// Gives `n` units back. Never above [`Self::total`]: what would go beyond it is a
+    /// bookkeeping error (a unit given back twice), counted in [`Self::surplus`] for the tests and
+    /// the fuzz targets, and a failed assertion in debug builds.
     pub fn give_back(&self, n: usize) {
         let total = self.total;
-        let _ = self
+        let before = self
             .remaining
             .try_update(Ordering::AcqRel, Ordering::Acquire, |r| {
                 Some(r.saturating_add(n).min(total))
-            });
+            })
+            .unwrap_or_else(|r| r);
+        let surplus = before.saturating_add(n).saturating_sub(total);
+        if surplus > 0 {
+            self.surplus.fetch_add(surplus, Ordering::AcqRel);
+        }
+        debug_assert!(
+            surplus == 0,
+            "{surplus} units given back beyond the total of a shared budget"
+        );
+    }
+
+    /// Units given back beyond [`Self::total`] since the budget was created: 0 unless some
+    /// holder gave units back twice.
+    pub fn surplus(&self) -> usize {
+        self.surplus.load(Ordering::Acquire)
     }
 
     /// Units still available.
@@ -188,9 +208,32 @@ mod tests {
         assert_eq!(b.take_up_to(1), 0);
         assert_eq!(b.take_up_to(0), 0);
         b.give_back(4);
-        b.give_back(100);
-        assert_eq!(b.remaining(), 10, "never above the total");
+        b.give_back(6);
+        assert_eq!(b.remaining(), 10);
+        assert_eq!(b.surplus(), 0);
         assert_eq!(b.total(), 10);
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "given back beyond the total")]
+    fn a_unit_given_back_twice_fails_in_debug_builds() {
+        let b = SharedBudget::shared(100);
+        assert!(b.take(50));
+        b.give_back(30);
+        b.give_back(30);
+    }
+
+    #[test]
+    fn a_unit_given_back_twice_is_counted_and_never_raises_the_total() {
+        let b = SharedBudget::shared(100);
+        assert!(b.take(50));
+        b.give_back(30);
+        // What a debug build asserts, a release build counts, and keeps the bound.
+        let twice = std::panic::catch_unwind(|| b.give_back(30));
+        assert_eq!(twice.is_err(), cfg!(debug_assertions));
+        assert_eq!(b.remaining(), 100, "never above the total");
+        assert_eq!(b.surplus(), 10);
     }
 
     #[test]

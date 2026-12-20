@@ -53,6 +53,8 @@ defineShots({
       await page.getByRole('button', { name: filled(D.views.captures.progress, { name: 'office-ring-buffer' }) }).click();
       const dialog = page.getByRole('dialog', { name: D.views.import.titleProgress });
       await expect(dialog).toBeVisible();
+      // Ready: focus moved inside, which happens with the keyboard handler (Escape) in place.
+      await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
       await page.keyboard.press('Escape');
       await expect(dialog).toBeHidden();
       await page.goBack();

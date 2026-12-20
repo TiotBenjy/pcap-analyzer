@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { type ReactNode, useEffect, useId, useRef } from 'react';
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/cn';
@@ -48,7 +48,10 @@ export function Dialog({ open, onClose, title, description, children, footer, si
     onCloseRef.current = onClose;
   }, [onClose]);
 
-  useEffect(() => {
+  // Layout effect: focus and keyboard handling are in place before the dialog is painted. A passive
+  // effect may run after the paint when the dialog appears outside a discrete event (a lazily
+  // loaded wizard): an Escape pressed meanwhile was lost.
+  useLayoutEffect(() => {
     if (!open) return undefined;
     const token = {};
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;

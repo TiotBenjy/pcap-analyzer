@@ -617,7 +617,7 @@ fn a_password_then_a_command_before_the_answer_masks_the_password() {
 fn code_and_foreign_password_prompts_are_secret() {
     // Line mode, no echo negotiated: only the prompt tells that the line is secret (P7.1).
     for (prompt, secret) in [
-        ("Code : ", "code-fixture-4821"),
+        ("Verification code: ", "code-fixture-4821"),
         ("Has\u{142}o: ", "haslo-fixture"),
         ("PIN: ", "pin-fixture-0000"),
     ] {

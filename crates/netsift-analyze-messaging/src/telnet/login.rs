@@ -97,8 +97,23 @@ const PASSWORD_WORDS: [&str; 20] = [
     "пароль",
 ];
 /// Short words of a secret prompt, recognized only as a whole word before the colon (`PIN:`,
-/// `Code :`, `Enter OTP:`), never inside another word (`barcode:`, `spin:`).
-const SECRET_CODE_WORDS: [&str; 4] = ["pin", "code", "otp", "token"];
+/// `Enter OTP:`, `Verification code:`), never inside another word (`barcode:`, `spin:`). `code`
+/// alone is not one (`Country code:`, `Zip code:`): only the phrases that name a secret code.
+const SECRET_CODE_WORDS: [&str; 13] = [
+    "pin",
+    "otp",
+    "token",
+    "access code",
+    "auth code",
+    "authentication code",
+    "authorization code",
+    "one-time code",
+    "security code",
+    "verification code",
+    "code secret",
+    "code d'accès",
+    "code de vérification",
+];
 /// Words of a server line that rejects a login (lower case).
 const REJECTED: [&str; 6] = [
     "incorrect",
@@ -480,13 +495,19 @@ mod tests {
         assert_eq!(prompt("Пароль: ".as_bytes()), Prompt::Password);
         assert_eq!(prompt(b"Enter passphrase for key:"), Prompt::Password);
         assert_eq!(prompt(b"PIN:"), Prompt::Password);
-        assert_eq!(prompt(b"Code : "), Prompt::Password);
+        assert_eq!(prompt(b"Verification code : "), Prompt::Password);
+        assert_eq!(prompt(b"Enter one-time code:"), Prompt::Password);
+        assert_eq!(prompt("Code d'accès :".as_bytes()), Prompt::Password);
         assert_eq!(prompt(b"Enter OTP:"), Prompt::Password);
         assert_eq!(prompt(b"Access token:"), Prompt::Password);
         // Only a whole word before a colon.
         assert_eq!(prompt(b"spin:"), Prompt::Other);
         assert_eq!(prompt(b"barcode:"), Prompt::Other);
         assert_eq!(prompt(b"PIN code reset"), Prompt::Other);
+        // `code` alone names no secret.
+        assert_eq!(prompt(b"Code : "), Prompt::Other);
+        assert_eq!(prompt(b"Enter country code:"), Prompt::Other);
+        assert_eq!(prompt(b"Zip code:"), Prompt::Other);
         // A user word without colon is no prompt (`last login`...).
         assert_eq!(prompt(b"Welcome user"), Prompt::Other);
         assert_eq!(prompt(b"password policy changed today"), Prompt::Other);

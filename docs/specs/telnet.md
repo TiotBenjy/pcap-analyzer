@@ -82,8 +82,12 @@ Connexions TCP dont le port serveur (ou client, pour une connexion prise en cour
     `passwort`, `kennwort`, `contraseña`, `senha`, `wachtwoord`, `passphrase`, `pass phrase`, `parola`,
     `lösenord`, `passord`, `adgangskode`, `salasana`, `hasło`, `heslo`, `şifre` ou `пароль` (suivi ou non
     de `:` ou `?`), ou contient l'un d'eux et se termine par `:` (`Password for jdoe:`, `Enter password`,
-    `Mot de passe :`), ou se termine par `:` précédé du mot entier `pin`, `code`, `otp` ou `token`
-    (`PIN:`, `Code :`, `Enter OTP:`, jamais `barcode:`) ; langues et mots courts ajoutés par P7.1 ;
+    `Mot de passe :`), ou se termine par `:` précédé du mot entier `pin`, `otp` ou `token`, ou d'une
+    expression qui nomme un code secret (`access code`, `auth code`, `authentication code`,
+    `authorization code`, `one-time code`, `security code`, `verification code`, `code secret`,
+    `code d'accès`, `code de vérification`) : `PIN:`, `Enter OTP:`, `Verification code:`, jamais
+    `barcode:` ; `code` seul n'en est pas une (`Country code:`, `Zip code:`) ; langues et mots courts
+    ajoutés par P7.1 ;
 - écho absent : une ligne tapée touche par touche (au moins deux segments), sans qu'aucun caractère ne
   revienne en écho ni que le serveur n'envoie quoi que ce soit pendant la frappe, alors qu'il a annoncé
   `WILL ECHO`, est suspecte. La décision attend la première réponse du serveur après la fin de ligne :

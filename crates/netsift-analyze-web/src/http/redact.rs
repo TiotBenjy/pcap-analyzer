@@ -5,7 +5,7 @@
 //! password of the authority, sensitive parameters of the path (`;name=value`), of the query and of
 //! the fragment. Here it applies to the request target, to the URI headers (`Referer`,
 //! `Location`, `Content-Location`), to any other header whose value holds a URI or a query
-//! (`?`, `#` or `://`: `Refresh`, `Link`, `X-Original-URL`, `Destination`...), cookies and
+//! (`?`, `#`, `//` or `sip:`: `Refresh`, `Link`, `X-Original-URL`, `Destination`...), cookies and
 //! authorization headers excepted, and to the preview of an `application/x-www-form-urlencoded`
 //! request body.
 //!
@@ -15,7 +15,9 @@
 
 use std::borrow::Cow;
 
-pub use netsift_analyze_core::credential::uri::{MASK, is_sensitive_param, mask_params, mask_uri};
+pub use netsift_analyze_core::credential::uri::{
+    MASK, is_sensitive_param, mask_header_uri, mask_params, mask_uri,
+};
 
 use super::HttpHeader;
 
@@ -32,16 +34,18 @@ const OPAQUE_HEADERS: &[&str] = &[
 ];
 
 /// Masks the URIs of the headers in place: those of [`URI_HEADERS`], and of any other header,
-/// [`OPAQUE_HEADERS`] excepted, whose value holds `?`, `#` or `://`.
+/// [`OPAQUE_HEADERS`] excepted, whose value holds `?`, `#`, `//` or `sip:`.
 pub fn mask_headers(headers: &mut [HttpHeader]) {
     for h in headers {
         let uri_header = URI_HEADERS.iter().any(|n| h.name.eq_ignore_ascii_case(n));
         let opaque = OPAQUE_HEADERS
             .iter()
             .any(|n| h.name.eq_ignore_ascii_case(n));
-        let holds_uri = h.value.contains(['?', '#']) || h.value.contains("://");
+        let holds_uri = h.value.contains(['?', '#'])
+            || h.value.contains("//")
+            || h.value.to_ascii_lowercase().contains("sip:");
         if (uri_header || (!opaque && holds_uri))
-            && let Cow::Owned(masked) = mask_uri(&h.value)
+            && let Cow::Owned(masked) = mask_header_uri(&h.value)
         {
             h.value = masked;
         }

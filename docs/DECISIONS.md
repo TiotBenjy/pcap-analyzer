@@ -2716,8 +2716,10 @@ acceptée : la remplacer par une nouvelle qui la référence.
   - **le nom reste visible, la valeur devient `<masked>`** (même marqueur que SIP) : `?user=bob&password=<masked>`
     garde la forme de la requête pour l'analyse. Le masquage des URI est dans le socle
     (`netsift_analyze_core::credential::uri`), partagé par HTTP et MQTT : mot de passe de l'autorité, paramètres
-    sensibles du chemin (`;nom=valeur`), de la query et du fragment (séparés par `&` ou `;`), liste de noms
-    comparés sans casse après décodage (`docs/specs/http.md`). HTTP : cible de la requête, `Referer`,
+    sensibles du chemin (`;nom=valeur`), de la query et du fragment (`;` repère une paire, mais une valeur
+    sensible court jusqu'au prochain `&` ou `#` : masquer trop est sûr), liste de noms comparés après décodage,
+    découpés en mots (`docs/specs/http.md`). L'UI masque à l'affichage les en-têtes nommés selon la même règle
+    (`ui/src/lib/secretNames.ts`). HTTP : cible de la requête, `Referer`,
     `Location`, `Content-Location` et tout en-tête dont la valeur contient une URI ou une query, aperçu d'un
     corps `application/x-www-form-urlencoded`. MQTT : chemin de la requête WebSocket, paramètres après le `?`
     d'un nom d'utilisateur (autorisateur personnalisé AWS IoT). Les en-têtes `Authorization`,

@@ -45,6 +45,13 @@ fn sensitive_names() {
         "wachtwoord",
         "Passwort",
         "%D0%BF%D0%B0%D1%80%D0%BE%D0%BB%D1%8C",
+        "userPwd",
+        "loginPwd",
+        "adminPass",
+        "mypass",
+        "pswd",
+        "otp",
+        "user_otp2",
     ] {
         assert!(is_sensitive_param(n), "{n}");
     }
@@ -68,9 +75,60 @@ fn sensitive_names() {
         "country_code",
         "zipcode",
         "sort_key",
+        "Passenger",
+        "overpass",
+        "encompass",
+        "hotpot",
     ] {
         assert!(!is_sensitive_param(n), "{n}");
     }
+    // Passwords only: a token is a secret, not a password.
+    for n in [
+        "userPwd",
+        "adminPass",
+        "mypass",
+        "pswd",
+        "Kennwort",
+        "pass_1",
+    ] {
+        assert!(is_password_name(n), "{n}");
+    }
+    for n in ["token", "api_key", "bypass", "passenger", "compass", "user"] {
+        assert!(!is_password_name(n), "{n}");
+    }
+}
+
+#[test]
+fn a_sensitive_value_runs_to_the_next_ampersand() {
+    // `;`, blanks and quotes of a password are masked with it, in a body as in a target.
+    for (body, masked) in [
+        ("user=bob&password=ab;cd", "user=bob&password=<masked>"),
+        (
+            "user=bob&password=a b&x=1",
+            "user=bob&password=<masked>&x=1",
+        ),
+        ("pwd=a\"b&x=1", "pwd=<masked>&x=1"),
+        (
+            "user=bob&password=p@ss;w0rd \"x",
+            "user=bob&password=<masked>",
+        ),
+    ] {
+        assert_eq!(mask_params(body), masked, "{body}");
+        let target = format!("/login?{body}");
+        assert_eq!(mask_uri(&target), format!("/login?{masked}"), "{target}");
+    }
+    assert_eq!(
+        mask_uri("/login?password=ab;cd&x=1"),
+        "/login?password=<masked>&x=1"
+    );
+    assert_eq!(mask_uri("/login?pwd=a\"b"), "/login?pwd=<masked>");
+    // A query value stops at the fragment.
+    assert_eq!(mask_uri("/a?pwd=x#frag"), "/a?pwd=<masked>#frag");
+    // A header value stops before the text around its URI.
+    assert_eq!(
+        mask_header_uri("<https://h/a?token=x>; rel=next"),
+        "<https://h/a?token=<masked>>; rel=next"
+    );
 }
 
 #[test]
@@ -175,14 +233,51 @@ fn authority_passwords_are_masked() {
 }
 
 #[test]
-fn values_end_before_text_around_a_uri() {
+fn values_end_before_text_around_a_uri_in_a_header() {
     assert_eq!(
-        mask_uri("<https://h.test/a?token=abc>; rel=next"),
+        mask_header_uri("<https://h.test/a?token=abc>; rel=next"),
         "<https://h.test/a?token=<masked>>; rel=next"
     );
     assert_eq!(
-        mask_uri("0; url=/cb?token=abc"),
+        mask_header_uri("0; url=/cb?token=abc"),
         "0; url=/cb?token=<masked>"
+    );
+    // Every URI of a header value, with or without scheme, `sip:` too.
+    assert_eq!(
+        mask_header_uri("http://a:p1@h1/x http://b:p2@h2/y"),
+        "http://a:<masked>@h1/x http://b:<masked>@h2/y"
+    );
+    assert_eq!(mask_header_uri("//u:p@h/a"), "//u:<masked>@h/a");
+    assert_eq!(
+        mask_header_uri("<sip:alice:pw@pbx>;expires=60"),
+        "<sip:alice:<masked>@pbx>;expires=60"
+    );
+}
+
+#[test]
+fn every_authority_password_is_masked() {
+    // A URI in the query of another.
+    assert_eq!(
+        mask_uri("/r?url=http://u:pw@h.test/a&x=1"),
+        "/r?url=http://u:<masked>@h.test/a&x=1"
+    );
+    // A password holding `?` or `#`, but not a `@` of the query.
+    assert_eq!(
+        mask_uri("http://u:pa?ss@h.test/"),
+        "http://u:<masked>@h.test/"
+    );
+    assert_eq!(
+        mask_uri("http://u:pa#ss@h.test/"),
+        "http://u:<masked>@h.test/"
+    );
+    assert_eq!(
+        mask_uri("http://h.test:80/a?e=u@x"),
+        "http://h.test:80/a?e=u@x"
+    );
+    // A password holding `/`.
+    assert_eq!(
+        mask_uri("http://u:pa/ss@h.test/"),
+        "http://u:<masked>@h.test/"
     );
 }
 

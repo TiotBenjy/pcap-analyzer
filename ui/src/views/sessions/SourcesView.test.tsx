@@ -142,6 +142,63 @@ describe('coverageScale', () => {
     for (let i = 1; i < xs.length; i++) expect((xs[i] ?? 0) - (xs[i - 1] ?? 0)).toBeGreaterThanOrEqual(90);
   });
 
+  it('keeps chunks of no duration across a long gap at both ends of the axis', () => {
+    // Two one-packet files an hour apart: nothing to draw to scale besides the gap.
+    const [a, b] = chunks(2, [], 1, HOUR);
+    if (a === undefined || b === undefined) throw new Error('fixture');
+    const list = [
+      { ...a, last_ts_us: a.first_ts_us },
+      { ...b, last_ts_us: b.first_ts_us },
+    ];
+    const c = buildCoverage(list, [anomaly('time_gap', 1, { previous: 0, gap_us: HOUR + 60_000_000 })]);
+    if (c === null) throw new Error('coverage');
+    expect(c.gaps).toHaveLength(1);
+    const scale = coverageScale(c, OPTIONS);
+    expect(scale.pieces.every((p) => !p.broken)).toBe(true);
+    expect(scale.x(c.start)).toBe(8);
+    expect(scale.x(c.end)).toBeCloseTo(scale.width - 8, 6);
+    expect(scale.ticks.values.length).toBeGreaterThan(1);
+  });
+
+  it('draws a session of one chunk across the whole axis', () => {
+    const c = buildCoverage(chunks(1), []);
+    if (c === null) throw new Error('coverage');
+    const scale = coverageScale(c, OPTIONS);
+    expect(scale.width).toBe(360);
+    expect(scale.pieces).toHaveLength(1);
+    expect(scale.x(c.start)).toBe(8);
+    expect(scale.x(c.end)).toBeCloseTo(352, 6);
+  });
+
+  it('keeps a long gap to scale when another chunk runs through it', () => {
+    // 20 one-minute chunks, a 3 h stop after the 10th, and a long chunk of another interface
+    // that covers the stop.
+    const list = chunks(20, [], 10, 3 * HOUR);
+    const before = list[9];
+    const after = list[10];
+    if (before === undefined || after === undefined) throw new Error('fixture');
+    const long = { ...before, id: 99, seq: 99, first_ts_us: before.first_ts_us, last_ts_us: (after.first_ts_us ?? 0) + 1_000_000 };
+    const c = buildCoverage([...list, long], [anomaly('time_gap', 10, { previous: 9, gap_us: 3 * HOUR + 1_000_000 })]);
+    if (c === null) throw new Error('coverage');
+    expect(c.gaps).toHaveLength(1);
+    expect(c.lanes).toBe(2);
+    const scale = coverageScale(c, OPTIONS);
+    expect(scale.pieces.every((p) => !p.broken)).toBe(true);
+    expect(scale.x(c.end)).toBeCloseTo(scale.width - 8, 6);
+  });
+
+  it('caps the ticks by the width of the drawing, not by a fixed count', () => {
+    // 600 one-minute chunks: the drawing is far wider than the container.
+    const c = buildCoverage(chunks(600), []);
+    if (c === null) throw new Error('coverage');
+    const scale = coverageScale(c, { ...OPTIONS, tickSpacing: 20 });
+    expect(scale.width).toBeGreaterThan(3000);
+    expect(scale.ticks.values.length).toBeGreaterThan(100);
+    // Ticks run to the end of the axis.
+    const last = scale.ticks.values.at(-1) ?? 0;
+    expect(scale.width - 8 - scale.x(last)).toBeLessThan(40);
+  });
+
   it('outlines the hole of a missing file between its neighbours', () => {
     const c = buildCoverage(CHUNKS, ANOMALIES);
     const hole = c?.missing[0];

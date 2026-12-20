@@ -188,9 +188,12 @@ export function CoverageTimeline({ coverage, detailsId }: CoverageTimelineProps)
             {coverage.missing.map((m, i) => {
               const mx = Math.min(Math.max(x(m.at), PAD), width - PAD);
               const range = m.first === m.last ? `#${m.first}` : `#${m.first}-${m.last}`;
-              // The hole of the file: at least MIN_HOLE_PX wide, centered on the marker.
-              const hw = Math.max(MIN_HOLE_PX, x(m.end) - x(m.start));
-              const hx = Math.min(Math.max(mx - hw / 2, 0), width - hw);
+              // The hole of the file spans its neighbours' bounds; a hole narrower than MIN_HOLE_PX
+              // is widened around its middle so that it stays visible.
+              const x0 = x(m.start);
+              const x1 = x(m.end);
+              const hw = Math.max(MIN_HOLE_PX, x1 - x0);
+              const hx = Math.min(Math.max(x1 - x0 >= MIN_HOLE_PX ? x0 : (x0 + x1 - hw) / 2, 0), width - hw);
               return (
                 <g key={`missing-${i}`} data-testid="coverage-missing" className="stroke-danger fill-danger">
                   <title>{t('views.sources.missingTitle', { range })}</title>

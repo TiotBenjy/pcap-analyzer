@@ -199,11 +199,11 @@ function tickStep(usPerPx: number, minSpacing: number): number {
   return TICK_STEPS_US.find((s) => s / usPerPx >= minSpacing) ?? Math.ceil((minSpacing * usPerPx) / week) * week;
 }
 
-/** Multiples of `step` in local time inside `[start, end]` (at most 100). */
-function roundTimes(start: number, end: number, step: number, tzOffsetMin: number): number[] {
+/** Multiples of `step` in local time inside `[start, end]` (at most `max`). */
+function roundTimes(start: number, end: number, step: number, tzOffsetMin: number, max = 100): number[] {
   const offset = tzOffsetMin * 60 * SECOND;
   const values: number[] = [];
-  for (let v = Math.ceil((start - offset) / step) * step + offset; v <= end && values.length < 100; v += step) {
+  for (let v = Math.ceil((start - offset) / step) * step + offset; v <= end && values.length < max; v += step) {
     values.push(v);
   }
   return values;
@@ -262,7 +262,7 @@ function median(values: readonly number[]): number {
 export function coverageScale(coverage: Coverage, o: ScaleOptions): CoverageScale {
   const span = Math.max(1, coverage.end - coverage.start);
   const typical = Math.max(1_000_000, median(coverage.segments.map((s) => s.end - s.start)));
-  const breaks = coverage.gaps
+  const candidates = coverage.gaps
     .filter(
       (g) =>
         g.end - g.start >= Math.max(BREAK_SHARE * span, BREAK_CHUNKS * typical) &&
@@ -276,6 +276,11 @@ export function coverageScale(coverage: Coverage, o: ScaleOptions): CoverageScal
       else acc.push({ start: g.start, end: g.end });
       return acc;
     }, []);
+  // Breaks only shorten the axis around stretches drawn to scale: when the chunks last (almost)
+  // nothing, as one-packet files do, they would leave no time to scale and the drawing would
+  // collapse into its breaks. The whole axis then stays linear.
+  const remaining = span - candidates.reduce((n, b) => n + (b.end - b.start), 0);
+  const breaks = remaining * 1000 >= span ? candidates : [];
   const linear = Math.max(1, span - breaks.reduce((n, b) => n + (b.end - b.start), 0));
   const fixed = 2 * o.pad + breaks.length * o.breakPx;
   const wanted = Math.min((linear / typical) * o.minChunkPx, coverage.segments.length * o.minChunkPx * 4);
@@ -318,7 +323,9 @@ export function coverageScale(coverage: Coverage, o: ScaleOptions): CoverageScal
   let lastX = -Infinity;
   for (const p of pieces) {
     if (p.broken) continue;
-    for (const v of roundTimes(p.start, p.end, step, tz)) {
+    // A piece cannot hold more ticks than spacings in its width: the drawing may be very wide.
+    const room = Math.ceil((p.x1 - p.x0) / (o.tickSpacing / 2)) + 1;
+    for (const v of roundTimes(p.start, p.end, step, tz, room)) {
       const vx = toX(v);
       if (vx - lastX < o.tickSpacing / 2) continue;
       values.push(v);

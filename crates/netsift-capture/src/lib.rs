@@ -17,6 +17,7 @@
 )]
 
 pub mod chunkset;
+pub mod path;
 pub mod reader;
 pub mod source;
 pub mod writer;

@@ -610,6 +610,7 @@ fn target_path(raw: &str) -> Result<PathBuf, ApiError> {
     if raw.len() > MAX_PATH_LEN
         || !path.is_absolute()
         || path.components().any(|c| c == Component::ParentDir)
+        || netsift_api_core::fs::is_device_path(raw)
     {
         return Err(invalid("The destination must be an absolute path"));
     }

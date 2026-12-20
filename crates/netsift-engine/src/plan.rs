@@ -85,7 +85,7 @@ pub fn plan_input(path: &Path, recursive: bool) -> Result<InputPlan, EngineError
         path: path.to_path_buf(),
         source,
     };
-    let root = std::fs::canonicalize(path).map_err(|e| {
+    let root = netsift_capture::path::canonicalize(path).map_err(|e| {
         input_err(chunkset::ChunkSetError::Io {
             path: path.to_path_buf(),
             source: e,
@@ -109,7 +109,7 @@ pub fn plan_input(path: &Path, recursive: bool) -> Result<InputPlan, EngineError
 /// first packet), the others are never opened. Used by the folder watch (ADR-041), which must not
 /// read a file the capture tool may still be writing.
 pub fn plan_files(root: &Path, files: &[PathBuf]) -> Result<InputPlan, EngineError> {
-    let root = std::fs::canonicalize(root).map_err(|e| EngineError::Input {
+    let root = netsift_capture::path::canonicalize(root).map_err(|e| EngineError::Input {
         path: root.to_path_buf(),
         source: chunkset::ChunkSetError::Io {
             path: root.to_path_buf(),

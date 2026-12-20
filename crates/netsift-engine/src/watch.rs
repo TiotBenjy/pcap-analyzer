@@ -349,7 +349,7 @@ pub fn list_folder(folder: &Path, max_files: usize) -> Result<Vec<ListedFile>, W
             reason: "not a folder".to_owned(),
         });
     }
-    let root = fs::canonicalize(folder).map_err(unavailable)?;
+    let root = netsift_capture::path::canonicalize(folder).map_err(unavailable)?;
     let mut out = Vec::new();
     let mut walked = 0usize;
     for item in fs::read_dir(folder).map_err(unavailable)? {
@@ -837,8 +837,10 @@ impl Watch<'_> {
         status: &mut WatchStatus,
         observer: &mut dyn WatchObserver,
     ) -> Result<(), WatchError> {
-        let folder = fs::canonicalize(self.folder).map_err(|e| WatchError::FolderUnavailable {
-            reason: e.kind().to_string(),
+        let folder = netsift_capture::path::canonicalize(self.folder).map_err(|e| {
+            WatchError::FolderUnavailable {
+                reason: e.kind().to_string(),
+            }
         })?;
         let mut memory = Memory {
             known: session_files(self.catalog, self.session)?,

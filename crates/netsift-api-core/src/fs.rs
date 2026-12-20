@@ -1,8 +1,10 @@
 //! Path policy (allowed roots) and the dev web mode folder browser (`GET /fs/browse`).
 //!
-//! Every path received from the client is absolute, free of `..` components, and
-//! canonicalized (symbolic links resolved) before being compared with the canonical roots, so
-//! that neither `..` nor a link pointing outside a root can escape it.
+//! Every path received from the client is absolute, free of `..` components, not a Windows
+//! device path ([`is_device_path`]), and canonicalized (symbolic links resolved) before being
+//! compared with the canonical roots, so that neither `..` nor a link pointing outside a root can
+//! escape it. UNC shares (`\\server\share\...`) and verbatim paths are accepted on Windows;
+//! both sides of the comparison are canonical, so in the same (verbatim) form.
 
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -47,10 +49,33 @@ fn within(path: &Path, roots: &[PathBuf]) -> bool {
     roots.iter().any(|r| path.starts_with(r))
 }
 
+/// True for a Windows device path (`\\.\pipe\x`, `//./COM1`, `\??\...`, `\\?\GLOBALROOT\...`):
+/// never a capture, and opening one could block. Same rule as
+/// `netsift_capture::path::is_device_path` (this crate does not depend on it). Checked on the
+/// text on every platform: such a path is never absolute elsewhere anyway.
+pub fn is_device_path(raw: &str) -> bool {
+    let b = raw.as_bytes();
+    let sep = |c: &u8| *c == b'\\' || *c == b'/';
+    match b {
+        [b'\\', b'?', b'?', b'\\', ..] => true,
+        [x, y, b'.' | b'?', z, ..] if sep(x) && sep(y) && sep(z) => {
+            // `\\?\` is the verbatim prefix (drive, UNC, volume): a device only through the
+            // object namespace.
+            !b.starts_with(b"\\\\?\\")
+                || b.get(4..14)
+                    .is_some_and(|r| r.eq_ignore_ascii_case(b"GLOBALROOT"))
+        }
+        _ => false,
+    }
+}
+
 /// Syntactic checks, then canonicalization (a missing path is a 404).
 fn canonical_input(raw: &str) -> Result<PathBuf, ApiError> {
     if raw.is_empty() || raw.len() > MAX_PATH_LEN || raw.contains('\0') {
         return Err(ApiError::BadRequest("invalid path".to_owned()));
+    }
+    if is_device_path(raw) {
+        return Err(ApiError::BadRequest("a device is not a capture".to_owned()));
     }
     let path = Path::new(raw);
     if !path.is_absolute() {
@@ -165,4 +190,36 @@ pub fn list_dir(roots: &[PathBuf], raw: Option<&str>) -> Result<BrowseResponse, 
         roots: roots.iter().map(|r| text(r)).collect(),
         entries,
     })
+}
+
+#[cfg(test)]
+mod device_tests {
+    use super::is_device_path;
+
+    #[test]
+    fn device_paths_are_recognized() {
+        for raw in [
+            r"\\.\pipe\capture",
+            r"\\.\COM1",
+            "//./pipe/x",
+            r"\??\C:\x",
+            r"\\?/x",
+            r"\\?\GLOBALROOT\Device\Null",
+            r"\\?\globalroot\x",
+        ] {
+            assert!(is_device_path(raw), "{raw}");
+        }
+        for raw in [
+            r"C:\captures",
+            r"\\server\share\captures",
+            r"\\?\C:\captures",
+            r"\\?\UNC\server\share\x",
+            r"\\?\Volume{0b1c}\x",
+            "/captures/a.pcap",
+            r"\\",
+            "",
+        ] {
+            assert!(!is_device_path(raw), "{raw}");
+        }
+    }
 }

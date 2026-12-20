@@ -120,6 +120,9 @@ impl Session {
                     // Checkpoint the WAL every 128 MiB instead of 8 MiB: a page modified by
                     // several transactions is copied back to the database file once.
                     conn.pragma_update(None, "wal_autocheckpoint", 16_384)?;
+                    // And shrink it back to that size once checkpointed: a large transaction
+                    // (an end-of-import step) does not leave a WAL file of its size (P7.6).
+                    conn.pragma_update(None, "journal_size_limit", 128 * 1024 * 1024)?;
                 }
                 migrate_session(&mut conn, &SESSION_SCHEMA)?;
                 if mode == OpenMode::Import {

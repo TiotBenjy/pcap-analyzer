@@ -1640,7 +1640,8 @@ async fn watch_requests_are_checked() {
 
 /// Cost of `GET /sessions?limit=1000` (P7.2, `docs/PERFORMANCE.md`): every summary opens its
 /// session database. 1000 sessions created empty and marked ready (about 3 GiB in the temporary
-/// directory); the first listing runs their end-of-import steps, the next ones only read.
+/// directory); the first listing runs their end-of-import steps, the second reads their figures
+/// again (their files changed), the next ones find them in the cache (P7.6).
 /// `./x.sh test -p netsift-api sessions_list_cost --run-ignored only --no-capture`
 #[tokio::test]
 #[ignore = "measurement"]
@@ -1656,7 +1657,7 @@ async fn sessions_list_cost() {
     }
     let bytes: u64 = walk_size(&env.tmp.path().join("data"));
     eprintln!("{n} sessions, {} MiB on disk", bytes >> 20);
-    for pass in ["first (steps run)", "second", "third"] {
+    for pass in ["first (steps run)", "second", "third", "fourth"] {
         let t = std::time::Instant::now();
         let (status, json) = env
             .call("GET", "/api/v1/sessions?limit=1000", &Value::Null)

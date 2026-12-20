@@ -63,3 +63,30 @@ impl From<WebRecord> for Record {
         Self::Web(r)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every record is moved by value from a shard to the writer through bounded channels and
+    /// `lift`: its size is the one of its largest variant. Measured in P7.6: 264 bytes, set by
+    /// `Credential` (256, not boxed since P5.23), the other variants of the group enums fitting
+    /// in it; copying them costs nothing next to their analysis. A record that grows beyond the
+    /// bound boxes its large variant (`Credential` first).
+    #[test]
+    fn records_stay_small() {
+        let sizes = [
+            ("files", size_of::<FilesRecord>()),
+            ("local", size_of::<LocalRecord>()),
+            ("messaging", size_of::<MessagingRecord>()),
+            ("traffic", size_of::<TrafficRecord>()),
+            ("web", size_of::<WebRecord>()),
+            (
+                "credential",
+                size_of::<netsift_analyze_core::credential::Credential>(),
+            ),
+            ("record", size_of::<Record>()),
+        ];
+        assert!(size_of::<Record>() <= 288, "{sizes:?}");
+    }
+}

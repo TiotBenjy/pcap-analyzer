@@ -34,6 +34,11 @@ pub struct WriterConfig {
     /// first record, the step `indexes` creating them again (ADR-023). An append of few rows
     /// next to many keeps them instead, maintaining them row by row (P6.7).
     pub defer_indexes: bool,
+    /// Tests only, never set by the application: `false` skips the end-of-import steps after
+    /// the last record, leaving what an import interrupted before its steps leaves (ADR-014).
+    /// Always `true` outside tests.
+    #[doc(hidden)]
+    pub run_steps: bool,
 }
 
 impl Default for WriterConfig {
@@ -43,6 +48,7 @@ impl Default for WriterConfig {
             flush_interval: Duration::from_secs(1),
             channel_capacity: 4096,
             defer_indexes: true,
+            run_steps: true,
         }
     }
 }
@@ -305,20 +311,23 @@ fn run<R: WriteRecord>(
         let _ = conn.execute_batch("ROLLBACK");
     }
     result?;
-    // The steps sort large tables (index builds, ADR-023): temporary data goes to files rather
-    // than memory, sorted by a few worker threads.
-    conn.pragma_update(None, "temp_store", "FILE")?;
-    conn.pragma_update(None, "threads", 4)?;
-    // A failed end-of-import step does not fail the import (ADR-014): it is reported in the
-    // statistics, its marker stays absent and the next opening of the session runs it again.
-    batch.stats.finalize = crate::finalize::run_steps(&conn, steps, &mut |p| watch.set(p))
-        .unwrap_or_else(|e| crate::finalize::FinalizeReport {
-            failed: vec![("finalizers", e.to_string())],
-            ..crate::finalize::FinalizeReport::default()
-        });
-    // Planner statistics for the read side, then fold the WAL back into the main file
-    // (best effort: concurrent readers may prevent a full checkpoint).
-    conn.execute_batch("PRAGMA optimize")?;
+    if config.run_steps {
+        // The steps sort large tables (index builds, ADR-023): temporary data goes to files
+        // rather than memory, sorted by a few worker threads.
+        conn.pragma_update(None, "temp_store", "FILE")?;
+        conn.pragma_update(None, "threads", 4)?;
+        // A failed end-of-import step does not fail the import (ADR-014): it is reported in the
+        // statistics, its marker stays absent and the next opening of the session runs it again.
+        batch.stats.finalize = crate::finalize::run_steps(&conn, steps, &mut |p| watch.set(p))
+            .unwrap_or_else(|e| crate::finalize::FinalizeReport {
+                failed: vec![("finalizers", e.to_string())],
+                ..crate::finalize::FinalizeReport::default()
+            });
+        // Planner statistics for the read side.
+        conn.execute_batch("PRAGMA optimize")?;
+    }
+    // Fold the WAL back into the main file (best effort: concurrent readers may prevent a full
+    // checkpoint).
     let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
     let stats = std::mem::take(&mut batch.stats);
     drop(batch);

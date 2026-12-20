@@ -1,6 +1,5 @@
 ---
 source: crates/netsift-store/tests/session.rs
-assertion_line: 143
 expression: schema
 ---
 -- table anomalies
@@ -1729,15 +1728,18 @@ SELECT CASE o.port WHEN 53 THEN 'dns' WHEN 67 THEN 'dhcp' WHEN 88 THEN 'kerberos
                    WHEN 123 THEN 'ntp' WHEN 139 THEN 'smb' WHEN 445 THEN 'smb'
                    WHEN 1414 THEN 'ibm_mq' WHEN 1883 THEN 'mqtt' WHEN 8883 THEN 'mqtt'
                    ELSE 'ldap' END,
-       o.ip, 'open_port',
-       (SELECT count(*) FROM flows f
-        WHERE f.dst_ip = o.ip AND f.dst_port = o.port AND f.transport = o.transport),
-       (SELECT count(DISTINCT f.src_ip) FROM flows f
-        WHERE f.dst_ip = o.ip AND f.dst_port = o.port AND f.transport = o.transport),
-       o.first_ts, o.last_ts,
+       o.ip, 'open_port', coalesce(f.flows, 0), coalesce(f.clients, 0), o.first_ts, o.last_ts,
        o.port || '/' || CASE o.transport WHEN 6 THEN 'tcp' WHEN 17 THEN 'udp'
                                          ELSE o.transport END
 FROM open_ports o
+LEFT JOIN (
+    -- `+`: not by `flows_dst_port` (one lookup per flow of these ports); by `flows_service` in
+    -- group order when it exists, else one scan of `flows`.
+    SELECT dst_ip, dst_port, transport, count(*) AS flows, count(DISTINCT src_ip) AS clients
+    FROM flows
+    WHERE +dst_port IN (53, 67, 88, 123, 139, 389, 445, 636, 3268, 3269, 1414, 1883, 8883)
+    GROUP BY dst_ip, dst_port, transport
+) f ON f.dst_ip = o.ip AND f.dst_port = o.port AND f.transport = o.transport
 WHERE o.port IN (53, 67, 88, 123, 139, 389, 445, 636, 3268, 3269)
    OR (o.port IN (1414, 1883, 8883) AND o.transport = 6)
 UNION ALL

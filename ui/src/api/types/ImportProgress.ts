@@ -22,7 +22,8 @@ eta_s: number | null,
 phase: string, 
 /**
  * End-of-import step running (`finalizing` only): `indexes`, `timeseries`, `dns`,
- * `servers`, `objects`, `http`, `network`...; `null` otherwise and after the last step.
+ * `servers`, `objects`, `http`, `network`..., then `thumbnails` (images of the session,
+ * last); `null` otherwise and after the last step.
  */
 step: string | null, 
 /**

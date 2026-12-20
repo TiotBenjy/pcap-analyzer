@@ -226,7 +226,25 @@ fn text_search_uses_trigrams_or_like() {
     assert_eq!(q("b.t"), vec!["/missing", "/dav"]);
     assert_eq!(q("/l"), vec!["/login"]);
     assert_eq!(q("%"), Vec::<String>::new());
+    assert_eq!(q("*"), Vec::<String>::new());
     assert_eq!(q("\"quoted"), Vec::<String>::new());
+    // Letters beyond ASCII: case folded by the pattern of a short search as by the index.
+    row(
+        9,
+        90,
+        Some("GET"),
+        "café.test",
+        "/menu",
+        Some(200),
+        None,
+        0,
+        &[],
+    )
+    .insert(&conn)
+    .unwrap();
+    finalize(&conn).unwrap();
+    assert_eq!(q("FÉ"), vec!["/menu"]);
+    assert_eq!(q("AFÉ"), vec!["/menu"]);
     assert!(
         transactions_page(
             &conn,
@@ -466,7 +484,8 @@ fn sort_queries_use_indexes() {
     assert!(p.contains("http_transactions_host"), "{p}");
 }
 
-/// The filter before P4.2 (`?n IS NULL OR`), reference of [`active_filters_match_the_former_filter`].
+/// The filter before P4.2 (`?n IS NULL OR`), reference of [`active_filters_match_the_former_filter`]
+/// (ASCII searches: `LIKE`, as before P7.6).
 const FORMER_FILTER: &str = "(?1 IS NULL OR t.method_group IN (SELECT value FROM json_each(?1))) \
     AND (?2 IS NULL OR t.status_class IN (SELECT value FROM json_each(?2)) \
          OR CAST(t.status AS TEXT) IN (SELECT value FROM json_each(?2))) \
@@ -530,13 +549,13 @@ fn active_filters_match_the_former_filter() {
                                     json_list(filter.statuses.as_ref()).unwrap(),
                                     filter.host.clone(),
                                     fts,
-                                    like,
+                                    like.map(|c| c.pattern().to_owned()),
                                     filter
                                         .header_name
                                         .as_deref()
                                         .map(|n| n.trim().to_ascii_lowercase()),
                                     hfts,
-                                    hlike,
+                                    hlike.map(|c| c.pattern().to_owned()),
                                 ];
                                 let want: Vec<String> = conn
                                 .prepare(&format!(

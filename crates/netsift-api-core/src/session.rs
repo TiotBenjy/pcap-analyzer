@@ -78,7 +78,7 @@ pub fn open_ready(state: &AppState, id: &SessionId) -> Result<(SessionInfo, Sess
 }
 
 /// Figures of a session database.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Stats {
     pub packets: u64,
     pub first_ts: Option<i64>,

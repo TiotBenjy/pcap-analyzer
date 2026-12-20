@@ -432,6 +432,8 @@ pub struct PortStat {
 
 /// Ports open on the most hosts (at most `limit`, bounded by [`MAX_PORT_STATS`]), and the
 /// total number of distinct open (transport, port) pairs and of open ports, for "Others".
+/// One pass over the open ports of the filter (P7.6: the totals were a second one), folded in
+/// memory bounded by the limit whatever the number of ports.
 pub fn port_stats(
     conn: &Connection,
     filter: &PortFilter,
@@ -440,40 +442,39 @@ pub fn port_stats(
     let cond = conditions(filter)?;
     let sql = format!(
         "SELECT o.transport, o.port, min(o.service), min(o.detected), count(*) AS hosts \
-         FROM open_ports o{} \
-         GROUP BY o.transport, o.port ORDER BY hosts DESC, o.port, o.transport LIMIT ?",
+         FROM open_ports o{} GROUP BY o.transport, o.port",
         where_clause(&cond)
     );
     let mut stmt = conn.prepare(&sql)?;
-    let limit_value = i64::from(limit.min(MAX_PORT_STATS));
-    let mut stats_params = cond.params();
-    stats_params.push(&limit_value);
-    let rows = stmt.query_map(stats_params.as_slice(), |r| {
-        Ok(PortStat {
+    let keep = usize::try_from(limit.min(MAX_PORT_STATS)).unwrap_or(0);
+    // Most hosts first, then by port and transport.
+    let order = |a: &PortStat, b: &PortStat| {
+        b.hosts
+            .cmp(&a.hosts)
+            .then(a.port.cmp(&b.port))
+            .then(a.transport.cmp(&b.transport))
+    };
+    let mut rows = stmt.query(cond.params().as_slice())?;
+    let (mut top, mut distinct, mut total) = (Vec::new(), 0u64, 0u64);
+    while let Some(r) = rows.next()? {
+        let stat = PortStat {
             transport: r.get(0)?,
             port: r.get(1)?,
             service: r.get(2)?,
             detected: r.get(3)?,
             hosts: r.get(4)?,
-        })
-    })?;
-    let mut top = Vec::new();
-    for row in rows {
-        top.push(row?);
+        };
+        distinct += 1;
+        total = total.saturating_add(stat.hosts);
+        top.push(stat);
+        if top.len() >= keep.saturating_mul(2).max(64) {
+            top.sort_by(order);
+            top.truncate(keep);
+        }
     }
-    let (distinct, total): (i64, i64) = conn.query_row(
-        &format!(
-            "SELECT count(DISTINCT o.transport * 65536 + o.port), count(*) FROM open_ports o{}",
-            where_clause(&cond)
-        ),
-        cond.params().as_slice(),
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    Ok((
-        top,
-        u64::try_from(distinct).unwrap_or(0),
-        u64::try_from(total).unwrap_or(0),
-    ))
+    top.sort_by(order);
+    top.truncate(keep);
+    Ok((top, distinct, total))
 }
 
 #[cfg(test)]

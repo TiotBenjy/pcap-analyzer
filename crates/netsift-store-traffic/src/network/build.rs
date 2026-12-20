@@ -6,8 +6,9 @@
 //! bring millions of addresses): per-host state lives in `network_hosts`, on disk, never in
 //! memory, and no statement sorts or groups a table of hosts or conversations (an import runs
 //! with `temp_store = MEMORY`: a sorter would hold every row in memory).
-//! 1. Hosts: the conversations read in storage order, their ends summed per address in the
-//!    scratch table `network_ends` (one upsert each); then a merge of `hosts` and
+//! 1. Hosts: the conversations read in storage order, their ends summed per address in memory
+//!    by batches of at most `ENDS_BATCH` addresses, each batch added in address order to the
+//!    scratch table `network_ends` (one upsert per address of the batch); then a merge of `hosts` and
 //!    `network_ends`, both in address order by index, one host at a time in memory, inserted in
 //!    primary key order with its bytes, groups, country key and node key (unless keyed).
 //! 2. Ranks: one pass over `network_hosts` in rank order (index `network_hosts_bytes`) with
@@ -164,6 +165,9 @@ type ExpandKey = (u32, u32, bool, u32, Option<u32>, u16, u32, u32, bool);
 /// the scratch table `network_ends` (a conversation with itself counts once).
 const ENDS_SQL: &str = "SELECT src_ip, dst_ip, bytes_fwd, bytes_rev, protocols FROM conversations";
 
+/// Ends of conversations summed in memory by [`fill_hosts`] before they are written.
+const ENDS_BATCH: usize = 200_000;
+
 /// Step 1, merge: `hosts` with their traffic, and `network_ends`, both read in address order by
 /// index (`ORDER BY` is never sorted, see the tests). The plans are pinned (`INDEXED BY`, `NOT
 /// INDEXED` = primary key order of a `WITHOUT ROWID` table): statistics written by `PRAGMA
@@ -200,35 +204,64 @@ fn head_ip<T>(head: Option<&(String, T)>) -> Option<&str> {
     head.map(|(ip, _)| ip.as_str())
 }
 
+/// Step 1, first part: the ends of the conversations summed per address into `network_ends`, in
+/// memory by batches of at most `batch_size` addresses ([`ENDS_BATCH`] for an import), each batch
+/// written in address order
+/// (P7.6: one upsert per end of every conversation before).
+pub(super) fn sum_ends(conn: &Connection, batch_size: usize) -> Result<()> {
+    conn.execute("DELETE FROM network_ends", [])?;
+    let mut labels = Labels::default();
+    let mut upsert = conn.prepare(
+        "INSERT INTO network_ends (ip, bytes, mask) VALUES (?1, ?2, ?3) \
+         ON CONFLICT (ip) DO UPDATE SET \
+         bytes = min(bytes + excluded.bytes, 9223372036854775807), \
+         mask = mask | excluded.mask",
+    )?;
+    let mut batch: std::collections::BTreeMap<String, (i64, u16)> =
+        std::collections::BTreeMap::new();
+    let mut flush = |batch: &mut std::collections::BTreeMap<String, (i64, u16)>| -> Result<()> {
+        for (ip, (bytes, mask)) in std::mem::take(batch) {
+            upsert.execute(params![ip, bytes, mask])?;
+        }
+        Ok(())
+    };
+    let mut stmt = conn.prepare(ENDS_SQL)?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        let src = r.get_ref(0)?.as_str().map_err(|e| conversion(0, e))?;
+        let dst = r.get_ref(1)?.as_str().map_err(|e| conversion(1, e))?;
+        let bytes = sat(r.get::<_, u64>(2)?.saturating_add(r.get::<_, u64>(3)?));
+        // Borrowed: the label sets are few, the rows many.
+        let raw = r.get_ref(4)?.as_str().map_err(|e| conversion(4, e))?;
+        let (mask, _) = labels.get(raw)?;
+        for ip in if dst == src {
+            [Some(src), None]
+        } else {
+            [Some(src), Some(dst)]
+        }
+        .into_iter()
+        .flatten()
+        {
+            if let Some((b, m)) = batch.get_mut(ip) {
+                *b = b.saturating_add(bytes);
+                *m |= mask;
+            } else {
+                batch.insert(ip.to_owned(), (bytes, mask));
+            }
+        }
+        if batch.len() >= batch_size {
+            flush(&mut batch)?;
+        }
+    }
+    flush(&mut batch)
+}
+
 /// Step 1: every host with its bytes, groups, country key and (unless keyed) node key. The
 /// conversation ends are summed per address on disk (`network_ends`), then merged with `hosts`
 /// in address order, one host in memory at a time, inserted in primary key order. `rank = 0`
 /// marks the hosts seen in a conversation until step 2.
 pub(super) fn fill_hosts(conn: &Connection) -> Result<()> {
-    conn.execute("DELETE FROM network_ends", [])?;
-    {
-        let mut labels = Labels::default();
-        let mut upsert = conn.prepare(
-            "INSERT INTO network_ends (ip, bytes, mask) VALUES (?1, ?2, ?3) \
-             ON CONFLICT (ip) DO UPDATE SET \
-             bytes = min(bytes + excluded.bytes, 9223372036854775807), \
-             mask = mask | excluded.mask",
-        )?;
-        let mut stmt = conn.prepare(ENDS_SQL)?;
-        let mut rows = stmt.query([])?;
-        while let Some(r) = rows.next()? {
-            let src = r.get_ref(0)?.as_str().map_err(|e| conversion(0, e))?;
-            let dst = r.get_ref(1)?.as_str().map_err(|e| conversion(1, e))?;
-            let bytes = sat(r.get::<_, u64>(2)?.saturating_add(r.get::<_, u64>(3)?));
-            // Borrowed: the label sets are few, the rows many.
-            let raw = r.get_ref(4)?.as_str().map_err(|e| conversion(4, e))?;
-            let (mask, _) = labels.get(raw)?;
-            upsert.execute(params![src, bytes, mask])?;
-            if dst != src {
-                upsert.execute(params![dst, bytes, mask])?;
-            }
-        }
-    }
+    sum_ends(conn, ENDS_BATCH)?;
     let [hosts_sql, ends_sql] = MERGE_SQL;
     let mut hosts_stmt = conn.prepare(hosts_sql)?;
     let mut ends_stmt = conn.prepare(ends_sql)?;
@@ -521,6 +554,7 @@ pub(super) fn fold(conn: &Connection) -> Result<StepStats> {
 
 /// The `network` step (see the module documentation); returns the sizes of its maps.
 pub(crate) fn run(conn: &Connection) -> Result<StepStats> {
+    use crate::finalize::timed;
     for table in [
         "network_hosts",
         "network_edges",
@@ -532,10 +566,10 @@ pub(crate) fn run(conn: &Connection) -> Result<StepStats> {
     ] {
         conn.execute(&format!("DELETE FROM {table}"), [])?;
     }
-    fill_hosts(conn)?;
-    let countries = rank_hosts(conn)?;
-    let stats = fold(conn)?;
-    let host_counts = count_hosts(conn)?;
+    timed("network", "hosts", || fill_hosts(conn))?;
+    let countries = timed("network", "ranks", || rank_hosts(conn))?;
+    let stats = timed("network", "fold", || fold(conn))?;
+    let host_counts = timed("network", "host counts", || count_hosts(conn))?;
     Ok(StepStats {
         countries,
         host_counts,

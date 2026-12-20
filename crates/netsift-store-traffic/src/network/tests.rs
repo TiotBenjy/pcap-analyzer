@@ -1388,6 +1388,37 @@ fn the_step_matches_the_plain_reference_and_ignores_the_order() {
 }
 
 #[test]
+fn conversation_ends_summed_by_small_batches_give_the_same_hosts() {
+    let conn = db();
+    for r in random_records() {
+        insert(&conn, r);
+    }
+    let ends = |batch: usize| -> Vec<String> {
+        build::sum_ends(&conn, batch).unwrap();
+        conn.prepare("SELECT ip || ' ' || bytes || ' ' || mask FROM network_ends ORDER BY ip")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    let whole = ends(usize::MAX);
+    let addresses: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM (SELECT src_ip FROM conversations \
+             UNION SELECT dst_ip FROM conversations)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(i64::try_from(whole.len()).unwrap(), addresses);
+    // Every address flushed alone, or a few at a time: the upserts add up to the same sums.
+    for batch in [1, 2, 7] {
+        assert_eq!(ends(batch), whole, "batches of {batch}");
+    }
+}
+
+#[test]
 fn host_roles_come_from_the_servers_view() {
     let conn = db();
     for (ip, port) in [

@@ -92,7 +92,7 @@ pub fn defer(conn: &Connection, steps: &[Finalizer]) -> Result<usize> {
     })();
     match result {
         Ok(()) => {
-            conn.execute_batch("COMMIT")?;
+            crate::finalize::commit_or_rollback(conn)?;
             Ok(defs.len())
         }
         Err(e) => {
@@ -104,58 +104,105 @@ pub fn defer(conn: &Connection, steps: &[Finalizer]) -> Result<usize> {
 
 /// End-of-import step `indexes` ([`FINALIZER`], first): creates the recorded indexes that do not
 /// exist, then forgets them, in the transaction of the caller. Idempotent; nothing to do on a
-/// session imported without deferred indexes.
+/// session imported without deferred indexes. The writer of an import creates them first by
+/// [`build_by_parts`]: the step then only forgets them.
 pub fn finalize(conn: &Connection) -> Result<()> {
+    let Some(defs) = recorded(conn)? else {
+        return Ok(());
+    };
+    for (name, sql) in defs {
+        create(conn, &name, &sql)?;
+    }
+    conn.execute("DELETE FROM meta WHERE key = ?1", [META_KEY])?;
+    Ok(())
+}
+
+/// Creates the recorded indexes that do not exist, each in its own transaction (P7.6), and
+/// leaves their definitions for the step `indexes` ([`finalize`]). In one transaction, the
+/// write-ahead log grows by the size of every index before any checkpoint can copy them into the
+/// database (several hundred megabytes on top of the session); one index at a time, it holds at
+/// most the largest one, its pages copied back by the automatic checkpoints in between. Requires
+/// a writable connection outside any transaction; an index whose creation fails is left to the
+/// step, which reports the error.
+pub fn build_by_parts(conn: &Connection) -> Result<()> {
+    let Some(defs) = recorded(conn)? else {
+        return Ok(());
+    };
+    for (name, sql) in defs {
+        conn.execute_batch("BEGIN IMMEDIATE")?;
+        // A failed commit is rolled back and ends the parts: what is left goes to the step.
+        match create(conn, &name, &sql) {
+            Ok(()) => crate::finalize::commit_or_rollback(conn)?,
+            Err(e) => {
+                let _ = conn.execute_batch("ROLLBACK");
+                tracing::debug!(index = %name, "deferred index left to the step: {e}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Definitions recorded by [`defer`], if any.
+fn recorded(conn: &Connection) -> Result<Option<Vec<(String, String)>>> {
     let Some(raw) = conn
         .query_row("SELECT value FROM meta WHERE key = ?1", [META_KEY], |r| {
             r.get::<_, String>(0)
         })
         .optional()?
     else {
-        return Ok(());
+        return Ok(None);
     };
-    let defs: Vec<(String, String)> = serde_json::from_str(&raw)?;
-    for (name, sql) in defs {
-        let exists = conn
-            .query_row(
-                "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1",
-                [&name],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        if exists {
-            continue;
-        }
-        // Only a plain index definition is ever executed (one statement, `prepare` refuses a
-        // tail), whatever the content of `meta`.
-        if !sql.starts_with("CREATE INDEX ") {
-            return Err(StoreError::InvalidValue {
-                field: META_KEY,
-                reason: "not an index definition",
-            });
-        }
-        // A definition recorded by an older build whose table or column a later migration
-        // removed (migrations drop indexes with `IF EXISTS`, see `schema.rs`): skipped, or the
-        // step would fail at every opening and hold back the steps that come after it.
-        match conn.prepare(&sql) {
-            Ok(mut stmt) => {
-                stmt.execute([])?;
-            }
-            Err(e) if is_missing_object(&e) => {
-                tracing::warn!(index = %name, "deferred index skipped: {e}");
-            }
-            Err(e) => return Err(e.into()),
-        }
+    Ok(Some(serde_json::from_str(&raw)?))
+}
+
+/// Creates the recorded index `name` from its definition `sql` unless it exists.
+fn create(conn: &Connection, name: &str, sql: &str) -> Result<()> {
+    let exists = conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1",
+            [name],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if exists {
+        return Ok(());
     }
-    conn.execute("DELETE FROM meta WHERE key = ?1", [META_KEY])?;
+    // Only a plain index definition is ever executed (one statement, `prepare` refuses a
+    // tail), whatever the content of `meta`.
+    if !sql.starts_with("CREATE INDEX ") {
+        return Err(StoreError::InvalidValue {
+            field: META_KEY,
+            reason: "not an index definition",
+        });
+    }
+    // A definition recorded by an older build whose table or column a later migration
+    // removed (migrations drop indexes with `IF EXISTS`, see `schema.rs`): skipped, or the
+    // step would fail at every opening and hold back the steps that come after it.
+    match conn.prepare(sql) {
+        Ok(mut stmt) => {
+            crate::finalize::timed("indexes", name, || Ok(stmt.execute([])?))?;
+        }
+        Err(e) if is_missing_object(&e) => {
+            tracing::warn!(index = %name, "deferred index skipped: {e}");
+        }
+        Err(e) => return Err(e.into()),
+    }
     Ok(())
 }
 
-/// Error of a statement naming a table or column that does not exist.
+/// Error of preparing a recorded definition that no longer fits the schema (a table or column
+/// that does not exist): the generic `SQLITE_ERROR` code, which SQLite returns for the errors of
+/// the statement itself, never for those of the database (busy, locked, I/O, corruption, memory:
+/// codes of their own, which fail the step and are retried at the next opening).
 fn is_missing_object(e: &rusqlite::Error) -> bool {
-    let text = e.to_string();
-    text.contains("no such table") || text.contains("no such column")
+    let code = match e {
+        rusqlite::Error::SqliteFailure(f, _) => f,
+        // What `prepare` returns: the same code, with the offending offset in the statement.
+        rusqlite::Error::SqlInputError { error, .. } => error,
+        _ => return false,
+    };
+    code.code == rusqlite::ErrorCode::Unknown && code.extended_code == rusqlite::ffi::SQLITE_ERROR
 }
 
 /// SQL identifier quoting.
@@ -203,6 +250,65 @@ mod tests {
         assert!(names.contains(&"flows_kept".to_owned()));
         assert!(!names.contains(&"flows_gone".to_owned()));
         assert!(crate::query::get_meta(conn, META_KEY).unwrap().is_none());
+    }
+
+    #[test]
+    fn indexes_built_by_parts_are_forgotten_by_the_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = Session::open(dir.path(), OpenMode::ReadWrite).unwrap();
+        let conn = session.conn();
+        let all = indexes(conn);
+        assert!(defer(conn, &[]).unwrap() > 0);
+        let raw = crate::query::get_meta(conn, META_KEY).unwrap().unwrap();
+        let mut defs: Vec<(String, String)> = serde_json::from_str(&raw).unwrap();
+        // A definition whose table went is skipped, as by the step.
+        defs.push((
+            "gone_idx".to_owned(),
+            "CREATE INDEX gone_idx ON gone_table (x)".to_owned(),
+        ));
+        conn.execute(
+            "UPDATE meta SET value = ?2 WHERE key = ?1",
+            params![META_KEY, serde_json::to_string(&defs).unwrap()],
+        )
+        .unwrap();
+        build_by_parts(conn).unwrap();
+        assert!(conn.is_autocommit(), "every part committed");
+        assert_eq!(indexes(conn), all);
+        assert!(crate::query::get_meta(conn, META_KEY).unwrap().is_some());
+        // The step finds them all and forgets the definitions.
+        conn.execute_batch("BEGIN").unwrap();
+        finalize(conn).unwrap();
+        conn.execute_batch("COMMIT").unwrap();
+        assert_eq!(indexes(conn), all);
+        assert!(crate::query::get_meta(conn, META_KEY).unwrap().is_none());
+        // Nothing recorded: nothing to do.
+        build_by_parts(conn).unwrap();
+    }
+
+    #[test]
+    fn only_schema_errors_skip_a_definition() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = Session::open(dir.path(), OpenMode::ReadWrite).unwrap();
+        let conn = session.conn();
+        for sql in [
+            "CREATE INDEX x ON gone_table (a)",
+            "CREATE INDEX x ON flows (gone_column)",
+        ] {
+            let e = conn.prepare(sql).unwrap_err();
+            assert!(is_missing_object(&e), "{sql}: {e}");
+        }
+        // Errors of the database, whatever their text, fail the step (retried later).
+        for code in [
+            rusqlite::ffi::SQLITE_BUSY,
+            rusqlite::ffi::SQLITE_IOERR,
+            rusqlite::ffi::SQLITE_CORRUPT,
+        ] {
+            let e = rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(code),
+                Some("no such table: flows".to_owned()),
+            );
+            assert!(!is_missing_object(&e), "{code}");
+        }
     }
 
     #[test]

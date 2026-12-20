@@ -10,7 +10,10 @@ suivre l'import et vérifier la continuité des chunks.
 ## Données / API
 
 - `GET /api/v1/sessions` : id, nom, sources, date d'import, état (`importing`, `ready`, `incomplete`, `failed`),
-  octets, paquets, durée capturée, nombre de chunks, nombre d'anomalies.
+  octets, paquets, durée capturée, nombre de chunks, nombre d'anomalies. Les chiffres d'une session terminée
+  sont gardés en mémoire tant que son état et ses fichiers (`session.db`, WAL) ne changent pas : la liste n'ouvre
+  alors pas la session, et ses migrations ou étapes de fin d'import en attente sont jouées à l'ouverture d'une
+  de ses vues.
 - `POST /api/v1/sessions/import/scan { path }` : inventaire et groupes détectés (sans analyser).
 - `POST /api/v1/sessions/import { path, group_ids, name, options }` -> `{ session_id }`.
 - `GET /api/v1/sessions/{id}/events` (SSE) : `progress { bytes_done, bytes_total, chunk_index, chunk_name,
@@ -19,7 +22,8 @@ suivre l'import et vérifier la continuité des chunks.
   places sont gardées pour la première occurrence de chaque code, pour qu'un chunk plein d'horodatages qui reculent
   ne masque pas les autres types ; `warnings_found` les compte tous. `phase` vaut
   `reading`, `finishing` (dernières lignes écrites) puis `finalizing` (étapes de fin d'import : index, appariement
-  DNS, tables dérivées, index de recherche ; `step` nomme l'étape en cours, `steps_done` / `steps_total` les comptent).
+  DNS, tables dérivées, index de recherche, puis miniatures des images, `thumbnails`, sauf import annulé ou en échec ;
+  `step` nomme l'étape en cours, `steps_done` / `steps_total` les comptent).
 - `POST /api/v1/sessions/{id}/append { path, group_ids, recursive }` -> `{ session_id }` (202) : ajoute les
   nouveaux chunks d'un fichier ou d'un dossier à une session `ready` ou `incomplete` (ADR-040) ; les chunks
   déjà présents sont ignorés ; progression par le même flux SSE que l'import. Refus en 409

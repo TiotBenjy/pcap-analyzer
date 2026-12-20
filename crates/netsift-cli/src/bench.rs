@@ -37,6 +37,28 @@ pub enum BenchCommand {
     Queries(QueriesArgs),
     /// Time SQL statements on a session (read-only) and print their query plans.
     Sql(SqlArgs),
+    /// Run end-of-import steps again on a session (a copy: it is modified) and time them.
+    Steps(StepsArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct StepsArgs {
+    /// Data directory holding the session (modified: use a copy).
+    #[arg(long)]
+    pub data_dir: PathBuf,
+    /// Session id (default: the most recent session).
+    #[arg(long)]
+    pub session: Option<String>,
+    /// Steps to run again (default: every step). `indexes` drops the secondary indexes first.
+    #[arg(long = "step")]
+    pub steps: Vec<String>,
+    /// Run them as an opening of the session does (`run_steps_unless_appending`: the indexes in
+    /// one transaction) instead of the writer of an import.
+    #[arg(long)]
+    pub opening: bool,
+    /// Pragmas set on the connection after those of an import (`mmap_size=2147483648`...).
+    #[arg(long = "pragma")]
+    pub pragmas: Vec<String>,
 }
 
 #[derive(Debug, Args)]
@@ -53,6 +75,10 @@ pub struct SqlArgs {
     /// Pragmas run first (`mmap_size=268435456`...).
     #[arg(long = "pragma")]
     pub pragmas: Vec<String>,
+    /// Statements run once before the timed ones, on a writable connection (`DROP INDEX ...`):
+    /// the session is modified, use a copy.
+    #[arg(long = "exec")]
+    pub exec: Vec<String>,
     /// Statements (no parameters).
     pub sql: Vec<String>,
 }
@@ -113,6 +139,7 @@ pub fn run(command: &BenchCommand, out: &mut dyn Write) -> Result<()> {
             runtime.block_on(bench_queries(args, out))
         }
         BenchCommand::Sql(args) => bench_sql(args, out),
+        BenchCommand::Steps(args) => bench_steps(args, out),
     }
 }
 
@@ -131,8 +158,39 @@ fn session_dir(data_dir: &Path, session: Option<&str>) -> Result<PathBuf> {
     ids.pop().context("no session in the data directory")
 }
 
+/// Data folder of the desktop application (`<local data>/NetSift`, `apps/desktop/src/paths.rs`).
+fn app_data_dir() -> Option<PathBuf> {
+    dirs::data_local_dir().map(|d| d.join("NetSift"))
+}
+
+/// Refuses a data folder that is, or is inside, `app_dir`: `bench steps` and `bench sql --exec`
+/// rewrite a session, which must be a bench copy, never one of the user's sessions.
+fn refuse_app_data(data_dir: &Path, app_dir: Option<&Path>) -> Result<()> {
+    let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    if let Some(app) = app_dir {
+        let (dir, app) = (canonical(data_dir), canonical(app));
+        if dir.starts_with(&app) {
+            bail!(
+                "refusing to modify a session of the application data folder {}: \
+                 copy the session elsewhere and pass that folder with --data-dir",
+                app.display()
+            );
+        }
+    }
+    Ok(())
+}
+
 fn bench_sql(args: &SqlArgs, out: &mut dyn Write) -> Result<()> {
     let dir = session_dir(&args.data_dir, args.session.as_deref())?;
+    if !args.exec.is_empty() {
+        refuse_app_data(&args.data_dir, app_data_dir().as_deref())?;
+        let session = netsift_store::Session::open(&dir, netsift_store::OpenMode::ReadWrite)?;
+        for sql in &args.exec {
+            let t = Instant::now();
+            session.conn().execute_batch(sql)?;
+            writeln!(out, "{} ms (une exécution) : {sql}", ms(t.elapsed()))?;
+        }
+    }
     let session = netsift_store::Session::open(&dir, netsift_store::OpenMode::ReadOnly)?;
     let conn = session.conn();
     for pragma in &args.pragmas {
@@ -155,7 +213,7 @@ fn bench_sql(args: &SqlArgs, out: &mut dyn Write) -> Result<()> {
         times.sort();
         writeln!(
             out,
-            "{} ms (median of {}, {rows} rows): {sql}",
+            "{} ms (médiane de {}, {rows} lignes) : {sql}",
             ms(percentile(&times, 0.5)),
             times.len()
         )?;
@@ -165,6 +223,135 @@ fn bench_sql(args: &SqlArgs, out: &mut dyn Write) -> Result<()> {
             writeln!(out, "    {}", line?)?;
         }
     }
+    Ok(())
+}
+
+/// Largest sizes seen of `session.db-wal` and of `session.db` + `session.db-wal` under
+/// `sessions/*/` of a data directory (bytes), sampled while a run writes.
+#[derive(Debug, Default, Clone, Copy)]
+struct DiskPeak {
+    wal: u64,
+    total: u64,
+}
+
+impl DiskPeak {
+    fn sample(&mut self, data_dir: &Path) {
+        let Ok(entries) = std::fs::read_dir(data_dir.join("sessions")) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let size =
+                |name: &str| std::fs::metadata(entry.path().join(name)).map_or(0, |m| m.len());
+            let wal = size("session.db-wal");
+            self.wal = self.wal.max(wal);
+            self.total = self.total.max(wal + size("session.db"));
+        }
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn describe(self) -> String {
+        format!(
+            "WAL {:.0} Mo, base + WAL {:.0} Mo",
+            self.wal as f64 / 1e6,
+            self.total as f64 / 1e6
+        )
+    }
+}
+
+/// Samples [`DiskPeak`] every 20 ms on a thread until the returned flag is set.
+fn sample_disk(data_dir: &Path) -> Result<(Arc<AtomicBool>, std::thread::JoinHandle<DiskPeak>)> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&stop);
+    let dir = data_dir.to_path_buf();
+    let handle = std::thread::Builder::new()
+        .name("bench-disk".into())
+        .spawn(move || {
+            let mut peak = DiskPeak::default();
+            while !flag.load(Ordering::Relaxed) {
+                peak.sample(&dir);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            peak.sample(&dir);
+            peak
+        })?;
+    Ok((stop, handle))
+}
+
+fn bench_steps(args: &StepsArgs, out: &mut dyn Write) -> Result<()> {
+    use netsift_store::finalize::{MARKER_KEY, SESSION_FINALIZERS, finalizers_done};
+    refuse_app_data(&args.data_dir, app_data_dir().as_deref())?;
+    let dir = session_dir(&args.data_dir, args.session.as_deref())?;
+    let session = netsift_store::Session::open(&dir, netsift_store::OpenMode::ReadWrite)?;
+    let conn = session.conn();
+    for step in &args.steps {
+        if !SESSION_FINALIZERS.iter().any(|f| f.id == step) {
+            bail!("unknown step: {step}");
+        }
+    }
+    let chosen = |id: &str| args.steps.is_empty() || args.steps.iter().any(|s| s == id);
+    // Same settings as the writer of an import (`OpenMode::Import`, `writer.rs`).
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.pragma_update(None, "cache_size", -262_144)?;
+    conn.pragma_update(None, "wal_autocheckpoint", 16_384)?;
+    conn.pragma_update(None, "temp_store", "FILE")?;
+    conn.pragma_update(None, "threads", 4)?;
+    for pragma in &args.pragmas {
+        conn.execute_batch(&format!("PRAGMA {pragma}"))?;
+    }
+    if chosen("indexes") {
+        let n = netsift_store::deferred::defer(conn, SESSION_FINALIZERS)?;
+        writeln!(out, "{n} index secondaires supprimés")?;
+    }
+    let kept: Vec<String> = finalizers_done(conn)?
+        .into_iter()
+        .filter(|m| !chosen(m.split(':').next().unwrap_or_default()))
+        .collect();
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2) \
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        [MARKER_KEY, kept.join(",").as_str()],
+    )?;
+    let (stop, disk) = sample_disk(&args.data_dir)?;
+    let started = Instant::now();
+    // CPU time of the process (sorter threads included) at the start of each step.
+    let mut cpu: Vec<(Option<&'static str>, u64)> = vec![(None, process_ticks())];
+    let report = if args.opening {
+        netsift_store::finalize::run_steps_unless_appending(conn, SESSION_FINALIZERS)?
+    } else {
+        netsift_store::finalize::run_finalizers_with_progress(conn, &mut |p| {
+            cpu.push((p.step, process_ticks()));
+        })?
+    };
+    let checkpoint = Instant::now();
+    conn.execute_batch("PRAGMA optimize")?;
+    let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+    let checkpoint = checkpoint.elapsed();
+    let total = started.elapsed();
+    stop.store(true, Ordering::Relaxed);
+    let peak = disk
+        .join()
+        .map_err(|_| anyhow::anyhow!("disk sampler panicked"))?;
+    // Ticks spent between the progress of a step and the next one.
+    let cpu_of = |id: &str| {
+        let at = cpu.iter().position(|(s, _)| *s == Some(id))?;
+        let (start, end) = (cpu.get(at)?.1, cpu.get(at + 1)?.1);
+        #[allow(clippy::cast_precision_loss)]
+        Some((end.saturating_sub(start)) as f64 / TICKS_PER_SEC as f64)
+    };
+    for (id, d) in &report.timings {
+        let cpu = cpu_of(id).map_or_else(String::new, |c| format!(" (CPU {c:.2} s)"));
+        writeln!(out, "{id} {:.2} s{cpu}", d.as_secs_f64())?;
+    }
+    for (id, e) in &report.failed {
+        writeln!(out, "{id} ÉCHEC : {e}")?;
+    }
+    writeln!(
+        out,
+        "total {:.2} s (optimize + checkpoint {:.2} s), pic {}",
+        total.as_secs_f64(),
+        checkpoint.as_secs_f64(),
+        peak.describe()
+    )?;
     Ok(())
 }
 
@@ -210,6 +397,26 @@ fn sample_threads(into: &mut Ticks) {
         let slot = into.entry(tid).or_insert((name, 0));
         slot.1 = slot.1.max(ticks);
     }
+}
+
+/// CPU ticks (user + system) of the whole process so far.
+fn process_ticks() -> u64 {
+    let Ok(stat) = std::fs::read_to_string("/proc/self/stat") else {
+        return 0;
+    };
+    let fields: Vec<&str> = stat
+        .rfind(')')
+        .and_then(|close| stat.get(close + 2..))
+        .unwrap_or_default()
+        .split(' ')
+        .collect();
+    let field = |i: usize| {
+        fields
+            .get(i)
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0)
+    };
+    field(11) + field(12)
 }
 
 /// Thread group of a thread name: shards are summed together.
@@ -275,6 +482,7 @@ fn bench_ingest(args: &IngestArgs, out: &mut dyn Write) -> Result<()> {
                 ticks
             })?
     };
+    let (disk_stop, disk) = sample_disk(&args.out)?;
     let start = Instant::now();
     let mut reading_done: Option<Duration> = None;
     let report = ingest(
@@ -293,6 +501,10 @@ fn bench_ingest(args: &IngestArgs, out: &mut dyn Write) -> Result<()> {
     let ticks = sampler
         .join()
         .map_err(|_| anyhow::anyhow!("sampler panicked"))?;
+    disk_stop.store(true, Ordering::Relaxed);
+    let disk = disk
+        .join()
+        .map_err(|_| anyhow::anyhow!("disk sampler panicked"))?;
     let report = report?;
 
     let mut cpu: BTreeMap<String, u64> = BTreeMap::new();
@@ -348,6 +560,7 @@ fn bench_ingest(args: &IngestArgs, out: &mut dyn Write) -> Result<()> {
             "taille de la session",
             format!("{:.0} Mo", dir_size(&session_dir) as f64 / 1e6),
         ),
+        ("pic disque de la base", disk.describe()),
         ("lignes écrites", report.writer.total_rows().to_string()),
     ];
     for (k, v) in rows {
@@ -697,7 +910,7 @@ async fn bench_queries(args: &QueriesArgs, out: &mut dyn Write) -> Result<()> {
     let (status, _) = api.get("").await?;
     writeln!(
         out,
-        "session {session}: first opening {} ms ({status})\n",
+        "session {session} : première ouverture {} ms ({status})\n",
         ms(t.elapsed())
     )?;
 
@@ -883,6 +1096,25 @@ fn fill(path: &str, values: &BTreeMap<&str, String>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sessions_of_the_application_data_folder_are_never_modified() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("NetSift");
+        let inside = app.join("sessions");
+        std::fs::create_dir_all(&inside).unwrap();
+        for dir in [&app, &inside] {
+            let err = refuse_app_data(dir, Some(&app)).unwrap_err().to_string();
+            assert!(err.contains("refusing to modify"), "{err}");
+            assert!(err.contains("--data-dir"), "{err}");
+        }
+        // The same folder through a relative path.
+        let relative = app.join("sessions").join("..");
+        assert!(refuse_app_data(&relative, Some(&app)).is_err());
+        let copy = tmp.path().join("bench");
+        refuse_app_data(&copy, Some(&app)).unwrap();
+        refuse_app_data(&app, None).unwrap();
+    }
 
     #[test]
     fn placeholders_and_groups() {

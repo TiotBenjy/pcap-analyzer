@@ -214,6 +214,9 @@ describe('Import wizard', () => {
     stream.emit({ ...progress(100), phase: 'finalizing', eta_s: null, step: 'future', steps_done: 7, steps_total: 8, warnings_found: 40 });
     expect(within(reopened).getByText('Finalizing the session')).toBeInTheDocument();
     expect(within(reopened).getByText('Step 8 of 8')).toBeInTheDocument();
+    // The thumbnails, last step of the backend, have their own label.
+    stream.emit({ ...progress(100), phase: 'finalizing', eta_s: null, step: 'thumbnails', steps_done: 7, steps_total: 8, warnings_found: 40 });
+    expect(within(reopened).getByText('Finalizing: image thumbnails')).toBeInTheDocument();
 
     stream.emit({ type: 'done', state: 'ready', packets: 9000, flows: 120, anomalies: 1, duration_s: 12 });
     stream.end();

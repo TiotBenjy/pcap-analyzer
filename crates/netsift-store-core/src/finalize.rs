@@ -68,6 +68,21 @@ impl Finalizer {
 /// `meta` key of the steps done.
 pub const MARKER_KEY: &str = "finalizers";
 
+/// Runs `part` of the step `step` and logs its wall-clock time at debug level (target
+/// `netsift_store_core::finalize`), so that a long step can be split by its parts
+/// (`RUST_LOG=netsift_store_core::finalize=debug netsift bench ingest|steps`).
+pub fn timed<T>(step: &str, part: &str, run: impl FnOnce() -> Result<T>) -> Result<T> {
+    let started = std::time::Instant::now();
+    let result = run();
+    tracing::debug!(
+        step,
+        part,
+        ms = started.elapsed().as_millis(),
+        "end-of-import part"
+    );
+    result
+}
+
 /// Progress of [`run_steps`], reported before each step and once at the end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StepProgress {
@@ -101,6 +116,85 @@ impl FinalizeReport {
     pub fn is_complete(&self) -> bool {
         self.failed.is_empty() && self.skipped.is_empty() && !self.stopped
     }
+}
+
+/// Memory of the terms an FTS5 table holds before writing them as a segment, while
+/// [`rebuild_search_index`] runs (FTS5 option `hashsize`).
+pub const REBUILD_HASH_SIZE: i64 = 64 * 1024 * 1024;
+
+/// Default of the FTS5 option `hashsize` (1 MiB, `FTS5_DEFAULT_HASHSIZE` of SQLite).
+pub const FTS5_DEFAULT_HASH_SIZE: i64 = 1024 * 1024;
+
+/// Rebuilds the FTS5 index `table` (external content) from its content table, in the
+/// transaction of the caller, with [`REBUILD_HASH_SIZE`] of pending terms instead of 1 MiB:
+/// fewer and larger segments to write and merge (P7.6: 2.4 s instead of 4.8 s for `dns_fts` on the
+/// bench). The option is then set back, by the same FTS5 command, to its former value (read in
+/// the `<table>_config` shadow table), else to the default: the inserts of later transactions
+/// (an append) keep the small buffer.
+pub fn rebuild_search_index(conn: &Connection, table: &str) -> Result<()> {
+    let quoted = format!("\"{}\"", table.replace('"', "\"\""));
+    let config = format!("\"{}\"", format!("{table}_config").replace('"', "\"\""));
+    let former: i64 = conn
+        .query_row(
+            &format!("SELECT v FROM {config} WHERE k = 'hashsize'"),
+            [],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(FTS5_DEFAULT_HASH_SIZE);
+    let set = format!("INSERT INTO {quoted} ({quoted}, rank) VALUES ('hashsize', ?1)");
+    conn.execute(&set, [REBUILD_HASH_SIZE])?;
+    conn.execute(
+        &format!("INSERT INTO {quoted} ({quoted}) VALUES ('rebuild')"),
+        [],
+    )?;
+    conn.execute(&set, [former])?;
+    Ok(())
+}
+
+/// Runs `run` with the indexes of `table` that hold one of `columns` dropped, then creates them
+/// again from their definitions, in the transaction of the caller (P7.6): for a step that writes
+/// those columns on most rows, one sort per index instead of moving an entry of each index for
+/// every row written. Nothing is dropped when `run` fails: the transaction is rolled back.
+pub fn with_indexes_dropped<T>(
+    conn: &Connection,
+    table: &str,
+    columns: &[&str],
+    run: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let columns = serde_json::to_string(columns)?;
+    let defs: Vec<(String, String)> = conn
+        .prepare(
+            "SELECT m.name, m.sql FROM sqlite_master m \
+             WHERE m.type = 'index' AND m.tbl_name = ?1 AND m.sql IS NOT NULL \
+             AND EXISTS (SELECT 1 FROM pragma_index_xinfo(m.name) x \
+                         WHERE x.name IN (SELECT value FROM json_each(?2))) \
+             ORDER BY m.name",
+        )?
+        .query_map(params![table, columns], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (name, _) in &defs {
+        conn.execute_batch(&format!("DROP INDEX \"{}\"", name.replace('"', "\"\"")))?;
+    }
+    let out = run()?;
+    for (_, sql) in &defs {
+        conn.execute_batch(sql)?;
+    }
+    Ok(out)
+}
+
+/// Commits the transaction opened by `BEGIN IMMEDIATE`, or rolls it back when the commit fails
+/// (deferred constraint, full disk, I/O error): SQLite keeps the transaction open after a failed
+/// `COMMIT`, and the next `BEGIN` of the connection would fail ("cannot start a transaction
+/// within a transaction").
+pub fn commit_or_rollback(conn: &Connection) -> Result<()> {
+    if let Err(e) = conn.execute_batch("COMMIT") {
+        if !conn.is_autocommit() {
+            let _ = conn.execute_batch("ROLLBACK");
+        }
+        return Err(e.into());
+    }
+    Ok(())
 }
 
 /// Markers of the steps done (`id:version`), from `meta`.
@@ -191,6 +285,15 @@ fn run_steps_with(
             step: Some(step.id),
         });
         let started = std::time::Instant::now();
+        if !unless_appending && step.id == crate::deferred::FINALIZER.id {
+            // The writer of a run: one index per transaction, so that the write-ahead log never
+            // holds them all (P7.6); the step then only forgets their definitions. An opening
+            // keeps a single transaction, which an append starting meanwhile waits for.
+            // On an error, the step creates what is missing and reports it.
+            if let Err(e) = crate::deferred::build_by_parts(conn) {
+                tracing::debug!("indexes left to the step: {e}");
+            }
+        }
         let outcome = run_one(conn, step, unless_appending);
         match outcome {
             Ok(Outcome::Ran {
@@ -279,7 +382,7 @@ fn run_one(conn: &Connection, step: &Finalizer, unless_appending: bool) -> Resul
     })();
     match result {
         Ok(outcome @ Outcome::Ran { .. }) => {
-            conn.execute_batch("COMMIT")?;
+            commit_or_rollback(conn)?;
             Ok(outcome)
         }
         Ok(other) => {
@@ -641,5 +744,144 @@ mod tests {
         }];
         assert_eq!(run_steps(conn, &v2, &mut |_| {}).unwrap().ran, vec!["step"]);
         assert_eq!(meta(conn, MARKER_KEY).as_deref(), Some("step:2"));
+    }
+
+    #[test]
+    fn a_search_index_is_rebuilt_without_keeping_its_larger_hash() {
+        let (_dir, session) = session();
+        let conn = session.conn();
+        conn.execute_batch(
+            "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
+             CREATE VIRTUAL TABLE notes_fts USING fts5 (
+                 body, content = 'notes', content_rowid = 'id', tokenize = 'trigram');
+             INSERT INTO notes (body) VALUES ('example.com'), ('other.net'), ('Example.org');",
+        )
+        .unwrap();
+        rebuild_search_index(conn, "notes_fts").unwrap();
+        let ids: Vec<i64> = conn
+            .prepare("SELECT rowid FROM notes_fts WHERE notes_fts MATCH '\"xampl\"' ORDER BY rowid")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(ids, [1, 3]);
+        let hash_size = |conn: &Connection| -> i64 {
+            conn.query_row(
+                "SELECT v FROM notes_fts_config WHERE k = 'hashsize'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(hash_size(conn), FTS5_DEFAULT_HASH_SIZE);
+        // A value set before is kept.
+        conn.execute(
+            "INSERT INTO notes_fts (notes_fts, rank) VALUES ('hashsize', 4096)",
+            [],
+        )
+        .unwrap();
+        rebuild_search_index(conn, "notes_fts").unwrap();
+        assert_eq!(hash_size(conn), 4096);
+        conn.execute(
+            "INSERT INTO notes_fts (notes_fts) VALUES ('integrity-check')",
+            [],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn indexes_dropped_for_a_step_are_created_again_as_they_were() {
+        let (_dir, session) = session();
+        let conn = session.conn();
+        conn.execute_batch(
+            "CREATE TABLE t (id INTEGER PRIMARY KEY, a INTEGER, b INTEGER, c INTEGER);
+             CREATE INDEX t_a ON t (a, c);
+             CREATE INDEX t_b ON t (b) WHERE b IS NOT NULL;
+             CREATE INDEX t_c ON t (c);
+             INSERT INTO t (a, b, c) VALUES (1, NULL, 3), (2, NULL, 4);",
+        )
+        .unwrap();
+        let schema = |conn: &Connection| -> Vec<(String, String)> {
+            conn.prepare(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 't' \
+                 ORDER BY name",
+            )
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+        };
+        let before = schema(conn);
+        let seen = with_indexes_dropped(conn, "t", &["b", "c"], || {
+            let left: Vec<String> = schema(conn).into_iter().map(|(n, _)| n).collect();
+            conn.execute("UPDATE t SET b = a * 10", [])?;
+            Ok(left)
+        })
+        .unwrap();
+        // `t_a` holds `c`, `t_b` and `t_c` hold `b` and `c`: none is left while the step runs.
+        assert!(seen.is_empty(), "{seen:?}");
+        assert_eq!(schema(conn), before);
+        let b: i64 = conn
+            .query_row("SELECT b FROM t INDEXED BY t_b WHERE b = 20", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(b, 20);
+        // A failing step leaves the caller to roll back: nothing to restore here.
+        let failed = with_indexes_dropped(conn, "t", &["a"], || -> Result<()> {
+            Err(StoreError::InvalidValue {
+                field: "test",
+                reason: "failing step",
+            })
+        });
+        assert!(failed.is_err());
+    }
+
+    /// A step whose writes break a deferred foreign key: its `COMMIT` fails.
+    fn breaks_a_deferred_key(conn: &Connection) -> Result<()> {
+        conn.execute("INSERT INTO child (parent) VALUES (42)", [])?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_commit_is_rolled_back_and_the_next_steps_run() {
+        let (_dir, session) = session();
+        let conn = session.conn();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE parent (id INTEGER PRIMARY KEY);
+             CREATE TABLE child (parent INTEGER REFERENCES parent (id)
+                                 DEFERRABLE INITIALLY DEFERRED);",
+        )
+        .unwrap();
+        let step = |id, run| Finalizer {
+            id,
+            version: 1,
+            after: &[],
+            fills: &[],
+            reads: &[],
+            run,
+            incremental: None,
+        };
+        let steps = [
+            step("commit_fails", breaks_a_deferred_key),
+            step("next", ok),
+        ];
+        let report = run_steps(conn, &steps, &mut |_| {}).unwrap();
+        assert_eq!(report.ran, vec!["next"]);
+        assert_eq!(report.failed.len(), 1, "{report:?}");
+        assert!(conn.is_autocommit(), "transaction left open");
+        let rows: i64 = conn
+            .query_row("SELECT count(*) FROM child", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0, "rolled back");
+
+        // The helper alone, as `deferred::build_by_parts` and `deferred::defer` use it.
+        conn.execute_batch("BEGIN IMMEDIATE; INSERT INTO child (parent) VALUES (7);")
+            .unwrap();
+        assert!(commit_or_rollback(conn).is_err());
+        assert!(conn.is_autocommit());
     }
 }

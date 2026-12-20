@@ -41,6 +41,9 @@ pub const MAX_DIMENSION: u32 = 16_384;
 /// Largest allocation of a decoder, in bytes (some decoders hold uncounted buffers on top, such
 /// as the coefficients of a progressive JPEG: kept low with few workers).
 pub const MAX_DECODE_ALLOC: u64 = 64 * 1024 * 1024;
+/// Name of the end-of-import pass in the progress of an import: the last step of the
+/// `finalizing` phase, after those of the writer (`Progress::finalize`).
+pub const THUMBNAILS_STEP: &str = "thumbnails";
 /// Time given to the end-of-import pass.
 pub const PASS_TIME_LIMIT: Duration = Duration::from_secs(60);
 /// Decoding threads of the end-of-import pass.

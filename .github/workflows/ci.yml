@@ -96,6 +96,9 @@ jobs:
     # (son build.rs crée une page de remplacement, jamais publiée).
     runs-on: windows-latest
     timeout-minutes: 60
+    env:
+      # Journal sans codes de couleur : les erreurs sont reprises telles quelles en annotations.
+      CARGO_TERM_COLOR: never
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain Rust (épinglée)

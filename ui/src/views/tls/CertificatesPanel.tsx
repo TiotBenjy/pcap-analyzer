@@ -128,6 +128,7 @@ export function CertificatesPanel({ sessionId, enabled, total }: { sessionId: st
   else if (list.isError)
     body = (
       <ErrorState
+        error={list.error}
         message={t('views.tls.loadError')}
         onRetry={() => {
           void list.refetch();

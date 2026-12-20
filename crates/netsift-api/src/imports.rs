@@ -27,7 +27,7 @@ use netsift_api_core::contract::{
     ImportResponse, ScanGroup, ScanRequest, ScanResponse, ScanSkippedFile,
 };
 use netsift_api_core::extract::ApiJson;
-use netsift_api_core::session::{Stats, info, parse_id, session_dir};
+use netsift_api_core::session::{Stats, info, open_db, parse_id, session_dir};
 use netsift_api_core::{ApiError, blocking, convert, fs};
 use netsift_engine::watch::{WatchSettings, folder_files};
 use netsift_engine::{
@@ -780,13 +780,15 @@ fn stored_final(state: &ServerState, id: &SessionId) -> Result<Option<ImportEven
             message: FAILED_MESSAGE.to_owned(),
         },
         StoreState::Ready | StoreState::Incomplete => {
-            let stats = Stats::read(state, session_dir(state, id), info.state);
+            let session = open_db(state, session_dir(state, id), info.state)?;
+            let stats = Stats::of(&session)?;
+            let flows = Stats::flows(&session)?;
             #[allow(clippy::cast_precision_loss)]
             let duration_s = stats.duration_ms.map_or(0.0, |ms| ms as f64 / 1000.0);
             ImportEvent::Done {
                 state: convert::state(info.state),
                 packets: stats.packets,
-                flows: stats.flows,
+                flows,
                 anomalies: stats.anomalies,
                 duration_s,
             }
@@ -901,10 +903,14 @@ impl Feed {
                             return None;
                         }
                     }
-                    Err(_) => {
-                        self.pending.push_back(ImportEvent::Failed {
-                            message: "session not found".to_owned(),
-                        });
+                    Err(e) => {
+                        // The fixed title of the problem (a session this version cannot read,
+                        // ADR-013), never store details.
+                        let message = match e {
+                            ApiError::NotFound => "session not found".to_owned(),
+                            other => other.title().to_owned(),
+                        };
+                        self.pending.push_back(ImportEvent::Failed { message });
                         self.finished = true;
                     }
                 }

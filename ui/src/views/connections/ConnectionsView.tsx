@@ -72,14 +72,30 @@ export default function ConnectionsView() {
   const { sessionId } = route.useParams();
   const session = useSession(sessionId);
   const viewable = isViewable(session.data);
+  // Shared with the country cards (same query): a session imported before the view has empty
+  // tables created by its upgrade, shown as not analyzed rather than empty (ADR-013).
+  const stats = useConnectionStats(sessionId, viewable);
+  const analyzed = stats.data?.analyzed !== false;
   return (
     <div className="flex flex-col gap-4">
       <PageHeader title={t('nav.items.connections')} subtitle={session.data?.name ?? t('views.connections.subtitle')} />
       <WholeFlowsNote />
       <SessionGate session={session}>
-        <CountryCards sessionId={sessionId} enabled={viewable} />
-        <ChordCard sessionId={sessionId} enabled={viewable} />
-        <ConversationsCard sessionId={sessionId} enabled={viewable} />
+        {analyzed ? (
+          <>
+            <CountryCards sessionId={sessionId} enabled={viewable} />
+            <ChordCard sessionId={sessionId} enabled={viewable} />
+            <ConversationsCard sessionId={sessionId} enabled={viewable} />
+          </>
+        ) : (
+          <Card>
+            <EmptyState
+              icon={Cable}
+              title={t('views.connections.notAnalyzedTitle')}
+              description={t('views.connections.notAnalyzedText')}
+            />
+          </Card>
+        )}
       </SessionGate>
     </div>
   );
@@ -103,6 +119,7 @@ function CountryCards({ sessionId, enabled }: { sessionId: string; enabled: bool
           <p className="-mt-1 mb-3 text-meta text-muted">{s.hint}</p>
           {stats.isError ? (
             <ErrorState
+              error={stats.error}
               message={t('views.connections.countries.loadError')}
               onRetry={() => {
                 void stats.refetch();
@@ -201,6 +218,7 @@ function ChordCard({ sessionId, enabled }: { sessionId: string; enabled: boolean
   if (top.isError) {
     body = (
       <ErrorState
+        error={top.error}
         message={t('views.connections.chord.loadError')}
         onRetry={() => {
           void top.refetch();
@@ -429,6 +447,7 @@ function ConversationsCard({ sessionId, enabled }: { sessionId: string; enabled:
     >
       {list.isError ? (
         <ErrorState
+          error={list.error}
           message={t('views.connections.table.loadError')}
           onRetry={() => {
             void list.refetch();

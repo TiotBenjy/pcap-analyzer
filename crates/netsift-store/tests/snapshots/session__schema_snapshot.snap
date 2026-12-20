@@ -1592,13 +1592,16 @@ CREATE TABLE objects (
     server_port   INTEGER NOT NULL,
     host          TEXT,
     uri           TEXT                               -- request target as sent
-, source TEXT NOT NULL DEFAULT 'http', format TEXT, category TEXT, mismatch INTEGER NOT NULL DEFAULT 0);
+, source TEXT NOT NULL DEFAULT 'http', format TEXT, category TEXT, mismatch INTEGER NOT NULL DEFAULT 0, content_read INTEGER NOT NULL DEFAULT 1 CHECK (content_read IN (0, 1)));
 
 -- index objects_category
 CREATE INDEX objects_category ON objects (category, id);
 
 -- index objects_client
 CREATE INDEX objects_client ON objects (client_ip, first_ts, last_ts, mime, size);
+
+-- index objects_content_unread
+CREATE INDEX objects_content_unread ON objects (id) WHERE content_read = 0;
 
 -- index objects_documents
 CREATE INDEX objects_documents ON objects (id) WHERE mime NOT LIKE 'image/%';

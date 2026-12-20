@@ -1637,3 +1637,44 @@ async fn watch_requests_are_checked() {
     assert!(!info.active);
     assert_eq!(info.error.unwrap().code, "start-failed");
 }
+
+/// Cost of `GET /sessions?limit=1000` (P7.2, `docs/PERFORMANCE.md`): every summary opens its
+/// session database. 1000 sessions created empty and marked ready (about 3 GiB in the temporary
+/// directory); the first listing runs their end-of-import steps, the next ones only read.
+/// `./x.sh test -p netsift-api sessions_list_cost --run-ignored only --no-capture`
+#[tokio::test]
+#[ignore = "measurement"]
+async fn sessions_list_cost() {
+    let n = 1000;
+    let env = Env::writable();
+    let catalog = Catalog::open(env.tmp.path().join("data")).unwrap();
+    for i in 0..n {
+        let info = catalog.create(&format!("s{i}"), &[], 0).unwrap();
+        catalog
+            .set_state(&info.id, netsift_store::SessionState::Ready, None)
+            .unwrap();
+    }
+    let bytes: u64 = walk_size(&env.tmp.path().join("data"));
+    eprintln!("{n} sessions, {} MiB on disk", bytes >> 20);
+    for pass in ["first (steps run)", "second", "third"] {
+        let t = std::time::Instant::now();
+        let (status, json) = env
+            .call("GET", "/api/v1/sessions?limit=1000", &Value::Null)
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["items"].as_array().unwrap().len(), n);
+        eprintln!("GET /sessions?limit=1000, {pass}: {:?}", t.elapsed());
+    }
+}
+
+fn walk_size(dir: &Path) -> u64 {
+    std::fs::read_dir(dir).map_or(0, |entries| {
+        entries
+            .flatten()
+            .map(|e| match e.file_type() {
+                Ok(t) if t.is_dir() => walk_size(&e.path()),
+                _ => e.metadata().map_or(0, |m| m.len()),
+            })
+            .sum()
+    })
+}

@@ -1,4 +1,5 @@
 import { expect } from '@playwright/test';
+import { mockNotAnalyzed, mockRefusedList, mockUnreadableSession } from '../support/sessionProblemMocks';
 import { defineShots, filled, pattern, rangedPath, sessionView, type ShotContext } from '../support/shots';
 
 async function connectionsData({ page, D, width }: ShotContext): Promise<void> {
@@ -24,6 +25,33 @@ defineShots({
       const dialog = page.getByRole('dialog', { name: D.views.exportPcap.flows.title });
       await expect(dialog.getByRole('list', { name: D.views.exportPcap.flows.listLabel })).toBeVisible();
       await page.waitForLoadState('networkidle');
+    },
+  },
+  'connections-not-analyzed': {
+    // A session imported before the connections tables (ADR-013): not analyzed, not empty.
+    path: sessionView('connections'),
+    mock: (page) => mockNotAnalyzed(page, 'connections'),
+    check: async ({ page, D }) => {
+      await expect(page.getByText(D.views.connections.notAnalyzedTitle, { exact: true })).toBeVisible();
+    },
+  },
+  'connections-error': {
+    // A refused request: the translated reason and the detail of the problem.
+    path: sessionView('connections'),
+    mock: (page) => mockRefusedList(page, 'connections'),
+    check: async ({ page, D }) => {
+      await expect(page.getByText(D.errors.badRequest, { exact: true })).toBeVisible();
+      // The English detail, under "Technical details", opened for the capture.
+      await page.getByText(D.errors.technicalDetails, { exact: true }).click();
+      await expect(page.getByText('cursor: not a cursor of this list', { exact: true })).toBeVisible();
+    },
+  },
+  'connections-too-new': {
+    // A session created by a newer NetSift: the message instead of the view, no data request.
+    path: sessionView('connections'),
+    mock: mockUnreadableSession,
+    check: async ({ page, D }) => {
+      await expect(page.getByText(D.errors.sessionTooNew, { exact: true })).toBeVisible();
     },
   },
   'connections-range': {

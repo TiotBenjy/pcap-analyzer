@@ -27,6 +27,7 @@ import { visibleText } from '../../lib/visibleText';
 interface ListQuery<T> {
   data: { pages: Page<T>[] } | undefined;
   isError: boolean;
+  error: unknown;
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
   fetchNextPage: () => Promise<unknown>;
@@ -39,6 +40,7 @@ function PagedTable<T>({ query, children }: { query: ListQuery<T>; children: (it
   if (query.isError)
     return (
       <ErrorState
+        error={query.error}
         message={t('views.ibmMq.loadError')}
         onRetry={() => {
           void query.refetch();

@@ -178,6 +178,7 @@ function FileList({
   if (query.isError)
     return (
       <ErrorState
+        error={query.error}
         message={t('views.exportFiles.loadError')}
         onRetry={() => {
           void query.refetch();

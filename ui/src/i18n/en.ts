@@ -343,6 +343,9 @@ export const en = {
       'This session could not be upgraded to this version. Check that the data folder is writable, or import the capture again.',
     sessionUpgradeNeeded: 'This session must be upgraded to this version, which a read-only server cannot do.',
     sessionBusy: 'This session is being upgraded. Try again in a moment.',
+    sessionUnreadable: 'This session cannot be read. The application log has the details.',
+    internal: 'Internal error: the application log has the details.',
+    technicalDetails: 'Technical details',
     route: {
       title: 'This view could not be displayed',
       text: 'An unexpected error stopped the view. Reload the application; if it happens again, copy the details to report it.',

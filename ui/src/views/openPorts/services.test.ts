@@ -39,6 +39,7 @@ describe('open port services', () => {
 
   it('builds one bar per port, most exposed first, the host count on hover', () => {
     const stats: OpenPortStats = {
+      analyzed: true,
       top: [
         { port: 80, transport: 'tcp', service: 'http', detected: 'http', hosts: 4 },
         { port: 53, transport: 'udp', service: 'domain', detected: null, hosts: 2 },

@@ -212,6 +212,9 @@ pub struct PortCount {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
 pub struct OpenPortStats {
+    /// False for a session imported before the Open Ports view (its table was created empty by
+    /// an upgrade, ADR-013): not analyzed, re-import it.
+    pub analyzed: bool,
     /// At most `n` ports (default 15), most hosts first.
     pub top: Vec<PortCount>,
     /// Distinct (transport, port) pairs open somewhere.
@@ -241,8 +244,10 @@ async fn stats(
     let (params, cancel) = (range.params, range.flag());
     blocking(&state, move |s| {
         let (_, view) = open_view(s, &id, params, &cancel)?;
-        let (top, distinct_ports, open_ports) = store::port_stats(view.conn(), &filter, n)?;
+        let conn = view.conn();
+        let (top, distinct_ports, open_ports) = store::port_stats(conn, &filter, n)?;
         Ok(OpenPortStats {
+            analyzed: netsift_store_core::query::table_analyzed(conn, "open_ports")?,
             top: top
                 .into_iter()
                 .map(|p| PortCount {

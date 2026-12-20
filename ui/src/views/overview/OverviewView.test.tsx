@@ -451,6 +451,16 @@ describe('Overview view', () => {
     expect(overviewApi.getTraffic).not.toHaveBeenCalled();
   });
 
+  it('explains a session the server cannot read without calling the overview routes', async () => {
+    vi.mocked(api.getSession).mockResolvedValue(session({ problem: 'urn:netsift:problem:session-upgrade-needed' }));
+    renderApp(`/sessions/${ID}/overview`);
+    expect(
+      await screen.findByText('This session must be upgraded to this version, which a read-only server cannot do.'),
+    ).toBeInTheDocument();
+    expect(overviewApi.getOverviewSummary).not.toHaveBeenCalled();
+    expect(overviewApi.getTraffic).not.toHaveBeenCalled();
+  });
+
   it('explains a session this version cannot open', async () => {
     vi.mocked(overviewApi.getOverviewSummary).mockRejectedValue(
       new ApiError(409, 'urn:netsift:problem:session-too-new', 'newer'),

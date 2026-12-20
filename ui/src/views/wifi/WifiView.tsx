@@ -123,7 +123,7 @@ export default function WifiView() {
   if (counts.isError)
     content = (
       <Card>
-        <ErrorState message={t('views.wifi.loadError')} onRetry={() => void counts.refetch()} />
+        <ErrorState error={counts.error} message={t('views.wifi.loadError')} onRetry={() => void counts.refetch()} />
       </Card>
     );
   else if (c === undefined)
@@ -624,6 +624,7 @@ interface ListBodyProps<T> {
   /** Any of the four sub-tab query results (only the shared fields are read). */
   list: {
     isError: boolean;
+    error: unknown;
     refetch: () => void;
     data: { items: readonly T[]; truncated: boolean } | undefined;
   };
@@ -638,7 +639,7 @@ interface ListBodyProps<T> {
 function ListBody<T>({ list, columns, getRowId, ariaLabel, emptyText, truncated }: ListBodyProps<T>) {
   const { t } = useTranslation();
   if (list.data === undefined) {
-    if (list.isError) return <ErrorState message={t('views.wifi.loadError')} onRetry={() => list.refetch()} />;
+    if (list.isError) return <ErrorState error={list.error} message={t('views.wifi.loadError')} onRetry={() => list.refetch()} />;
     return <Skeleton height={200} />;
   }
   return (

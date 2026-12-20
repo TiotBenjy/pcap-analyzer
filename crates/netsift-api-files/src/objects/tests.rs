@@ -677,3 +677,31 @@ fn the_share_is_read_from_the_unc_path() {
     assert_eq!(share(&row("smb", "\\\\\\x\\y")), None);
     assert_eq!(share(&row("ftp", "\\\\FS\\docs\\a.pdf")), None);
 }
+
+#[tokio::test]
+async fn a_rendition_reads_the_original_only_once_it_may_decode() {
+    // Every permit taken: a preview request waits for one before reading the original (P3.6),
+    // so that the requests waiting do not each hold an original in memory. The original removed
+    // meanwhile is then missing when it is read.
+    let env = Env::gallery();
+    let photo = env.by_uri("/gallery/panorama.png").await;
+    let sha = photo["sha256"].as_str().unwrap().to_owned();
+    let permits = RENDERING.acquire_many(2).await.unwrap();
+    let request = {
+        let app = env.app.clone();
+        let uri = format!("/api/v1/sessions/{}/objects/{sha}/preview", env.id);
+        tokio::spawn(async move {
+            let req = Request::get(uri)
+                .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+                .body(Body::empty())
+                .unwrap();
+            app.oneshot(req).await.unwrap().status()
+        })
+    };
+    // Time for the request to look the object up and reach the semaphore.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!request.is_finished());
+    std::fs::remove_file(env.session().blob_path(&sha).unwrap()).unwrap();
+    drop(permits);
+    assert_eq!(request.await.unwrap(), StatusCode::NOT_FOUND);
+}

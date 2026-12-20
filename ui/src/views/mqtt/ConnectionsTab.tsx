@@ -99,6 +99,7 @@ export function ConnectionsTab({ sessionId, enabled, oneDay, ranged, filters, on
   else if (query.isError)
     body = (
       <ErrorState
+        error={query.error}
         message={t('views.mqtt.loadError')}
         onRetry={() => {
           void query.refetch();
@@ -303,6 +304,7 @@ function ConnectionDetail({
   if (detail.isError)
     return (
       <ErrorState
+        error={detail.error}
         message={t('views.mqtt.detail.loadError')}
         onRetry={() => {
           void detail.refetch();
@@ -728,6 +730,7 @@ function Transcript({
         <Skeleton height={120} />
       ) : packets.isError ? (
         <ErrorState
+          error={packets.error}
           message={t('views.mqtt.detail.loadError')}
           onRetry={() => {
             void packets.refetch();

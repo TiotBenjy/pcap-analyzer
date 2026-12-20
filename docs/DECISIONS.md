@@ -299,7 +299,13 @@ acceptée : la remplacer par une nouvelle qui la référence.
     (`./x.sh shots`, session de démo créée par la version courante) utilisent ce mode ; le desktop et
     `./x.sh dev` ne l'utilisent pas ;
   - l'UI traduit ces types (`errors.sessionTooNew`, `errors.sessionUpgradeFailed`,
-    `errors.sessionUpgradeNeeded`, `errors.sessionBusy`).
+    `errors.sessionUpgradeNeeded`, `errors.sessionBusy`) ;
+  - complément P7.2 : la liste et le détail d'une session `ready` ou `incomplete` qu'on ne peut pas lire portent
+    le type du problème dans `SessionSummary.problem` (au lieu de zéros silencieux, les chiffres propagent leurs
+    erreurs) ; l'UI affiche un badge « Illisible » dans Captures et, sur chaque onglet, le message traduit au
+    lieu d'appeler ses routes (`isViewable`) ; le flux d'événements d'une telle session se termine par
+    `failed`. Les statistiques de Connections et Open Ports portent `analyzed` (règle des tables ci-dessus),
+    pour un état « non analysé » au lieu d'une vue vide.
 - Conséquences : une session ancienne s'ouvre avec les nouveaux onglets présentés comme non exécutés ;
   il faut la réimporter pour les remplir. Une migration qui ajoute une colonne à une table existante
   laisse cette colonne vide (valeur par défaut) pour les lignes déjà importées : les vues doivent le
@@ -1153,9 +1159,10 @@ acceptée : la remplacer par une nouvelle qui la référence.
   routes de données par session, des tables d'enregistrements horodatés et des tables repliées ou
   précalculées en fin d'import (ADR-014, ADR-023). Mesures du banc de 8,9 M paquets : `docs/specs/time-filter.md`.
 - Décision :
-  - **paramètres** `from_us` / `to_us` (microsecondes, bornes incluses, chacun facultatif), lus et
+  - **paramètres** `from_us` / `to_us` (microsecondes, bornes incluses, ensemble ou pas du tout : une
+    borne seule est refusée depuis P7.2, comme dans l'UI), lus et
     validés par un extracteur unique de l'API, convertis en `[F, T)` en nanosecondes (`TimeRange` du
-    store) ; 400 problem+json pour une plage inversée ou hors bornes ; une plage disjointe donne des
+    store) ; 400 problem+json pour une plage inversée, hors bornes ou d'une seule borne ; une plage disjointe donne des
     résultats vides ; une plage qui couvre la session est abandonnée (tables précalculées) ;
   - **sémantique** : enregistrement ponctuel dans `[F, T)` par sa colonne horodatée ; élément replié
     (flux, conversation, identifiant, annonce, port ouvert) retenu s'il chevauche la plage, compté en

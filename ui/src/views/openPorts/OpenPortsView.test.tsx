@@ -60,6 +60,7 @@ describe('Open Ports view', () => {
     vi.mocked(api.getSession).mockResolvedValue(session());
     vi.mocked(connectionsApi.listOpenPorts).mockResolvedValue({ items: hosts(), next_cursor: null, total_estimate: 2 });
     vi.mocked(connectionsApi.getOpenPortStats).mockResolvedValue({
+      analyzed: true,
       top: [
         { port: 443, transport: 'tcp', service: 'https', detected: 'tls', hosts: 2 },
         { port: 53, transport: 'udp', service: 'domain', detected: null, hosts: 1 },
@@ -134,9 +135,21 @@ describe('Open Ports view', () => {
     expect(within(list).getByText('3 clients')).toBeInTheDocument();
   });
 
+  it('presents a session imported before the view as not analyzed', async () => {
+    vi.mocked(connectionsApi.getOpenPortStats).mockResolvedValue({ analyzed: false, top: [], distinct_ports: 0, open_ports: 0 });
+    renderApp(`/sessions/${ID}/open-ports`);
+    expect(await screen.findByText('Not analyzed')).toBeInTheDocument();
+    expect(
+      screen.getByText('This session was imported before open ports were analyzed. Import the capture again to list them.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('No open port detected in this session')).not.toBeInTheDocument();
+    // No host list, so no count beside the title.
+    expect(connectionsApi.listOpenPorts).not.toHaveBeenCalled();
+  });
+
   it('says when nothing answered', async () => {
     vi.mocked(connectionsApi.listOpenPorts).mockResolvedValue({ items: [], next_cursor: null, total_estimate: 0 });
-    vi.mocked(connectionsApi.getOpenPortStats).mockResolvedValue({ top: [], distinct_ports: 0, open_ports: 0 });
+    vi.mocked(connectionsApi.getOpenPortStats).mockResolvedValue({ analyzed: true, top: [], distinct_ports: 0, open_ports: 0 });
     renderApp(`/sessions/${ID}/open-ports`);
     expect(await screen.findByText('No open port detected in this session')).toBeInTheDocument();
     expect(await screen.findByText('No open port')).toBeInTheDocument();

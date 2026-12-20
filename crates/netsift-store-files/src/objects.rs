@@ -111,7 +111,43 @@ pub fn finalize(conn: &Connection) -> Result<()> {
                         THEN objects.mismatch ELSE 0 END; \
          UPDATE objects SET thumb = 'none' WHERE thumb = 'pending' AND mime NOT LIKE 'image/%';",
     )?;
+    unclassify_found(conn)?;
     classify_rows(conn)
+}
+
+/// Rows classified without their blob (`content_read = 0`) whose blob is now on disk (stored by
+/// an append, or put back): their classification is cleared, for [`classify_rows`] to read it.
+/// Only these rows are looked at (partial index), by keyset batches.
+fn unclassify_found(conn: &Connection) -> Result<()> {
+    let Some(blobs) = blobs_dir(conn) else {
+        return Ok(());
+    };
+    let mut select = conn.prepare(
+        "SELECT id, sha256 FROM objects WHERE content_read = 0 AND id > ?1 ORDER BY id LIMIT ?2",
+    )?;
+    let mut clear = conn.prepare(
+        "UPDATE objects SET format = NULL, category = NULL, mismatch = 0, content_read = 1 \
+         WHERE id = ?1",
+    )?;
+    let mut after = 0_i64;
+    loop {
+        let rows: Vec<(i64, String)> = select
+            .query_map(params![after, CLASSIFY_BATCH], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let Some(last) = rows.last().map(|r| r.0) else {
+            return Ok(());
+        };
+        for (id, sha256) in rows {
+            let found = netsift_store_core::session::blob_relpath(&sha256)
+                .is_some_and(|rel| blobs.join(rel).is_file());
+            if found {
+                clear.execute([id])?;
+            }
+        }
+        after = last;
+    }
 }
 
 /// Directory of the blobs of the session of `conn` (`blobs/` next to its database file), if the
@@ -133,15 +169,28 @@ pub fn classify_object(
     mime: &str,
     uri: Option<&str>,
 ) -> documents::Classification {
+    classify_reading(blobs, sha256, mime, uri).0
+}
+
+/// [`classify_object`], and whether the classification had what it needs: true for an image (told
+/// by its sniffed type alone) or a blob that could be opened, false for a missing blob.
+fn classify_reading(
+    blobs: Option<&std::path::Path>,
+    sha256: &str,
+    mime: &str,
+    uri: Option<&str>,
+) -> (documents::Classification, bool) {
     let name = uri.map(documents::file_name);
     // An image is told by its sniffed type alone: no read.
-    let blobs = blobs.filter(|_| !mime.starts_with("image/"));
+    if mime.starts_with("image/") {
+        return (documents::classify(mime, name, None), true);
+    }
     let file = blobs
         .zip(netsift_store_core::session::blob_relpath(sha256))
         .and_then(|(dir, rel)| documents::FileSource::open(&dir.join(rel)).ok());
     match file {
-        Some(mut f) => documents::classify(mime, name, Some(&mut f)),
-        None => documents::classify(mime, name, None),
+        Some(mut f) => (documents::classify(mime, name, Some(&mut f)), true),
+        None => (documents::classify(mime, name, None), false),
     }
 }
 
@@ -149,9 +198,9 @@ pub fn classify_object(
 const CLASSIFY_BATCH: u32 = 1000;
 
 /// Classifies the objects whose `category` is still NULL (new rows of this step, rows whose first
-/// occurrence changed, or rows of a session imported before P5.11): the images at once from their
-/// sniffed type (no read, no name mismatch), the others by keyset batches from their blob
-/// ([`crate::documents`]).
+/// occurrence changed, rows whose blob came back, or rows of a session imported before P5.11): the
+/// images at once from their sniffed type (no read, no name mismatch), the others by keyset
+/// batches from their blob ([`crate::documents`]); `content_read` tells whether the blob was there.
 pub fn classify_rows(conn: &Connection) -> Result<()> {
     // Same formats as `documents::classify` gives to an image.
     conn.execute_batch(
@@ -167,8 +216,10 @@ pub fn classify_rows(conn: &Connection) -> Result<()> {
         "SELECT id, sha256, mime, uri FROM objects WHERE category IS NULL AND id > ?1 \
          ORDER BY id LIMIT ?2",
     )?;
-    let mut update =
-        conn.prepare("UPDATE objects SET format = ?2, category = ?3, mismatch = ?4 WHERE id = ?1")?;
+    let mut update = conn.prepare(
+        "UPDATE objects SET format = ?2, category = ?3, mismatch = ?4, content_read = ?5 \
+         WHERE id = ?1",
+    )?;
     let mut after = 0_i64;
     loop {
         let rows: Vec<(i64, String, String, Option<String>)> = select
@@ -180,8 +231,8 @@ pub fn classify_rows(conn: &Connection) -> Result<()> {
             return Ok(());
         };
         for (id, sha256, mime, uri) in rows {
-            let c = classify_object(blobs.as_deref(), &sha256, &mime, uri.as_deref());
-            update.execute(params![id, c.format, c.category.as_str(), c.mismatch])?;
+            let (c, read) = classify_reading(blobs.as_deref(), &sha256, &mime, uri.as_deref());
+            update.execute(params![id, c.format, c.category.as_str(), c.mismatch, read])?;
         }
         after = last;
     }

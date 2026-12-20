@@ -64,6 +64,7 @@ export default function DocumentsView() {
   if (list.isError || stats.isError)
     body = (
       <ErrorState
+        error={stats.error ?? list.error}
         message={t('views.documents.loadError')}
         onRetry={() => {
           void stats.refetch();

@@ -259,8 +259,21 @@ impl IntoResponse for ApiError {
 
 impl From<netsift_store_core::StoreError> for ApiError {
     fn from(e: netsift_store_core::StoreError) -> Self {
+        let (error, log) = Self::of_store(e);
+        if let Some(line) = log {
+            tracing::error!("{line}");
+        }
+        error
+    }
+}
+
+impl ApiError {
+    /// The API error of a store error, and, for a failure of the server, the line to log (store
+    /// errors carry paths and SQL details: logged, never returned). `From` logs it at once; a
+    /// caller that meets the same error again and again (the sessions list) logs it its own way.
+    pub fn of_store(e: netsift_store_core::StoreError) -> (Self, Option<String>) {
         use netsift_store_core::StoreError as E;
-        match e {
+        let error = match e {
             E::SessionNotFound(_) | E::InvalidSessionId | E::SessionFilesMissing { .. } => {
                 Self::NotFound
             }
@@ -277,15 +290,14 @@ impl From<netsift_store_core::StoreError> for ApiError {
             // The client is gone (time range build abandoned): nobody reads the answer.
             E::Cancelled => Self::Conflict("the request was cancelled".to_owned()),
             E::UpgradeFailed(source) => {
-                tracing::error!("session upgrade failed: {source}");
-                Self::SessionUpgradeFailed
+                return (
+                    Self::SessionUpgradeFailed,
+                    Some(format!("session upgrade failed: {source}")),
+                );
             }
-            other => {
-                // Store errors carry paths and SQL details: logged, never returned.
-                tracing::error!("store error: {other}");
-                Self::Internal
-            }
-        }
+            other => return (Self::Internal, Some(format!("store error: {other}"))),
+        };
+        (error, None)
     }
 }
 

@@ -509,7 +509,12 @@ fn find(session: &Session, sha256: &str) -> Result<ObjectRow, ApiError> {
 /// The original bytes of an object, checked against the recorded size.
 fn read_original(session: &Session, row: &ObjectRow) -> Result<Vec<u8>, ApiError> {
     let path = session.blob_path(&row.sha256).ok_or(ApiError::NotFound)?;
-    let bytes = std::fs::read(&path).map_err(|e| {
+    read_blob(&path, row.size)
+}
+
+/// The blob at `path`, which must have the recorded `size`.
+fn read_blob(path: &std::path::Path, size: u64) -> Result<Vec<u8>, ApiError> {
+    let bytes = std::fs::read(path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             ApiError::NotFound
         } else {
@@ -517,7 +522,7 @@ fn read_original(session: &Session, row: &ObjectRow) -> Result<Vec<u8>, ApiError
             ApiError::Internal
         }
     })?;
-    if u64::try_from(bytes.len()).ok() != Some(row.size) {
+    if u64::try_from(bytes.len()).ok() != Some(size) {
         tracing::warn!("an object blob does not have its recorded size");
         return Err(ApiError::Conflict(
             "the stored object file is incomplete".to_owned(),
@@ -590,16 +595,18 @@ fn stored_thumb(session: &Session, row: &ObjectRow) -> Option<Vec<u8>> {
 enum Lookup {
     /// The stored thumbnail.
     Stored(Vec<u8>),
-    /// The original, to decode.
+    /// The original, to read and decode under a [`RENDERING`] permit: read once the permit is
+    /// held, so that waiting requests do not each hold an original in memory.
     Decode {
-        original: Vec<u8>,
+        blob: PathBuf,
+        size: u64,
         sha256: String,
         session_dir: PathBuf,
     },
 }
 
 /// Reads what a rendition of `sha256` needs: 404 for an object without rendition (SVG, not
-/// decodable), the stored thumbnail when `stored` allows it, else the original.
+/// decodable), the stored thumbnail when `stored` allows it, else where the original is.
 fn lookup(state: &AppState, id: &str, sha256: &str, stored: bool) -> Result<Lookup, ApiError> {
     let id = parse_id(id)?;
     let (_, session) = open_ready(state, &id)?;
@@ -611,7 +618,8 @@ fn lookup(state: &AppState, id: &str, sha256: &str, stored: bool) -> Result<Look
         return Ok(Lookup::Stored(png));
     }
     Ok(Lookup::Decode {
-        original: read_original(&session, &row)?,
+        blob: session.blob_path(&row.sha256).ok_or(ApiError::NotFound)?,
+        size: row.size,
         sha256: row.sha256,
         session_dir: session.dir().to_path_buf(),
     })
@@ -662,16 +670,20 @@ async fn rendition(
 ) -> Result<Vec<u8>, ApiError> {
     let thumb_request = max_side == THUMB_SIZE;
     let found = blocking(state, move |s| lookup(s, &id, &sha256, thumb_request)).await?;
-    let (original, sha256, session_dir) = match found {
+    let (blob, size, sha256, session_dir) = match found {
         Lookup::Stored(png) => return Ok(png),
         Lookup::Decode {
-            original,
+            blob,
+            size,
             sha256,
             session_dir,
-        } => (original, sha256, session_dir),
+        } => (blob, size, sha256, session_dir),
     };
+    // Taken before reading the original (up to 64 MiB): at most `RENDERING` originals in memory,
+    // whatever the number of requests waiting.
     let _permit = RENDERING.acquire().await.map_err(|_| ApiError::Internal)?;
     blocking(state, move |s| {
+        let original = read_blob(&blob, size)?;
         let outcome = thumbs::render(&original, max_side);
         if thumb_request && !s.config.read_only {
             remember(&session_dir, &sha256, &outcome);

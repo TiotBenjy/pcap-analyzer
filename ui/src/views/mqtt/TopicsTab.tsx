@@ -60,6 +60,7 @@ export function TopicsTab({ sessionId, enabled, oneDay, ranged, onShowMessages }
   if (query.isError)
     list = (
       <ErrorState
+        error={query.error}
         message={t('views.mqtt.loadError')}
         onRetry={() => {
           void query.refetch();
@@ -298,6 +299,7 @@ function TopicDetail({
   else if (detail.isError)
     body = (
       <ErrorState
+        error={detail.error}
         message={t('views.mqtt.topics.detail.loadError')}
         onRetry={() => {
           void detail.refetch();

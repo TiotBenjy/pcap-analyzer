@@ -172,6 +172,7 @@ function GraphCard({ sessionId, enabled }: { sessionId: string; enabled: boolean
   if (graphQuery.isError) {
     body = (
       <ErrorState
+        error={graphQuery.error}
         message={t('views.network.graph.loadError')}
         onRetry={() => {
           void graphQuery.refetch();

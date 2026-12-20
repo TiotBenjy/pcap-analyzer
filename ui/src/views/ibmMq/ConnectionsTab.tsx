@@ -93,6 +93,7 @@ export function ConnectionsTab({ sessionId, enabled, oneDay, ranged, filters, on
   else if (query.isError)
     body = (
       <ErrorState
+        error={query.error}
         message={t('views.ibmMq.loadError')}
         onRetry={() => {
           void query.refetch();
@@ -259,6 +260,7 @@ function ConnectionDetail({ sessionId, connection: c, ranged }: { sessionId: str
   if (detail.isError)
     return (
       <ErrorState
+        error={detail.error}
         message={t('views.ibmMq.detail.loadError')}
         onRetry={() => {
           void detail.refetch();
@@ -550,6 +552,7 @@ function Transcript({ sessionId, detail: d, ranged }: { sessionId: string; detai
         <Skeleton height={120} />
       ) : operations.isError ? (
         <ErrorState
+          error={operations.error}
           message={t('views.ibmMq.detail.loadError')}
           onRetry={() => {
             void operations.refetch();

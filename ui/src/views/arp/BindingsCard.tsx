@@ -45,7 +45,7 @@ export function BindingsCard({ sessionId, period, oneDay, onSelect }: BindingsCa
 
   let body;
   if (list.isPending) body = <Skeleton height={160} />;
-  else if (list.isError) body = <ErrorState message={t('views.arp.loadError')} onRetry={() => void list.refetch()} />;
+  else if (list.isError) body = <ErrorState error={list.error} message={t('views.arp.loadError')} onRetry={() => void list.refetch()} />;
   else
     body = (
       <>

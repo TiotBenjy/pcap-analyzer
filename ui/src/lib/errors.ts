@@ -20,19 +20,33 @@ export const PROBLEM = {
   sessionUpgradeFailed: 'urn:netsift:problem:session-upgrade-failed',
   sessionUpgradeNeeded: 'urn:netsift:problem:session-upgrade-needed',
   sessionBusy: 'urn:netsift:problem:session-busy',
+  internal: 'urn:netsift:problem:internal',
 } as const;
+
+/** Message of a session version problem type, `null` for any other type. */
+function versionProblem(t: TFunction, kind: string): string | null {
+  if (kind === PROBLEM.sessionTooNew) return t('errors.sessionTooNew');
+  if (kind === PROBLEM.sessionUpgradeFailed) return t('errors.sessionUpgradeFailed');
+  if (kind === PROBLEM.sessionUpgradeNeeded) return t('errors.sessionUpgradeNeeded');
+  if (kind === PROBLEM.sessionBusy) return t('errors.sessionBusy');
+  return null;
+}
 
 /**
  * Message of a session that this version cannot open as is (created by a newer version, upgrade
  * failed, needed on a read-only server, or running elsewhere), `null` for any other error. Views with their own error text use it to tell these apart.
  */
 export function sessionVersionMessage(t: TFunction, error: unknown): string | null {
-  if (!(error instanceof ApiError)) return null;
-  if (error.kind === PROBLEM.sessionTooNew) return t('errors.sessionTooNew');
-  if (error.kind === PROBLEM.sessionUpgradeFailed) return t('errors.sessionUpgradeFailed');
-  if (error.kind === PROBLEM.sessionUpgradeNeeded) return t('errors.sessionUpgradeNeeded');
-  if (error.kind === PROBLEM.sessionBusy) return t('errors.sessionBusy');
-  return null;
+  return error instanceof ApiError ? versionProblem(t, error.kind) : null;
+}
+
+/**
+ * Message of `SessionSummary.problem`: the reason a finished session cannot be read by this
+ * server (any other type: unreadable, details in the log), `null` without problem.
+ */
+export function sessionProblemMessage(t: TFunction, problem: string | null | undefined): string | null {
+  if (problem === undefined || problem === null) return null;
+  return versionProblem(t, problem) ?? t('errors.sessionUnreadable');
 }
 
 /**
@@ -67,6 +81,9 @@ export function describeError(t: TFunction, error: unknown): DescribedError {
       if (error.kind === PROBLEM.exportSourceMissing) return { message: t('errors.exportSourceMissing'), detail };
       if (error.kind === PROBLEM.exportSourceModified) return { message: t('errors.exportSourceModified'), detail };
       return { message: t('errors.conflict'), detail };
+    case 500:
+      if (error.kind === PROBLEM.internal) return { message: t('errors.internal'), detail: null };
+      return { message: t('errors.generic'), detail };
     default:
       return { message: t('errors.generic'), detail };
   }

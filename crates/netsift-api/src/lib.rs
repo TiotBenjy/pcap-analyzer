@@ -320,6 +320,8 @@ pub(crate) async fn serve_with(
             "an import did not stop in time; it will be marked incomplete at next start"
         );
     }
+    // Range databases of a read-only server: in a temporary directory of this process.
+    state.remove_range_scratch();
     Ok(())
 }
 

@@ -28,6 +28,7 @@ import { Card } from '../../components/Card';
 import { Chart } from '../../components/Chart';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
+import { SessionProblemCard } from '../../components/SessionProblemCard';
 import { MultiSelect } from '../../components/MultiSelect';
 import { PageHeader } from '../../components/PageHeader';
 import { SegmentedControl } from '../../components/SegmentedControl';
@@ -51,6 +52,7 @@ import {
   zoomOfEvent,
   zoomRange,
 } from './trafficChart';
+import { isViewable } from '../connections/session';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -89,7 +91,7 @@ export default function OverviewView() {
   const { sessionId } = route.useParams();
   const session = useSession(sessionId);
   const state = session.data?.state;
-  const viewable = state === 'ready' || state === 'incomplete';
+  const viewable = isViewable(session.data);
   const summary = useOverviewSummary(sessionId, viewable);
   const modules = useModuleCounts(sessionId, summary.data?.modules ?? null);
   const [saving, setSaving] = useState(false);
@@ -102,6 +104,7 @@ export default function OverviewView() {
     content = (
       <Card>
         <ErrorState
+          error={session.error}
           message={t('views.overview.loadError')}
           onRetry={() => {
             void session.refetch();
@@ -120,6 +123,8 @@ export default function OverviewView() {
         />
       </Card>
     );
+  } else if (session.data?.problem !== undefined) {
+    content = <SessionProblemCard problem={session.data.problem} onRetry={() => void session.refetch()} />;
   } else if (state === 'failed') {
     content = (
       <Card>

@@ -80,7 +80,7 @@ export function HostPage({ sessionId, ip }: { sessionId: string; ip: string }) {
   else if (summary.isError)
     content = (
       <Card>
-        <ErrorState message={t('views.hosts.page.loadError')} onRetry={() => void summary.refetch()} />
+        <ErrorState error={summary.error} message={t('views.hosts.page.loadError')} onRetry={() => void summary.refetch()} />
       </Card>
     );
   else if (s === undefined || endpoint === undefined)

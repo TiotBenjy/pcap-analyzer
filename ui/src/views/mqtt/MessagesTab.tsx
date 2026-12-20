@@ -73,6 +73,7 @@ export function MessagesTab({ sessionId, enabled, oneDay, filters, onFilters, on
   else if (query.isError)
     body = (
       <ErrorState
+        error={query.error}
         message={t('views.mqtt.loadError')}
         onRetry={() => {
           void query.refetch();

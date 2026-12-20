@@ -21,6 +21,7 @@ import { DataTable } from '../../components/DataTable';
 import { EmptyState } from '../../components/EmptyState';
 import { Endpoint } from '../../components/Endpoint';
 import { ErrorState } from '../../components/ErrorState';
+import { SessionProblemCard } from '../../components/SessionProblemCard';
 import { FilterBar } from '../../components/FilterBar';
 import { PageHeader } from '../../components/PageHeader';
 import { SegmentedControl } from '../../components/SegmentedControl';
@@ -49,6 +50,7 @@ import { isWeakness, suiteLabel, versionLabel, versionTone } from './tlsFormat';
 import { Timestamp } from '../../components/Timestamp';
 import { CaptureText } from '../../components/CaptureText';
 import { visibleText } from '../../lib/visibleText';
+import { isViewable } from '../connections/session';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -67,7 +69,7 @@ export default function TlsView() {
   const { sessionId } = route.useParams();
   const session = useSession(sessionId);
   const state = session.data?.state;
-  const viewable = state === 'ready' || state === 'incomplete';
+  const viewable = isViewable(session.data);
   const stats = useTlsStats(sessionId, viewable);
   const [tab, setTab] = useState<Tab>('sessions');
 
@@ -76,6 +78,7 @@ export default function TlsView() {
     content = (
       <Card>
         <ErrorState
+          error={session.error ?? stats.error}
           message={t('views.tls.loadError')}
           onRetry={() => {
             void session.refetch();
@@ -90,6 +93,8 @@ export default function TlsView() {
         <EmptyState icon={Hourglass} title={t('views.tls.importingTitle')} description={t('views.tls.importingText')} />
       </Card>
     );
+  } else if (session.data?.problem !== undefined) {
+    content = <SessionProblemCard problem={session.data.problem} onRetry={() => void session.refetch()} />;
   } else if (state === 'failed') {
     content = (
       <Card>
@@ -309,6 +314,7 @@ function SessionsPanel({ sessionId, stats, oneDay }: PanelProps) {
   else if (list.isError)
     table = (
       <ErrorState
+        error={list.error}
         message={t('views.tls.loadError')}
         onRetry={() => {
           void list.refetch();

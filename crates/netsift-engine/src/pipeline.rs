@@ -672,6 +672,9 @@ pub(crate) fn run_shard(
         None => table.finish(&mut fan),
     }
     fan.each("finish", (None, None), |a, out| a.finish(out));
+    if let Some(blobs) = out.blobs.as_mut() {
+        blobs.finish();
+    }
     out.flush();
     match out.error {
         Some(e) => Err(e),

@@ -136,6 +136,7 @@ export default function SmbView() {
 interface Query<T> {
   isPending: boolean;
   isError: boolean;
+  error: unknown;
   data: T | undefined;
   refetch: () => Promise<unknown>;
 }
@@ -278,7 +279,7 @@ function Block<T>({ query, children }: { query: ListQuery<T>; children: (items: 
       </div>
     );
   if (query.isError || query.data === undefined)
-    return <ErrorState message={t('views.smb.loadError')} onRetry={() => void query.refetch()} />;
+    return <ErrorState error={query.error} message={t('views.smb.loadError')} onRetry={() => void query.refetch()} />;
   return <>{children(query.data.items)}</>;
 }
 

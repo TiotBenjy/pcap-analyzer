@@ -71,6 +71,16 @@ beforeEach(() => {
 });
 
 describe('Reports view', () => {
+  it('shows the reason of a session the server cannot read instead of the form', async () => {
+    vi.mocked(api.getSession).mockResolvedValue(session({ state: 'ready', problem: 'urn:netsift:problem:session-too-new' }));
+    renderApp(`/sessions/${ID}/reports`);
+    expect(
+      await screen.findByText('This session was created by a newer version of NetSift. Update the application to open it.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Generate' })).not.toBeInTheDocument();
+    expect(reportsApi.listReports).not.toHaveBeenCalled();
+  });
+
   it('generates the summary with its defaults, secrets hidden', async () => {
     const user = setupUser();
     renderApp(`/sessions/${ID}/reports`);

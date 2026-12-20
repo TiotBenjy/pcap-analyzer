@@ -441,6 +441,7 @@ function Discovery({ sessionId, enabled, oneDay }: { sessionId: string; enabled:
     if (query.isError)
       body = (
         <ErrorState
+          error={query.error}
           message={t('views.mqtt.sn.loadError')}
           onRetry={() => {
             void query.refetch();

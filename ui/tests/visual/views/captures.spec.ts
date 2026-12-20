@@ -2,7 +2,8 @@ import { expect } from '@playwright/test';
 import { mockImportProgress } from '../support/anomalyMocks';
 import { APPEND_SESSION, mockAppend } from '../support/appendMocks';
 import { expectGeoipNotice, mockGeoipNotice } from '../support/geoip';
-import { defineShots, demoSessionId, filled, NO_SESSION } from '../support/shots';
+import { mockUnreadableList } from '../support/sessionProblemMocks';
+import { defineShots, demoSessionId, filled, NO_SESSION, pattern } from '../support/shots';
 import { mockWatches, WATCHED_SESSION } from '../support/watchMocks';
 
 defineShots({
@@ -18,6 +19,16 @@ defineShots({
       if (width >= 1280 && (await demoSessionId(page)) !== NO_SESSION) {
         await expect(page.getByRole('columnheader', { name: D.views.captures.col.actions })).toBeInViewport({ ratio: 1 });
       }
+    },
+  },
+  'captures-unreadable': {
+    // P7.2: a session created by a newer NetSift, and more sessions than the tab loads.
+    path: '/captures',
+    mock: mockUnreadableList,
+    check: async ({ page, D }) => {
+      if ((await demoSessionId(page)) === NO_SESSION) return;
+      await expect(page.getByText(D.views.captures.state.unreadable, { exact: true }).first()).toBeVisible();
+      await expect(page.getByRole('status').filter({ hasText: pattern(D.views.captures.truncated) })).toBeVisible();
     },
   },
   'captures-geoip-missing': {

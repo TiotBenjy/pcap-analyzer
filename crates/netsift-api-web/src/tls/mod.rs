@@ -616,7 +616,7 @@ async fn certificates(
     let id = parse_id(&id)?;
     blocking(&state, move |s| {
         let (_, session) = open_ready(s, &id)?;
-        let period = Stats::of(&session);
+        let period = Stats::of(&session)?;
         let filter = CertificateFilter {
             q: search(query.q)?,
             problems_only: query.problems,
@@ -657,7 +657,7 @@ async fn certificate(
     let id = parse_id(&id)?;
     blocking(&state, move |s| {
         let (_, session) = open_ready(s, &id)?;
-        let period = Stats::of(&session);
+        let period = Stats::of(&session)?;
         let row = find_certificate(&session, &sha256)?;
         Ok(certificate_info(row, period.first_ts, period.last_ts))
     })

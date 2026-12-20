@@ -139,7 +139,7 @@ commence à 1) ; un flux porte le numéro de la trame de son premier paquet (ADR
 
 | Méthode | Chemin | Réponse |
 |---|---|---|
-| POST | `/sessions/{id}/reports` `{ kind, lang, format?, sections?, from_us?, to_us?, show_credentials? }` | 202 `ReportJob` |
+| POST | `/sessions/{id}/reports` `{ kind, lang, format?, sections?, from_us?, to_us?, show_credentials? }` (`from_us` et `to_us` ensemble ou pas du tout) | 202 `ReportJob` |
 | GET | `/sessions/{id}/reports` | `ReportJob[]`, plus récent d'abord |
 | GET | `/reports/{job}` | `ReportJob` (`running`, `done`, `failed`, `cancelled` ; étapes faites sur total, constats, taille) |
 | POST | `/reports/{job}/cancel` | `ReportJob` |

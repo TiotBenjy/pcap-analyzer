@@ -14,11 +14,7 @@ use super::tests::{Env, items, module, total, with_range};
 /// session directory).
 fn range_files(env: &Env) -> Vec<PathBuf> {
     let dir = if env.state.config.read_only {
-        env.state
-            .range_scratch
-            .get()
-            .and_then(Option::as_ref)
-            .map(|d| d.path().join(&env.id))
+        env.state.range_scratch_path().map(|d| d.join(&env.id))
     } else {
         Some(
             env.tmp
@@ -143,6 +139,52 @@ async fn connections_keep_the_flows_of_the_middle_burst() {
             json!("range")
         )
     );
+}
+
+#[tokio::test]
+async fn a_conversation_absent_from_the_session_keeps_one_id_in_every_range() {
+    let env = Env::new();
+    let session = by_ends(&env.json("/connections?limit=100").await);
+    // The long connection, active in every burst.
+    let (key, long) = session
+        .iter()
+        .find(|(_, c)| {
+            c["flows"] == 4 && c["protocols"].as_array().unwrap().contains(&json!("tcp"))
+        })
+        .map(|(k, c)| (k.clone(), c.clone()))
+        .expect("the conversation of the long connection");
+    // An import interrupted after the flows of the pair were written, before its conversation.
+    let dir = env.tmp.path().join("data/sessions").join(&env.id);
+    let db = netsift_store::Session::open(dir, netsift_store::OpenMode::ReadWrite).unwrap();
+    db.conn()
+        .execute(
+            "DELETE FROM conversations WHERE id = ?1",
+            [long["id"].as_str().unwrap().parse::<i64>().unwrap()],
+        )
+        .unwrap();
+    drop(db);
+
+    let id_in = |path: String| {
+        let env = &env;
+        let key = key.clone();
+        async move { by_ends(&env.json(&path).await)[&key]["id"].clone() }
+    };
+    let one = id_in(env.burst("/connections?limit=100", 1)).await;
+    let wider = id_in(env.bursts("/connections?limit=100", 0, 2)).await;
+    let other = id_in(env.burst("/connections?limit=100", 2)).await;
+    // Negative (never a session id), a function of the ends: the same in every range.
+    let want = netsift_store::ranges::absent_id(&key.0, &key.1);
+    for id in [&one, &wider, &other] {
+        assert_eq!(id.as_str().unwrap(), want.to_string(), "{key:?}");
+    }
+    assert!(want < 0);
+    // Its flows under the range, through the range database; none without range (not listed).
+    let flows = env
+        .json(&env.burst(&format!("/connections/{want}/flows"), 1))
+        .await;
+    assert_eq!(items(&flows).len(), 2);
+    let (status, _) = env.raw(&format!("/connections/{want}/flows")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -370,13 +412,42 @@ async fn concurrent_requests_on_a_new_range_share_one_build() {
 }
 
 #[tokio::test]
+async fn a_read_only_server_keeps_the_ranges_in_a_directory_removed_at_its_end() {
+    let env = Env::new();
+    assert!(env.state.config.read_only);
+    assert!(
+        env.state.range_scratch_path().is_none(),
+        "created on first use"
+    );
+    env.json(&env.burst("/connections", 1)).await;
+    let scratch = env.state.range_scratch_path().unwrap();
+    assert_eq!(range_files(&env).len(), 1);
+    assert!(
+        !scratch.starts_with(env.tmp.path()),
+        "never in the data directory"
+    );
+    // Removed when the server stops (the state may outlive it).
+    env.state.remove_range_scratch();
+    assert!(!scratch.exists());
+    assert!(env.state.range_scratch_path().is_none());
+    // Created again by a later request, but not once the server stops.
+    env.json(&env.burst("/connections", 1)).await;
+    let again = env.state.range_scratch_path().unwrap();
+    assert!(again.is_dir());
+    env.state.remove_range_scratch();
+    env.state.begin_shutdown();
+    assert!(env.state.range_scratch_dir().is_err());
+    assert!(env.state.range_scratch_path().is_none());
+}
+
+#[tokio::test]
 async fn a_writable_server_keeps_the_ranges_with_the_session() {
     let env = Env::writable();
     env.json(&env.burst("/connections", 1)).await;
     let files = range_files(&env);
     assert_eq!(files.len(), 1);
     // Nothing in a temporary directory.
-    assert!(env.state.range_scratch.get().is_none());
+    assert!(env.state.range_scratch_path().is_none());
     // Deleted with the session.
     let session_dir: &Path = files[0].parent().unwrap().parent().unwrap();
     assert!(session_dir.is_dir());

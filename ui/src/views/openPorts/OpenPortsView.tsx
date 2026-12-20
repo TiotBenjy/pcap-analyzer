@@ -13,6 +13,7 @@ import { useViewRange } from '../../app/timeRange';
 import { Badge } from '../../components/Badge';
 import { BarList } from '../../components/BarList';
 import { Card } from '../../components/Card';
+import { EmptyState } from '../../components/EmptyState';
 import { DataTable } from '../../components/DataTable';
 import { Endpoint } from '../../components/Endpoint';
 import { ErrorState } from '../../components/ErrorState';
@@ -46,8 +47,13 @@ export default function OpenPortsView() {
   const q = useDebounced(search);
   const categories = useMemo(() => categoriesOf(showPrivate, showPublic), [showPrivate, showPublic]);
   const filters = useMemo(() => ({ ...(categories === undefined ? {} : { categories }), q }), [categories, q]);
-  const hosts = useOpenPorts(sessionId, filters, viewable);
-  const total = hosts.data?.pages[0]?.total_estimate ?? null;
+  // Shared with the chart (same query): a session imported before the view has an empty table
+  // created by its upgrade, shown as not analyzed rather than empty (ADR-013).
+  const stats = useOpenPortStats(sessionId, categories, viewable);
+  const analyzed = stats.data?.analyzed !== false;
+  // Listed once the statistics tell the tables were analyzed: no count beside "not analyzed".
+  const hosts = useOpenPorts(sessionId, filters, viewable && stats.data !== undefined && analyzed);
+  const total = analyzed ? (hosts.data?.pages[0]?.total_estimate ?? null) : null;
 
   return (
     <div className="flex flex-col gap-4">
@@ -57,6 +63,8 @@ export default function OpenPortsView() {
         {...(total === null ? {} : { count: <Badge>{formatCount(total)}</Badge> })}
       />
       <SessionGate session={session}>
+        {analyzed ? (
+          <>
         <FilterBar
           filters={[
             { id: 'private', label: t('views.openPorts.filters.private'), active: showPrivate },
@@ -76,6 +84,7 @@ export default function OpenPortsView() {
         <Card title={t('views.openPorts.table.title')} flush>
           {hosts.isError ? (
             <ErrorState
+              error={hosts.error}
               message={t('views.openPorts.table.loadError')}
               onRetry={() => {
                 void hosts.refetch();
@@ -104,6 +113,16 @@ export default function OpenPortsView() {
             </>
           )}
         </Card>
+          </>
+        ) : (
+          <Card>
+            <EmptyState
+              icon={DoorOpen}
+              title={t('views.openPorts.notAnalyzedTitle')}
+              description={t('views.openPorts.notAnalyzedText')}
+            />
+          </Card>
+        )}
       </SessionGate>
     </div>
   );

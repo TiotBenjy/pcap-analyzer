@@ -97,6 +97,7 @@ export default function SsdpView() {
     content = (
       <Card>
         <ErrorState
+          error={stats.error}
           message={t('views.ssdp.loadError')}
           onRetry={() => {
             void stats.refetch();
@@ -349,6 +350,7 @@ function DevicesCard({ sessionId, enabled, oneDay, onShowMessages }: DevicesCard
   else if (query.isError)
     body = (
       <ErrorState
+        error={query.error}
         message={t('views.ssdp.loadError')}
         onRetry={() => {
           void query.refetch();
@@ -570,6 +572,7 @@ function MessageList({ sessionId, params, enabled, oneDay }: MessageListProps) {
   if (query.isError)
     return (
       <ErrorState
+        error={query.error}
         message={t('views.ssdp.loadError')}
         onRetry={() => {
           void query.refetch();

@@ -330,12 +330,12 @@ fn build_summary(
     let (info, session) = open_ready(state, id)?;
     let range = range.resolve(&session)?;
     let conn = session.conn();
-    let stats = Stats::of(&session);
+    let stats = Stats::of(&session)?;
+    let flows = Stats::flows(&session)?;
     let (bytes, ts_packets) = traffic::traffic_totals(conn)?;
-    // Each table is counted once: `flows` (core schema) comes with the stats, the others are
+    // Each table is counted once: `flows` (core schema) first, the others are
     // counted on first use (module registry, host figure).
-    let mut counts: BTreeMap<&'static str, Option<u64>> =
-        BTreeMap::from([("flows", Some(stats.flows))]);
+    let mut counts: BTreeMap<&'static str, Option<u64>> = BTreeMap::from([("flows", Some(flows))]);
     let mut count = |table: &'static str| -> Result<Option<u64>, ApiError> {
         if let Some(n) = counts.get(table) {
             return Ok(*n);
@@ -397,7 +397,7 @@ fn build_summary(
         chunk_count: stats.chunks,
         linktypes: traffic::linktypes(conn)?,
         host_count,
-        flow_count: stats.flows,
+        flow_count: flows,
         anomaly_count: stats.anomalies,
         modules,
         range: range

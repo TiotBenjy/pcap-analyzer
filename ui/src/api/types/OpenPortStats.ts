@@ -6,6 +6,11 @@ import type { PortCount } from "./PortCount";
  */
 export type OpenPortStats = { 
 /**
+ * False for a session imported before the Open Ports view (its table was created empty by
+ * an upgrade, ADR-013): not analyzed, re-import it.
+ */
+analyzed: boolean, 
+/**
  * At most `n` ports (default 15), most hosts first.
  */
 top: Array<PortCount>, 

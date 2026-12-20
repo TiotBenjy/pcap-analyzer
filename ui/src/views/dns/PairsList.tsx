@@ -68,6 +68,7 @@ function PairsContent({ sessionId, filter, enabled, hasTraffic, wide }: PairsLis
   if (pairs.isError) {
     return (
       <ErrorState
+        error={pairs.error}
         message={t('views.dns.loadError')}
         onRetry={() => {
           void pairs.refetch();

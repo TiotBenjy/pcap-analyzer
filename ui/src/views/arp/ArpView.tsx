@@ -42,7 +42,7 @@ export default function ArpView() {
       <SessionGate session={session}>
         {stats.isError ? (
           <Card>
-            <ErrorState message={t('views.arp.loadError')} onRetry={() => void stats.refetch()} />
+            <ErrorState error={stats.error} message={t('views.arp.loadError')} onRetry={() => void stats.refetch()} />
           </Card>
         ) : stats.data === undefined ? (
           <div className="flex flex-col gap-4" aria-busy="true">

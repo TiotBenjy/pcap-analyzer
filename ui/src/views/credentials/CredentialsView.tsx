@@ -132,7 +132,7 @@ export default function CredentialsView() {
         )}
         {stats.isError ? (
           <Card>
-            <ErrorState message={t('views.credentials.loadError')} onRetry={() => void stats.refetch()} />
+            <ErrorState error={stats.error} message={t('views.credentials.loadError')} onRetry={() => void stats.refetch()} />
           </Card>
         ) : !analyzed ? (
           <Card>
@@ -223,6 +223,7 @@ function SensitiveBanner({ name, onDismiss }: { name: string; onDismiss: () => v
 interface Query<T> {
   isPending: boolean;
   isError: boolean;
+  error: unknown;
   data: T | undefined;
   refetch: () => Promise<unknown>;
 }
@@ -272,7 +273,7 @@ function Paths({ query, wide }: { query: Query<CredentialPaths>; wide: boolean }
   const { t } = useTranslation();
   if (query.isPending) return <Loading />;
   if (query.isError || query.data === undefined)
-    return <ErrorState message={t('views.credentials.loadError')} onRetry={() => void query.refetch()} />;
+    return <ErrorState error={query.error} message={t('views.credentials.loadError')} onRetry={() => void query.refetch()} />;
   const { paths, others } = query.data;
   if (paths.length === 0) return <EmptyState icon={KeyRound} title={t('views.credentials.paths.empty')} />;
   const othersNote =
@@ -502,6 +503,7 @@ function ExportActions({
 interface ListQuery {
   isPending: boolean;
   isError: boolean;
+  error: unknown;
   hasNextPage: boolean;
   isFetchingNextPage: boolean;
   fetchNextPage: () => Promise<unknown>;
@@ -524,7 +526,7 @@ function CredentialList({
   const { t } = useTranslation();
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   if (query.isPending) return <Loading />;
-  if (query.isError) return <ErrorState message={t('views.credentials.loadError')} onRetry={() => void query.refetch()} />;
+  if (query.isError) return <ErrorState error={query.error} message={t('views.credentials.loadError')} onRetry={() => void query.refetch()} />;
   if (items.length === 0)
     return filtered ? (
       <EmptyState icon={KeyRound} title={t('views.credentials.list.noMatch')} />

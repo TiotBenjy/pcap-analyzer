@@ -20,8 +20,11 @@ statistiques, reste visible hors de l'Overview, se partage par l'URL et s'efface
 
 - Toute route de données d'une session filtrée (lot a ou b dans « Sémantique par route ») accepte `from_us` et `to_us` : entiers
   signés, microsecondes depuis l'époque Unix (UTC), **bornes incluses** à la microseconde, comme
-  `timeseries` et la plage de Save PCAP (`export-pcap.md`). Chacun est facultatif : borne absente = début
-  (ou fin) de la session.
+  `timeseries` et la plage de Save PCAP (`export-pcap.md`). Les deux vont ensemble : sans l'un ni l'autre,
+  la route répond sur toute la session ; une borne seule est refusée (400 `bad-request`, détail
+  « range: from_us and to_us go together », P7.2), comme l'UI, qui ne l'envoie jamais et l'ignore dans
+  l'URL. Une plage qui déborde de la session reste acceptée (bornée à la période capturée). `timeseries`
+  garde sa propre lecture de ces paramètres (période du graphique, chaque borne facultative).
 - En interne (stockage en `i64` ns, `ARCHITECTURE.md`) la plage devient l'intervalle semi-ouvert
   `R = [F, T)` avec `F = from_us * 1000` et `T = (to_us + 1) * 1000` : un horodatage `t` en ns est dans la
   plage si `F <= t < T`. Aucun arrondi à la seconde, sauf pour les volumes lus dans `timeseries`
@@ -148,10 +151,10 @@ agrégées), **—** = non filtrée (voir « Découpage »).
 
 | Route | Règle | Lot |
 |---|---|---|
-| `/connections` | conversations recalculées depuis les flux qui *chevauchent(`first_ts`, `last_ts`)*, regroupés par (client, serveur) : octets, paquets, flux, part DNS, protocoles, premier et dernier horodatage des flux retenus, **chaque flux compté en entier** ; l'identifiant reste `conversations.id` (une conversation absente de la session, import interrompu, reçoit un identifiant au-delà) ; filtres et tris inchangés (mêmes index, table de la base de la plage) | b |
+| `/connections` | conversations recalculées depuis les flux qui *chevauchent(`first_ts`, `last_ts`)*, regroupés par (client, serveur) : octets, paquets, flux, part DNS, protocoles, premier et dernier horodatage des flux retenus, **chaque flux compté en entier** ; l'identifiant reste `conversations.id` (une conversation absente de la session, import interrompu après l'écriture de ses flux, reçoit un identifiant négatif fonction de ses seules extrémités, `absent_id` : le même dans toutes les plages ; ses flux se lisent sous la plage, par la base de la plage, P7.2) ; filtres et tris inchangés (mêmes index, table de la base de la plage) | b |
 | `/connections/stats` | octets envoyés et reçus par pays depuis les mêmes conversations (trafic par hôte de la plage) | b |
 | `/connections/top` | matrice du chord sur les conversations recalculées | b |
-| `/connections/{conversation}/flows` | flux de la conversation qui chevauchent la plage (index de la conversation, sans base de la plage) | b |
+| `/connections/{conversation}/flows` | flux de la conversation qui chevauchent la plage (index de la conversation ; la base de la plage ne sert qu'à trouver les extrémités d'une conversation absente de la session) | b |
 | `/open-ports` | ports ouverts qui *chevauchent(`first_ts`, `last_ts`)* (vus répondre au moins une fois entre le premier et le dernier instant de la plage), regroupés par hôte ; `first_ts` / `last_ts` d'un port : session ; clients (par port et par hôte) comptés sur les flux de la plage | b |
 | `/open-ports/stats` | mêmes ports | b |
 | `/servers` | preuves recalculées sur les enregistrements de la plage (chaque branche de `server_evidence_source` filtrée par sa colonne horodatée : `dns_messages.ts`, `dhcp_messages.ts`, `http_transactions.resp_ts` ; chevauchement pour les tables repliées `open_ports`, `ntp_responses`, `kerberos_replies`, `smb_sessions`, `smb_announces`), rangs recalculés ; preuve « port ouvert » : flux et clients de la plage ; réponses NTP, réponses KDC et annonces SMB : compteurs de session des lignes retenues | b |
@@ -327,8 +330,8 @@ Aucune référence : proposition.
 ### État et URL
 
 - La plage vit dans l'URL de la session : search params `from_us` et `to_us` de la route
-  `/sessions/$sessionId` (`validateSearch` : deux entiers, les deux requis côté UI, alors que l'API accepte
-  une borne seule ; valeur invalide, borne seule ou plage inversée -> ignorée, jamais d'écran d'erreur ; les
+  `/sessions/$sessionId` (`validateSearch` : deux entiers, les deux requis, comme l'API, qui refuse une borne
+  seule depuis P7.2 ; valeur invalide, borne seule ou plage inversée -> ignorée, jamais d'écran d'erreur ; les
   autres paramètres passent tels quels). Elle est conservée en changeant d'onglet par le middleware
   `retainSearchParams(['from_us', 'to_us'])` de TanStack Router (sidebar, cartes de modules, liens internes),
   et suit le retour arrière (chaque plage validée est une entrée d'historique).

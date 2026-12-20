@@ -28,6 +28,7 @@ export function ThirdPartyLicensesDialog({ onClose }: { onClose: () => void }) {
   if (list.isError) {
     body = (
       <ErrorState
+        error={list.error}
         message={t('views.settings.thirdParty.loadError')}
         onRetry={() => {
           void list.refetch();

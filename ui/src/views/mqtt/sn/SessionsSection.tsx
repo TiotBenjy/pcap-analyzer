@@ -95,6 +95,7 @@ export function SessionsSection({
   else if (query.isError)
     body = (
       <ErrorState
+        error={query.error}
         message={t('views.mqtt.sn.loadError')}
         onRetry={() => {
           void query.refetch();
@@ -309,6 +310,7 @@ function SessionDetail({
   if (detail.isError)
     return (
       <ErrorState
+        error={detail.error}
         message={t('views.mqtt.sn.detail.loadError')}
         onRetry={() => {
           void detail.refetch();
@@ -702,6 +704,7 @@ function Transcript({
         <Skeleton height={120} />
       ) : messages.isError ? (
         <ErrorState
+          error={messages.error}
           message={t('views.mqtt.sn.detail.loadError')}
           onRetry={() => {
             void messages.refetch();

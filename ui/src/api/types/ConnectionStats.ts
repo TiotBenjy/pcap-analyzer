@@ -5,4 +5,9 @@ import type { CountrySide } from "./CountrySide";
  * `GET /sessions/{id}/connections/stats`: bytes per country of the sending hosts (sources of
  * downloads) and of the receiving hosts (destinations).
  */
-export type ConnectionStats = { sources: CountrySide, destinations: CountrySide, };
+export type ConnectionStats = { 
+/**
+ * False for a session imported before the Connections view (its tables were created empty
+ * by an upgrade, ADR-013): not analyzed, re-import it.
+ */
+analyzed: boolean, sources: CountrySide, destinations: CountrySide, };

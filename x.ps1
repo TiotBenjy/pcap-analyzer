@@ -2,7 +2,7 @@
 # NetSift — pilote de la toolchain conteneurisée pour Windows (PowerShell).
 # Equivalent de x.sh. Docker Desktop ou Podman requis ; aucune toolchain Rust/Node sur l'hote.
 #
-#   ./x.ps1 image | check | test | cargo <args> | npm <args> | dev | shots [vue] | desktop | shell
+#   ./x.ps1 image | check | test | cargo <args> | npm <args> | dev | shots [vue] | report-shots | desktop | shell
 #   ./x.ps1 deny [checks] | geoip | cliff [args] | licenses [--check]
 #   ./x.ps1 clean [--dry-run] [--all [--yes]] [--images]
 #                                      nettoie le cache de build, memes regles que ./x.sh clean
@@ -326,6 +326,7 @@ switch ($Cmd) {
     Run-In $extra "bash scripts/ct/dev.sh" -Tty
   }
   "shots"     { Run-In @() "bash scripts/ct/shots.sh $r" }
+  "report-shots" { Run-In @() "bash scripts/ct/report-shots.sh" }
   "desktop"   { Run-In @() "bash scripts/ct/desktop.sh linux" }
   "geoip"     { Run-In @() "bash scripts/ct/geoip.sh" }
   "licenses"  { Run-In @() "bash scripts/ct/licenses.sh $r" }

@@ -13,6 +13,8 @@
 #   ./x.sh ui <args>             raccourci : npm run <args> dans ui/
 #   ./x.sh dev                   backend + Vite (http://localhost:${NETSIFT_UI_PORT:-5173})
 #   ./x.sh shots [vue] [langue]  captures Playwright multi-largeurs, en et fr (assertions UI)
+#   ./x.sh report-shots          rapports de la démo (synthèse, technique, en, fr, HTML, PDF) rendus en
+#                                images pour relecture -> .artifacts/reports/ (scripts/ct/report-shots.sh)
 #   ./x.sh desktop               build Tauri Linux (AppImage + .deb) -> dist/
 #   ./x.sh desktop-win           build Windows via cargo-xwin (expérimental) -> dist/
 #   ./x.sh geoip                 télécharge la base GeoIP (DB-IP Lite) dans .data/geoip/
@@ -398,6 +400,7 @@ case "$CMD" in
       -- "bash scripts/ct/dev.sh" ;;
 
   shots)       run_in -- "bash scripts/ct/shots.sh $*" ;;
+  report-shots) run_in -- "bash scripts/ct/report-shots.sh" ;;
   desktop)     run_in -- "bash scripts/ct/desktop.sh linux" ;;
   desktop-win) run_in -- "bash scripts/ct/desktop.sh windows" ;;
   geoip)       run_in -- "bash scripts/ct/geoip.sh" ;;

@@ -212,7 +212,7 @@ netsift_store_core::write_record!(TlsSessionRow, "tls_sessions");
 pub const META_UNFOLLOWED: &str = "tls.sessions_unfollowed";
 
 /// Handshakes a shard did not follow, added to [`META_UNFOLLOWED`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TlsUnfollowedRow(pub u64);
 
 netsift_store_core::write_record!(TlsUnfollowedRow, "tls_unfollowed");
@@ -230,9 +230,11 @@ impl TlsUnfollowedRow {
     /// Handshakes not followed in the session (0 when the key is absent).
     pub fn read(conn: &Connection) -> Result<u64> {
         let value: Option<String> = conn
-            .query_row("SELECT value FROM meta WHERE key = ?1", [META_UNFOLLOWED], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                [META_UNFOLLOWED],
+                |r| r.get(0),
+            )
             .optional()?;
         Ok(value.and_then(|v| v.parse().ok()).unwrap_or(0))
     }

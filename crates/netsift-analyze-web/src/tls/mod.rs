@@ -1153,7 +1153,9 @@ impl Analyzer<WebRecord> for TlsAnalyzer {
         self.tracked = 0;
         self.watched = 0;
         if self.unfollowed > 0 {
-            out.emit(WebRecord::TlsUnfollowed(std::mem::take(&mut self.unfollowed)));
+            out.emit(WebRecord::TlsUnfollowed(std::mem::take(
+                &mut self.unfollowed,
+            )));
         }
     }
 }

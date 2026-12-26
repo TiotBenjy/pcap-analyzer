@@ -382,7 +382,10 @@ fn flow_and_memory_bounds() {
     // time until they end, so only the first one fits.
     let (sessions, sink) = analyze_with(&config, sc.packets());
     assert_eq!(sessions.len(), 1);
-    assert!(matches!(sink.records.last(), Some(WebRecord::TlsUnfollowed(2))));
+    assert!(matches!(
+        sink.records.last(),
+        Some(WebRecord::TlsUnfollowed(2))
+    ));
     config.tls.max_flows = 3;
 
     // A chain message above the reassembly bound: hellos kept, certificates dropped.
@@ -848,13 +851,25 @@ fn dtls_reassembly_stays_within_the_shard_bound() {
     let long = vec![0u8; max];
     let mut sc = Scenario::new();
     for port in 40_000..40_100u16 {
-        let dg = record(22, DTLS_1_2, 0, 0, &fragment(CLIENT_HELLO, 0, &hello, 0, 60));
+        let dg = record(
+            22,
+            DTLS_1_2,
+            0,
+            0,
+            &fragment(CLIENT_HELLO, 0, &hello, 0, 60),
+        );
         sc.udp(c, s, port, 5684, &dg);
     }
     for port in 40_000..40_100u16 {
         for seq in 1..=4u16 {
             for offset in [max - 1400, max - 2800, max - 4200] {
-                let dg = record(22, DTLS_1_2, 0, 0, &fragment(CERTIFICATE, seq, &long, offset, 1400));
+                let dg = record(
+                    22,
+                    DTLS_1_2,
+                    0,
+                    0,
+                    &fragment(CERTIFICATE, seq, &long, offset, 1400),
+                );
                 sc.udp(c, s, port, 5684, &dg);
             }
         }
@@ -885,11 +900,12 @@ fn watched_connections_are_bounded_apart_and_refusals_counted() {
     config.tls.max_flows = 1;
     let mut tls = TlsAnalyzer::new(&config);
     let mut out = TestSink::default();
-    let feed = |tls: &mut TlsAnalyzer, out: &mut TestSink, id: i64, frame: u64, dir, data: &[u8]| {
-        let mut c = ctx(id);
-        c.frame = frame;
-        tls.on_stream(&c, dir, data, out);
-    };
+    let feed =
+        |tls: &mut TlsAnalyzer, out: &mut TestSink, id: i64, frame: u64, dir, data: &[u8]| {
+            let mut c = ctx(id);
+            c.frame = frame;
+            tls.on_stream(&c, dir, data, out);
+        };
     let hello = client_hello_bytes();
     let server = [
         wire::server_hello_record(&wire::ServerHello {
@@ -912,7 +928,10 @@ fn watched_connections_are_bounded_apart_and_refusals_counted() {
     feed(&mut tls, &mut out, 1, 1, Direction::ToServer, &hello);
     feed(&mut tls, &mut out, 1, 2, Direction::ToClient, &server);
     feed(&mut tls, &mut out, 1, 3, Direction::ToServer, &client);
-    assert!(matches!(tls.flows.get(&FlowId(1)), Some(FlowState::Watch(_))));
+    assert!(matches!(
+        tls.flows.get(&FlowId(1)),
+        Some(FlowState::Watch(_))
+    ));
     // Flow 4 is followed although flow 1 is watched; flow 6 finds no room.
     feed(&mut tls, &mut out, 4, 4, Direction::ToServer, &hello);
     feed(&mut tls, &mut out, 6, 6, Direction::ToServer, &hello);
@@ -932,5 +951,8 @@ fn watched_connections_are_bounded_apart_and_refusals_counted() {
         })
         .collect();
     assert_eq!(ids, vec![1, 4]);
-    assert!(matches!(out.records.last(), Some(WebRecord::TlsUnfollowed(2))));
+    assert!(matches!(
+        out.records.last(),
+        Some(WebRecord::TlsUnfollowed(2))
+    ));
 }

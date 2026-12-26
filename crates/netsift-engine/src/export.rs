@@ -934,7 +934,10 @@ mod tests {
             written += 1;
         }
         assert_eq!(written, 19_999);
-        assert!(peak <= MAX_QUEUE_BYTES + packet.len() + QUEUED_OVERHEAD, "{peak}");
+        assert!(
+            peak <= MAX_QUEUE_BYTES + packet.len() + QUEUED_OVERHEAD,
+            "{peak}"
+        );
         assert_eq!((filter.queue_bytes, filter.held_packets), (0, 0));
     }
 

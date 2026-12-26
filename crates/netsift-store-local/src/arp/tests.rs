@@ -262,13 +262,17 @@ fn simultaneous_means_messages_close_in_time() {
         .insert(&conn)
         .unwrap();
     assert_eq!(
-        conflict_signs(&conn, &ip, None, &mut { usize::MAX }).unwrap().close_messages,
+        conflict_signs(&conn, &ip, None, &mut { usize::MAX })
+            .unwrap()
+            .close_messages,
         Some(true)
     );
     // Outside a range that keeps only the first two messages.
     let early = TimeRange::new(0, 510 * S);
     assert_eq!(
-        conflict_signs(&conn, &ip, early, &mut { usize::MAX }).unwrap().close_messages,
+        conflict_signs(&conn, &ip, early, &mut { usize::MAX })
+            .unwrap()
+            .close_messages,
         Some(false)
     );
     // The two messages of the overlap, read within a budget, or not read beyond it.

@@ -275,7 +275,9 @@ impl DtlsDir {
         if p.covers(offset, end) {
             return; // retransmitted fragment
         }
-        if held.saturating_add(fragment.len()).saturating_add(16) > max_message.saturating_add(SLACK) {
+        if held.saturating_add(fragment.len()).saturating_add(16)
+            > max_message.saturating_add(SLACK)
+        {
             if p.parts.is_empty() {
                 self.pending.remove(at);
             }
@@ -497,7 +499,7 @@ mod tests {
             let dg = record(HANDSHAKE, 0, &fragment(11, seq, &long, max - 1, 1));
             d.feed(&dg, max, &mut events);
         }
-        assert!(events.is_empty());
+        assert_eq!(events, Vec::new());
         assert!(d.buffered() < 4 * 1024, "{}", d.buffered());
         // Inflating a message fragment after fragment stops at the bound.
         let mut d = DtlsDir::default();
@@ -520,7 +522,11 @@ mod tests {
         let mut d = DtlsDir::default();
         let mut events = Vec::new();
         for seq in [u16::MAX, 0, 1, u16::MAX] {
-            d.feed(&record(HANDSHAKE, 0, &fragment(12, seq, &m, 0, 8)), 1024, &mut events);
+            d.feed(
+                &record(HANDSHAKE, 0, &fragment(12, seq, &m, 0, 8)),
+                1024,
+                &mut events,
+            );
         }
         assert_eq!(events.len(), 1);
     }

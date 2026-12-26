@@ -970,7 +970,12 @@ async fn a_session_before_the_latest_sip_reason_reads_the_same() {
     env.same_answers(
         &current,
         &previous,
-        &["sip/stats", "sip/dialogs", "sip/messages?limit=200", "sip/scanners"],
+        &[
+            "sip/stats",
+            "sip/dialogs",
+            "sip/messages?limit=200",
+            "sip/scanners",
+        ],
     )
     .await;
     assert!(!env.outdated(&previous));

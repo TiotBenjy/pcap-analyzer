@@ -37,7 +37,7 @@ import { SessionGate } from '../connections/SessionGate';
 import { useViewableSession } from '../http/state';
 import { CaptureText } from '../../components/CaptureText';
 import { visibleText } from '../../lib/visibleText';
-import { ChallengeField, DialogAuthFields, ProviderSection, SchemeLabel, TokenField } from './SipAuth';
+import { ChallengeField, DialogAuthFields, ProviderSection, SchemeLabel, SchemeList, TokenField } from './SipAuth';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -700,8 +700,13 @@ function DialogDetail({ dialog: d, oneDay, onShowMessages }: { dialog: SipDialog
         )}
         {d.auth_user !== null && (
           <Field label={t('views.sip.dialogs.authUser')}>
-            <span className="font-mono text-meta break-all">
-              <CaptureText value={d.auth_user} />
+            <span className="text-meta break-all">
+              <span className="font-mono">
+                <CaptureText value={d.auth_user} />
+              </span>
+              {d.auth.scheme?.toLowerCase() === 'bearer' && (
+                <span className="text-muted"> {t('views.sip.auth.unverifiedShort')}</span>
+              )}
             </span>
           </Field>
         )}
@@ -955,11 +960,7 @@ function MessageAuth({ message: m }: { message: SipMessageInfo }) {
       )}
       {m.challenge_schemes.length > 0 && (
         <Field label={t('views.sip.auth.challengeSchemes')}>
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            {m.challenge_schemes.map((scheme) => (
-              <SchemeLabel key={scheme} scheme={scheme} />
-            ))}
-          </span>
+          <SchemeList schemes={m.challenge_schemes} />
         </Field>
       )}
       {m.provider !== null && (

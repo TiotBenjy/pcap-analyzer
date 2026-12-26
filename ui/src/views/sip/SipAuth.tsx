@@ -27,7 +27,7 @@ type OidcEndpoint = (typeof ENDPOINTS)[number];
 
 /** Claims shown as text (the times are shown as timestamps). */
 type ClaimKey = 'iss' | 'aud' | 'azp' | 'preferred_username' | 'sub' | 'scope' | 'alg';
-type ChallengeKey = 'realm' | 'scope' | 'authz_server' | 'error';
+type ChallengeKey = 'realm' | 'scope' | 'authz_server' | 'error' | 'error_description';
 
 function isKnown<T extends string>(list: readonly T[], v: string): v is T {
   return (list as readonly string[]).includes(v);
@@ -51,16 +51,43 @@ function Line({ value, mono = false }: { value: string; mono?: boolean }) {
   );
 }
 
-/** Name of a scheme: `Digest`, `Bearer (OAuth 2.0)`, or the scheme as sent. */
-export function SchemeLabel({ scheme }: { scheme: string | null }) {
+/**
+ * Name of a scheme: `Digest`, `Bearer (OAuth 2.0)` (`Bearer` when `short`, for the schemes a
+ * challenge asks for), or the scheme as sent.
+ */
+export function SchemeLabel({ scheme, short = false }: { scheme: string | null; short?: boolean }) {
   const { t } = useTranslation();
   if (scheme === null) return <span className="text-meta text-muted">{t('views.sip.auth.schemes.none')}</span>;
   const lc = scheme.toLowerCase();
-  if (isKnown<KnownScheme>(KNOWN_SCHEMES, lc)) return <Badge>{t(`views.sip.auth.schemes.${lc}`)}</Badge>;
+  if (isKnown<KnownScheme>(KNOWN_SCHEMES, lc))
+    return <Badge>{short ? t(`views.sip.auth.schemeNames.${lc}`) : t(`views.sip.auth.schemes.${lc}`)}</Badge>;
   return (
     <Badge>
       <CaptureText value={scheme} />
     </Badge>
+  );
+}
+
+/** Schemes asked for by challenges, by name. */
+export function SchemeList({ schemes }: { schemes: readonly string[] }) {
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+      {schemes.map((scheme) => (
+        <SchemeLabel key={scheme} scheme={scheme} short />
+      ))}
+    </span>
+  );
+}
+
+/** A nested list of fields (claims, challenge parameters): set off by a rule at every width. */
+const NESTED = 'flex min-w-0 flex-col gap-1 border-l border-line pl-3';
+
+/** A time in a nested list, at the size of the other values. */
+function TimeValue({ us }: { us: number }) {
+  return (
+    <span className="block text-meta">
+      <Timestamp us={us} withDate />
+    </span>
   );
 }
 
@@ -86,7 +113,7 @@ function Claims({ claims }: { claims: SipTokenClaimsInfo }) {
   return (
     <div data-testid="sip-claims" className="flex min-w-0 flex-col gap-1">
       <p className="text-meta text-muted">{t('views.sip.auth.unverified')}</p>
-      <dl className="flex min-w-0 flex-col gap-1">
+      <dl className={NESTED}>
         {text.map(([key, value]) =>
           value === null ? null : (
             <Row key={key} label={t(`views.sip.auth.claim.${key}`)}>
@@ -96,12 +123,12 @@ function Claims({ claims }: { claims: SipTokenClaimsInfo }) {
         )}
         {claims.iat_us !== null && (
           <Row label={t('views.sip.auth.claim.iat')}>
-            <Timestamp us={claims.iat_us} withDate className="text-meta" />
+            <TimeValue us={claims.iat_us} />
           </Row>
         )}
         {claims.exp_us !== null && (
           <Row label={t('views.sip.auth.claim.exp')}>
-            <Timestamp us={claims.exp_us} withDate className="text-meta" />
+            <TimeValue us={claims.exp_us} />
           </Row>
         )}
       </dl>
@@ -132,11 +159,12 @@ export function ChallengeField({ challenge }: { challenge: SipBearerChallengeInf
     ['scope', challenge.scope],
     ['authz_server', challenge.authz_server],
     ['error', challenge.error],
+    ['error_description', challenge.error_description],
   ];
   const shown = rows.filter((r): r is [ChallengeKey, string] => r[1] !== null);
   if (shown.length === 0) return <span className="text-meta text-muted">{t('views.sip.auth.challengeEmpty')}</span>;
   return (
-    <dl className="flex min-w-0 flex-col gap-1">
+    <dl className={NESTED}>
       {shown.map(([key, value]) => (
         <Row key={key} label={t(`views.sip.auth.challengeField.${key}`)}>
           <Line value={value} mono={key === 'authz_server'} />
@@ -146,10 +174,10 @@ export function ChallengeField({ challenge }: { challenge: SipBearerChallengeInf
   );
 }
 
+/** What an exchange was: the request of an HTTP transaction, the server name of a TLS session. */
 function linkText(t: TFunction, l: SipProviderLinkInfo): string {
   if (l.kind === 'tls') return t('views.sip.auth.linkTls', { sni: l.sni ?? '-' });
-  const request = [l.method, l.path].filter((x) => x !== null).join(' ');
-  return l.status === null ? request : `${request} ${l.status}`;
+  return [l.method, l.path].filter((x) => x !== null).join(' ');
 }
 
 /** HTTP transactions in clear and TLS sessions with the provider, around the dialog. */
@@ -171,6 +199,11 @@ function ProviderLinks({ links }: { links: readonly SipProviderLinkInfo[] }) {
             <span className="min-w-0">
               <Line value={linkText(t, l)} mono={l.kind === 'http'} />
             </span>
+            {l.status !== null && (
+              <span className="num shrink-0 font-mono text-meta" data-testid="sip-provider-status">
+                {l.status}
+              </span>
+            )}
           </span>
           <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted lg:ml-auto">
             <Endpoint endpoint={l.server_ip} port={l.server_port} show="address" className="text-meta" />
@@ -200,7 +233,10 @@ export function DialogAuthFields({ auth, challenged }: { auth: SipDialogAuth; ch
         <span className="flex min-w-0 flex-wrap items-center gap-2">
           <SchemeLabel scheme={auth.scheme} />
           {offered.length > 0 && (
-            <span className="text-meta text-muted">{t('views.sip.auth.offered', { schemes: offered.join(', ') })}</span>
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-meta text-muted">
+              {t('views.sip.auth.offered')}
+              <SchemeList schemes={offered} />
+            </span>
           )}
         </span>
       </Row>

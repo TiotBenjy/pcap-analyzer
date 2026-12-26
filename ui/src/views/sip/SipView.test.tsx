@@ -81,7 +81,7 @@ const BEARER_AUTH: SipDialogAuth = {
       iat_us: T0,
     },
   },
-  challenge: { realm: 'pbx', scope: 'openid sip', authz_server: 'http://kc.example.test:8080/realms/voip', error: null },
+  challenge: { realm: 'pbx', scope: 'openid sip', authz_server: 'http://kc.example.test:8080/realms/voip', error: null, error_description: null },
   challenge_schemes: ['bearer'],
   provider_links: [
     {
@@ -405,6 +405,9 @@ describe('SIP view', () => {
     const dialogs = await screen.findByRole('list', { name: 'SIP dialogs' });
     await user.click(within(dialogs).getAllByRole('button', { expanded: false })[0] as HTMLElement);
     expect(await screen.findByText('Bearer (OAuth 2.0)')).toBeInTheDocument();
+    // The login comes from the token: not verified. The requested scheme by its name.
+    expect(screen.getByText('(unverified)').parentElement).toHaveTextContent('dave (unverified)');
+    expect(screen.getByText('requested:').parentElement).toHaveTextContent('requested:Bearer');
     expect(screen.getByText('JWT, 812 bytes', { exact: false })).toBeInTheDocument();
     const claims = screen.getByTestId('sip-claims');
     expect(within(claims).getByText('Claims as written in the token: the signature is not verified.')).toBeInTheDocument();
@@ -412,7 +415,9 @@ describe('SIP view', () => {
     expect(within(claims).getByText('openid sip')).toBeInTheDocument();
     expect(screen.getByText('Authorization server')).toBeInTheDocument();
     const links = screen.getByRole('list', { name: 'HTTP and TLS exchanges with the provider around the dialog' });
-    expect(within(links).getByText('POST /realms/voip/protocol/openid-connect/token 200')).toBeInTheDocument();
+    expect(within(links).getByText('POST /realms/voip/protocol/openid-connect/token')).toBeInTheDocument();
+    // The status in its own element, never cut with the path.
+    expect(within(links).getByTestId('sip-provider-status')).toHaveTextContent('200');
     expect(within(links).getByText('Token')).toBeInTheDocument();
     expect(within(links).getByText('server name kc.example.test')).toBeInTheDocument();
     expect(within(links).getByText('from')).toBeInTheDocument();
@@ -450,17 +455,42 @@ describe('SIP view', () => {
           bearer: BEARER_AUTH.token,
           raw: 'REGISTER sip:pbx.example.test SIP/2.0\nAuthorization: Bearer <masked>\n',
         }),
+        message({
+          id: 2,
+          ts_us: T0 + 1_000_000,
+          kind: 'response',
+          method: 'REGISTER',
+          status: 401,
+          scanner: null,
+          challenge_schemes: ['bearer', 'digest'],
+          bearer_challenge: {
+            realm: 'pbx',
+            scope: null,
+            authz_server: null,
+            error: 'invalid_token',
+            error_description: 'Token is not active',
+          },
+        }),
       ]),
     );
     renderApp(`/sessions/${ID}/sip`);
     expect(await screen.findByTestId('sip-encrypted')).toHaveTextContent(
-      '2 TLS sessions to the SIP ports 5061 and 7443: their SIP is encrypted, not analyzed.',
+      '2 TLS sessions to a SIP port (5061, 7443): encrypted SIP, not analyzed',
     );
     const messages = await screen.findByRole('list', { name: 'SIP messages' });
     await user.click(within(messages).getAllByRole('button', { expanded: false })[0] as HTMLElement);
-    const auth = await screen.findByTestId('sip-message-auth');
+    const [auth] = await screen.findAllByTestId('sip-message-auth');
+    if (auth === undefined) throw new Error('no authentication block');
     expect(within(auth).getByText('Bearer (OAuth 2.0)')).toBeInTheDocument();
     expect(within(auth).getByText('kc.example.test')).toBeInTheDocument();
     expect(screen.getByText(/^Raw message, WS,/)).toBeInTheDocument();
+    // A refused token: the schemes by name, the error and its description.
+    await user.click(within(messages).getAllByRole('button', { expanded: false })[0] as HTMLElement);
+    const refused = (await screen.findByText('invalid_token')).closest<HTMLElement>('[data-testid="sip-message-auth"]');
+    if (refused === null) throw new Error('no authentication block');
+    expect(within(refused).getByText('Bearer')).toBeInTheDocument();
+    expect(within(refused).getByText('Digest')).toBeInTheDocument();
+    expect(within(refused).getByText('invalid_token')).toBeInTheDocument();
+    expect(within(refused).getByText('Token is not active')).toBeInTheDocument();
   });
 });

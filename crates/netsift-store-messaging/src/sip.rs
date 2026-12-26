@@ -79,6 +79,179 @@ pub struct SipMediaDesc {
     pub direction: Option<String>,
 }
 
+/// Claims of a bearer token (JWT) that are not secrets, as read by the analyzer: never verified.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SipTokenClaims {
+    pub alg: Option<String>,
+    pub typ: Option<String>,
+    pub iss: Option<String>,
+    pub aud: Vec<String>,
+    pub azp: Option<String>,
+    pub sub: Option<String>,
+    pub preferred_username: Option<String>,
+    pub scope: Option<String>,
+    /// Seconds since the Unix epoch, as in the token.
+    pub exp: Option<i64>,
+    pub iat: Option<i64>,
+}
+
+/// What a bearer token of a request was, without the token (`sip_messages.bearer`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SipBearerInfo {
+    /// `Authorization` or `Proxy-Authorization`.
+    pub header: String,
+    /// A JWT whose claims were read.
+    pub jwt: bool,
+    /// Length of the token, in bytes.
+    pub length: u64,
+    /// Cut by the parser bound or the end of the message.
+    pub cut: bool,
+    pub claims: Option<SipTokenClaims>,
+}
+
+/// Parameters of a `Bearer` challenge (RFC 8898), none secret (`sip_messages.bearer_challenge`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SipBearerChallenge {
+    pub realm: Option<String>,
+    pub scope: Option<String>,
+    pub authz_server: Option<String>,
+    pub error: Option<String>,
+}
+
+fn opt_text(v: &serde_json::Value, key: &str) -> Option<String> {
+    v.get(key).and_then(|x| x.as_str()).map(str::to_owned)
+}
+
+impl SipTokenClaims {
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "alg": self.alg, "typ": self.typ, "iss": self.iss, "aud": self.aud,
+            "azp": self.azp, "sub": self.sub, "preferred_username": self.preferred_username,
+            "scope": self.scope, "exp": self.exp, "iat": self.iat,
+        })
+    }
+
+    fn from_json(v: &serde_json::Value) -> Self {
+        Self {
+            alg: opt_text(v, "alg"),
+            typ: opt_text(v, "typ"),
+            iss: opt_text(v, "iss"),
+            aud: v
+                .get("aud")
+                .and_then(|a| a.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            azp: opt_text(v, "azp"),
+            sub: opt_text(v, "sub"),
+            preferred_username: opt_text(v, "preferred_username"),
+            scope: opt_text(v, "scope"),
+            exp: v.get("exp").and_then(serde_json::Value::as_i64),
+            iat: v.get("iat").and_then(serde_json::Value::as_i64),
+        }
+    }
+
+    /// The user named by the token: `preferred_username`, else `sub`.
+    pub fn user(&self) -> Option<&str> {
+        self.preferred_username.as_deref().or(self.sub.as_deref())
+    }
+}
+
+impl SipBearerInfo {
+    fn to_json(&self) -> String {
+        serde_json::json!({
+            "header": self.header, "jwt": self.jwt, "length": self.length, "cut": self.cut,
+            "claims": self.claims.as_ref().map(SipTokenClaims::to_json),
+        })
+        .to_string()
+    }
+
+    /// Inverse of [`Self::to_json`]; `None` for anything else.
+    pub fn parse(raw: &str) -> Option<Self> {
+        let v: serde_json::Value = serde_json::from_str(raw).ok()?;
+        Some(Self {
+            header: opt_text(&v, "header")?,
+            jwt: v.get("jwt").and_then(serde_json::Value::as_bool).unwrap_or(false),
+            length: v.get("length").and_then(serde_json::Value::as_u64).unwrap_or(0),
+            cut: v.get("cut").and_then(serde_json::Value::as_bool).unwrap_or(false),
+            claims: v
+                .get("claims")
+                .filter(|c| c.is_object())
+                .map(SipTokenClaims::from_json),
+        })
+    }
+}
+
+impl SipBearerChallenge {
+    fn to_json(&self) -> String {
+        serde_json::json!({
+            "realm": self.realm, "scope": self.scope, "authz_server": self.authz_server,
+            "error": self.error,
+        })
+        .to_string()
+    }
+
+    /// Inverse of [`Self::to_json`]; `None` for anything else.
+    pub fn parse(raw: &str) -> Option<Self> {
+        let v: serde_json::Value = serde_json::from_str(raw).ok()?;
+        v.is_object().then(|| Self {
+            realm: opt_text(&v, "realm"),
+            scope: opt_text(&v, "scope"),
+            authz_server: opt_text(&v, "authz_server"),
+            error: opt_text(&v, "error"),
+        })
+    }
+}
+
+/// Authentication of a dialog (`sip_dialogs.auth_info`): the first bearer token and Bearer
+/// challenge of its messages, and the schemes of its challenges.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SipDialogAuthInfo {
+    pub bearer: Option<SipBearerInfo>,
+    pub challenge: Option<SipBearerChallenge>,
+    pub challenge_schemes: Vec<String>,
+}
+
+impl SipDialogAuthInfo {
+    fn is_empty(&self) -> bool {
+        self.bearer.is_none() && self.challenge.is_none() && self.challenge_schemes.is_empty()
+    }
+
+    fn to_json(&self) -> String {
+        let parse = |s: String| serde_json::from_str::<serde_json::Value>(&s).unwrap_or_default();
+        serde_json::json!({
+            "bearer": self.bearer.as_ref().map(|b| parse(b.to_json())),
+            "challenge": self.challenge.as_ref().map(|c| parse(c.to_json())),
+            "challenge_schemes": self.challenge_schemes,
+        })
+        .to_string()
+    }
+
+    /// Inverse of [`Self::to_json`]; empty for anything else.
+    pub fn parse(raw: &str) -> Self {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) else {
+            return Self::default();
+        };
+        let sub = |k: &str| v.get(k).filter(|x| x.is_object()).map(ToString::to_string);
+        Self {
+            bearer: sub("bearer").and_then(|s| SipBearerInfo::parse(&s)),
+            challenge: sub("challenge").and_then(|s| SipBearerChallenge::parse(&s)),
+            challenge_schemes: v
+                .get("challenge_schemes")
+                .and_then(|a| a.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        }
+    }
+}
+
 /// One SIP message emitted by the analyzer. `Debug` never prints the raw text.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SipRow {
@@ -114,6 +287,14 @@ pub struct SipRow {
     pub auth_user: Option<String>,
     pub auth_realm: Option<String>,
     pub challenge_realm: Option<String>,
+    /// Scheme of the request's `Authorization` / `Proxy-Authorization`, lower case.
+    pub auth_scheme: Option<String>,
+    /// Distinct schemes of the challenges, lower case, sorted.
+    pub challenge_schemes: Vec<String>,
+    pub bearer: Option<SipBearerInfo>,
+    pub bearer_challenge: Option<SipBearerChallenge>,
+    /// Host of the OAuth 2.0 / OIDC provider named by the message.
+    pub provider: Option<String>,
     pub media: Vec<SipMediaDesc>,
     pub size: u64,
     pub raw: String,
@@ -197,10 +378,10 @@ impl SipRow {
               reason, request_uri, call_id, from_name, from_uri, from_tag, to_name, to_uri, \
               to_tag, cseq, user_agent, server, software, scanner, contact, via, expires, \
               content_type, auth_user, auth_realm, challenge_realm, media, size, raw, \
-              raw_truncated) \
+              raw_truncated, auth_scheme, challenge_schemes, bearer, bearer_challenge, provider) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
                      ?18, ?19, ?20, ?21, ?22, coalesce(?21, ?22), ?23, ?24, ?25, ?26, ?27, ?28, \
-                     ?29, ?30, ?31, ?32, ?33, ?34)",
+                     ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39)",
         )?
         .execute(params![
             self.ts,
@@ -237,6 +418,11 @@ impl SipRow {
             signed(self.size),
             self.raw,
             self.raw_truncated,
+            self.auth_scheme,
+            (!self.challenge_schemes.is_empty()).then(|| self.challenge_schemes.join(",")),
+            self.bearer.as_ref().map(SipBearerInfo::to_json),
+            self.bearer_challenge.as_ref().map(SipBearerChallenge::to_json),
+            self.provider,
         ])?;
         Ok(())
     }
@@ -263,7 +449,43 @@ impl SipRow {
             + opt(&self.auth_user)
             + opt(&self.auth_realm)
             + opt(&self.challenge_realm)
+            + opt(&self.provider)
+            + self.bearer.as_ref().map_or(0, |_| 512)
+            + self.bearer_challenge.as_ref().map_or(0, |_| 256)
             + self.media.len() * 96
+    }
+}
+
+/// One run of RTP packets of a UDP flow (`sip_rtp_runs`), see `netsift_analyze::sip::rtp`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SipRtpRunRow {
+    pub flow_id: i64,
+    pub ssrc: u32,
+    pub payload_type: u8,
+    pub first_ts: i64,
+    pub last_ts: i64,
+    pub packets: u64,
+    pub bytes: u64,
+}
+
+netsift_store_core::write_record!(SipRtpRunRow, "sip_rtp_runs");
+
+impl SipRtpRunRow {
+    pub(crate) fn insert(&self, conn: &Connection) -> Result<()> {
+        conn.prepare_cached(
+            "INSERT INTO sip_rtp_runs (flow_id, ssrc, payload_type, first_ts, last_ts, packets, \
+             bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )?
+        .execute(params![
+            self.flow_id,
+            self.ssrc,
+            self.payload_type,
+            self.first_ts,
+            self.last_ts,
+            signed(self.packets),
+            signed(self.bytes),
+        ])?;
+        Ok(())
     }
 }
 
@@ -290,6 +512,11 @@ struct Msg {
     scanner: Option<String>,
     auth_user: Option<String>,
     media: Option<String>,
+    auth_scheme: Option<String>,
+    challenge_schemes: Option<String>,
+    bearer: Option<String>,
+    bearer_challenge: Option<String>,
+    provider: Option<String>,
 }
 
 /// One dialog being folded.
@@ -319,7 +546,14 @@ struct Dialog {
     challenged: bool,
     scanner: Option<String>,
     media: Vec<(SipMediaDesc, String, i64)>,
+    /// Schemes of the requests' authorizations seen (lower case).
+    auth_schemes: Vec<String>,
+    provider: Option<String>,
+    auth: SipDialogAuthInfo,
 }
+
+/// Distinct schemes remembered per dialog.
+const MAX_SCHEMES: usize = 4;
 
 /// Result of a folded dialog.
 struct Outcome {
@@ -385,6 +619,7 @@ impl Dialog {
             if status == 401 || status == 407 {
                 self.challenged = true;
             }
+
             if status >= 200 {
                 if invite {
                     self.invite_final = Some((status, m.reason.clone()));
@@ -398,6 +633,7 @@ impl Dialog {
         {
             self.agents.push((m.src_ip.clone(), sw.clone()));
         }
+        self.add_auth(&m);
         if let Some(s) = &m.scanner
             && self.scanner.as_ref().is_none_or(|cur| s > cur)
         {
@@ -460,7 +696,57 @@ impl Dialog {
         Outcome::new(method, state, final_, None)
     }
 
-    fn write(self, conn: &Connection) -> Result<()> {
+    /// Authentication of a message: schemes and bearer token of a request, Bearer challenge and
+    /// schemes of a response, provider.
+    fn add_auth(&mut self, m: &Msg) {
+        if self.provider.is_none() {
+            self.provider.clone_from(&m.provider);
+        }
+        if m.request {
+            // A session imported before 4200 has no scheme: a Digest user name tells it.
+            let scheme = m
+                .auth_scheme
+                .clone()
+                .or_else(|| m.auth_user.as_ref().map(|_| "digest".to_owned()));
+            if let Some(scheme) = scheme
+                && !self.auth_schemes.contains(&scheme)
+                && self.auth_schemes.len() < MAX_SCHEMES
+            {
+                self.auth_schemes.push(scheme);
+            }
+            if self.auth.bearer.is_none() {
+                self.auth.bearer = m.bearer.as_deref().and_then(SipBearerInfo::parse);
+            }
+            return;
+        }
+        if self.auth.challenge.is_none() {
+            self.auth.challenge = m
+                .bearer_challenge
+                .as_deref()
+                .and_then(SipBearerChallenge::parse);
+        }
+        for scheme in m.challenge_schemes.as_deref().unwrap_or_default().split(',') {
+            if !scheme.is_empty()
+                && !self.auth.challenge_schemes.iter().any(|s| s == scheme)
+                && self.auth.challenge_schemes.len() < MAX_SCHEMES
+            {
+                self.auth.challenge_schemes.push(scheme.to_owned());
+            }
+        }
+    }
+
+    /// The scheme of the dialog: `bearer` over `digest` over any other one seen.
+    fn auth_scheme(&self) -> Option<&str> {
+        ["bearer", "digest"]
+            .into_iter()
+            .find(|s| self.auth_schemes.iter().any(|x| x == s))
+            .or_else(|| self.auth_schemes.first().map(String::as_str))
+    }
+
+    fn write(mut self, conn: &Connection) -> Result<()> {
+        self.auth.challenge_schemes.sort();
+        let auth_info = (!self.auth.is_empty()).then(|| self.auth.to_json());
+        let auth_scheme = self.auth_scheme().map(str::to_owned);
         let Some(first) = &self.first else {
             return Ok(());
         };
@@ -482,9 +768,10 @@ impl Dialog {
               transport, from_name, from_uri, to_name, to_uri, contact, user_agent, server_agent, \
               requests, responses, invite_ts, ringing_ts, answer_ts, bye_ts, cancelled, \
               final_status, final_reason, state, duration_ns, auth_user, challenged, scanner, \
-              media_count) \
+              media_count, auth_scheme, auth_provider, auth_info) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, \
-                     ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)",
+                     ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, \
+                     ?33, ?34)",
         )?
         .execute(params![
             self.call_id,
@@ -518,6 +805,9 @@ impl Dialog {
             self.challenged,
             self.scanner,
             i64::try_from(self.media.len()).unwrap_or(0),
+            auth_scheme,
+            self.provider,
+            auth_info,
         ])?;
         let dialog = conn.last_insert_rowid();
         let mut insert = conn.prepare_cached(
@@ -548,8 +838,9 @@ impl Dialog {
 pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
     id: "sip",
     // 2: message counters by time bucket (`sip_bucket_*`, P6.5). 3: reason phrase of the latest
-    // response of a status (`sip_bucket_statuses.reason_ts`, 3903).
-    version: 3,
+    // response of a status (`sip_bucket_statuses.reason_ts`, 3903). 4: authentication of the
+    // dialogs and exact RTP counts of the media (4200, P7.11).
+    version: 4,
     // Reads the messages by `sip_messages_call` and the flows by their address indexes.
     after: &["indexes"],
     fills: &[
@@ -560,7 +851,7 @@ pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
         "sip_bucket_scanners",
         "sip_bucket_statuses",
     ],
-    reads: &["sip_messages", "flows"],
+    reads: &["sip_messages", "sip_rtp_runs", "flows"],
     run: finalize,
     // Over the whole session after an append: dialogs pair messages of every call (P6.7).
     incremental: None,
@@ -575,7 +866,8 @@ pub(crate) fn finalize(conn: &Connection) -> Result<()> {
     let mut stmt = conn.prepare(
         "SELECT call_id, ts, src_ip, src_port, dst_ip, dst_port, transport, kind = 'request', \
          method, status, reason, from_name, from_uri, to_name, to_uri, contact, software, \
-         scanner, auth_user, media FROM sip_messages WHERE call_id IS NOT NULL \
+         scanner, auth_user, media, auth_scheme, challenge_schemes, bearer, bearer_challenge, \
+         provider FROM sip_messages WHERE call_id IS NOT NULL \
          ORDER BY call_id, ts, src_ip, src_port, dst_ip, dst_port, transport, cseq, kind, raw",
     )?;
     let mut rows = stmt.query([])?;
@@ -602,6 +894,11 @@ pub(crate) fn finalize(conn: &Connection) -> Result<()> {
             scanner: r.get(17)?,
             auth_user: r.get(18)?,
             media: r.get(19)?,
+            auth_scheme: r.get(20)?,
+            challenge_schemes: r.get(21)?,
+            bearer: r.get(22)?,
+            bearer_challenge: r.get(23)?,
+            provider: r.get(24)?,
         };
         if current.as_ref().is_some_and(|d| d.call_id != call_id)
             && let Some(done) = current.take()
@@ -619,7 +916,97 @@ pub(crate) fn finalize(conn: &Connection) -> Result<()> {
         done.write(conn)?;
     }
     join_media_flows(conn)?;
+    attribute_rtp_runs(conn)?;
     buckets::build(conn)
+}
+
+/// Gives each RTP run (`sip_rtp_runs`) to one media of each end of its flow that is announced in
+/// a SDP: among the media of that end whose window `[offer, end of the dialog + RTP_GRACE_NS]`
+/// overlaps the run, the one announced last before the run started, else the first announced.
+/// A flow carrying two calls (port reused within the UDP flow timeout) thus gives each call its
+/// own runs (SSRC and time), never the whole flow; the sums go to `rtp_streams`, `rtp_packets`
+/// and `rtp_bytes` of the media that got at least one run.
+///
+/// One pass over the media (grouped by end, in memory) and one over the runs joined to their
+/// flow; the result does not depend on the order of the rows (ties broken by media id).
+pub(crate) fn attribute_rtp_runs(conn: &Connection) -> Result<()> {
+    use std::collections::HashMap;
+    let any: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sip_rtp_runs) AND EXISTS (SELECT 1 FROM sip_media WHERE port > 0)",
+        [],
+        |r| r.get(0),
+    )?;
+    if !any {
+        return Ok(());
+    }
+    // (ip, port) -> [(offer, window end, media id)], sorted by offer then id.
+    /// `(offer, window end, media id)` of the media of one end.
+    type EndMedia = Vec<(i64, i64, i64)>;
+    let mut ends: HashMap<(String, i64), EndMedia> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT m.id, m.ip, m.port, m.offer_ts, d.last_ts FROM sip_media m \
+             JOIN sip_dialogs d ON d.id = m.dialog_id WHERE m.port > 0",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let (id, ip, port, offer, last): (i64, String, i64, i64, i64) =
+                (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
+            ends.entry((ip, port))
+                .or_default()
+                .push((offer, last.saturating_add(RTP_GRACE_NS), id));
+        }
+    }
+    for list in ends.values_mut() {
+        list.sort_unstable();
+    }
+    // media id -> (streams, packets, bytes)
+    let mut sums: HashMap<i64, (i64, i64, i64)> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT r.first_ts, r.last_ts, r.packets, r.bytes, f.src_ip, f.src_port, f.dst_ip, \
+             f.dst_port FROM sip_rtp_runs r JOIN flows f ON f.id = r.flow_id AND f.transport = 17",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let (first, last, packets, bytes): (i64, i64, i64, i64) =
+                (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
+            let a: (String, i64) = (r.get(4)?, r.get(5)?);
+            let b: (String, i64) = (r.get(6)?, r.get(7)?);
+            let both = if a == b { vec![a] } else { vec![a, b] };
+            for end in both {
+                let Some(list) = ends.get(&end) else { continue };
+                let overlapping = list
+                    .iter()
+                    .filter(|(offer, until, _)| *offer <= last && *until >= first);
+                // The last announced before the run started, else the first announced.
+                let before = overlapping
+                    .clone()
+                    .filter(|(offer, _, _)| *offer <= first)
+                    .max_by_key(|(offer, _, id)| (*offer, -*id));
+                let Some(&(_, _, id)) = before.or_else(|| overlapping.min()) else {
+                    continue;
+                };
+                let e = sums.entry(id).or_default();
+                *e = (
+                    e.0.saturating_add(1),
+                    e.1.saturating_add(packets),
+                    e.2.saturating_add(bytes),
+                );
+            }
+        }
+    }
+    let mut update = conn.prepare(
+        "UPDATE sip_media SET rtp_streams = ?2, rtp_packets = ?3, rtp_bytes = ?4 WHERE id = ?1",
+    )?;
+    let mut ids: Vec<i64> = sums.keys().copied().collect();
+    ids.sort_unstable();
+    for id in ids {
+        if let Some((streams, packets, bytes)) = sums.get(&id) {
+            update.execute(params![id, streams, packets, bytes])?;
+        }
+    }
+    Ok(())
 }
 
 /// Joins each media of `sip_media` to the UDP flows of its address and port that overlap
@@ -862,6 +1249,11 @@ pub struct SipMessageEntry {
     pub size: u64,
     pub raw: String,
     pub raw_truncated: bool,
+    pub auth_scheme: Option<String>,
+    pub challenge_schemes: Vec<String>,
+    pub bearer: Option<SipBearerInfo>,
+    pub bearer_challenge: Option<SipBearerChallenge>,
+    pub provider: Option<String>,
     pub source: EndpointInfo,
     pub destination: EndpointInfo,
 }
@@ -888,7 +1280,8 @@ const MESSAGE_FROM: &str = "sip_messages m \
 const MESSAGE_SELECT: &str = "m.id, m.ts, m.src_ip, m.src_port, m.dst_ip, m.dst_port, \
     m.transport, m.kind, m.method, m.status, m.reason, m.request_uri, m.call_id, m.from_uri, \
     m.to_uri, m.cseq, m.software, m.scanner, m.auth_user, m.size, m.raw, m.raw_truncated, \
-    hs.names, hs.category, hs.country, hd.names, hd.category, hd.country";
+    hs.names, hs.category, hs.country, hd.names, hd.category, hd.country, m.auth_scheme, \
+    m.challenge_schemes, m.bearer, m.bearer_challenge, m.provider";
 
 fn message_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<SipMessageEntry> {
     let src: String = r.get(2)?;
@@ -916,6 +1309,23 @@ fn message_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<SipMessageEntry> {
         size: unsigned(r.get(19)?),
         raw: r.get(20)?,
         raw_truncated: r.get(21)?,
+        auth_scheme: r.get(28)?,
+        challenge_schemes: r
+            .get::<_, Option<String>>(29)?
+            .map(|s| {
+                s.split(',')
+                    .filter(|x| !x.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        bearer: r
+            .get::<_, Option<String>>(30)?
+            .and_then(|s| SipBearerInfo::parse(&s)),
+        bearer_challenge: r
+            .get::<_, Option<String>>(31)?
+            .and_then(|s| SipBearerChallenge::parse(&s)),
+        provider: r.get(32)?,
         source: EndpointInfo {
             names: json_strings(r.get(22)?, 22)?,
             category: r.get(23)?,
@@ -1033,6 +1443,11 @@ pub struct SipMediaEntry {
     pub packets: u64,
     pub bytes: u64,
     pub first_flow_id: Option<u64>,
+    /// RTP runs (SSRC) of its flows given to this dialog, with their exact packets and bytes;
+    /// `None` when its flows had none (the flow counters are then the whole flows).
+    pub rtp_streams: Option<u64>,
+    pub rtp_packets: Option<u64>,
+    pub rtp_bytes: Option<u64>,
     pub address: EndpointInfo,
 }
 
@@ -1071,6 +1486,13 @@ pub struct SipDialogEntry {
     pub challenged: bool,
     pub scanner: Option<String>,
     pub media: Vec<SipMediaEntry>,
+    /// `bearer`, `digest` or another scheme of its requests; `None` without authorization.
+    pub auth_scheme: Option<String>,
+    /// Host of the OAuth 2.0 / OIDC provider named by its messages.
+    pub auth_provider: Option<String>,
+    pub auth: SipDialogAuthInfo,
+    /// Exchanges of the session with the provider around the dialog ([`provider_links`]).
+    pub provider_links: Vec<SipProviderLink>,
     pub client: EndpointInfo,
     pub server: EndpointInfo,
 }
@@ -1082,7 +1504,7 @@ const DIALOG_SELECT: &str = "d.id, d.call_id, d.method, d.first_ts, d.last_ts, d
     d.to_uri, d.contact, d.user_agent, d.server_agent, d.requests, d.responses, d.invite_ts, \
     d.ringing_ts, d.answer_ts, d.bye_ts, d.cancelled, d.final_status, d.final_reason, d.state, \
     d.duration_ns, d.auth_user, d.challenged, d.scanner, hc.names, hc.category, hc.country, \
-    hv.names, hv.category, hv.country";
+    hv.names, hv.category, hv.country, d.auth_scheme, d.auth_provider, d.auth_info";
 
 fn dialog_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<SipDialogEntry> {
     let client: String = r.get(5)?;
@@ -1120,6 +1542,13 @@ fn dialog_entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<SipDialogEntry> {
         challenged: r.get(29)?,
         scanner: r.get(30)?,
         media: Vec::new(),
+        auth_scheme: r.get(37)?,
+        auth_provider: r.get(38)?,
+        auth: r
+            .get::<_, Option<String>>(39)?
+            .map(|s| SipDialogAuthInfo::parse(&s))
+            .unwrap_or_default(),
+        provider_links: Vec::new(),
         client: EndpointInfo {
             names: json_strings(r.get(31)?, 31)?,
             category: r.get(32)?,
@@ -1184,7 +1613,8 @@ pub fn dialogs_page(
     let sql = format!(
         "SELECT s.dialog_id, s.media, s.ip, s.port, s.proto, s.codecs, s.direction, \
          s.offered_by, s.offer_ts, s.flow_count, s.packets, s.bytes, s.first_flow_id, \
-         h.names, h.category, h.country FROM sip_media s LEFT JOIN hosts h ON h.ip = s.ip \
+         h.names, h.category, h.country, s.rtp_streams, s.rtp_packets, s.rtp_bytes \
+         FROM sip_media s LEFT JOIN hosts h ON h.ip = s.ip \
          WHERE s.dialog_id IN ({}) ORDER BY s.dialog_id, s.offer_ts, s.id",
         ids.join(",")
     );
@@ -1212,6 +1642,9 @@ pub fn dialogs_page(
                 packets: unsigned(r.get(10)?),
                 bytes: unsigned(r.get(11)?),
                 first_flow_id: r.get::<_, Option<i64>>(12)?.map(unsigned),
+                rtp_streams: r.get::<_, Option<i64>>(16)?.map(unsigned),
+                rtp_packets: r.get::<_, Option<i64>>(17)?.map(unsigned),
+                rtp_bytes: r.get::<_, Option<i64>>(18)?.map(unsigned),
                 address: EndpointInfo {
                     names: json_strings(r.get(13)?, 13)?,
                     category: r.get(14)?,
@@ -1226,7 +1659,169 @@ pub fn dialogs_page(
             d.media.push(media);
         }
     }
+    for d in &mut page.items {
+        if let Some(host) = d.auth_provider.clone() {
+            d.provider_links = provider_links(conn, &host, d)?;
+        }
+    }
     Ok(page)
+}
+
+/// Exchanges of the session with a provider looked at before the start of a dialog: a token is
+/// fetched before it is used, and lives minutes to an hour.
+pub const PROVIDER_BEFORE_NS: i64 = 3_600_000_000_000;
+/// ... and after its last message.
+pub const PROVIDER_AFTER_NS: i64 = 60_000_000_000;
+/// Links kept per dialog and per kind (HTTP, TLS).
+pub const MAX_PROVIDER_LINKS: usize = 8;
+/// HTTP transactions of the provider read per dialog before choosing.
+const PROVIDER_HTTP_CANDIDATES: i64 = 64;
+
+/// One exchange of the session with the OAuth 2.0 / OIDC provider of a dialog: an HTTP
+/// transaction in clear to its host, or a TLS session whose server name is its host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SipProviderLink {
+    /// `http` or `tls`.
+    pub kind: String,
+    pub ts: i64,
+    pub flow_id: i64,
+    pub client_ip: IpAddr,
+    pub server_ip: IpAddr,
+    pub server_port: u16,
+    /// The client of the exchange is the client of the dialog.
+    pub same_client: bool,
+    pub method: Option<String>,
+    pub path: Option<String>,
+    pub status: Option<u16>,
+    /// OIDC / OAuth 2.0 endpoint named by the path ([`oidc_endpoint`]).
+    pub endpoint: Option<String>,
+    /// Server name of a TLS session.
+    pub sni: Option<String>,
+}
+
+/// The OIDC / OAuth 2.0 endpoint of a request path: `discovery`, `token`, `authorization`,
+/// `certs`, `userinfo`, `logout`, `introspect`, `oidc` (another Keycloak `openid-connect` path);
+/// `None` for any other path. Keycloak paths (`/realms/<realm>/protocol/openid-connect/<x>`) and
+/// the generic ones of other providers (`/oauth2/token`, `/authorize`...).
+pub fn oidc_endpoint(path: &str) -> Option<&'static str> {
+    let p = path.split(['?', '#']).next().unwrap_or_default().to_ascii_lowercase();
+    let p = p.trim_end_matches('/');
+    if p.ends_with("/.well-known/openid-configuration")
+        || p.ends_with("/.well-known/oauth-authorization-server")
+    {
+        return Some("discovery");
+    }
+    if let Some((_, rest)) = p.split_once("/protocol/openid-connect/") {
+        let name = rest.split('/').next().unwrap_or_default();
+        return Some(match name {
+            "token" if rest.contains("/introspect") => "introspect",
+            "token" => "token",
+            "auth" => "authorization",
+            "certs" => "certs",
+            "userinfo" => "userinfo",
+            "logout" => "logout",
+            _ => "oidc",
+        });
+    }
+    let last = p.rsplit('/').next().unwrap_or_default();
+    match last {
+        "token" if p.contains("oauth") || p.contains("connect") => Some("token"),
+        "authorize" => Some("authorization"),
+        "userinfo" => Some("userinfo"),
+        "introspect" => Some("introspect"),
+        "jwks" | "jwks.json" => Some("certs"),
+        _ => None,
+    }
+}
+
+/// HTTP transactions in clear to `host` (any port) and TLS sessions whose server name is `host`,
+/// within `[first_ts - PROVIDER_BEFORE_NS, last_ts + PROVIDER_AFTER_NS]` of the dialog: those of
+/// the dialog's client first, then OIDC endpoints, then by time; at most [`MAX_PROVIDER_LINKS`]
+/// of each kind. Only what the capture shows: nothing is inferred from an address alone.
+///
+/// Reads `http_transactions` (index on `host`) and `tls_sessions` (index `(sni, ts)`), tables of
+/// the web group, in SQL only (ADR-067, as ADR-053).
+pub fn provider_links(
+    conn: &Connection,
+    host: &str,
+    d: &SipDialogEntry,
+) -> Result<Vec<SipProviderLink>> {
+    let from = d.first_ts.saturating_sub(PROVIDER_BEFORE_NS);
+    let to = d.last_ts.saturating_add(PROVIDER_AFTER_NS);
+    let client = d.client_ip.to_string();
+    let mut http = Vec::new();
+    {
+        let mut stmt = conn.prepare_cached(
+            "SELECT flow_id, ts, client_ip, server_ip, server_port, method, path, status \
+             FROM http_transactions \
+             WHERE (host = ?1 OR (host >= ?2 AND host < ?3)) AND ts BETWEEN ?4 AND ?5 \
+             ORDER BY ts, id LIMIT ?6",
+        )?;
+        let mut rows = stmt.query(params![
+            host,
+            format!("{host}:"),
+            format!("{host};"),
+            from,
+            to,
+            PROVIDER_HTTP_CANDIDATES
+        ])?;
+        while let Some(r) = rows.next()? {
+            let (c, sv): (String, String) = (r.get(2)?, r.get(3)?);
+            let path: Option<String> = r.get(6)?;
+            http.push(SipProviderLink {
+                kind: "http".to_owned(),
+                ts: r.get(1)?,
+                flow_id: r.get(0)?,
+                same_client: c == client,
+                client_ip: ip(&c, 2)?,
+                server_ip: ip(&sv, 3)?,
+                server_port: r.get(4)?,
+                method: r.get(5)?,
+                endpoint: path.as_deref().and_then(oidc_endpoint).map(str::to_owned),
+                path,
+                status: r.get(7)?,
+                sni: None,
+            });
+        }
+    }
+    http.sort_by_key(|l| (!l.same_client, l.endpoint.is_none(), l.ts));
+    http.truncate(MAX_PROVIDER_LINKS);
+    http.sort_by_key(|l| l.ts);
+    let mut tls = Vec::new();
+    {
+        let mut stmt = conn.prepare_cached(
+            "SELECT coalesce(flow_id, id), ts, client_ip, server_ip, server_port, sni \
+             FROM tls_sessions WHERE sni = ?1 AND ts BETWEEN ?2 AND ?3 \
+             ORDER BY client_ip = ?4 DESC, ts, id LIMIT ?5",
+        )?;
+        let mut rows = stmt.query(params![
+            host,
+            from,
+            to,
+            client,
+            i64::try_from(MAX_PROVIDER_LINKS).unwrap_or(8)
+        ])?;
+        while let Some(r) = rows.next()? {
+            let (c, sv): (String, String) = (r.get(2)?, r.get(3)?);
+            tls.push(SipProviderLink {
+                kind: "tls".to_owned(),
+                ts: r.get(1)?,
+                flow_id: r.get(0)?,
+                same_client: c == client,
+                client_ip: ip(&c, 2)?,
+                server_ip: ip(&sv, 3)?,
+                server_port: r.get(4)?,
+                method: None,
+                path: None,
+                status: None,
+                endpoint: None,
+                sni: r.get(5)?,
+            });
+        }
+    }
+    tls.sort_by_key(|l| l.ts);
+    http.extend(tls);
+    Ok(http)
 }
 
 /// Number of dialogs matching `filter`.
@@ -1271,6 +1866,9 @@ pub struct SipStatsRows {
     pub statuses: Vec<(u16, String, u64)>,
     /// `(user agent, scanner tool, messages)`, most frequent first.
     pub top_agents: Vec<(String, Option<String>, u64)>,
+    /// TLS sessions to the SIP ports of TLS and secure WebSocket (5061, 7443) in the range: SIP
+    /// that cannot be read without decryption.
+    pub encrypted_sessions: u64,
 }
 
 /// Aggregates for the view, bounded to `limit` entries per ranking. The message counters are read
@@ -1300,7 +1898,28 @@ pub fn stats(conn: &Connection, limit: u32, range: Option<TimeRange>) -> Result<
         |r| r.get(0),
     )?);
     dialog_stats(conn, range, &mut out)?;
+    out.encrypted_sessions = encrypted_sessions(conn, range)?;
     Ok(out)
+}
+
+/// SIP ports of TLS (RFC 3261) and of secure WebSocket (a common default, RFC 7118 names none).
+pub const ENCRYPTED_PORTS: [u16; 2] = [5061, 7443];
+
+/// TLS sessions to [`ENCRYPTED_PORTS`] whose `ts` is in `range` (`tls_sessions`, web group, read
+/// in SQL like the provider links).
+fn encrypted_sessions(conn: &Connection, range: Option<TimeRange>) -> Result<u64> {
+    let plan = PointSql::new(conn, "tls_sessions", "ts", range)?;
+    let n: i64 = query_row_ranged(
+        conn,
+        &format!(
+            "SELECT count(*) FROM tls_sessions WHERE server_port IN (5061, 7443){}",
+            plan.and()
+        ),
+        &[],
+        range,
+        |r| r.get(0),
+    )?;
+    Ok(unsigned(n))
 }
 
 /// Adds the message counts by kind and method to `out` (totals, then the `limit` most frequent

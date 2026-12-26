@@ -50,6 +50,11 @@ fn request(ts: i64, src: u8, dst: u8, method: &str, call_id: &str) -> SipRow {
         auth_user: None,
         auth_realm: None,
         challenge_realm: None,
+        auth_scheme: None,
+        challenge_schemes: Vec::new(),
+        bearer: None,
+        bearer_challenge: None,
+        provider: None,
         media: Vec::new(),
         size: 300,
         raw: format!("{method} sip:x SIP/2.0\n"),
@@ -969,4 +974,271 @@ fn a_status_shows_the_reason_of_its_latest_response() {
     let mut first = SipStatsRows::default();
     buckets::message_stats(&conn, 10, TimeRange::new(0, D), &mut first).unwrap();
     assert_eq!(first.statuses, vec![(486, "Busy".to_owned(), 5)]);
+}
+
+/// Call-ID, flows, packets of the flows, RTP streams, packets and bytes of a media.
+type MediaCounts = (String, i64, i64, Option<i64>, Option<i64>, Option<i64>);
+
+#[test]
+fn rtp_runs_give_each_call_of_a_shared_flow_its_own_packets() {
+    let conn = db();
+    // Two calls from .23 reusing port 50000 20 s apart: one UDP flow carries both.
+    let rows = [
+        SipRow {
+            media: audio(23, 50_000),
+            ..request(100 * S, 23, 22, "INVITE", "shared-1")
+        },
+        request(110 * S, 23, 22, "BYE", "shared-1"),
+        SipRow {
+            media: audio(23, 50_000),
+            ..request(130 * S, 23, 22, "INVITE", "shared-2")
+        },
+        request(135 * S, 23, 22, "BYE", "shared-2"),
+    ];
+    for r in &rows {
+        r.insert(&conn).unwrap();
+    }
+    conn.execute_batch(
+        "INSERT INTO flows (id, transport, src_ip, src_port, dst_ip, dst_port, first_ts, last_ts, \
+                            bytes_fwd, bytes_rev, packets_fwd, packets_rev) VALUES \
+         (40, 17, '10.20.0.23', 50000, '10.20.0.22', 42000, 101000000000, 135000000000, 7000, 7000, 70, 70), \
+         (41, 17, '10.20.0.23', 50000, '10.20.0.99', 9000, 101000000000, 101000000000, 10, 0, 1, 0);",
+    )
+    .unwrap();
+    for run in [
+        // call 1: both ways, 50 packets each
+        (40, 1, 101 * S, 110 * S, 50, 5000),
+        (40, 2, 101 * S, 110 * S, 50, 5000),
+        // call 2: both ways, 20 packets each
+        (40, 3, 131 * S, 135 * S, 20, 2000),
+        (40, 4, 131 * S, 135 * S, 20, 2000),
+    ] {
+        SipRtpRunRow {
+            flow_id: run.0,
+            ssrc: run.1,
+            payload_type: 0,
+            first_ts: run.2,
+            last_ts: run.3,
+            packets: run.4,
+            bytes: run.5,
+        }
+        .insert(&conn)
+        .unwrap();
+    }
+    finalize(&conn).unwrap();
+    let got: Vec<MediaCounts> = conn
+        .prepare(
+            "SELECT d.call_id, m.flow_count, m.packets, m.rtp_streams, m.rtp_packets, m.rtp_bytes \
+             FROM sip_media m JOIN sip_dialogs d ON d.id = m.dialog_id ORDER BY d.call_id",
+        )
+        .unwrap()
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    // The flow counters still count the whole flows; the runs split them exactly.
+    assert_eq!(
+        got,
+        [
+            (
+                "shared-1".to_owned(),
+                2,
+                141,
+                Some(2),
+                Some(100),
+                Some(10_000)
+            ),
+            (
+                "shared-2".to_owned(),
+                1,
+                140,
+                Some(2),
+                Some(40),
+                Some(4_000)
+            ),
+        ]
+    );
+    // Replay gives the same result.
+    finalize(&conn).unwrap();
+    let again: i64 = conn
+        .query_row("SELECT sum(rtp_packets) FROM sip_media", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(again, 140);
+}
+
+fn bearer_row(ts: i64, call_id: &str) -> SipRow {
+    SipRow {
+        auth_scheme: Some("bearer".to_owned()),
+        auth_user: Some("dave".to_owned()),
+        bearer: Some(SipBearerInfo {
+            header: "Authorization".to_owned(),
+            jwt: true,
+            length: 900,
+            cut: false,
+            claims: Some(SipTokenClaims {
+                iss: Some("http://kc.example.test:8080/realms/voip".to_owned()),
+                preferred_username: Some("dave".to_owned()),
+                aud: vec!["pbx".to_owned()],
+                exp: Some(1_767_225_900),
+                ..SipTokenClaims::default()
+            }),
+        }),
+        provider: Some("kc.example.test".to_owned()),
+        cseq: Some(2),
+        ..request(ts, 40, 2, "REGISTER", call_id)
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // one scenario, its checks in order
+fn dialogs_carry_their_authentication_and_provider_links() {
+    let conn = db();
+    let rows = [
+        request(1_000 * S, 40, 2, "REGISTER", "reg-bearer"),
+        SipRow {
+            challenge_schemes: vec!["bearer".to_owned(), "digest".to_owned()],
+            bearer_challenge: Some(SipBearerChallenge {
+                realm: Some("pbx".to_owned()),
+                scope: Some("openid sip".to_owned()),
+                authz_server: Some("http://kc.example.test:8080/realms/voip".to_owned()),
+                error: None,
+            }),
+            provider: Some("kc.example.test".to_owned()),
+            ..response(1_000 * S + 1, 2, 40, 401, "REGISTER", "reg-bearer")
+        },
+        bearer_row(1_000 * S + 2, "reg-bearer"),
+        response(1_000 * S + 3, 2, 40, 200, "REGISTER", "reg-bearer"),
+        // A Digest registration of a session imported before 4200: no scheme, a user name.
+        SipRow {
+            auth_user: Some("201".to_owned()),
+            ..request(2_000 * S, 21, 2, "REGISTER", "reg-digest")
+        },
+    ];
+    for r in &rows {
+        r.insert(&conn).unwrap();
+    }
+    // Exchanges with the provider: two HTTP transactions in clear (one an hour and a half
+    // before: outside the window), one to another host, one TLS session by server name.
+    conn.execute_batch(
+        "INSERT INTO http_transactions (id, flow_id, seq, client_ip, client_port, server_ip, \
+             server_port, ts, end_ts, method, method_group, host, path, status, status_key, \
+             status_class) VALUES \
+         (1, 500, 0, '10.20.0.40', 50001, '10.20.0.5', 8080, 990000000000, 990000000001, 'POST', \
+          'POST', 'kc.example.test:8080', '/realms/voip/protocol/openid-connect/token', 200, 200, '2xx'), \
+         (2, 501, 0, '10.20.0.40', 50002, '10.20.0.5', 8080, 995000000000, 995000000001, 'GET', \
+          'GET', 'kc.example.test:8080', '/favicon.ico', 404, 404, '4xx'), \
+         (3, 502, 0, '10.20.0.40', 50003, '10.20.0.5', 8080, -4400000000000, 1, 'GET', 'GET', \
+          'kc.example.test:8080', '/realms/voip/.well-known/openid-configuration', 200, 200, '2xx'), \
+         (4, 503, 0, '10.20.0.40', 50004, '10.20.0.7', 80, 995000000000, 995000000001, 'GET', \
+          'GET', 'kc.example.testing', '/x', 200, 200, '2xx'); \
+         INSERT INTO tls_sessions (id, ts, client_ip, client_port, server_ip, server_port, sni, \
+             outcome, cert_status) VALUES \
+         (600, 998000000000, '10.20.0.40', 50010, '10.20.0.5', 443, 'kc.example.test', \
+          'complete', 'encrypted'), \
+         (601, 998000000000, '10.20.0.41', 50011, '10.20.0.2', 7443, 'pbx.example.test', \
+          'complete', 'encrypted');",
+    )
+    .unwrap();
+    finalize(&conn).unwrap();
+    let page = dialogs_page(&conn, &SipDialogFilter::default(), &PageRequest::first(10)).unwrap();
+    let bearer = page
+        .items
+        .iter()
+        .find(|d| d.call_id == "reg-bearer")
+        .unwrap();
+    assert_eq!(bearer.auth_scheme.as_deref(), Some("bearer"));
+    assert_eq!(bearer.auth_provider.as_deref(), Some("kc.example.test"));
+    assert_eq!(bearer.auth_user.as_deref(), Some("dave"));
+    assert_eq!(bearer.auth.challenge_schemes, ["bearer", "digest"]);
+    let claims = bearer
+        .auth
+        .bearer
+        .as_ref()
+        .unwrap()
+        .claims
+        .as_ref()
+        .unwrap();
+    assert_eq!(claims.aud, ["pbx"]);
+    assert_eq!(claims.exp, Some(1_767_225_900));
+    assert_eq!(
+        bearer.auth.challenge.as_ref().unwrap().scope.as_deref(),
+        Some("openid sip")
+    );
+    let links: Vec<(&str, i64, Option<&str>, bool)> = bearer
+        .provider_links
+        .iter()
+        .map(|l| {
+            (
+                l.kind.as_str(),
+                l.flow_id,
+                l.endpoint.as_deref(),
+                l.same_client,
+            )
+        })
+        .collect();
+    assert_eq!(
+        links,
+        [
+            ("http", 500, Some("token"), true),
+            ("http", 501, None, true),
+            ("tls", 600, None, true),
+        ]
+    );
+    let digest = page
+        .items
+        .iter()
+        .find(|d| d.call_id == "reg-digest")
+        .unwrap();
+    assert_eq!(digest.auth_scheme.as_deref(), Some("digest"));
+    assert_eq!(digest.provider_links.len(), 0);
+    // The message list shows the scheme and the claims, never a token (none is stored).
+    let msgs = messages_page(&conn, &SipMessageFilter::default(), &PageRequest::first(10)).unwrap();
+    let with_bearer = msgs.items.iter().find(|m| m.bearer.is_some()).unwrap();
+    assert_eq!(with_bearer.auth_scheme.as_deref(), Some("bearer"));
+    assert_eq!(with_bearer.provider.as_deref(), Some("kc.example.test"));
+    // TLS sessions to the SIP ports of TLS and WSS.
+    assert_eq!(stats(&conn, 10, None).unwrap().encrypted_sessions, 1);
+}
+
+#[test]
+fn oidc_endpoints_of_paths() {
+    for (path, want) in [
+        ("/realms/voip/protocol/openid-connect/token", Some("token")),
+        (
+            "/auth/realms/a/protocol/openid-connect/auth?client_id=x",
+            Some("authorization"),
+        ),
+        ("/realms/a/protocol/openid-connect/certs", Some("certs")),
+        (
+            "/realms/a/protocol/openid-connect/userinfo",
+            Some("userinfo"),
+        ),
+        ("/realms/a/protocol/openid-connect/logout", Some("logout")),
+        (
+            "/realms/a/protocol/openid-connect/token/introspect",
+            Some("introspect"),
+        ),
+        ("/realms/a/protocol/openid-connect/ext/x", Some("oidc")),
+        (
+            "/realms/a/.well-known/openid-configuration",
+            Some("discovery"),
+        ),
+        ("/.well-known/openid-configuration/", Some("discovery")),
+        ("/oauth2/v1/token", Some("token")),
+        ("/oauth2/authorize", Some("authorization")),
+        ("/token", None),
+        ("/favicon.ico", None),
+        ("", None),
+    ] {
+        assert_eq!(oidc_endpoint(path), want, "{path}");
+    }
 }

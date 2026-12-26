@@ -900,3 +900,21 @@ P7.6 3700).
       `tokio` en dev-dependency, override `minimatch` retiré, borne propre au téléchargement de mise à jour, pièges
       dans `GIT_WORKFLOW.md`, campagne de fuzz de 20 min par cible sans crash, trois tests instables corrigés.
 
+### Vague 7.D — Avant la 1.0.0 : rapports, SIP et composants (parallèle, après 7.C) — en cours
+
+Demandée le 2026-12-26 avant la publication de la 1.0.0. Numéros réservés : ADR-066 (P7.10), ADR-067 (P7.11),
+ADR-068 (P7.12) ; migrations 4100 (P7.10), 4200 (P7.11), 4300 (P7.12).
+
+- [~] **P7.10** `feat/report-charts` — Rapports HTML et PDF avec de vrais graphiques, lisibles dans les deux formats :
+      trafic dans le temps par protocole, répartition des protocoles, principaux hôtes et conversations, pays,
+      constats par gravité et dans le temps, graphiques des sections par protocole ; axes, unités, légendes, palette
+      lisible en impression et pour les daltoniens, graphiques jamais coupés par une page. Relecture visuelle des
+      deux rapports rendus (en et fr, HTML et PDF).
+- [~] **P7.11** `feat/sip-websocket-oauth` — SIP sur WebSocket (RFC 7118) ; authentification SIP par jeton OAuth 2.0
+      délivré par un fournisseur OIDC comme Keycloak (RFC 8898 : défi `Bearer` avec `authz_server`, `Authorization:
+      Bearer`), revendications non secrètes du JWT, jeton masqué comme les autres secrets (ADR-057), lien vers les
+      échanges avec le fournisseur (HTTP en clair, sinon SNI TLS) ; octets RTP au compte exact par appel.
+- [~] **P7.12** `feat/ui-foundations` — Codes de raison stables envoyés par le moteur et traduits par l'UI, refonte de
+      `DataTable` (en-tête collant des listes virtualisées, redimensionnement des colonnes au clavier), cartes
+      choroplèthes des pays (Connections), export PNG/SVG du graphe Network.
+

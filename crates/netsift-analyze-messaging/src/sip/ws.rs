@@ -143,6 +143,11 @@ impl SipAnalyzer {
         data: &[u8],
         out: &mut dyn RecordSink<MessagingRecord>,
     ) {
+        // An ignored connection stays so until its end: its next requests (HTTP keep-alive)
+        // never start another handshake reading.
+        if !matches!(self.ws.get(&ctx.id), Some(WsFlow::Ws(_))) {
+            return;
+        }
         let Some(WsFlow::Ws(mut w)) = self.ws.remove(&ctx.id) else {
             return;
         };

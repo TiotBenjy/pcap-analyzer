@@ -460,3 +460,106 @@ fn rtp_runs_split_calls_sharing_one_flow() {
     assert_eq!(runs.len(), 2, "the complete call: one run each way");
     assert!(runs.iter().all(|r| r.packets == fx::RTP_PACKETS as u64));
 }
+
+#[test]
+fn a_connection_that_is_not_sip_over_websocket_stays_ignored_until_its_end() {
+    use super::ws::WsFlow;
+    use crate::analyzer::Analyzer as _;
+    use netsift_flow::{
+        DirStats, Direction, EndReason, Endpoint, FlowCtx, FlowId, FlowKey, StreamCtx, TcpState,
+    };
+    let key = FlowKey {
+        proto: 6,
+        client: Endpoint {
+            ip: sip_hosts::alice().ip,
+            port: 50_001,
+        },
+        server: Endpoint {
+            ip: sip_hosts::pbx().ip,
+            port: 8080,
+        },
+    };
+    let ctx = StreamCtx {
+        ts_ns: 1,
+        chunk_id: 0,
+        frame: 0,
+        id: FlowId(9),
+        key,
+        gap_before: 0,
+    };
+    let get = b"GET /a HTTP/1.1\r\nHost: x\r\n\r\n";
+    let ok = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n";
+    let mut analyzer = SipAnalyzer::new(&MessagingConfig::default());
+    let mut out = Vec::new();
+    // Two requests on one keep-alive connection: decided once, then left alone.
+    for _ in 0..2 {
+        analyzer.on_stream(&ctx, Direction::ToServer, get, &mut out);
+        analyzer.on_stream(&ctx, Direction::ToClient, ok, &mut out);
+        assert!(matches!(analyzer.ws.get(&ctx.id), Some(WsFlow::Ignored)));
+        assert_eq!(analyzer.ws_bytes, 0);
+    }
+    assert_eq!(out.len(), 0, "{out:?}");
+    // The `chat` WebSocket of the showcase (subprotocol not `sip`), segment by segment.
+    let mut sc = Scenario::new();
+    netsift_fixtures::sip_oauth::not_sip_ws(&mut sc, sip_hosts::alice());
+    let records = testutil::run(
+        &mut SipAnalyzer::new(&MessagingConfig::default()),
+        sc.packets(),
+    );
+    assert!(
+        records
+            .iter()
+            .all(|r| !matches!(r, MessagingRecord::Sip(_))),
+        "{records:?}"
+    );
+    // Its end forgets it.
+    let flow = FlowCtx {
+        id: ctx.id,
+        key,
+        first_ts_ns: 1,
+        last_ts_ns: 2,
+        to_server: DirStats::default(),
+        to_client: DirStats::default(),
+        tcp_state: Some(TcpState::Closed),
+        end: EndReason::Closed,
+    };
+    analyzer.on_flow_end(&flow, &mut out);
+    assert_eq!(analyzer.ws.len(), 0);
+}
+
+#[test]
+fn digest_and_bearer_together_give_both_credentials_and_no_token_stays_in_the_text() {
+    use netsift_fixtures::sip_oauth as ox;
+    let token = ox::dave_token();
+    let other = ox::erin_token();
+    let register = format!(
+        "REGISTER sip:pbx.example.test SIP/2.0\r\n\
+         Via: SIP/2.0/UDP 10.20.0.21:5060;branch=z9hG4bKdb1\r\n\
+         From: <sip:201@pbx.example.test>;tag=a\r\nTo: <sip:201@pbx.example.test>\r\n\
+         Call-ID: both-1\r\nCSeq: 2 REGISTER\r\n\
+         Authorization: Digest username=\"201\", realm=\"pbx\", nonce=\"n\", uri=\"sip:pbx\", response=\"r\"\r\n\
+         Proxy-Authorization: Bearer {token}\r\n\
+         X-Auth-Token: {token}\r\n\
+         Contact: <sip:201@10.20.0.21?access_token={other}>\r\n\
+         Content-Type: text/plain\r\nContent-Length: {}\r\n\r\n{other}",
+        other.len()
+    );
+    let mut sc = Scenario::new();
+    sc.udp(
+        sip_hosts::alice(),
+        sip_hosts::pbx(),
+        5060,
+        5060,
+        register.as_bytes(),
+    );
+    let (sip, creds) = run(&sc);
+    let kinds: Vec<&str> = creds.iter().map(|c| c.kind).collect();
+    assert_eq!(kinds, ["sip-digest", "sip-bearer"]);
+    let raw = &sip[0].message.raw;
+    for t in [&token, &other] {
+        let signature = t.rsplit('.').next().unwrap();
+        assert!(!raw.contains(signature), "{raw}");
+    }
+    assert!(raw.contains("X-Auth-Token: <masked>"), "{raw}");
+    assert!(raw.contains("access_token=<masked>"), "{raw}");
+}

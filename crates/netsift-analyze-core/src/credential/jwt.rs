@@ -80,10 +80,15 @@ pub fn claims(token: &str) -> Option<JwtClaims> {
             whole.parse::<i64>().ok()
         })
     };
-    // `aud` is a string or an array of strings (RFC 7519 section 4.1.3).
+    // `aud` is a string or an array of strings (RFC 7519 section 4.1.3): the top-level field, or
+    // the elements of a top-level array (never a field `aud` of a nested object).
     let aud: Vec<String> = body
         .iter()
-        .filter(|f| f.key == "aud" && (1..=2).contains(&f.depth) && f.value != "null")
+        .filter(|f| {
+            f.key == "aud"
+                && f.value != "null"
+                && ((f.depth == 1 && !f.in_array) || (f.depth == 2 && f.in_array))
+        })
         .map(|f| clean(&f.value))
         .filter(|v| !v.is_empty())
         .take(MAX_AUDIENCES)
@@ -188,6 +193,91 @@ pub fn utc_text(secs: i64) -> Option<String> {
     ))
 }
 
+/// Shortest run of base64url characters after `eyJ` taken for a JWT header by [`mask_tokens`].
+const MIN_JWT_HEAD: usize = 8;
+/// Bytes of a token searched for its other occurrences (a cut copy ends the text).
+const TOKEN_PREFIX: usize = 16;
+/// Shortest token searched for its other occurrences.
+const MIN_TOKEN: usize = 8;
+
+fn is_b64url(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
+}
+
+/// Length of the compact JWT that starts `rest`, 0 when none (see [`mask_tokens`]).
+fn jwt_len(rest: &[u8]) -> usize {
+    if !rest.starts_with(b"eyJ") {
+        return 0;
+    }
+    let head = rest.iter().skip(3).take_while(|b| is_b64url(**b)).count();
+    let dot = 3usize.saturating_add(head);
+    if head < MIN_JWT_HEAD || rest.get(dot) != Some(&b'.') {
+        return 0;
+    }
+    let tail = rest
+        .iter()
+        .skip(dot)
+        .take_while(|b| is_b64url(**b) || **b == b'.')
+        .count();
+    dot.saturating_add(tail)
+}
+
+/// `text` with every copy of `token` and every compact JWT replaced by `mask`; `None` when
+/// nothing was found. Defense in depth for a text kept as evidence (the raw text of a SIP
+/// message): its authorization headers are masked when parsed, but a token may also travel in a
+/// body, an URI (`access_token=`) or a custom header (`X-Auth-Token`).
+///
+/// - `token` (at least 8 bytes): every exact copy; an ASCII token of at least 16 bytes also when
+///   cut (its first 16 bytes, then as far as the text follows it), as at the end of a raw text
+///   kept to its first bytes.
+/// - JWT: `eyJ` (base64url of `{"`), at least 8 base64url characters, a dot, then every following
+///   base64url character and dot (the payload and signature, even cut).
+#[must_use]
+pub fn mask_tokens(text: &str, token: Option<&str>, mask: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    // Byte spans to mask, found left to right, never overlapping.
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let token = token.filter(|t| t.len() >= MIN_TOKEN).map(str::as_bytes);
+    let prefix = token.map(|t| {
+        if t.is_ascii() && t.len() >= TOKEN_PREFIX {
+            t.get(..TOKEN_PREFIX).unwrap_or(t)
+        } else {
+            t
+        }
+    });
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let rest = bytes.get(i..).unwrap_or_default();
+        // The longer of a copy of the token and a JWT (two JWTs of one issuer share their head).
+        let copy = match (token, prefix) {
+            (Some(t), Some(p)) if rest.starts_with(p) => {
+                rest.iter().zip(t).take_while(|(a, b)| a == b).count()
+            }
+            _ => 0,
+        };
+        let n = copy.max(jwt_len(rest));
+        if n > 0 {
+            spans.push((i, i.saturating_add(n)));
+            i = i.saturating_add(n);
+        } else {
+            i = i.saturating_add(1);
+        }
+    }
+    if spans.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0usize;
+    for (start, end) in spans {
+        // Spans start and end on ASCII bytes, or cover a whole UTF-8 token: char boundaries.
+        out.push_str(text.get(at..start).unwrap_or_default());
+        out.push_str(mask);
+        at = end;
+    }
+    out.push_str(text.get(at..).unwrap_or_default());
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -288,6 +378,56 @@ mod tests {
         assert_eq!(c.sub.as_deref(), Some("a\u{fffd}b\u{fffd}c"));
         assert_eq!(c.aud.len(), MAX_AUDIENCES);
         assert_eq!(c.exp, None);
+    }
+
+    #[test]
+    fn audiences_are_top_level_only() {
+        let t = jwt(
+            r#"{"alg":"RS256"}"#,
+            r#"{"aud":["pbx","account"],"x":{"aud":"evil"},"y":[{"aud":"evil2"}]}"#,
+        );
+        assert_eq!(claims(&t).unwrap().aud, ["pbx", "account"]);
+        let t = jwt(
+            r#"{"alg":"RS256"}"#,
+            r#"{"z":{"aud":["nested"]},"aud":"one"}"#,
+        );
+        assert_eq!(claims(&t).unwrap().aud, ["one"]);
+        let t = jwt(r#"{"alg":"RS256"}"#, r#"{"x":{"aud":"evil"}}"#);
+        assert_eq!(claims(&t).unwrap().aud, Vec::<String>::new());
+    }
+
+    #[test]
+    fn tokens_and_jwts_are_masked_wherever_they_are() {
+        let t = jwt(r#"{"alg":"RS256","typ":"JWT"}"#, r#"{"sub":"dave"}"#);
+        let token = format!("{t}sig");
+        let text = format!(
+            "MESSAGE sip:x SIP/2.0\nX-Auth-Token: {token}\n\nhttps://a/?access_token={t}&b=1 \
+             and op4que-t0ken-abcdefgh0123 and op4que-t0ken"
+        );
+        let out = mask_tokens(&text, Some("op4que-t0ken-abcdefgh0123"), "<m>").unwrap();
+        assert_eq!(
+            out,
+            "MESSAGE sip:x SIP/2.0\nX-Auth-Token: <m>\n\nhttps://a/?access_token=<m>&b=1 \
+             and <m> and op4que-t0ken"
+        );
+        // A long opaque token cut at the end of the text (its first 16 bytes or more).
+        let long = "Zx9-opaque-token-0123456789-abcdef";
+        let cut = format!("Body: {}", &long[..20]);
+        assert_eq!(mask_tokens(&cut, Some(long), "<m>").unwrap(), "Body: <m>");
+        // A JWT cut after its header and a dot.
+        let head = t.split('.').next().unwrap();
+        assert_eq!(
+            mask_tokens(&format!("a {head}.eyJzd"), None, "<m>").unwrap(),
+            "a <m>"
+        );
+        // Nothing to mask: short `eyJ` words, a header without its dot, a short token.
+        assert_eq!(
+            mask_tokens("eyJ. eyJabc.d eyJabcdefghij", Some("short"), "<m>"),
+            None
+        );
+        // Non-ASCII text and token never split a character.
+        let out = mask_tokens("é tökén-tökén-x é", Some("tökén-tökén-x"), "<m>").unwrap();
+        assert_eq!(out, "é <m> é");
     }
 
     #[test]

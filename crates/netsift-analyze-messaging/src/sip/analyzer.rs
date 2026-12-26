@@ -168,15 +168,17 @@ fn frame(side: &mut DirBuf, pos: &mut usize) -> Vec<SipMessage> {
 }
 
 /// Emits the record of one message and, for a request with a Digest or Bearer authorization,
-/// its credential, counted in `credentials` (at most [`MAX_PER_FLOW`] per flow). `token` is the
+/// its credentials (both when it carries both), counted in `credentials` (at most [`MAX_PER_FLOW`] per flow). `token` is the
 /// bearer token taken out of the message by [`record`].
 pub(super) fn emit_record(
     (record, token): (SipRecord, Option<String>),
     credentials: &mut usize,
     out: &mut dyn RecordSink<MessagingRecord>,
 ) {
-    let cred = credential(&record).or_else(|| bearer_credential(&record, token));
-    if let Some(cred) = cred {
+    // A request may carry both (`Authorization: Digest` and `Proxy-Authorization: Bearer`).
+    let digest = credential(&record);
+    let bearer = bearer_credential(&record, token);
+    for cred in [digest, bearer].into_iter().flatten() {
         *credentials = credentials.saturating_add(1);
         if *credentials <= MAX_PER_FLOW {
             out.emit(MessagingRecord::Credential(cred));
@@ -335,6 +337,11 @@ pub(super) fn record(
         }
         None => (None, None),
     };
+    // Defense in depth: the token, or any JWT, elsewhere in the kept text (body, URI, custom
+    // header) is masked too; the authorization headers already are (`sip::redact_auth`).
+    if let Some(raw) = jwt::mask_tokens(&message.raw, token.as_deref(), sip::MASK) {
+        message.raw = raw;
+    }
     let provider = message
         .bearer_challenge
         .as_ref()
@@ -380,17 +387,19 @@ fn bearer_credential(r: &SipRecord, token: Option<String>) -> Option<Credential>
     if bearer.cut {
         details.push(("token_cut".to_owned(), "true".to_owned()));
     }
+    // In the order of the SIP view; `token_scope`, not `scope`: the scope of a token's claims is
+    // not verified, unlike the one an HTTP token response grants.
     for (key, value) in [
         ("iss", claims.iss.clone()),
-        ("azp", claims.azp.clone()),
-        ("sub", claims.sub.clone()),
-        ("scope", claims.scope.clone()),
-        ("typ", claims.typ.clone()),
-        ("alg", claims.alg.clone()),
         (
             "aud",
             (!claims.aud.is_empty()).then(|| claims.aud.join(", ")),
         ),
+        ("azp", claims.azp.clone()),
+        ("sub", claims.sub.clone()),
+        ("token_scope", claims.scope.clone()),
+        ("alg", claims.alg.clone()),
+        ("typ", claims.typ.clone()),
         ("iat", claims.iat.and_then(jwt::utc_text)),
         ("exp", claims.exp.and_then(jwt::utc_text)),
     ] {

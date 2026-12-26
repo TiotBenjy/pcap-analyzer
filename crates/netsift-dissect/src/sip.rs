@@ -31,10 +31,19 @@ const MAX_VALUE: usize = MAX_FIELD + 4;
 pub const MAX_CALL_ID: usize = 256;
 /// Bytes of the message kept as raw text for display.
 pub const MAX_RAW: usize = 4096;
+/// Distinct challenge schemes kept per message.
+pub const MAX_CHALLENGE_SCHEMES: usize = 4;
 /// Longest method name (a token in RFC 3261; real ones are at most 9 characters).
 const MAX_METHOD: usize = 32;
 /// Authentication parameters read from one header.
 const MAX_AUTH_PARAMS: usize = 32;
+/// Longest bearer token kept, in bytes (RFC 8898: a JWT from an OAuth 2.0 / OIDC provider is a
+/// few hundred bytes to a few kilobytes); a longer one is cut and flagged.
+pub const MAX_BEARER: usize = 8192;
+/// Longest authentication header value read (a bearer token and its scheme).
+const MAX_AUTH_VALUE: usize = MAX_BEARER + 64;
+/// Longest authentication scheme name kept.
+const MAX_SCHEME: usize = 32;
 
 /// First line of a SIP message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +91,40 @@ pub struct DigestAuth {
     pub qop: Option<String>,
 }
 
+/// `Authorization` / `Proxy-Authorization: Bearer <token>` (RFC 8898, RFC 6750 section 2.1): an
+/// OAuth 2.0 access token, a **secret** (whoever holds it is authenticated until it expires).
+/// `Debug` shows its length, never the token.
+#[derive(Clone, PartialEq, Eq)]
+pub struct BearerAuth {
+    pub header: AuthHeader,
+    /// The token as sent, at most [`MAX_BEARER`] bytes, without blanks.
+    pub token: String,
+    /// The token was longer than [`MAX_BEARER`] (or its header value was cut).
+    pub cut: bool,
+}
+
+impl std::fmt::Debug for BearerAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BearerAuth")
+            .field("header", &self.header)
+            .field("token", &format_args!("<{} bytes>", self.token.len()))
+            .field("cut", &self.cut)
+            .finish()
+    }
+}
+
+/// Parameters of a `WWW-Authenticate` / `Proxy-Authenticate: Bearer` challenge (RFC 8898 section
+/// 2.1, RFC 6750 section 3): none is a secret.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BearerChallenge {
+    pub realm: Option<String>,
+    pub scope: Option<String>,
+    /// Authorization server the client must get a token from (RFC 8898 `authz_server`).
+    pub authz_server: Option<String>,
+    /// `error` of a refused token (`invalid_token`, `insufficient_scope`...).
+    pub error: Option<String>,
+}
+
 /// A decoded SIP message. Text fields are bounded and free of control characters.
 ///
 /// `Debug` shows the size of the raw text, never the text itself.
@@ -116,6 +159,16 @@ pub struct SipMessage {
     pub challenge_realm: Option<String>,
     /// `Authorization` / `Proxy-Authorization` of scheme `Digest`.
     pub auth: Option<DigestAuth>,
+    /// Scheme of the first `Authorization` / `Proxy-Authorization` header, lower case (`digest`,
+    /// `bearer`, `basic`...).
+    pub auth_scheme: Option<String>,
+    /// `Authorization` / `Proxy-Authorization` of scheme `Bearer` (a secret, see [`BearerAuth`]).
+    pub bearer: Option<BearerAuth>,
+    /// Distinct schemes of the `WWW-Authenticate` / `Proxy-Authenticate` challenges, lower case
+    /// and sorted (at most [`MAX_CHALLENGE_SCHEMES`]).
+    pub challenge_schemes: Vec<String>,
+    /// First `Bearer` challenge (RFC 8898).
+    pub bearer_challenge: Option<BearerChallenge>,
     /// SDP body, when the content type is `application/sdp`.
     pub sdp: Option<Sdp>,
     /// More than [`MAX_HEADERS`] headers: the following ones were ignored.
@@ -149,6 +202,10 @@ impl std::fmt::Debug for SipMessage {
             .field("reason_header", &self.reason_header)
             .field("challenge_realm", &self.challenge_realm)
             .field("auth", &self.auth)
+            .field("auth_scheme", &self.auth_scheme)
+            .field("bearer", &self.bearer)
+            .field("challenge_schemes", &self.challenge_schemes)
+            .field("bearer_challenge", &self.bearer_challenge)
             .field("sdp", &self.sdp)
             .field("headers_truncated", &self.headers_truncated)
             .field("size", &self.size)
@@ -296,6 +353,10 @@ pub fn parse(data: &[u8]) -> Option<SipMessage> {
         reason_header: None,
         challenge_realm: None,
         auth: None,
+        auth_scheme: None,
+        bearer: None,
+        challenge_schemes: Vec::new(),
+        bearer_challenge: None,
         sdp: None,
         headers_truncated: false,
         size: data.len(),
@@ -317,7 +378,7 @@ pub fn parse(data: &[u8]) -> Option<SipMessage> {
     // head without its empty line.
     let last = headers.len().saturating_sub(1);
     for (i, (name, value)) in headers.iter().enumerate() {
-        let cut = value.len() >= MAX_VALUE || (!head_complete && i == last);
+        let cut = value.len() >= value_bound(name) || (!head_complete && i == last);
         apply_header(&mut msg, name, value, cut);
     }
     let body = window.get(head.body_start..).unwrap_or_default();
@@ -445,8 +506,8 @@ fn collect_headers<'a>(
             if skipping {
                 continue;
             }
-            if let Some((_, value)) = out.last_mut() {
-                let room = MAX_VALUE.saturating_sub(value.len());
+            if let Some((name, value)) = out.last_mut() {
+                let room = value_bound(name).saturating_sub(value.len());
                 if room > 1 {
                     value.push(b' ');
                     let more = line.trim_ascii();
@@ -469,12 +530,22 @@ fn collect_headers<'a>(
         skipping = false;
         let name = String::from_utf8_lossy(name).to_ascii_lowercase();
         let value = value
-            .get(..value.len().min(MAX_VALUE))
+            .get(..value.len().min(value_bound(&name)))
             .unwrap_or_default()
             .to_vec();
         out.push((name, value));
     }
     out
+}
+
+/// Longest value read for a header (lower-case name): authentication headers may carry a bearer
+/// token of up to [`MAX_BEARER`] bytes.
+fn value_bound(name: &str) -> usize {
+    if is_auth_header(name) {
+        MAX_AUTH_VALUE
+    } else {
+        MAX_VALUE
+    }
 }
 
 /// `name: value` of a header line (name trimmed, value trimmed). `None` without a colon or with
@@ -547,23 +618,41 @@ fn apply_header(msg: &mut SipMessage, name: &str, value: &[u8], cut: bool) {
             if msg.challenge_realm.is_none() {
                 msg.challenge_realm = digest_params(value).and_then(|p| p.realm);
             }
+            if let Some(scheme) = scheme_of(value)
+                && !msg.challenge_schemes.contains(&scheme)
+                && msg.challenge_schemes.len() < MAX_CHALLENGE_SCHEMES
+            {
+                msg.challenge_schemes.push(scheme);
+                msg.challenge_schemes.sort();
+            }
+            if msg.bearer_challenge.is_none() {
+                msg.bearer_challenge = bearer_challenge(value);
+            }
         }
         "authorization" | "proxy-authorization" => {
+            let header = if name == "authorization" {
+                AuthHeader::Authorization
+            } else {
+                AuthHeader::ProxyAuthorization
+            };
+            if msg.auth_scheme.is_none() {
+                msg.auth_scheme = scheme_of(value);
+            }
             if msg.auth.is_none()
                 && let Some(p) = digest_params(value)
             {
                 msg.auth = Some(DigestAuth {
-                    header: if name == "authorization" {
-                        AuthHeader::Authorization
-                    } else {
-                        AuthHeader::ProxyAuthorization
-                    },
+                    header,
                     username: p.username,
                     realm: p.realm,
                     uri: p.uri,
                     algorithm: p.algorithm,
                     qop: p.qop,
                 });
+            }
+            if msg.bearer.is_none() {
+                msg.bearer =
+                    bearer_token(value, cut).map(|(token, cut)| BearerAuth { header, token, cut });
             }
         }
         _ => {}
@@ -831,6 +920,83 @@ fn digest_params(value: &[u8]) -> Option<DigestParams> {
     Some(out)
 }
 
+/// Scheme of an authentication header value (its first word), lower case; `None` when it is not
+/// a token or longer than [`MAX_SCHEME`].
+fn scheme_of(value: &[u8]) -> Option<String> {
+    let value = value.trim_ascii_start();
+    let end = value
+        .iter()
+        .position(u8::is_ascii_whitespace)
+        .unwrap_or(value.len());
+    let word = value.get(..end)?;
+    (!word.is_empty() && word.len() <= MAX_SCHEME && word.iter().all(|b| is_token_char(*b)))
+        .then(|| String::from_utf8_lossy(word).to_ascii_lowercase())
+}
+
+/// The token of `Bearer <token>` (RFC 6750 section 2.1: `b64token`, letters, digits and
+/// `-._~+/`, then `=` padding), at most [`MAX_BEARER`] bytes, and whether it was cut (`cut`: the
+/// header value itself may have been cut). `None` for another scheme or without a token. A token
+/// holding other characters is still a token (a secret), read up to the first blank or comma.
+fn bearer_token(value: &[u8], value_cut: bool) -> Option<(String, bool)> {
+    let value = value.trim_ascii();
+    let end = value
+        .iter()
+        .position(u8::is_ascii_whitespace)
+        .unwrap_or(value.len());
+    if !value.get(..end)?.eq_ignore_ascii_case(b"bearer") {
+        return None;
+    }
+    let rest = value.get(end..)?.trim_ascii_start();
+    let len = rest
+        .iter()
+        .position(|b| b.is_ascii_whitespace() || *b == b',')
+        .unwrap_or(rest.len());
+    let token = rest.get(..len)?;
+    if token.is_empty() {
+        return None;
+    }
+    let kept = token.get(..token.len().min(MAX_BEARER))?;
+    let text: String = String::from_utf8_lossy(kept)
+        .chars()
+        .map(|c| {
+            if c.is_control() || is_invisible(c) {
+                char::REPLACEMENT_CHARACTER
+            } else {
+                c
+            }
+        })
+        .collect();
+    let at_end = len == rest.len();
+    Some((
+        cut(&text, MAX_BEARER).to_owned(),
+        token.len() > MAX_BEARER || (value_cut && at_end),
+    ))
+}
+
+/// Parameters of a `Bearer` challenge; `None` for another scheme. Values whose quote is never
+/// closed, or that swallowed other parameters, are not kept.
+fn bearer_challenge(value: &[u8]) -> Option<BearerChallenge> {
+    let text = String::from_utf8_lossy(value);
+    let (scheme, params, _) = auth_params(&text);
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let mut out = BearerChallenge::default();
+    for p in params.into_iter().filter(AuthParam::is_sound) {
+        let slot = match p.key.as_str() {
+            "realm" => &mut out.realm,
+            "scope" => &mut out.scope,
+            "authz_server" => &mut out.authz_server,
+            "error" => &mut out.error,
+            _ => continue,
+        };
+        if slot.is_none() {
+            *slot = field(p.value.as_bytes(), MAX_FIELD);
+        }
+    }
+    Some(out)
+}
+
 /// Decimal number (surrounding spaces allowed), saturated to `u32::MAX`.
 fn number(value: &[u8]) -> Option<u32> {
     let text = std::str::from_utf8(value.get(..value.len().min(32))?)
@@ -982,6 +1148,22 @@ const KEPT_AUTH_PARAMS: &[&str] = &[
     "domain",
 ];
 
+/// Parameters of a `Bearer` challenge kept in clear in the raw text (RFC 6750 section 3, RFC 8898
+/// section 2.1): none is a secret.
+const KEPT_BEARER_CHALLENGE_PARAMS: &[&str] = &[
+    "realm",
+    "scope",
+    "authz_server",
+    "error",
+    "error_description",
+    "error_uri",
+];
+
+/// True for the challenge headers (the server's side).
+fn is_challenge_header(name: &str) -> bool {
+    name.eq_ignore_ascii_case("www-authenticate") || name.eq_ignore_ascii_case("proxy-authenticate")
+}
+
 /// Headers whose value carries authentication material (RFC 3261 section 20; none has a compact
 /// form).
 fn is_auth_header(name: &str) -> bool {
@@ -997,22 +1179,30 @@ fn is_auth_header(name: &str) -> bool {
 }
 
 /// The value of an authentication header with its secrets masked: for `Digest`, the parameters of
-/// [`KEPT_AUTH_PARAMS`] in clear and every other value replaced by [`MASK`]; for any other scheme
-/// (`Basic`, unknown) and for `Authentication-Info`, the whole value.
+/// [`KEPT_AUTH_PARAMS`] in clear and every other value replaced by [`MASK`]; for a `Bearer`
+/// challenge, the parameters of [`KEPT_BEARER_CHALLENGE_PARAMS`]; for a `Bearer` authorization,
+/// the scheme only (`Bearer <masked>`); for any other scheme (`Basic`, unknown) and for
+/// `Authentication-Info`, the whole value.
 fn redact_auth_value(name: &str, value: &str) -> String {
     if name.eq_ignore_ascii_case("authentication-info") {
         return MASK.to_owned();
     }
     let (scheme, params, more) = auth_params(value);
-    if !scheme.eq_ignore_ascii_case("digest") {
+    let kept: &[&str] = if scheme.eq_ignore_ascii_case("digest") {
+        KEPT_AUTH_PARAMS
+    } else if scheme.eq_ignore_ascii_case("bearer") && is_challenge_header(name) {
+        KEPT_BEARER_CHALLENGE_PARAMS
+    } else if scheme.eq_ignore_ascii_case("bearer") {
+        return format!("Bearer {MASK}");
+    } else {
         return MASK.to_owned();
-    }
+    };
     let mut parts: Vec<String> = params
         .iter()
         .map(|p| {
             if !p.key_is_token() {
                 MASK.to_owned()
-            } else if !KEPT_AUTH_PARAMS.contains(&p.key.as_str()) || !p.is_sound() {
+            } else if !kept.contains(&p.key.as_str()) || !p.is_sound() {
                 format!("{}={MASK}", p.key)
             } else if p.quoted {
                 format!(
@@ -1027,6 +1217,9 @@ fn redact_auth_value(name: &str, value: &str) -> String {
         .collect();
     if more {
         parts.push(MASK.to_owned());
+    }
+    if parts.is_empty() {
+        return scheme.to_owned();
     }
     format!("{scheme} {}", parts.join(", "))
 }

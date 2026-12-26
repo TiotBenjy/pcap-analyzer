@@ -14,7 +14,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PATH=/usr/local/cargo/bin:/usr/local/bin:$PATH \
     RUST_VERSION=1.99.1 \
     NODE_VERSION=22.14.0 \
-    PLAYWRIGHT_VERSION=1.65.0
+    PLAYWRIGHT_VERSION=1.66.1
 
 # --- Dépendances système : build Tauri (webkitgtk), outils, et bibliothèques Chromium/Playwright ---
 RUN apt-get update && apt-get install -y --no-install-recommends \

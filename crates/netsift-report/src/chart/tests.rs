@@ -150,32 +150,40 @@ fn graduations_read_in_the_language() {
 fn time_axes_take_a_round_step_that_fits() {
     // 2023-11-14 22:13:20 UTC, 20 minutes, 560 units: steps of 5 minutes, labels HH:MM.
     let from = 1_700_000_000;
-    let (ticks, caption) = time_ticks(from, from + 1200, 560);
+    let (ticks, caption) = time_ticks(from, from + 1200, 560, 10);
     assert_eq!(caption, "2023-11-14 (UTC)");
     let labels: Vec<&str> = ticks.iter().map(|t| t.1.as_str()).collect();
     assert_eq!(labels, ["22:15", "22:20", "22:25", "22:30"]);
     assert!(ticks.iter().all(|t| t.0 % 300 == 0));
     // Narrower: fewer graduations, same rounding.
-    let (narrow, _) = time_ticks(from, from + 1200, 200);
+    let (narrow, _) = time_ticks(from, from + 1200, 120, 10);
     assert!(narrow.len() < ticks.len() && !narrow.is_empty());
     // 40 seconds: seconds shown.
-    let (ticks, _) = time_ticks(from, from + 40, 560);
+    let (ticks, _) = time_ticks(from, from + 40, 560, 10);
     assert!(ticks.iter().all(|t| t.1.len() == 8), "{ticks:?}");
     // Over several days: the day in every graduation, or dates only.
-    let (ticks, caption) = time_ticks(from, from + 3 * 86_400, 560);
+    let (ticks, caption) = time_ticks(from, from + 3 * 86_400, 560, 10);
     assert_eq!(caption, "UTC");
+    // `HH:MM`, the date (`MM-DD`) at midnight, or dates only.
     assert!(
-        ticks.iter().all(|t| t.1.len() == 11 || t.1.len() == 10),
+        ticks.iter().all(|t| t.1.len() == 5 || t.1.len() == 10),
         "{ticks:?}"
     );
-    let (ticks, _) = time_ticks(from, from + 400 * 86_400, 560);
+    assert!(
+        ticks
+            .iter()
+            .filter(|t| t.0 % 86_400 == 0)
+            .all(|t| t.1.contains('-') || t.1.len() == 10),
+        "{ticks:?}"
+    );
+    let (ticks, _) = time_ticks(from, from + 400 * 86_400, 560, 10);
     assert!(ticks.iter().all(|t| t.1.len() == 10), "{ticks:?}");
     // Under a second: no graduation, the instant in the caption.
-    let (ticks, caption) = time_ticks(from, from, 560);
+    let (ticks, caption) = time_ticks(from, from, 560, 10);
     assert_eq!(ticks, Vec::new());
     assert_eq!(caption, "2023-11-14 22:13:20 (UTC)");
     // Extreme instants: no overflow, a bounded number of graduations.
-    let (ticks, _) = time_ticks(i64::MIN / 1_000_000_000, i64::MAX / 1_000_000_000, 560);
+    let (ticks, _) = time_ticks(i64::MIN / 1_000_000_000, i64::MAX / 1_000_000_000, 560, 10);
     assert!(ticks.len() <= 64);
 }
 
@@ -535,37 +543,49 @@ fn hostile_inputs_stay_in_the_box() {
 
 #[test]
 fn palette_is_distinct_and_stable() {
-    // Five series colours, then they repeat (never a generated hue).
-    let colors: Vec<String> = (0..5).map(|i| Color::Series(i).hex()).collect();
+    // The seven hues of the application's families, then they repeat (never a generated hue).
+    let colors: Vec<String> = (0..7).map(|i| Color::Series(i).hex()).collect();
     assert_eq!(
         colors,
-        ["#257de0", "#f2a600", "#6a4ce2", "#ee7fac", "#008a17"]
+        [
+            "#0541c3", "#119390", "#e98a34", "#7673ee", "#863763", "#647102", "#6ebbe8"
+        ]
     );
-    assert_eq!(Color::Series(5).hex(), Color::Series(0).hex());
-    // Neighbours alternate dark and light in grey (black and white printing).
-    let lum = |c: Color| {
+    assert_eq!(Color::Series(7).hex(), Color::Series(0).hex());
+    // Neutral rankings, the rest and the low severity are three different greys.
+    let greys = [Color::Neutral, Color::Other, Color::Low, Color::Muted].map(Color::hex);
+    for (i, a) in greys.iter().enumerate() {
+        assert!(greys.iter().skip(i + 1).all(|b| b != a), "{greys:?}");
+    }
+    // In black and white (Rec. 601 luma, that of the conversions to grey levels): the five
+    // frequent families and the rest, and the three severities, at least 20 apart.
+    let luma = |c: Color| {
         let (r, g, b) = c.rgb();
-        let lin = |v: u8| {
-            let v = f64::from(v) / 255.0;
-            if v <= 0.04045 {
-                v / 12.92
-            } else {
-                ((v + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+        0.299 * f64::from(r) + 0.587 * f64::from(g) + 0.114 * f64::from(b)
     };
-    let mut order: Vec<Color> = (0..5).map(Color::Series).collect();
-    order.push(Color::Other);
-    for pair in order.windows(2) {
-        let d = (lum(pair[0]) - lum(pair[1])).abs();
-        assert!(d >= 0.15, "{:?} {:?}: {d}", pair[0], pair[1]);
+    for group in [
+        vec![
+            Color::Series(0),
+            Color::Series(1),
+            Color::Series(2),
+            Color::Series(3),
+            Color::Series(4),
+            Color::Other,
+        ],
+        vec![Color::High, Color::Medium, Color::Low],
+    ] {
+        for (i, a) in group.iter().enumerate() {
+            for b in group.iter().skip(i + 1) {
+                let d = (luma(*a) - luma(*b)).abs();
+                assert!(d >= 20.0, "{a:?} {b:?}: {d:.1}");
+            }
+        }
     }
 }
 
 #[test]
 fn many_long_rows_stay_beside_their_bars_on_a_wide_chart() {
-    let rows: Vec<BarRow> = (0..10)
+    let rows: Vec<BarRow> = (0..12)
         .map(|i| {
             bar(
                 &format!("A finding with a rather long title number {i}"),
@@ -584,9 +604,167 @@ fn many_long_rows_stay_beside_their_bars_on_a_wide_chart() {
     let t = texts(&wide);
     assert_eq!(t[0].3, Anchor::End, "beside");
     assert!(t[0].4.ends_with('\u{2026}'), "cut: {}", t[0].4);
-    assert!(wide.height < 10 * 24 + 10);
+    assert!(wide.height < 12 * 24 + 10);
     // Narrow: above, whole when they fit.
     let narrow = geometry(&chart, Lang::En, NARROW);
     assert_readable(&narrow);
     assert_eq!(texts(&narrow)[0].3, Anchor::Start);
+}
+
+#[test]
+fn a_day_on_a_narrow_chart_keeps_three_graduations() {
+    // 2026-11-09 00:00 UTC, 24 hours, on the plot of a narrow chart.
+    let from = 1_778_284_800;
+    let (ticks, _) = time_ticks(from, from + 86_400, NARROW - 60, sizes(NARROW).1);
+    assert!(ticks.len() >= 3, "{ticks:?}");
+}
+
+#[test]
+fn legends_name_every_part_in_aligned_columns() {
+    let long = [
+        "Adresses privées du réseau local",
+        "Adresses publiques sur Internet",
+        "Diffusion",
+        "Multidiffusion",
+        "Lien local",
+        "Bouclage",
+        "CGNAT",
+        "Autres",
+    ];
+    let chart = Chart::Share {
+        title: String::new(),
+        parts: long
+            .iter()
+            .enumerate()
+            .map(|(i, l)| BarRow {
+                label: (*l).to_owned(),
+                value: 10 + i as u64,
+                shown: "12 (14,0 %)".to_owned(),
+                tone: u8::try_from(i).map_or(Tone::Other, Tone::Series),
+            })
+            .collect(),
+    };
+    for width in [NARROW, WIDTH] {
+        let g = geometry(&chart, Lang::Fr, width);
+        assert_readable(&g);
+        let t = texts(&g);
+        assert_eq!(t.len(), long.len(), "every part named at {width}");
+        for (text, label) in t.iter().zip(long) {
+            assert!(
+                text.4.starts_with(label.split(' ').next().unwrap_or("")),
+                "{text:?}"
+            );
+        }
+        // Columns: every entry starts at a multiple of the column width.
+        let xs: Vec<u32> = t.iter().map(|x| x.0).collect();
+        let step = xs.iter().copied().filter(|x| *x > xs[0]).min().unwrap_or(0);
+        assert!(
+            xs.iter()
+                .all(|x| step == 0 || (x - xs[0]).is_multiple_of(step)),
+            "{xs:?}"
+        );
+        // One swatch per part in the bar, one per entry.
+        let swatches = g
+            .shapes
+            .iter()
+            .filter(|s| {
+                matches!(
+                    s,
+                    Shape::Rect {
+                        width: 10,
+                        height: 10,
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(swatches, long.len());
+    }
+}
+
+#[test]
+fn close_instants_are_grouped_with_their_number() {
+    let from = 1_700_000_000_000_000_000_i64;
+    let second = 1_000_000_000_i64;
+    let chart = Chart::Events {
+        title: String::new(),
+        from_ns: from,
+        to_ns: from + 600 * second,
+        legend: Vec::new(),
+        rows: vec![EventRow {
+            label: "Credentials sent in clear".to_owned(),
+            tone: Tone::High,
+            // Ten within a second, then two apart, then one at the very end.
+            times_ns: (0..10)
+                .map(|i| from + i * 100_000_000)
+                .chain([
+                    from + 300 * second,
+                    from + 302 * second,
+                    from + 600 * second,
+                ])
+                .collect(),
+        }],
+    };
+    for width in [WIDTH, NARROW] {
+        let g = geometry(&chart, Lang::En, width);
+        assert_readable(&g);
+        let marks: Vec<u32> = g
+            .shapes
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Mark { cx, color, .. } if *color == Color::High => Some(*cx),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(marks.len(), 3, "{marks:?}");
+        assert!(marks.windows(2).all(|p| p[1] >= p[0] + 10), "{marks:?}");
+        let counts: Vec<String> = texts(&g)
+            .into_iter()
+            .map(|t| t.4)
+            .filter(|t| t.chars().all(|c| c.is_ascii_digit()))
+            .collect();
+        assert_eq!(counts, ["10", "2"]);
+    }
+    // Grouping keeps every instant: the counts add up.
+    let xs = [0u32, 3, 6, 9, 12, 40, 41, 300];
+    let groups = clusters(&xs, 10, 320);
+    assert_eq!(groups.iter().map(|g| g.n).sum::<u32>(), 8);
+    // A count at the right edge goes left of its mark.
+    let edge = clusters(&[315, 316], 10, 320);
+    assert!(edge[0].left);
+}
+
+#[test]
+fn bar_and_event_charts_cut_a_label_the_same_way() {
+    let label = "Address claimed by several machines on the network";
+    let rows: Vec<String> = (0..12).map(|i| format!("{label} {i}")).collect();
+    let bars = geometry(
+        &Chart::Bars {
+            title: String::new(),
+            rows: rows.iter().map(|l| bar(l, 3, "3 addresses")).collect(),
+            legend: Vec::new(),
+        },
+        Lang::En,
+        WIDTH,
+    );
+    let events = geometry(
+        &Chart::Events {
+            title: String::new(),
+            from_ns: 0,
+            to_ns: 1_000_000_000,
+            legend: Vec::new(),
+            rows: rows
+                .iter()
+                .map(|l| EventRow {
+                    label: l.clone(),
+                    tone: Tone::Medium,
+                    times_ns: vec![0],
+                })
+                .collect(),
+        },
+        Lang::En,
+        WIDTH,
+    );
+    let first = |g: &Geometry| texts(g).into_iter().next().map(|t| (t.0, t.4));
+    assert_eq!(first(&bars), first(&events));
 }

@@ -168,8 +168,11 @@ impl Chart {
 /// Colour role of a mark: a series (fixed order, never cycled), the folded rest, or a severity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tone {
-    /// Series slot, 0 to 4 (taken modulo 5).
+    /// Hue of the palette, 0 to 6 (taken modulo 7), in the order of the application's palette:
+    /// blue, teal, amber, violet, pink, lime, cyan (`chart::Color::Series`).
     Series(u8),
+    /// One-colour rankings that are no category (names, ports, countries): a neutral grey.
+    Neutral,
     Other,
     High,
     Medium,

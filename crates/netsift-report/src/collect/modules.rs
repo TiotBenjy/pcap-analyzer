@@ -165,7 +165,7 @@ pub static SPECS: &[Spec] = &[
                 "SELECT CASE version WHEN 772 THEN 'TLS 1.3' WHEN 771 THEN 'TLS 1.2' \
                  WHEN 770 THEN 'TLS 1.1' WHEN 769 THEN 'TLS 1.0' WHEN 768 THEN 'SSL 3.0' \
                  WHEN 2 THEN 'SSL 2.0' WHEN 65276 THEN 'DTLS 1.3' WHEN 65277 THEN 'DTLS 1.2' \
-                 WHEN 65279 THEN 'DTLS 1.0' ELSE coalesce(printf('0x%04x', version), '') END, count(*) \
+                 WHEN 65279 THEN 'DTLS 1.0' WHEN 0 THEN '' ELSE coalesce(printf('0x%04x', version), '') END, count(*) \
                  FROM tls_sessions WHERE ts >= ?1 AND ts < ?2 GROUP BY 1",
             ),
             (

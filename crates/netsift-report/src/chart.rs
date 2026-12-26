@@ -10,11 +10,11 @@
 //! cut again. Labels never overlap each other or the marks: value axes are rounded to 1, 2 or 5
 //! times a power of ten (of 1024 for bytes), time axes to a round step whose labels fit.
 //!
-//! Readability rules (ADR-066): text at least [`MIN_SIZE`] units (7.2 pt in the PDF), a fixed
-//! series order whose neighbours differ in hue for colour-blind readers and alternate dark and
-//! light in grey (black and white printing), the folded rest in light grey, severities with a mark
-//! shape of their own besides their colour, a legend for every chart of several colours, values
-//! written on the bars.
+//! Readability rules (ADR-066): text at least [`MIN_SIZE`] units (7.2 pt in the PDF), the hues
+//! of the application, one per protocol family, distinct for colour-blind readers and as greys
+//! (black and white printing), the folded rest in light grey, one-colour rankings in a neutral
+//! grey, severities with a mark shape of their own besides their colour, a legend for every chart
+//! of several colours (never leaving an entry out), values written on the bars.
 //!
 //! Every input is bounded here as well (rows, series, points, instants): any document gives a
 //! chart that fits a page.
@@ -30,10 +30,11 @@ pub const NARROW: u32 = 360;
 /// Smallest text, in units: 7.2 pt in the PDF.
 pub const MIN_SIZE: u32 = 9;
 
-/// Size of the labels of bars, legends and rows.
-const LABEL: u32 = 11;
-/// Size of the graduations of the axes.
-const TICK: u32 = 10;
+/// Sizes of the labels (bars, legends, rows) and of the graduations of a chart `width` units
+/// wide: larger on a narrow chart, which the HTML report shows on a phone at about its size.
+fn sizes(width: u32) -> (u32, u32) {
+    if width < 500 { (12, 11) } else { (11, 10) }
+}
 /// Rows of a bar chart or of an event chart drawn at most (the model keeps 10).
 pub const MAX_ROWS: usize = 24;
 /// Series of a chart over time, parts of a stacked bar or of a share, at most.
@@ -42,8 +43,6 @@ pub const MAX_SERIES: usize = 8;
 pub const MAX_POINTS: usize = 240;
 /// Instants of an event row at most (the model keeps 10 proofs per finding).
 pub const MAX_EVENTS: usize = 50;
-/// Lines of a legend at most.
-const MAX_LEGEND_LINES: u32 = 4;
 /// Characters of a label considered at most (the model cuts texts at 160).
 const MAX_CHARS: usize = 200;
 
@@ -58,8 +57,10 @@ pub enum Color {
     Axis,
     /// The page: rings around marks.
     Surface,
-    /// Series slot (0 to 4).
+    /// Hue of the palette (0 to 6).
     Series(u8),
+    /// One-colour rankings (names, ports, countries).
+    Neutral,
     /// The folded rest of a series or a share.
     Other,
     High,
@@ -67,23 +68,29 @@ pub enum Color {
     Low,
 }
 
-/// Series colours, in this order (validated for colour-blind readers on adjacent pairs, and
-/// alternating dark and light once printed in grey: relative luminance 0.20, 0.46, 0.14, 0.36,
-/// 0.18, then 0.66 for the rest).
-const SERIES: [(u8, u8, u8); 5] = [
-    (0x25, 0x7d, 0xe0), // blue
-    (0xf2, 0xa6, 0x00), // yellow
-    (0x6a, 0x4c, 0xe2), // violet
-    (0xee, 0x7f, 0xac), // magenta
-    (0x00, 0x8a, 0x17), // green
+/// The hues, in the order and families of the application's palette (`ui/src/charts/palette.ts`):
+/// HTTP blue, encrypted sessions teal, DNS amber, SMB violet, transport pink, network management
+/// green, NetBIOS cyan. Their lightness is set for black and white printing: the five frequent
+/// families and the grey of the rest are at least 22 apart in Rec. 601 luma, the grey of the
+/// conversions to grey levels (62, 108, 157, 130, 84, and 215 for the rest). All pairs checked with
+/// the palette validator: colour-blind separation at least 13.3, normal vision at least 15.7
+/// (`OKLab` x 100), `OKLCH` lightness 0.43 to 0.78, chroma at least 0.10.
+const SERIES: [(u8, u8, u8); 7] = [
+    (0x05, 0x41, 0xc3), // blue
+    (0x11, 0x93, 0x90), // teal
+    (0xe9, 0x8a, 0x34), // amber
+    (0x76, 0x73, 0xee), // violet
+    (0x86, 0x37, 0x63), // pink
+    (0x64, 0x71, 0x02), // green
+    (0x6e, 0xbb, 0xe8), // cyan
 ];
 
 impl Color {
     pub fn rgb(self) -> (u8, u8, u8) {
         match self {
             Self::Text => (0x18, 0x18, 0x1b),
-            // Low severity is drawn in the muted ink, its mark shape tells it apart.
-            Self::Muted | Self::Low => (0x52, 0x52, 0x5b),
+            Self::Muted => (0x52, 0x52, 0x5b),
+            Self::Neutral => (0x71, 0x71, 0x7a),
             Self::Grid => (0xe4, 0xe4, 0xe7),
             Self::Axis => (0xa1, 0xa1, 0xaa),
             Self::Surface => (0xff, 0xff, 0xff),
@@ -91,9 +98,12 @@ impl Color {
                 .get(usize::from(i) % SERIES.len())
                 .copied()
                 .unwrap_or((0, 0, 0)),
-            Self::Other => (0xc4, 0xc4, 0xcc),
-            Self::High => (0xdc, 0x26, 0x26),
-            Self::Medium => (0xd9, 0x77, 0x06),
+            Self::Other => (0xd7, 0xd7, 0xd9),
+            // Severities: three greys apart in black and white (luma 69, 170, 139), and a mark
+            // shape each.
+            Self::High => (0xa7, 0x1b, 0x1b),
+            Self::Medium => (0xf2, 0xa6, 0x00),
+            Self::Low => (0x8a, 0x8a, 0x93),
         }
     }
 
@@ -105,7 +115,8 @@ impl Color {
 
     fn of(tone: Tone) -> Self {
         match tone {
-            Tone::Series(i) => Self::Series(i % 5),
+            Tone::Series(i) => Self::Series(i % 7),
+            Tone::Neutral => Self::Neutral,
             Tone::Other => Self::Other,
             Tone::High => Self::High,
             Tone::Medium => Self::Medium,
@@ -385,7 +396,7 @@ enum TimeFormat {
     Seconds,
     /// `14:03`
     Minutes,
-    /// `11-08 14:03`
+    /// `14:03`, or `11-08` at midnight: the day is read on the midnight graduation.
     DayMinutes,
     /// `2026-11-08`
     Date,
@@ -395,8 +406,8 @@ fn time_label(s: i64, f: TimeFormat) -> String {
     let t = text::timestamp(s.saturating_mul(1_000_000_000));
     let part = match f {
         TimeFormat::Seconds => t.get(11..19),
-        TimeFormat::Minutes => t.get(11..16),
-        TimeFormat::DayMinutes => t.get(5..16),
+        TimeFormat::DayMinutes if s.rem_euclid(86_400) == 0 => t.get(5..10),
+        TimeFormat::Minutes | TimeFormat::DayMinutes => t.get(11..16),
         TimeFormat::Date => t.get(..10),
     };
     part.unwrap_or(&t).to_owned()
@@ -409,7 +420,7 @@ fn day(s: i64) -> i64 {
 /// Graduations of a time axis over `[from_s, to_s]` drawn `width` units wide: a round step whose
 /// labels fit with a gap, ticks on multiples of it (UTC), and the caption that gives the date when
 /// the labels do not.
-fn time_ticks(from_s: i64, to_s: i64, width: u32) -> (Vec<(i64, String)>, String) {
+fn time_ticks(from_s: i64, to_s: i64, width: u32, size: u32) -> (Vec<(i64, String)>, String) {
     let span = to_s.saturating_sub(from_s).max(0);
     let same_day = day(from_s) == day(to_s);
     let caption = if same_day {
@@ -432,9 +443,9 @@ fn time_ticks(from_s: i64, to_s: i64, width: u32) -> (Vec<(i64, String)>, String
         } else {
             TimeFormat::Minutes
         };
-        // A label every two label widths at most: graduations that read at a glance.
-        let label_w = estimate(&time_label(from_s, format), TICK) * 2 + 10;
-        let fits = u64::from(width / label_w.max(1));
+        // Labels a gap apart, seven at most: graduations that read at a glance.
+        let label_w = estimate(&time_label(from_s, format), size) + 12;
+        let fits = u64::from((width / label_w.max(1)).min(7));
         let first = from_s
             .div_euclid(step)
             .saturating_add(1)
@@ -473,8 +484,9 @@ fn time_axis(
     with_caption: bool,
 ) -> u32 {
     let plot_w = x1.saturating_sub(x0);
+    let tick = sizes(box_width).1;
     let (from_s, to_s) = (from_ns.div_euclid(NS), to_ns.div_euclid(NS));
-    let (ticks, caption) = time_ticks(from_s, to_s, plot_w);
+    let (ticks, caption) = time_ticks(from_s, to_s, plot_w, tick);
     let span = i128::from(to_ns) - i128::from(from_ns);
     let mut last_end = 0u32;
     for (t, text) in ticks {
@@ -495,7 +507,7 @@ fn time_axis(
             y2: y + 4,
             color: Color::Axis,
         });
-        let w = estimate(&text, TICK);
+        let w = estimate(&text, tick);
         // Centred on its tick, kept inside the box and clear of the previous label.
         let cx = x.clamp(
             w / 2 + 1,
@@ -508,7 +520,7 @@ fn time_axis(
         shapes.push(label(
             cx,
             y + 16,
-            TICK,
+            tick,
             Anchor::Middle,
             Color::Muted,
             w + 2,
@@ -521,7 +533,7 @@ fn time_axis(
     shapes.push(label(
         x0,
         y + 31,
-        TICK,
+        tick,
         Anchor::Start,
         Color::Muted,
         box_width.saturating_sub(x0),
@@ -540,32 +552,36 @@ struct LegendBox {
 }
 
 /// A legend from `y`, `width` units wide: a swatch (the mark of a severity) and a label per
-/// entry, on as many lines as needed (at most four). Returns its height.
+/// entry, in columns of the same width (the widest entry), on as many lines as the entries need:
+/// a legend never leaves an entry out. Returns its height.
 fn legend(shapes: &mut Vec<Shape>, items: &[(String, Tone)], y: u32, width: u32) -> u32 {
     legend_box(shapes, items, y, width).height
 }
 
 fn legend_box(shapes: &mut Vec<Shape>, items: &[(String, Tone)], y: u32, width: u32) -> LegendBox {
+    // As many entries as the parts a chart draws (at most [`MAX_SERIES`]): callers give fewer
+    // (series, parts, severities); the bound is for a hostile document.
+    let items = items.get(..items.len().min(MAX_SERIES)).unwrap_or_default();
     if items.is_empty() {
         return LegendBox {
             height: 0,
             first_end: 0,
         };
     }
-    let line_h = 16u32;
-    let (mut x, mut line) = (0u32, 0u32);
+    let size = sizes(width).0;
+    let line_h = size + 5;
+    let widest = items
+        .iter()
+        .map(|(text, _)| estimate(text, size))
+        .max()
+        .unwrap_or(0);
+    let column = (14 + widest + 18).clamp(48, width.max(48));
+    let columns = (width / column).clamp(1, count32(items.len()));
     let mut first_end = 0u32;
-    for (text, tone) in items.iter().take(MAX_SERIES) {
-        let room = width.saturating_sub(16);
-        let w = estimate(text, LABEL).min(room);
-        if x > 0 && x + 14 + w > width {
-            line += 1;
-            x = 0;
-        }
-        if line >= MAX_LEGEND_LINES {
-            break;
-        }
-        let base = y + line * line_h + 11;
+    for (index, (text, tone)) in items.iter().enumerate() {
+        let i = count32(index);
+        let (x, line) = ((i % columns) * column, i / columns);
+        let base = y + line * line_h + size;
         let color = Color::of(*tone);
         match tone {
             Tone::High | Tone::Medium | Tone::Low => shapes.push(Shape::Mark {
@@ -584,22 +600,25 @@ fn legend_box(shapes: &mut Vec<Shape>, items: &[(String, Tone)], y: u32, width: 
                 color,
             }),
         }
+        let room = column
+            .saturating_sub(14 + 8)
+            .min(width.saturating_sub(x + 14));
         shapes.push(label(
             x + 14,
             base,
-            LABEL,
+            size,
             Anchor::Start,
             Color::Text,
-            width.saturating_sub(x + 14),
+            room,
             text,
         ));
         if line == 0 {
-            first_end = x + 14 + w;
+            first_end = x + 14 + estimate(text, size).min(room);
         }
-        x += 14 + w + 16;
     }
+    let lines = count32(items.len()).div_ceil(columns);
     LegendBox {
-        height: (line + 1).min(MAX_LEGEND_LINES) * line_h + 6,
+        height: lines * line_h + 6,
         first_end,
     }
 }
@@ -654,32 +673,45 @@ fn stacked_bars(parts: &[Part], rows: &[StackedRow], width: u32) -> Geometry {
     bar_rows(&rows, &parts_legend(parts), width)
 }
 
+/// Labels beside their bars (or tracks) when they are short enough (at most 36 % of the width), or
+/// when a wide chart has more than ten rows (the findings: twice as tall, the chart would push
+/// the next one to another page; their titles follow in full). The bar and the event charts of
+/// the same rows take the same decision, so a label is cut the same way in both.
+fn labels_beside(longest: u32, rows: usize, width: u32) -> bool {
+    longest + 10 <= width * 36 / 100 || (rows > 10 && width >= 500)
+}
+
+/// Where the bars (or tracks) start when the labels stand beside them; a label ends 8 units
+/// before, cut to the room left of that.
+fn label_column(longest: u32, width: u32) -> u32 {
+    (longest + 10).clamp(36, width * 40 / 100)
+}
+
 /// Bars beside their labels when the labels are short enough (at most 36 % of the width), else
 /// each label on its own line above its bar (long names, narrow screens). The value is written
 /// after the bar; the longest bar leaves room for the widest value.
 fn bar_rows(rows: &[Row<'_>], legend_items: &[(String, Tone)], width: u32) -> Geometry {
+    let size = sizes(width).0;
     let mut shapes = Vec::new();
     let mut y = legend(&mut shapes, legend_items, 2, width);
     let longest = rows
         .iter()
-        .map(|r| estimate(r.label, LABEL))
+        .map(|r| estimate(r.label, size))
         .max()
         .unwrap_or(0);
+    // Room for the widest value after the longest bar (its label starts 5 units after the bar).
     let value_w = rows
         .iter()
-        .map(|r| estimate(r.shown, LABEL))
+        .map(|r| estimate(r.shown, size))
         .max()
         .unwrap_or(0)
-        .min(width / 3)
-        + 8;
-    // Many rows on a wide chart: beside, labels cut at 40 % of the width (a chart of findings
-    // twice as tall would push the next one to another page; the tables keep the full texts).
-    let many = rows.len() > 6 && width >= 500;
-    let beside = longest + 10 <= width * 36 / 100 || many;
+        .min(width * 2 / 5)
+        + 10;
+    let beside = labels_beside(longest, rows.len(), width);
     let (bar_x, row_h, bar_h) = if beside {
-        ((longest + 10).clamp(36, width * 40 / 100), 22u32, 12u32)
+        (label_column(longest, width), 22u32, 12u32)
     } else {
-        (0, 30, 12)
+        (0, size + 19, 12)
     };
     let bar_max = width.saturating_sub(bar_x + value_w).max(24);
     let max: u128 = rows
@@ -694,7 +726,7 @@ fn bar_rows(rows: &[Row<'_>], legend_items: &[(String, Tone)], width: u32) -> Ge
             shapes.push(label(
                 bar_x - 8,
                 y + 15,
-                LABEL,
+                size,
                 Anchor::End,
                 Color::Text,
                 bar_x - 8,
@@ -704,14 +736,14 @@ fn bar_rows(rows: &[Row<'_>], legend_items: &[(String, Tone)], width: u32) -> Ge
         } else {
             shapes.push(label(
                 0,
-                y + 11,
-                LABEL,
+                y + size,
+                size,
                 Anchor::Start,
                 Color::Text,
                 width,
                 r.label,
             ));
-            y + 15
+            y + size + 4
         };
         // Parts end where their running total ends: no rounding drift, a one-unit gap between
         // two parts.
@@ -740,7 +772,7 @@ fn bar_rows(rows: &[Row<'_>], legend_items: &[(String, Tone)], width: u32) -> Ge
         shapes.push(label(
             bar_x + end + 5,
             bar_y + 10,
-            LABEL,
+            size,
             Anchor::Start,
             Color::Muted,
             width.saturating_sub(bar_x + end + 5),
@@ -759,8 +791,10 @@ fn bar_rows(rows: &[Row<'_>], legend_items: &[(String, Tone)], width: u32) -> Ge
 // Share
 
 /// One bar the whole width, a part per entry (a one-unit gap between parts), then a legend with
-/// the share of each part (`HTTP 45.2%`).
+/// the share of each part (`HTTP 45.2%`), every part in it.
 fn share(parts: &[BarRow], width: u32) -> Geometry {
+    // Every part drawn is named in the legend (at most [`MAX_SERIES`]: the composer folds the
+    // rest into « other »).
     let parts: Vec<&BarRow> = parts.iter().take(MAX_SERIES).collect();
     let mut shapes = Vec::new();
     let total: u128 = parts.iter().map(|p| u128::from(p.value)).sum::<u128>();
@@ -821,7 +855,8 @@ fn time_series(
     let step_s = step_s.max(1);
     let end_s = start_s.saturating_add(step_s.saturating_mul(i64::from(count32(points).max(1))));
     let (from_ns, to_ns) = (start_s.saturating_mul(NS), end_s.saturating_mul(NS));
-    let caption = time_ticks(from_ns.div_euclid(NS), to_ns.div_euclid(NS), width).1;
+    let tick = sizes(width).1;
+    let caption = time_ticks(from_ns.div_euclid(NS), to_ns.div_euclid(NS), width, tick).1;
     let mut caption_drawn = false;
     if series.len() > 1 {
         let (height, drawn) = legend_with_caption(&mut shapes, &series, &caption, y, width);
@@ -846,7 +881,7 @@ fn time_series(
         .collect();
     let left = labels
         .iter()
-        .map(|l| estimate(l, TICK))
+        .map(|l| estimate(l, tick))
         .max()
         .unwrap_or(0)
         .min(width / 4)
@@ -867,7 +902,7 @@ fn time_series(
         shapes.push(label(
             left - 6,
             gy + 4,
-            TICK,
+            tick,
             Anchor::End,
             Color::Muted,
             left - 6,
@@ -906,13 +941,14 @@ fn legend_with_caption(
 ) -> (u32, bool) {
     let items: Vec<(String, Tone)> = series.iter().map(|s| (s.label.clone(), s.tone)).collect();
     let legend = legend_box(shapes, &items, y, width);
-    let caption_w = estimate(caption, TICK);
+    let tick = sizes(width).1;
+    let caption_w = estimate(caption, tick);
     let fits = legend.first_end + 24 + caption_w <= width;
     if fits {
         shapes.push(label(
             width,
             y + 11,
-            TICK,
+            tick,
             Anchor::End,
             Color::Muted,
             caption_w,
@@ -968,8 +1004,9 @@ fn stacked_columns(
 // Instants
 
 /// One row per item: its label (beside the track when short, above it otherwise), a light track,
-/// and a mark per instant, ringed by the page colour so that close marks stay apart; a time axis
-/// under the rows.
+/// and a mark per instant, ringed by the page colour. Marks closer than a mark (or whose count
+/// would touch the next one) are grouped: one mark at their mean, their number beside it. A time
+/// axis under the rows.
 fn events(
     rows: &[EventRow],
     legend_parts: &[Part],
@@ -977,19 +1014,18 @@ fn events(
     to_ns: i64,
     width: u32,
 ) -> Geometry {
+    let (size, tick) = sizes(width);
     let rows: Vec<&EventRow> = rows.iter().take(MAX_ROWS).collect();
     let mut shapes = Vec::new();
     let mut y = 2 + legend(&mut shapes, &parts_legend(legend_parts), 2, width);
     let longest = rows
         .iter()
-        .map(|r| estimate(&r.label, LABEL))
+        .map(|r| estimate(&r.label, size))
         .max()
         .unwrap_or(0);
-    // Beside the track on a wide chart (labels cut at 40 % of the width: the findings that follow
-    // give their full titles), above it on a narrow one when they are long.
-    let beside = longest + 12 <= width * 36 / 100 || width >= 500;
+    let beside = labels_beside(longest, rows.len(), width);
     let x0 = if beside {
-        (longest + 12).clamp(36, width * 40 / 100)
+        label_column(longest, width)
     } else {
         8
     };
@@ -1000,26 +1036,26 @@ fn events(
     for r in rows {
         let track_y = if beside {
             shapes.push(label(
-                x0 - 10,
+                x0 - 8,
                 y + 14,
-                LABEL,
+                size,
                 Anchor::End,
                 Color::Text,
-                x0 - 10,
+                x0 - 8,
                 &r.label,
             ));
             y + 10
         } else {
             shapes.push(label(
                 0,
-                y + 11,
-                LABEL,
+                y + size,
+                size,
                 Anchor::Start,
                 Color::Text,
                 width,
                 &r.label,
             ));
-            y + 22
+            y + size + 11
         };
         shapes.push(Shape::Line {
             x1: x0,
@@ -1043,24 +1079,13 @@ fn events(
             })
             .collect();
         xs.sort_unstable();
-        xs.dedup();
-        let (mark, color) = (Mark::of(r.tone), Color::of(r.tone));
-        for x in xs {
-            shapes.push(Shape::Mark {
-                cx: x,
-                cy: track_y,
-                r: 6,
-                mark,
-                color: Color::Surface,
-            });
-            shapes.push(Shape::Mark {
-                cx: x,
-                cy: track_y,
-                r: 4,
-                mark,
-                color,
-            });
-        }
+        event_marks(
+            &mut shapes,
+            &clusters(&xs, tick, width),
+            track_y,
+            r.tone,
+            tick,
+        );
         y = track_y + 10;
     }
     let axis_y = y + 2;
@@ -1077,6 +1102,98 @@ fn events(
         height: axis_y + h,
         shapes,
     }
+}
+
+/// The marks of an event row on its track, ringed by the page colour, each group's number beside
+/// its mark.
+fn event_marks(shapes: &mut Vec<Shape>, groups: &[Cluster], track_y: u32, tone: Tone, tick: u32) {
+    let (mark, color) = (Mark::of(tone), Color::of(tone));
+    for g in groups {
+        shapes.push(Shape::Mark {
+            cx: g.x,
+            cy: track_y,
+            r: 6,
+            mark,
+            color: Color::Surface,
+        });
+        shapes.push(Shape::Mark {
+            cx: g.x,
+            cy: track_y,
+            r: 4,
+            mark,
+            color,
+        });
+        if g.n > 1 {
+            let text = g.n.to_string();
+            let (x, anchor) = if g.left {
+                (g.x - 9, Anchor::End)
+            } else {
+                (g.x + 9, Anchor::Start)
+            };
+            shapes.push(label(
+                x,
+                track_y + 4,
+                tick,
+                anchor,
+                Color::Muted,
+                estimate(&text, tick) + 1,
+                &text,
+            ));
+        }
+    }
+}
+
+/// Marks of an event row after grouping: position, number of instants, count written left of the
+/// mark (at the right edge of the box).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Cluster {
+    x: u32,
+    n: u32,
+    left: bool,
+}
+
+/// Groups sorted positions: an instant closer than a mark (10 units) to the first of a group joins
+/// it, then two groups whose marks or counts would touch are merged, until none do. Each group is
+/// drawn at the mean of its positions.
+fn clusters(xs: &[u32], tick: u32, width: u32) -> Vec<Cluster> {
+    let mut groups: Vec<(u64, u32, u32)> = Vec::new(); // (sum, count, first)
+    for &x in xs {
+        match groups.last_mut() {
+            Some((sum, n, first)) if x.saturating_sub(*first) < 10 => {
+                *sum += u64::from(x);
+                *n += 1;
+            }
+            _ => groups.push((u64::from(x), 1, x)),
+        }
+    }
+    let extent = |(sum, n, _): (u64, u32, u32)| {
+        let x = u32::try_from(sum / u64::from(n.max(1))).unwrap_or(0);
+        let w = if n > 1 {
+            9 + estimate(&n.to_string(), tick)
+        } else {
+            6
+        };
+        let left = x + w > width;
+        let (start, end) = if left {
+            (x.saturating_sub(w), x + 6)
+        } else {
+            (x.saturating_sub(6), x + w)
+        };
+        (Cluster { x, n, left }, start, end)
+    };
+    loop {
+        let touching = groups.windows(2).position(|pair| match pair {
+            [a, b] => extent(*a).2 + 3 > extent(*b).1,
+            _ => false,
+        });
+        let Some(i) = touching else { break };
+        let (s2, n2, _) = groups.remove(i + 1);
+        if let Some(g) = groups.get_mut(i) {
+            g.0 += s2;
+            g.1 += n2;
+        }
+    }
+    groups.into_iter().map(|g| extent(g).0).collect()
 }
 
 #[cfg(test)]

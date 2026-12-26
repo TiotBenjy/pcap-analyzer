@@ -17,7 +17,7 @@ const CSS: &str = r#"
 :root{--fg:#18181b;--muted:#52525b;--faint:#71717a;--line:#e4e4e7;--bg:#fff;--subtle:#f4f4f5;--accent:#2563eb;--high:#dc2626;--medium:#d97706;--low:#52525b}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Liberation Sans","Noto Sans","DejaVu Sans",sans-serif}
 .page{max-width:1080px;margin:0 auto;padding:32px 24px 48px}
 h1,h2,h3,h4{line-height:1.25;margin:0}
 .doc-title{font-size:22px;font-weight:600}
@@ -74,11 +74,11 @@ footer{margin-top:40px;padding-top:8px;border-top:1px solid var(--line);color:va
 @media print{
 body{font-size:9pt;line-height:1.4}
 p{margin:4px 0}
-li{margin:1px 0}
+li{margin:0}
 dl.meta{font-size:8.5pt}
 .doc-subtitle{margin-bottom:8px}
 figure{margin:6px 0}
-.finding.compact{padding:3px 10px;margin:4px 0}
+.finding.compact{padding:2px 10px;margin:3px 0}
 .finding.compact .finding-title{font-size:10pt}
 footer{margin-top:10px;padding-top:4px;font-size:8pt}
 .stats{grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;margin:6px 0}

@@ -112,7 +112,8 @@ ports des flux RTP de la voix, sans qu'il soit besoin de lire l'audio.
   shards, 1 Mio au moins par shard) ; au-delà, une nouvelle connexion n'est pas suivie et un message en cours
   est sauté.
 - WSS (WebSocket sur TLS, habituellement 7443) et SIP sur TLS (5061) ne sont pas déchiffrés : `/sip/stats`
-  compte les sessions TLS vers ces deux ports (`encrypted_sessions`, lu dans `tls_sessions`, ADR-053) et la
+  compte les sessions TLS vers ces deux ports (`encrypted_sessions`, lu dans `tls_sessions` par l'index
+  partiel `tls_sessions_sip` de la migration 4200, ADR-053) et la
   vue le signale en une ligne ; rien n'est inventé sur leur contenu.
 
 ### Authentification OAuth 2.0 / OIDC (RFC 8898, P7.11, ADR-067)
@@ -126,8 +127,13 @@ ports des flux RTP de la voix, sans qu'il soit besoin de lire l'audio.
   jeton est un **secret** : il devient `Bearer <masked>` dans le brut avant stockage, n'est jamais dans
   `sip_messages` ni `sip_dialogs`, et n'est gardé que comme secret de l'identifiant `sip-bearer` (masqué par
   défaut, ADR-057), coupé à 512 caractères comme les jetons OAuth de HTTP (P7.5).
+  Défense en profondeur (`jwt::mask_tokens`) : toute autre copie du jeton dans le brut (corps, URI avec
+  `access_token=`, en-tête maison comme `X-Auth-Token`, même coupée en fin de texte à partir de 16 octets) et
+  tout JWT compact (`eyJ` suivi d'au moins 8 caractères base64url, d'un point et de la suite) deviennent aussi
+  `<masked>`. Une requête qui porte à la fois `Digest` et `Bearer` donne les deux identifiants.
 - JWT (`netsift_analyze_core::credential::jwt`) : en-tête et charge utile décodés (base64url, 6 Kio au plus
-  par partie, profondeur JSON 1) pour en garder les revendications non secrètes : `iss`, `aud` (8 au plus),
+  par partie, profondeur JSON 1, `aud` lu aussi dans les éléments d'un tableau de premier niveau, jamais dans
+  un objet imbriqué) pour en garder les revendications non secrètes : `iss`, `aud` (8 au plus),
   `azp`, `sub`, `preferred_username`, `scope` (ou `scp`), `exp`, `iat`, `typ` (charge utile, sinon en-tête),
   `alg` ; chaque valeur coupée à 256 caractères, caractères de contrôle remplacés. La signature n'est ni
   gardée à part ni vérifiée : l'UI dit que les revendications ne sont pas vérifiées. Jeton opaque : longueur
@@ -306,11 +312,13 @@ Ordre des blocs (une colonne sous 768 px) :
    P7.11 : authentification (aucune, Digest, Bearer ou le schéma envoyé, avec les schémas demandés par les
    défis), fournisseur, jeton Bearer (en-tête, JWT ou opaque, longueur ; revendications sous la mention « non
    vérifiées » : émetteur, audience, client, utilisateur, sujet, portée, algorithme, émission, expiration),
-   défi Bearer (domaine, portée, serveur d'autorisation, erreur), puis « Échanges avec le fournisseur » (HTTP
-   ou TLS, point d'entrée OIDC, requête et statut ou nom de serveur, `Endpoint` du serveur, client s'il n'est
-   pas celui du dialogue, flux, heure). Média d'un appel : compteurs exacts de ses séquences RTP quand ils
-   sont connus (flux RTP, paquets, octets), avec « flux partagé avec d'autres appels : N paquets en tout »
-   quand le flux en porte davantage.
+   défi Bearer (domaine, portée, serveur d'autorisation, erreur et sa description), listes imbriquées marquées
+   d'un filet à gauche ; l'identifiant d'authentification d'un dialogue Bearer porte « (non vérifié) ». Puis
+   « Échanges avec le fournisseur » (HTTP ou TLS, point d'entrée OIDC, requête ou nom de serveur, statut HTTP
+   dans son propre élément jamais tronqué, `Endpoint` du serveur, client s'il n'est pas celui du dialogue,
+   flux, heure). Média d'un appel : compteurs exacts de ses séquences RTP (une par SSRC ; en français
+   « séquences », « flux » étant réservé aux flux réseau) quand ils sont connus (séquences, paquets, octets),
+   avec « flux partagé avec d'autres appels : N paquets en tout » quand le flux en porte davantage.
 6. Carte « Messages » : bande `filters` avec `SearchInput`, contrôle segmenté (Tous, Requêtes,
    Réponses), pastilles des filtres actifs (méthode, Call-ID, émetteur, user-agent, scanners). Liste
    paginée (`ExpandableList`, 200 lignes par page) : heure, badge (méthode, ou code et méthode du CSeq),
@@ -319,7 +327,7 @@ Ordre des blocs (une colonne sous 768 px) :
    « tronqué à 4 096 octets » le cas échéant ; P7.11 : schéma, schémas des défis, fournisseur, jeton (sans
    sa valeur) et défi Bearer du message.
    Sous le bandeau de chiffres (P7.11) : une ligne discrète quand des sessions TLS visent les ports 5061 ou
-   7443 (SIP chiffré, non analysé).
+   7443 (« 1 session TLS vers un port SIP (5061, 7443) : SIP chiffré, non analysé », pluriel géré).
 
 États : chargement (squelettes), erreur (réessayer), session en import ou en échec (`SessionGate`),
 aucune donnée SIP (« Aucun message SIP »), plage vide (« Rien dans la plage » avec « Effacer la plage »),

@@ -137,11 +137,8 @@ defineShots(
     },
     'credentials-ldap': { path: sessionView('credentials'), check: async (ctx) => protocolCards(ctx, 'ldap') },
     'credentials-snmp': { path: sessionView('credentials'), check: async (ctx) => protocolCards(ctx, 'snmp') },
-    // P7.11: SIP bearer tokens (masked) next to the Digest identities.
-    'credentials-sip': {
-      path: sessionView('credentials'),
-      check: async (ctx) => protocolCards(ctx, 'sip', [ctx.D.views.credentials.kind['sip-bearer']]),
-    },
+    // P7.11: SIP bearer tokens (masked) next to the Digest identities, all expanded.
+    'credentials-sip': { path: sessionView('credentials'), check: async (ctx) => protocolCards(ctx, 'sip') },
   },
   { secrets: DEMO_SECRETS },
 );

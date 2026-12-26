@@ -316,6 +316,9 @@ export const fr: Dictionary = {
     copy: 'Copier {{name}}',
     copied: 'Copié',
     shownOf: '{{shown}} sur {{total}}',
+    resizeColumn: 'Redimensionner la colonne {{column}}',
+    columnWidth: '{{column}}\u00a0: {{width}}\u00a0px',
+    widthPx: '{{width}}\u00a0px',
     scrollColumns: 'Faire défiler sur le côté pour voir les autres colonnes',
   },
   notices: {

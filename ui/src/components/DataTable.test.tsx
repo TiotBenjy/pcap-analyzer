@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../i18n';
 import { setViewportWide } from '../test/renderApp';
 import { setupUser } from '../test/user';
-import { DataTable } from './DataTable';
+import { DataTable, RESIZE_STEP, RESIZE_STEP_LARGE } from './DataTable';
 
 interface Row {
   id: string;
@@ -207,5 +207,48 @@ describe('DataTable', () => {
     setViewportWide(false);
     render(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" />);
     expect(screen.getByRole('table', { name: 'Flows' })).toBeInTheDocument();
+  });
+
+  it('resizes a column from the keyboard and announces its width', async () => {
+    setViewportWide(true);
+    const user = setupUser();
+    const sized: ColumnDef<Row, unknown>[] = [
+      { id: 'host', header: 'Host', size: 200, minSize: 80, maxSize: 400, cell: ({ row }) => row.original.host },
+      { id: 'bytes', header: 'Bytes', size: 120, cell: ({ row }) => `${row.original.bytes} B` },
+    ];
+    render(<DataTable columns={sized} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" />);
+    const handle = screen.getByRole('separator', { name: 'Resize column Host' });
+    expect(handle).toHaveAttribute('aria-orientation', 'vertical');
+    expect(handle).toHaveAttribute('aria-valuenow', '200');
+    const th = screen.getByRole('columnheader', { name: /Host/ });
+    // Reached by Tab (the columns have no accessor: no sort button before it).
+    await user.tab();
+    expect(handle).toHaveFocus();
+    await user.keyboard('{ArrowRight}');
+    expect(handle).toHaveAttribute('aria-valuenow', String(200 + RESIZE_STEP));
+    expect(th).toHaveStyle({ width: `${200 + RESIZE_STEP}px` });
+    expect(screen.getByTestId('datatable-announcement')).toHaveTextContent(`Host: ${200 + RESIZE_STEP} px`);
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(handle).toHaveAttribute('aria-valuenow', String(200 + RESIZE_STEP - RESIZE_STEP_LARGE));
+    // Bounded by the column's own limits.
+    await user.keyboard('{Home}');
+    expect(handle).toHaveAttribute('aria-valuenow', '80');
+    await user.keyboard('{ArrowLeft}');
+    expect(handle).toHaveAttribute('aria-valuenow', '80');
+    await user.keyboard('{End}');
+    expect(handle).toHaveAttribute('aria-valuenow', '400');
+    // Other keys and the sorting are left alone.
+    await user.keyboard('{Enter}');
+    expect(th).toHaveAttribute('aria-sort', 'none');
+  });
+
+  it('gives each resize handle a default range', () => {
+    setViewportWide(true);
+    render(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" />);
+    const handle = screen.getByRole('separator', { name: 'Resize column Bytes' });
+    expect(handle).toHaveAttribute('aria-valuemin', '48');
+    expect(handle).toHaveAttribute('aria-valuemax', '960');
+    fireEvent.keyDown(handle, { key: 'End' });
+    expect(handle).toHaveAttribute('aria-valuenow', '960');
   });
 });

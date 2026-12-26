@@ -1,10 +1,10 @@
-import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronRight } from 'lucide-react';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from './Button';
 import { cn } from '../lib/cn';
 import { MD_QUERY, useMediaQuery } from '../lib/useMediaQuery';
+import { useVirtualList } from '../lib/useVirtualList';
 import { visibleText } from '../lib/visibleText';
 import { NoHostLink } from './NoHostLink';
 
@@ -71,18 +71,22 @@ export function ExpandableList<T>({
   const wide = useMediaQuery(MD_QUERY);
   const flow = !wide || (!hasMore && items.length <= FLOW_ROWS);
   const virtual = !flow && (hasMore || items.length > VIRTUALIZE_FROM);
-  // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual is not memo-safe by design
-  const virtualizer = useVirtualizer({
-    count: virtual ? items.length : 0,
+  const {
+    items: virtualItems,
+    padTop,
+    padBottom,
+    measureElement,
+  } = useVirtualList({
+    enabled: virtual,
+    count: items.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => ESTIMATED_ROW,
+    estimateSize: ESTIMATED_ROW,
     overscan: 8,
     getItemKey: (index) => {
       const item = items[index];
       return item === undefined ? index : getKey(item);
     },
   });
-  const virtualItems = virtual ? virtualizer.getVirtualItems() : [];
   const lastIndex = virtualItems.at(-1)?.index ?? -1;
 
   useEffect(() => {
@@ -108,7 +112,7 @@ export function ExpandableList<T>({
         key={key}
         role="listitem"
         data-index={index}
-        ref={virtual ? virtualizer.measureElement : undefined}
+        ref={measureElement}
         className="border-b border-line last:border-b-0"
       >
         <button
@@ -143,9 +147,6 @@ export function ExpandableList<T>({
       </div>
     );
   };
-
-  const padTop = virtualItems[0]?.start ?? 0;
-  const padBottom = virtual ? virtualizer.getTotalSize() - (virtualItems.at(-1)?.end ?? 0) : 0;
 
   return (
     <div className="flex min-w-0 flex-col">

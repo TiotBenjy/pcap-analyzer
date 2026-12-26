@@ -311,7 +311,7 @@ describe('Captures view', () => {
     m.renameSession.mockRejectedValue(new ApiError(409, 'urn:netsift:problem:conflict', 'import running'));
     renderApp('/captures');
     await user.click(await screen.findByRole('button', { name: 'Rename office-uplink' }));
-    await user.type(screen.getByLabelText('Name'), 'x{Enter}');
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'x{Enter}');
     const alert = await within(screen.getByRole('dialog')).findByRole('alert');
     expect(alert).toHaveTextContent('Rename failed: Conflict with an operation in progress');
     expect(alert).toHaveTextContent('import running');

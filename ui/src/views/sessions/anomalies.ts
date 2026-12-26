@@ -178,9 +178,8 @@ function technicalDetail(code: ReadReasonCode, detail: Record<string, unknown>):
   if (stored === null || stored === '') return null;
   if (code === 'io_error') return stored;
   if (code !== 'stream_corrupt' && code !== 'stream_unsupported') return null;
-  // "corrupt gzip stream: <message>"
-  const at = stored.indexOf(': ');
-  const message = at < 0 ? '' : stored.slice(at + 2).trim();
+  // "corrupt gzip stream" followed by a colon and the message of the decoder.
+  const message = /^[^:]*:\s*(.*)$/s.exec(stored)?.[1]?.trim() ?? '';
   return message === '' ? null : message;
 }
 

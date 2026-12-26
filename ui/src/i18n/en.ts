@@ -313,6 +313,9 @@ export const en = {
     copy: 'Copy {{name}}',
     copied: 'Copied',
     shownOf: '{{shown}} of {{total}}',
+    resizeColumn: 'Resize column {{column}}',
+    columnWidth: '{{column}}: {{width}}\u00a0px',
+    widthPx: '{{width}}\u00a0px',
     scrollColumns: 'Scroll sideways for more columns',
   },
   notices: {

@@ -132,6 +132,19 @@ pub struct TrafficData {
     pub bytes: Vec<u64>,
     /// Bytes per protocol label (`dns`, `http`...), largest first, the tail folded into `other`.
     pub protocols: Vec<Count>,
+    /// Bytes per bucket of the [`SERIES_PROTOCOLS`] largest protocols, largest first, the others
+    /// folded into `other` (same buckets as `bytes`, whose values they sum to).
+    pub series: Vec<ProtocolSeries>,
+}
+
+/// Protocols of the traffic chart before `other`.
+pub const SERIES_PROTOCOLS: usize = 5;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProtocolSeries {
+    /// Protocol label, or `other`.
+    pub label: String,
+    pub bytes: Vec<u64>,
 }
 
 /// A few figures across the protocols, for a reader who does not read the tables.
@@ -339,6 +352,8 @@ pub struct HostsData {
     pub flows: Vec<FlowLine>,
     /// Flows per application protocol.
     pub app_protocols: Vec<Count>,
+    /// Flows per server port (TCP and UDP together, port 0 left out), [`TOP_N`] most used.
+    pub server_ports: Vec<Count>,
     pub servers: Vec<ServerLine>,
     pub open_ports: Vec<PortLine>,
     /// Open ports in the period (all of them; `open_ports` lists the first).

@@ -7,8 +7,8 @@ use netsift_store::{Connection, range as store_range};
 use super::{Window, count, counts, file_name, label, unsigned};
 use crate::Result;
 use crate::model::{
-    AnomalyLine, ChunkLine, Count, MAX_ANOMALIES, MAX_FILES, SERIES_POINTS, Sources, TrafficData,
-    Volume,
+    AnomalyLine, ChunkLine, Count, MAX_ANOMALIES, MAX_FILES, ProtocolSeries, SERIES_POINTS,
+    SERIES_PROTOCOLS, Sources, TrafficData, Volume,
 };
 
 /// Protocol labels kept in the chart before `other`.
@@ -100,14 +100,61 @@ pub fn traffic(
     let plan = BucketPlan::new(from_s, to_s, SERIES_POINTS)?;
     let mut bytes = vec![0u64; usize::try_from(plan.points).unwrap_or(0)];
     let mut per_proto: Vec<Count> = Vec::new();
+    // Bytes per bucket of each protocol label (labels are few: the protocols of the session).
+    let mut per_bucket: Vec<Vec<u64>> = Vec::new();
     for b in traffic::resample(conn, &plan)? {
-        if let Some(slot) = usize::try_from(b.index).ok().and_then(|i| bytes.get_mut(i)) {
+        let index = usize::try_from(b.index).ok().filter(|i| *i < bytes.len());
+        if let Some(slot) = index.and_then(|i| bytes.get_mut(i)) {
             *slot = slot.saturating_add(b.bytes);
         }
-        match per_proto.iter_mut().find(|c| c.label == b.proto) {
-            Some(c) => c.value = c.value.saturating_add(b.bytes),
-            None => per_proto.push(Count::new(b.proto, b.bytes)),
+        let slot = if let Some(p) = per_proto.iter().position(|c| c.label == b.proto) {
+            p
+        } else {
+            per_proto.push(Count::new(b.proto, 0));
+            per_bucket.push(vec![0; bytes.len()]);
+            per_proto.len() - 1
+        };
+        if let Some(c) = per_proto.get_mut(slot) {
+            c.value = c.value.saturating_add(b.bytes);
         }
+        if let Some(v) = index.and_then(|i| per_bucket.get_mut(slot)?.get_mut(i)) {
+            *v = v.saturating_add(b.bytes);
+        }
+    }
+    let mut order: Vec<usize> = (0..per_proto.len()).collect();
+    order.sort_by(|a, b| {
+        let (a, b) = (per_proto.get(*a), per_proto.get(*b));
+        let value = |c: Option<&Count>| c.map_or(0, |c| c.value);
+        let label = |c: Option<&Count>| c.map(|c| c.label.clone()).unwrap_or_default();
+        value(b)
+            .cmp(&value(a))
+            .then_with(|| label(a).cmp(&label(b)))
+    });
+    let mut series: Vec<ProtocolSeries> = Vec::new();
+    let mut rest = vec![0u64; bytes.len()];
+    for (rank, i) in order.iter().enumerate() {
+        let (Some(c), Some(values)) = (per_proto.get(*i), per_bucket.get(*i)) else {
+            continue;
+        };
+        if c.value == 0 {
+            continue;
+        }
+        if rank < SERIES_PROTOCOLS && c.label != "other" {
+            series.push(ProtocolSeries {
+                label: c.label.clone(),
+                bytes: values.clone(),
+            });
+        } else {
+            for (r, v) in rest.iter_mut().zip(values) {
+                *r = r.saturating_add(*v);
+            }
+        }
+    }
+    if rest.iter().any(|v| *v > 0) {
+        series.push(ProtocolSeries {
+            label: "other".to_owned(),
+            bytes: rest,
+        });
     }
     per_proto.sort_by(|a, b| b.value.cmp(&a.value).then_with(|| a.label.cmp(&b.label)));
     if per_proto.len() > PROTOCOLS_SHOWN + 1 {
@@ -124,6 +171,7 @@ pub fn traffic(
         step_s: plan.step_s,
         bytes,
         protocols: per_proto,
+        series,
     }))
 }
 

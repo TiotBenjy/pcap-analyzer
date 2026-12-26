@@ -2,12 +2,13 @@
 //! with the sizes of its print style sheet.
 
 use super::font::FontId;
-use super::layout::{Flow, LEFT, Op, Rgb, WIDTH, baseline, color, count};
+use super::layout::{BOTTOM, Flow, LEFT, Op, Rgb, TOP, WIDTH, baseline, color, count};
 use super::table::table;
 use super::wrap::{self, Line};
-use crate::chart::{self, Anchor, Geometry, Shape};
+use crate::chart::{self, Anchor, Geometry, Mark, Shape};
 use crate::doc::{Block, Chart, Document, FindingBlock};
 use crate::model::Severity;
+use crate::options::Lang;
 
 const BODY: (FontId, f32, f32) = (FontId::Sans, 9.0, 12.6);
 const SMALL: (FontId, f32, f32) = (FontId::Sans, 8.5, 11.5);
@@ -15,8 +16,18 @@ const SMALL: (FontId, f32, f32) = (FontId::Sans, 8.5, 11.5);
 /// Lays out the whole document.
 pub(crate) fn document(flow: &mut Flow<'_>, doc: &Document) {
     header(flow, doc);
-    for block in &doc.blocks {
-        self::block(flow, block);
+    for (i, block) in doc.blocks.iter().enumerate() {
+        match block {
+            Block::Heading {
+                level,
+                text,
+                anchor,
+            } => {
+                let keep = keep_with(flow, doc.blocks.get(i + 1..).unwrap_or_default(), doc.lang);
+                heading(flow, *level, text, anchor.as_deref(), keep);
+            }
+            _ => self::block(flow, block, doc.lang),
+        }
     }
 }
 
@@ -40,13 +51,13 @@ fn header(flow: &mut Flow<'_>, doc: &Document) {
     pairs(flow, &doc.header);
 }
 
-fn block(flow: &mut Flow<'_>, block: &Block) {
+fn block(flow: &mut Flow<'_>, block: &Block, lang: Lang) {
     match block {
         Block::Heading {
             level,
             text,
             anchor,
-        } => heading(flow, *level, text, anchor.as_deref()),
+        } => heading(flow, *level, text, anchor.as_deref(), 48.0),
         Block::Paragraph(t) => {
             flow.gap(2.0);
             flow.paragraph(LEFT, WIDTH, BODY, color::FG, t);
@@ -74,13 +85,28 @@ fn block(flow: &mut Flow<'_>, block: &Block) {
             flow.gap(2.0);
         }
         Block::Table(t) => table(flow, t, LEFT, WIDTH),
-        Block::Chart(c) => chart(flow, c),
+        Block::Chart(c) => chart(flow, c, lang),
         Block::Finding(f) => finding(flow, f),
         Block::Contents(entries) => contents(flow, entries),
     }
 }
 
-fn heading(flow: &mut Flow<'_>, level: u8, text: &str, anchor: Option<&str>) {
+/// Height a heading keeps with it on its page: the headings that follow it, then a few lines of
+/// text, or the whole chart when a chart comes first (it never leaves its heading alone at the
+/// bottom of a page).
+fn keep_with(flow: &Flow<'_>, next: &[Block], lang: Lang) -> f32 {
+    let mut h = 0.0;
+    for block in next {
+        match block {
+            Block::Heading { .. } => h += 24.0,
+            Block::Chart(c) => return h + chart_height(flow, c, lang),
+            _ => break,
+        }
+    }
+    h + 48.0
+}
+
+fn heading(flow: &mut Flow<'_>, level: u8, text: &str, anchor: Option<&str>, keep: f32) {
     let (size, leading, before, after) = match level {
         1 => (13.0, 16.5, 14.0, 6.0),
         2 => (11.0, 14.0, 10.0, 3.0),
@@ -90,8 +116,8 @@ fn heading(flow: &mut Flow<'_>, level: u8, text: &str, anchor: Option<&str>) {
     let lines = wrap::runs(flow.fonts, &[(FontId::Bold, covered.clone())], size, WIDTH);
     let h = count(lines.len()) * leading;
     flow.gap(before);
-    // A heading never ends a page: kept with a few lines of what follows.
-    flow.ensure(h + after + 48.0);
+    // A heading never ends a page: kept with what follows (at most a page).
+    flow.ensure((h + after + keep).min(BOTTOM - TOP));
     if let Some(a) = anchor {
         flow.anchor(a);
         if level == 1 {
@@ -123,7 +149,7 @@ fn list(flow: &mut Flow<'_>, items: &[String]) {
             "\u{2022}",
         );
         flow.lines(LEFT + 12.0, size, leading, color::FG, &lines);
-        flow.y += 1.5;
+        flow.y += 0.5;
     }
     flow.gap(2.0);
 }
@@ -241,23 +267,21 @@ fn contents(flow: &mut Flow<'_>, entries: &[(String, String)]) {
     flow.gap(4.0);
 }
 
-fn chart(flow: &mut Flow<'_>, c: &Chart) {
-    let (title, geometry) = match c {
-        Chart::Bars { title, rows } => (title, chart::bars(rows)),
-        Chart::Series {
-            title,
-            values,
-            max_label,
-            start_label,
-            end_label,
-        } => (
-            title,
-            chart::series(values, max_label, start_label, end_label),
-        ),
-    };
-    let scale = WIDTH / count(usize::try_from(geometry.width).unwrap_or(1).max(1));
-    let h = count(usize::try_from(geometry.height).unwrap_or(0)) * scale;
-    let caption = flow.fonts.get(FontId::Bold).cover(title).into_owned();
+/// Height of a chart and its caption, gaps included.
+fn chart_height(flow: &Flow<'_>, c: &Chart, lang: Lang) -> f32 {
+    let geometry = chart::geometry(c, lang, chart::WIDTH);
+    let scale = WIDTH / units(geometry.width).max(1.0);
+    let caption = flow.fonts.get(FontId::Bold).cover(c.title()).into_owned();
+    let lines = wrap::runs(flow.fonts, &[(FontId::Bold, caption)], 8.5, WIDTH);
+    6.0 + count(lines.len()) * 12.0 + 3.0 + units(geometry.height) * scale
+}
+
+/// A chart at the width of the text, with its caption, never split by a page break.
+fn chart(flow: &mut Flow<'_>, c: &Chart, lang: Lang) {
+    let geometry = chart::geometry(c, lang, chart::WIDTH);
+    let scale = WIDTH / units(geometry.width).max(1.0);
+    let h = units(geometry.height) * scale;
+    let caption = flow.fonts.get(FontId::Bold).cover(c.title()).into_owned();
     let lines = wrap::runs(flow.fonts, &[(FontId::Bold, caption)], 8.5, WIDTH);
     flow.gap(6.0);
     flow.ensure(count(lines.len()) * 12.0 + 3.0 + h);
@@ -277,8 +301,8 @@ fn units(v: u32) -> f32 {
     count(usize::try_from(v).unwrap_or(usize::MAX))
 }
 
-/// Draws a chart from its geometry, scaled into the text box. Labels are cut to the room they
-/// have (the chart box is narrower in points than in pixels).
+/// Draws a chart from its geometry, scaled into the text box. Labels are cut again to the room
+/// the geometry gave them, measured on the embedded fonts, and never leave the box of the chart.
 fn draw_geometry(flow: &mut Flow<'_>, g: &Geometry, x0: f32, y0: f32, scale: f32) {
     let width = units(g.width) * scale;
     for shape in &g.shapes {
@@ -289,20 +313,23 @@ fn draw_geometry(flow: &mut Flow<'_>, g: &Geometry, x0: f32, y0: f32, scale: f32
                 size,
                 anchor,
                 color: c,
+                max_width,
                 text,
             } => {
                 let size = units(*size) * scale;
                 let x = units(*x) * scale;
                 let covered = flow.fonts.get(FontId::Sans).cover(text).into_owned();
-                let room = match anchor {
+                let box_room = match anchor {
                     Anchor::Start => width - x,
+                    Anchor::Middle => width,
                     Anchor::End => x,
                 };
-                let text = wrap::truncate(flow.fonts, FontId::Sans, &covered, size, room - 1.0);
+                let room = (units(*max_width) * scale).min(box_room);
+                let text = wrap::truncate(flow.fonts, FontId::Sans, &covered, size, room - 0.5);
                 let w = flow.fonts.get(FontId::Sans).width(&text, size);
-                // Never outside the box of the chart, whatever the geometry.
                 let tx = match anchor {
                     Anchor::Start => x0 + x,
+                    Anchor::Middle => x0 + x - w / 2.0,
                     Anchor::End => x0 + x - w,
                 }
                 .clamp(x0, (x0 + width - w).max(x0));
@@ -347,8 +374,47 @@ fn draw_geometry(flow: &mut Flow<'_>, g: &Geometry, x0: f32, y0: f32, scale: f32
                 x2: x0 + units(*x2) * scale,
                 y2: y0 + units(*y2) * scale,
                 color: rgb(*c),
-                width: 0.75,
+                width: 0.6,
             }),
+            Shape::Mark {
+                cx,
+                cy,
+                r,
+                mark,
+                color: c,
+            } => {
+                let (cx, cy, r) = (
+                    x0 + units(*cx) * scale,
+                    y0 + units(*cy) * scale,
+                    units(*r) * scale,
+                );
+                flow.push(mark_op(*mark, (cx, cy, r), rgb(*c)));
+            }
+        }
+    }
+}
+
+/// A severity mark centred on `(cx, cy)`, `r` its radius (same shapes as the SVG).
+fn mark_op(mark: Mark, (cx, cy, r): (f32, f32, f32), color: Rgb) -> Op {
+    match mark {
+        Mark::Circle => Op::Circle { cx, cy, r, color },
+        Mark::Square => {
+            let half = r * 7.0 / 8.0;
+            Op::Fill {
+                x: cx - half,
+                y: cy - half,
+                w: half * 2.0,
+                h: half * 2.0,
+                radius: 0.0,
+                color,
+            }
+        }
+        Mark::Diamond => {
+            let d = r * 1.25;
+            Op::Polygon {
+                points: vec![(cx, cy - d), (cx + d, cy), (cx, cy + d), (cx - d, cy)],
+                color,
+            }
         }
     }
 }
@@ -471,16 +537,17 @@ fn finding(flow: &mut Flow<'_>, f: &FindingBlock) {
         width,
     );
     let compact = f.evidence.is_none() && f.recommendation.is_none();
+    let pad = if compact { 2.0 } else { 3.0 };
     let body_h = head.height() + 2.0 + count(explanation.len()) * leading;
-    flow.gap(if compact { 4.0 } else { 8.0 });
+    flow.gap(if compact { 3.0 } else { 8.0 });
     if compact {
         // Never split (summary).
-        flow.ensure(body_h + 6.0);
+        flow.ensure(body_h + 2.0 * pad);
     } else {
         flow.ensure(head.height() + 2.0 + count(explanation.len().min(3)) * leading + 6.0);
     }
     flow.open_bar(LEFT, 3.0, sev);
-    flow.y += 3.0;
+    flow.y += pad;
     draw_head(flow, &head, x, sev);
     flow.y += 2.0;
     flow.lines(x, size, leading, color::FG, &explanation);
@@ -502,16 +569,15 @@ fn finding(flow: &mut Flow<'_>, f: &FindingBlock) {
     if let Some(t) = &f.evidence {
         table(flow, t, x, width);
     }
-    flow.y += 3.0;
+    flow.y += pad;
     flow.close_bar();
-    flow.gap(if compact { 2.0 } else { 6.0 });
+    flow.gap(if compact { 1.0 } else { 6.0 });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::pdf::font::Fonts;
-    use crate::pdf::layout::{BOTTOM, TOP};
 
     fn finding_block(evidence: bool) -> FindingBlock {
         FindingBlock {
@@ -548,11 +614,47 @@ mod tests {
     }
 
     #[test]
+    fn a_heading_stays_with_the_chart_that_follows_it() {
+        let fonts = Fonts::load().unwrap();
+        for filler in 30..60 {
+            let mut blocks: Vec<Block> = (0..filler)
+                .map(|i| Block::Paragraph(format!("Line {i}")))
+                .collect();
+            blocks.push(Block::Heading {
+                level: 2,
+                text: "Main hosts".to_owned(),
+                anchor: None,
+            });
+            blocks.push(Block::Chart(sample_charts().swap_remove(3)));
+            let doc = Document {
+                lang: Lang::En,
+                title: "T".to_owned(),
+                subtitle: String::new(),
+                header: Vec::new(),
+                blocks,
+                footer: String::new(),
+            };
+            let mut flow = Flow::new(&fonts);
+            document(&mut flow, &doc);
+            let page_of = |needle: &str| {
+                flow.pages
+                    .iter()
+                    .position(|p| {
+                        p.iter()
+                            .any(|op| matches!(op, Op::Text { text, .. } if text == needle))
+                    })
+                    .unwrap()
+            };
+            assert_eq!(page_of("Main hosts"), page_of("Traffic"), "{filler} lines");
+        }
+    }
+
+    #[test]
     fn headings_record_their_anchor_and_stay_with_the_next_lines() {
         let fonts = Fonts::load().unwrap();
         let mut flow = Flow::new(&fonts);
         flow.y = BOTTOM - 30.0;
-        heading(&mut flow, 1, "Appendix", Some("appendix"));
+        heading(&mut flow, 1, "Appendix", Some("appendix"), 48.0);
         assert_eq!(flow.pages.len(), 2, "moved to the next page");
         assert_eq!(flow.anchors.get("appendix"), Some(&(1, TOP)));
         assert_eq!(
@@ -575,6 +677,7 @@ mod tests {
                     size: 12,
                     anchor: Anchor::End,
                     color: chart::Color::Text,
+                    max_width: 640,
                     text: "a label much wider than its room".to_owned(),
                 },
                 Shape::Text {
@@ -583,6 +686,7 @@ mod tests {
                     size: 12,
                     anchor: Anchor::Start,
                     color: chart::Color::Text,
+                    max_width: 640,
                     text: "beyond the right edge".to_owned(),
                 },
             ],
@@ -607,35 +711,145 @@ mod tests {
         }
     }
 
-    #[test]
-    fn charts_stay_in_the_text_box() {
-        let fonts = Fonts::load().unwrap();
-        let mut flow = Flow::new(&fonts);
-        let rows = vec![
-            ("W".repeat(24), 100, "100 GiB (99.9%)".repeat(4)),
-            ("x".to_owned(), 0, "0 B".to_owned()),
-        ];
-        chart(
-            &mut flow,
-            &Chart::Bars {
+    /// One chart of each kind, with long, hostile and non-Latin labels.
+    fn sample_charts() -> Vec<Chart> {
+        use crate::doc::{BarRow, EventRow, Part, Series, StackedRow, Tone, Unit};
+        let bar = |label: &str, value: u64, shown: &str, tone: Tone| BarRow {
+            label: label.to_owned(),
+            value,
+            shown: shown.to_owned(),
+            tone,
+        };
+        let from = 1_794_146_592_000_000_000_i64;
+        vec![
+            Chart::Bars {
                 title: "Protocols".to_owned(),
-                rows,
+                rows: vec![
+                    bar(
+                        &"W".repeat(24),
+                        100,
+                        &"100 GiB (99.9%)".repeat(4),
+                        Tone::Series(0),
+                    ),
+                    bar("x", 0, "0 B", Tone::Other),
+                    bar(
+                        "\u{43f}\u{440}\u{438}\u{43c}\u{435}\u{440}.\u{440}\u{444}",
+                        50,
+                        "50",
+                        Tone::High,
+                    ),
+                    bar(
+                        "\u{4f8b}\u{3048}.\u{30c6}\u{30b9}\u{30c8}",
+                        20,
+                        "20",
+                        Tone::Low,
+                    ),
+                ],
+                legend: vec![Part {
+                    label: "High".to_owned(),
+                    tone: Tone::High,
+                }],
             },
-        );
-        for op in &flow.pages[0] {
-            if let Op::Text {
-                x,
-                font,
-                size,
-                text,
-                ..
-            } = op
-            {
-                let w = fonts.get(*font).width(text, *size);
-                assert!(
-                    *x >= LEFT - 0.01 && x + w <= LEFT + WIDTH + 0.01,
-                    "{text:?}"
-                );
+            Chart::StackedBars {
+                title: "Hosts".to_owned(),
+                parts: vec![
+                    Part {
+                        label: "Sent".to_owned(),
+                        tone: Tone::Series(0),
+                    },
+                    Part {
+                        label: "Received".to_owned(),
+                        tone: Tone::Series(1),
+                    },
+                ],
+                rows: vec![StackedRow {
+                    label: "[2001:db8::1234:5678:9abc:def0]".to_owned(),
+                    values: vec![3_000_000, 1_000_000],
+                    shown: "3.8 MiB".to_owned(),
+                }],
+            },
+            Chart::Share {
+                title: "Share".to_owned(),
+                parts: vec![
+                    bar("TLS", 70, "70.0%", Tone::Series(0)),
+                    bar("Other", 30, "30.0%", Tone::Other),
+                ],
+            },
+            Chart::TimeSeries {
+                title: "Traffic".to_owned(),
+                start_s: from / 1_000_000_000,
+                step_s: 60,
+                unit: Unit::Bytes,
+                series: (0..6)
+                    .map(|k| Series {
+                        label: format!("PROTOCOL-{k}"),
+                        tone: Tone::Series(k),
+                        values: (0..120).map(|i| u64::from(k) * 1000 + i * 77).collect(),
+                    })
+                    .collect(),
+            },
+            Chart::Events {
+                title: "Proofs".to_owned(),
+                from_ns: from,
+                to_ns: from + 7_200_000_000_000,
+                legend: Vec::new(),
+                rows: vec![EventRow {
+                    label: "A finding with a rather long title, cut where it must be".to_owned(),
+                    tone: Tone::Medium,
+                    times_ns: vec![from, from + 3_600_000_000_000],
+                }],
+            },
+        ]
+    }
+
+    #[test]
+    fn charts_stay_in_the_text_box_and_are_readable() {
+        let fonts = Fonts::load().unwrap();
+        for c in sample_charts() {
+            let mut flow = Flow::new(&fonts);
+            chart(&mut flow, &c, Lang::En);
+            assert_eq!(flow.pages.len(), 1);
+            for op in &flow.pages[0] {
+                match op {
+                    Op::Text {
+                        x,
+                        font,
+                        size,
+                        text,
+                        ..
+                    } => {
+                        let w = fonts.get(*font).width(text, *size);
+                        assert!(
+                            *x >= LEFT - 0.01 && x + w <= LEFT + WIDTH + 0.01,
+                            "{text:?}"
+                        );
+                        assert!(*size >= 7.0, "{text:?} at {size} pt");
+                    }
+                    Op::Fill { x, w, .. } => {
+                        assert!(*x >= LEFT - 0.01 && x + w <= LEFT + WIDTH + 0.01, "{op:?}");
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_chart_is_never_split_by_a_page_break() {
+        let fonts = Fonts::load().unwrap();
+        for c in sample_charts() {
+            let mut flow = Flow::new(&fonts);
+            flow.y = BOTTOM - 30.0;
+            chart(&mut flow, &c, Lang::Fr);
+            assert_eq!(flow.pages.len(), 2, "moved whole to the next page");
+            assert!(
+                flow.pages[0].is_empty(),
+                "nothing of the chart left on the first page"
+            );
+            for op in &flow.pages[1] {
+                if let Op::Text { y, .. } | Op::Fill { y, .. } = op {
+                    assert!(*y >= TOP && *y <= BOTTOM, "{op:?}");
+                }
             }
         }
     }

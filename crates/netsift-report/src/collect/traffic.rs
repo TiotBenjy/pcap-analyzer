@@ -38,6 +38,13 @@ pub fn hosts(conn: &Connection, w: Window) -> Result<HostsData> {
             ),
             w,
         )?,
+        server_ports: top(
+            conn,
+            &format!(
+                "SELECT dst_port, count(*) FROM flows WHERE dst_port > 0 AND {FLOW_OVERLAP} GROUP BY 1"
+            ),
+            w,
+        )?,
         servers: servers(conn, w)?,
         open_ports: open_ports(conn, w)?,
         open_port_count: count(

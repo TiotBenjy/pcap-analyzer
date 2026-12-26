@@ -113,24 +113,114 @@ impl Column {
     }
 }
 
-/// Charts, drawn by each renderer from their data (SVG for HTML).
+/// Charts, drawn by each renderer from their data: one geometry ([`crate::chart`]), drawn as SVG in
+/// the HTML report and as vector paths in the PDF report. Texts are translated, values raw: the
+/// geometry rounds the axes and formats their graduations in the language of the document.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Chart {
-    /// Horizontal bars: label, value, formatted value.
+    /// Horizontal bars, one per row, the formatted value written after each bar; a legend when the
+    /// rows have tones of their own (findings by severity).
     Bars {
         title: String,
-        rows: Vec<(String, u64, String)>,
+        rows: Vec<BarRow>,
+        legend: Vec<Part>,
     },
-    /// Values over time (one bar per bucket), with axis labels already formatted.
-    Series {
+    /// Horizontal bars split into parts (sent and received), with a legend.
+    StackedBars {
         title: String,
-        values: Vec<u64>,
-        /// Label of the highest value of the vertical axis.
-        max_label: String,
-        /// First and last instants of the horizontal axis.
-        start_label: String,
-        end_label: String,
+        parts: Vec<Part>,
+        rows: Vec<StackedRow>,
     },
+    /// Shares of a whole: one bar 100 % wide, each part with its share in the legend.
+    Share { title: String, parts: Vec<BarRow> },
+    /// Values over time, stacked per series (largest first, at the bottom), with a value axis and
+    /// a time axis (UTC).
+    TimeSeries {
+        title: String,
+        /// Start of the first bucket and width of every bucket, seconds.
+        start_s: i64,
+        step_s: i64,
+        unit: Unit,
+        series: Vec<Series>,
+    },
+    /// Instants on a time axis, one row per item (a finding and its proofs).
+    Events {
+        title: String,
+        from_ns: i64,
+        to_ns: i64,
+        legend: Vec<Part>,
+        rows: Vec<EventRow>,
+    },
+}
+
+impl Chart {
+    pub fn title(&self) -> &str {
+        match self {
+            Self::Bars { title, .. }
+            | Self::StackedBars { title, .. }
+            | Self::Share { title, .. }
+            | Self::TimeSeries { title, .. }
+            | Self::Events { title, .. } => title,
+        }
+    }
+}
+
+/// Colour role of a mark: a series (fixed order, never cycled), the folded rest, or a severity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    /// Series slot, 0 to 4 (taken modulo 5).
+    Series(u8),
+    Other,
+    High,
+    Medium,
+    Low,
+}
+
+/// Unit of a value axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    Bytes,
+    Count,
+}
+
+/// A bar: label, value, formatted value, tone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BarRow {
+    pub label: String,
+    pub value: u64,
+    pub shown: String,
+    pub tone: Tone,
+}
+
+/// An entry of a legend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Part {
+    pub label: String,
+    pub tone: Tone,
+}
+
+/// A bar split into parts (one value per part of the chart), and its formatted total.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackedRow {
+    pub label: String,
+    pub values: Vec<u64>,
+    pub shown: String,
+}
+
+/// A series over time: one value per bucket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Series {
+    pub label: String,
+    pub tone: Tone,
+    pub values: Vec<u64>,
+}
+
+/// A row of instants.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventRow {
+    pub label: String,
+    pub tone: Tone,
+    pub times_ns: Vec<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

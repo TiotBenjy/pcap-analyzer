@@ -8,8 +8,9 @@ use std::fmt::Write as _;
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
-use crate::doc::{Block, CellKind, Chart, Document, FindingBlock, Table};
+use crate::doc::{Block, CellKind, Document, FindingBlock, Table};
 use crate::model::Severity;
+use crate::options::Lang;
 
 /// Style sheet of every report (no `url()`, no `@import`, no web font: system fonts only).
 const CSS: &str = r#"
@@ -49,7 +50,9 @@ th,td.nowrap{white-space:nowrap;overflow-wrap:normal}
 .empty,.more{color:var(--faint);font-size:12px;margin:4px 0 12px}
 figure{margin:12px 0}
 figcaption{font-size:13px;font-weight:600;margin-bottom:4px}
-svg.chart{display:block;max-width:100%;height:auto}
+svg.chart{display:block;width:100%;max-width:800px;height:auto;font-family:inherit}
+svg.chart.narrow{display:none;max-width:480px}
+@media (max-width:600px){svg.chart.wide{display:none}svg.chart.narrow{display:block}.page{padding:20px 16px 32px}}
 .finding{border:1px solid var(--line);border-left-width:4px;border-radius:8px;padding:10px 14px;margin:12px 0}
 .finding.high{border-left-color:var(--high)}
 .finding.medium{border-left-color:var(--medium)}
@@ -88,7 +91,9 @@ h2.h1{font-size:13pt}
 .table-wrap{overflow:visible}
 table{font-size:8.5pt}
 thead{display:table-header-group}
-tr,.stat,.finding-head,figure{break-inside:avoid}
+tr,.stat,.finding-head,figure,svg.chart{break-inside:avoid}
+svg.chart.wide{display:block;width:100%;max-width:100%}
+svg.chart.narrow{display:none}
 h2.h1,h3.h2,h4.h3{break-after:avoid}
 .contents a{color:inherit}
 .warning{background:none}
@@ -167,7 +172,7 @@ pub fn render(doc: &Document) -> String {
             out.push_str("<section class=\"s1\">\n");
             open_section = true;
         }
-        block_html(&mut out, block);
+        block_html(&mut out, block, doc.lang);
     }
     if open_section {
         out.push_str("</section>\n");
@@ -180,7 +185,7 @@ pub fn render(doc: &Document) -> String {
     out
 }
 
-fn block_html(out: &mut String, block: &Block) {
+fn block_html(out: &mut String, block: &Block, lang: Lang) {
     match block {
         Block::Heading {
             level,
@@ -247,23 +252,11 @@ fn block_html(out: &mut String, block: &Block) {
         }
         Block::Table(t) => table_html(out, t),
         Block::Chart(c) => {
-            let (title, svg) = match c {
-                Chart::Bars { title, rows } => (title, crate::svg::bars(title, rows)),
-                Chart::Series {
-                    title,
-                    values,
-                    max_label,
-                    start_label,
-                    end_label,
-                } => (
-                    title,
-                    crate::svg::series(title, values, max_label, start_label, end_label),
-                ),
-            };
             let _ = writeln!(
                 out,
-                "<figure><figcaption>{}</figcaption>{svg}</figure>",
-                escape(title)
+                "<figure><figcaption>{}</figcaption>{}</figure>",
+                escape(c.title()),
+                crate::svg::chart(c, lang)
             );
         }
         Block::Finding(f) => finding_html(out, f),

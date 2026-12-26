@@ -159,8 +159,57 @@ pub fn url_host(url: &str) -> Option<String> {
     ok.then(|| host.to_ascii_lowercase())
 }
 
+/// A `NumericDate` (seconds since 1970, UTC) as `YYYY-MM-DDTHH:MM:SSZ`; `None` outside years
+/// 1970 to 9999 (a forged claim prints as nothing rather than as a wrong date).
+#[must_use]
+pub fn utc_text(secs: i64) -> Option<String> {
+    // 9999-12-31T23:59:59Z.
+    const LAST: i64 = 253_402_300_799;
+    if !(0..=LAST).contains(&secs) {
+        return None;
+    }
+    let days = secs / 86_400;
+    let rest = secs % 86_400;
+    // Civil date of a day count (H. Hinnant, `civil_from_days`), for days >= 0.
+    let z = days + 719_468;
+    let era = z / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    Some(format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    ))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn numeric_dates_print_in_utc() {
+        assert_eq!(super::utc_text(0).as_deref(), Some("1970-01-01T00:00:00Z"));
+        assert_eq!(
+            super::utc_text(1_767_225_600).as_deref(),
+            Some("2026-01-01T00:00:00Z")
+        );
+        assert_eq!(
+            super::utc_text(951_825_599).as_deref(),
+            Some("2000-02-29T11:59:59Z")
+        );
+        assert_eq!(
+            super::utc_text(253_402_300_799).as_deref(),
+            Some("9999-12-31T23:59:59Z")
+        );
+        assert_eq!(super::utc_text(-1), None);
+        assert_eq!(super::utc_text(253_402_300_800), None);
+        assert_eq!(super::utc_text(i64::MAX), None);
+    }
+
     use super::*;
 
     fn b64(s: &str) -> String {
@@ -168,7 +217,12 @@ mod tests {
     }
 
     fn jwt(header: &str, payload: &str) -> String {
-        format!("{}.{}.{}", b64(header), b64(payload), b64("signature-bytes"))
+        format!(
+            "{}.{}.{}",
+            b64(header),
+            b64(payload),
+            b64("signature-bytes")
+        )
     }
 
     #[test]
@@ -211,7 +265,11 @@ mod tests {
             &format!("{}.{}.x", b64("[1]"), b64("{}")),
             &format!("{}.{}.x", b64("{}"), b64("not json")),
             &format!("{}.{long_part}.x", b64("{}")),
-            &format!("{}.{}.x", b64("{}"), URL_SAFE_NO_PAD.encode([0xff, 0xfe, 0x7b])),
+            &format!(
+                "{}.{}.x",
+                b64("{}"),
+                URL_SAFE_NO_PAD.encode([0xff, 0xfe, 0x7b])
+            ),
         ] {
             assert_eq!(claims(t), None, "{t}");
         }

@@ -387,9 +387,12 @@ fn bearer_credential(r: &SipRecord, token: Option<String>) -> Option<Credential>
         ("scope", claims.scope.clone()),
         ("typ", claims.typ.clone()),
         ("alg", claims.alg.clone()),
-        ("aud", (!claims.aud.is_empty()).then(|| claims.aud.join(", "))),
-        ("iat", claims.iat.map(|v| v.to_string())),
-        ("exp", claims.exp.map(|v| v.to_string())),
+        (
+            "aud",
+            (!claims.aud.is_empty()).then(|| claims.aud.join(", ")),
+        ),
+        ("iat", claims.iat.and_then(jwt::utc_text)),
+        ("exp", claims.exp.and_then(jwt::utc_text)),
     ] {
         if let Some(v) = value {
             details.push((key.to_owned(), v));

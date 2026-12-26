@@ -123,15 +123,24 @@ impl Pending {
             .fold(lists, usize::saturating_add)
     }
 
-    /// Bytes added by keeping one more fragment of `len` bytes, list growth included.
+    /// Bytes added by keeping one more fragment of `len` bytes, growth of the fragment and range
+    /// lists included.
     fn cost_of_push(&self, len: usize) -> usize {
-        let growth = if self.parts.len() == self.parts.capacity() {
-            // `Vec` at least doubles, from 4 entries for an entry of this size.
-            PART_ENTRY.saturating_mul(self.parts.capacity().max(4))
-        } else {
-            0
+        // A full `Vec` at least doubles, from 4 entries for entries of these sizes.
+        let growth = |len: usize, capacity: usize, entry: usize| {
+            if len == capacity {
+                entry.saturating_mul(capacity.max(4))
+            } else {
+                0
+            }
         };
-        part_cost(len).saturating_add(growth)
+        part_cost(len)
+            .saturating_add(growth(self.parts.len(), self.parts.capacity(), PART_ENTRY))
+            .saturating_add(growth(
+                self.ranges.len(),
+                self.ranges.capacity(),
+                RANGE_ENTRY,
+            ))
     }
 
     /// True when `[start, end)` was already received whole.

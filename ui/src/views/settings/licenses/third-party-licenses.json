@@ -2,7 +2,7 @@
  "packages": [
   {
    "name": "@fontsource-variable/inter",
-   "version": "5.3.0",
+   "version": "5.3.2",
    "source": "npm",
    "declared": "OFL-1.1",
    "license": "OFL-1.1",
@@ -12,7 +12,7 @@
   },
   {
    "name": "@fontsource/jetbrains-mono",
-   "version": "5.3.0",
+   "version": "5.3.1",
    "source": "npm",
    "declared": "OFL-1.1",
    "license": "OFL-1.1",
@@ -22,7 +22,7 @@
   },
   {
    "name": "@tanstack/history",
-   "version": "1.162.5",
+   "version": "1.162.6",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
@@ -32,7 +32,7 @@
   },
   {
    "name": "@tanstack/query-core",
-   "version": "5.90.5",
+   "version": "5.108.10",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
@@ -42,7 +42,7 @@
   },
   {
    "name": "@tanstack/react-query",
-   "version": "5.90.5",
+   "version": "5.108.10",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
@@ -52,7 +52,7 @@
   },
   {
    "name": "@tanstack/react-router",
-   "version": "1.170.46",
+   "version": "1.172.1",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
@@ -82,7 +82,7 @@
   },
   {
    "name": "@tanstack/react-virtual",
-   "version": "3.13.12",
+   "version": "3.15.4",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
@@ -92,7 +92,7 @@
   },
   {
    "name": "@tanstack/router-core",
-   "version": "1.171.39",
+   "version": "1.173.1",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
@@ -122,7 +122,7 @@
   },
   {
    "name": "@tanstack/virtual-core",
-   "version": "3.13.12",
+   "version": "3.22.2",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
@@ -132,7 +132,7 @@
   },
   {
    "name": "@tauri-apps/api",
-   "version": "2.12.4",
+   "version": "2.13.0",
    "source": "npm",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
@@ -143,7 +143,7 @@
   },
   {
    "name": "@tauri-apps/plugin-dialog",
-   "version": "2.8.4",
+   "version": "2.9.0",
    "source": "npm",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -194,7 +194,7 @@
   },
   {
    "name": "anyhow",
-   "version": "1.0.104",
+   "version": "1.0.105",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -214,7 +214,7 @@
   },
   {
    "name": "arrayvec",
-   "version": "0.7.8",
+   "version": "0.7.9",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -264,7 +264,7 @@
   },
   {
    "name": "async-io",
-   "version": "2.6.0",
+   "version": "2.7.0",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
@@ -284,7 +284,7 @@
   },
   {
    "name": "async-process",
-   "version": "2.5.0",
+   "version": "2.6.0",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
@@ -294,7 +294,7 @@
   },
   {
    "name": "async-signal",
-   "version": "0.2.14",
+   "version": "0.2.15",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
@@ -304,7 +304,7 @@
   },
   {
    "name": "async-task",
-   "version": "4.7.1",
+   "version": "4.8.0",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
@@ -314,7 +314,7 @@
   },
   {
    "name": "atk",
-   "version": "0.18.2",
+   "version": "0.19.0",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -324,7 +324,7 @@
   },
   {
    "name": "atk-sys",
-   "version": "0.18.2",
+   "version": "0.19.0",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -385,16 +385,6 @@
   },
   {
    "name": "bitflags",
-   "version": "1.3.2",
-   "source": "cargo",
-   "declared": "MIT OR Apache-2.0",
-   "license": "MIT",
-   "texts": [
-    22
-   ]
-  },
-  {
-   "name": "bitflags",
    "version": "2.13.2",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
@@ -405,7 +395,7 @@
   },
   {
    "name": "block-buffer",
-   "version": "0.12.1",
+   "version": "0.12.3",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -435,7 +425,7 @@
   },
   {
    "name": "brotli",
-   "version": "9.1.1",
+   "version": "9.1.6",
    "source": "cargo",
    "declared": "BSD-3-Clause AND MIT",
    "license": "MIT AND BSD-3-Clause",
@@ -446,7 +436,7 @@
   },
   {
    "name": "brotli-decompressor",
-   "version": "6.3.0",
+   "version": "6.4.2",
    "source": "cargo",
    "declared": "BSD-3-Clause OR MIT",
    "license": "MIT",
@@ -456,7 +446,7 @@
   },
   {
    "name": "bumpalo",
-   "version": "3.20.3",
+   "version": "3.20.4",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -486,7 +476,7 @@
   },
   {
    "name": "bytes",
-   "version": "1.12.1",
+   "version": "1.12.2",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -496,7 +486,7 @@
   },
   {
    "name": "cairo-rs",
-   "version": "0.18.5",
+   "version": "0.22.11",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -506,7 +496,7 @@
   },
   {
    "name": "cairo-sys-rs",
-   "version": "0.18.2",
+   "version": "0.22.9",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -566,7 +556,7 @@
   },
   {
    "name": "const-oid",
-   "version": "0.10.2",
+   "version": "0.10.3",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
@@ -576,7 +566,7 @@
   },
   {
    "name": "cookie",
-   "version": "0.18.3",
+   "version": "0.18.4",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -636,7 +626,7 @@
   },
   {
    "name": "cpufeatures",
-   "version": "0.3.1",
+   "version": "0.3.2",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -646,7 +636,7 @@
   },
   {
    "name": "crc32fast",
-   "version": "1.5.4",
+   "version": "1.5.6",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -686,7 +676,7 @@
   },
   {
    "name": "ctor",
-   "version": "1.0.13",
+   "version": "1.0.15",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
@@ -889,7 +879,7 @@
   },
   {
    "name": "erased-serde",
-   "version": "0.4.11",
+   "version": "0.4.12",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -899,7 +889,7 @@
   },
   {
    "name": "errno",
-   "version": "0.3.14",
+   "version": "0.3.15",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -989,7 +979,7 @@
   },
   {
    "name": "field-offset",
-   "version": "0.3.6",
+   "version": "0.3.7",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -999,7 +989,7 @@
   },
   {
    "name": "flag-icons",
-   "version": "7.6.0",
+   "version": "7.10.0",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
@@ -1129,7 +1119,7 @@
   },
   {
    "name": "futures-lite",
-   "version": "2.6.1",
+   "version": "2.7.0",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
@@ -1160,7 +1150,7 @@
   },
   {
    "name": "gdk",
-   "version": "0.18.2",
+   "version": "0.19.0",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -1170,7 +1160,7 @@
   },
   {
    "name": "gdk-pixbuf",
-   "version": "0.18.5",
+   "version": "0.22.11",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -1180,7 +1170,7 @@
   },
   {
    "name": "gdk-pixbuf-sys",
-   "version": "0.18.0",
+   "version": "0.22.9",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -1190,7 +1180,7 @@
   },
   {
    "name": "gdk-sys",
-   "version": "0.18.2",
+   "version": "0.19.0",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -1200,7 +1190,7 @@
   },
   {
    "name": "gdkwayland-sys",
-   "version": "0.18.2",
+   "version": "0.19.0",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -1210,7 +1200,7 @@
   },
   {
    "name": "gdkx11",
-   "version": "0.18.2",
+   "version": "0.19.0",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -1220,7 +1210,7 @@
   },
   {
    "name": "gdkx11-sys",
-   "version": "0.18.2",
+   "version": "0.19.0",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -1250,7 +1240,7 @@
   },
   {
    "name": "getrandom",
-   "version": "0.4.3",
+   "version": "0.4.4",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -1270,7 +1260,7 @@
   },
   {
    "name": "gio",
-   "version": "0.18.4",
+   "version": "0.22.11",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -1280,7 +1270,7 @@
   },
   {
    "name": "gio-sys",
-   "version": "0.18.1",
+   "version": "0.22.11",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -1290,7 +1280,7 @@
   },
   {
    "name": "glib",
-   "version": "0.18.5",
+   "version": "0.22.11",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -1300,7 +1290,7 @@
   },
   {
    "name": "glib-sys",
-   "version": "0.18.1",
+   "version": "0.22.11",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -1320,7 +1310,7 @@
   },
   {
    "name": "gobject-sys",
-   "version": "0.18.0",
+   "version": "0.22.9",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -1370,7 +1360,7 @@
   },
   {
    "name": "gtk",
-   "version": "0.18.2",
+   "version": "0.19.0",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -1380,7 +1370,7 @@
   },
   {
    "name": "gtk-sys",
-   "version": "0.18.2",
+   "version": "0.19.0",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -1390,7 +1380,7 @@
   },
   {
    "name": "hashbrown",
-   "version": "0.17.1",
+   "version": "0.17.2",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -1400,22 +1390,12 @@
   },
   {
    "name": "hashlink",
-   "version": "0.12.2",
+   "version": "0.12.3",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
     78
-   ]
-  },
-  {
-   "name": "heck",
-   "version": "0.5.0",
-   "source": "cargo",
-   "declared": "MIT OR Apache-2.0",
-   "license": "MIT",
-   "texts": [
-    79
    ]
   },
   {
@@ -1425,7 +1405,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    80
+    79
    ]
   },
   {
@@ -1435,17 +1415,17 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    81
+    80
    ]
   },
   {
    "name": "http",
-   "version": "1.5.0",
+   "version": "1.6.0",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    82
+    81
    ]
   },
   {
@@ -1455,7 +1435,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    83
+    82
    ]
   },
   {
@@ -1465,7 +1445,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    83
+    82
    ]
   },
   {
@@ -1475,12 +1455,22 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    84
+    83
    ]
   },
   {
    "name": "httpdate",
-   "version": "1.0.3",
+   "version": "1.0.4",
+   "source": "cargo",
+   "declared": "MIT OR Apache-2.0",
+   "license": "MIT",
+   "texts": [
+    84
+   ]
+  },
+  {
+   "name": "hybrid-array",
+   "version": "0.4.16",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -1489,53 +1479,43 @@
    ]
   },
   {
-   "name": "hybrid-array",
-   "version": "0.4.15",
+   "name": "hyper",
+   "version": "1.13.1",
    "source": "cargo",
-   "declared": "MIT OR Apache-2.0",
+   "declared": "MIT",
    "license": "MIT",
    "texts": [
     86
    ]
   },
   {
-   "name": "hyper",
-   "version": "1.12.0",
+   "name": "hyper-rustls",
+   "version": "0.27.11",
    "source": "cargo",
-   "declared": "MIT",
+   "declared": "Apache-2.0 OR ISC OR MIT",
    "license": "MIT",
    "texts": [
     87
    ]
   },
   {
-   "name": "hyper-rustls",
-   "version": "0.27.10",
+   "name": "hyper-util",
+   "version": "0.1.22",
    "source": "cargo",
-   "declared": "Apache-2.0 OR ISC OR MIT",
+   "declared": "MIT",
    "license": "MIT",
    "texts": [
     88
    ]
   },
   {
-   "name": "hyper-util",
-   "version": "0.1.21",
-   "source": "cargo",
-   "declared": "MIT",
-   "license": "MIT",
-   "texts": [
-    89
-   ]
-  },
-  {
    "name": "i18next",
-   "version": "27.0.1",
+   "version": "27.2.17",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    90
+    89
    ]
   },
   {
@@ -1545,7 +1525,7 @@
    "declared": "OFL-1.1",
    "license": "OFL-1.1",
    "texts": [
-    91
+    90
    ]
   },
   {
@@ -1555,7 +1535,7 @@
    "declared": "OFL-1.1",
    "license": "OFL-1.1",
    "texts": [
-    91
+    90
    ]
   },
   {
@@ -1565,7 +1545,7 @@
    "declared": "Unicode-3.0",
    "license": "Unicode-3.0",
    "texts": [
-    92
+    91
    ]
   },
   {
@@ -1575,7 +1555,7 @@
    "declared": "Unicode-3.0",
    "license": "Unicode-3.0",
    "texts": [
-    92
+    91
    ]
   },
   {
@@ -1585,7 +1565,7 @@
    "declared": "Unicode-3.0",
    "license": "Unicode-3.0",
    "texts": [
-    92
+    91
    ]
   },
   {
@@ -1595,7 +1575,7 @@
    "declared": "Unicode-3.0",
    "license": "Unicode-3.0",
    "texts": [
-    92
+    91
    ]
   },
   {
@@ -1605,7 +1585,7 @@
    "declared": "Unicode-3.0",
    "license": "Unicode-3.0",
    "texts": [
-    92
+    91
    ]
   },
   {
@@ -1615,7 +1595,7 @@
    "declared": "Unicode-3.0",
    "license": "Unicode-3.0",
    "texts": [
-    92
+    91
    ]
   },
   {
@@ -1625,7 +1605,7 @@
    "declared": "Unicode-3.0",
    "license": "Unicode-3.0",
    "texts": [
-    92
+    91
    ]
   },
   {
@@ -1635,7 +1615,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    93
+    92
    ]
   },
   {
@@ -1645,7 +1625,7 @@
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
    "texts": [
-    94
+    93
    ]
   },
   {
@@ -1660,7 +1640,7 @@
   },
   {
    "name": "image-webp",
-   "version": "0.2.4",
+   "version": "0.2.5",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -1670,12 +1650,12 @@
   },
   {
    "name": "indexmap",
-   "version": "2.14.2",
+   "version": "2.15.0",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
    "texts": [
-    95
+    94
    ]
   },
   {
@@ -1685,17 +1665,17 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    96
+    95
    ]
   },
   {
    "name": "ipnet",
-   "version": "2.12.2",
+   "version": "2.12.3",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    97
+    96
    ]
   },
   {
@@ -1705,7 +1685,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    98
+    97
    ]
   },
   {
@@ -1715,7 +1695,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    99
+    98
    ]
   },
   {
@@ -1725,22 +1705,22 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    99
+    98
    ]
   },
   {
    "name": "isbot",
-   "version": "5.2.2",
+   "version": "5.2.8",
    "source": "npm",
    "declared": "Unlicense",
    "license": "Unlicense",
    "texts": [
-    100
+    99
    ]
   },
   {
    "name": "itoa",
-   "version": "1.0.18",
+   "version": "1.0.19",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -1750,7 +1730,17 @@
   },
   {
    "name": "javascriptcore-rs",
-   "version": "1.1.2",
+   "version": "2.1.0",
+   "source": "cargo",
+   "declared": "MIT",
+   "license": "MIT",
+   "texts": [
+    100
+   ]
+  },
+  {
+   "name": "javascriptcore-rs-sys",
+   "version": "2.1.0",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -1759,33 +1749,23 @@
    ]
   },
   {
-   "name": "javascriptcore-rs-sys",
-   "version": "1.1.1",
+   "name": "json-patch",
+   "version": "5.0.0",
    "source": "cargo",
-   "declared": "MIT",
+   "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
     102
    ]
   },
   {
-   "name": "json-patch",
-   "version": "4.2.0",
+   "name": "jsonptr",
+   "version": "0.8.2",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
     103
-   ]
-  },
-  {
-   "name": "jsonptr",
-   "version": "0.7.1",
-   "source": "cargo",
-   "declared": "MIT OR Apache-2.0",
-   "license": "MIT",
-   "texts": [
-    104
    ]
   },
   {
@@ -1795,7 +1775,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    105
+    104
    ]
   },
   {
@@ -1810,12 +1790,12 @@
   },
   {
    "name": "kurbo",
-   "version": "0.13.1",
+   "version": "0.13.2",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
    "texts": [
-    106
+    105
    ]
   },
   {
@@ -1830,7 +1810,7 @@
   },
   {
    "name": "ldap-parser",
-   "version": "0.5.1",
+   "version": "0.5.2",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -1840,12 +1820,12 @@
   },
   {
    "name": "libc",
-   "version": "0.2.191",
+   "version": "0.2.192",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    107
+    106
    ]
   },
   {
@@ -1855,7 +1835,7 @@
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
    "texts": [
-    108,
+    107,
     43
    ]
   },
@@ -1866,7 +1846,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    109
+    108
    ]
   },
   {
@@ -1886,7 +1866,7 @@
    "declared": "Unicode-3.0",
    "license": "Unicode-3.0",
    "texts": [
-    92
+    91
    ]
   },
   {
@@ -1896,7 +1876,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    110
+    109
    ]
   },
   {
@@ -1911,22 +1891,22 @@
   },
   {
    "name": "lru",
-   "version": "0.19.0",
+   "version": "0.19.2",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    111
+    110
    ]
   },
   {
    "name": "lucide-react",
-   "version": "0.544.0",
+   "version": "0.577.0",
    "source": "npm",
    "declared": "ISC",
    "license": "ISC",
    "texts": [
-    112
+    111
    ]
   },
   {
@@ -1936,7 +1916,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    113
+    112
    ]
   },
   {
@@ -1946,7 +1926,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    114
+    113
    ]
   },
   {
@@ -1956,8 +1936,8 @@
    "declared": "MIT AND BSD-3-Clause",
    "license": "MIT AND BSD-3-Clause",
    "texts": [
-    115,
-    116
+    114,
+    115
    ]
   },
   {
@@ -1967,7 +1947,7 @@
    "declared": "ISC",
    "license": "ISC",
    "texts": [
-    117
+    116
    ]
   },
   {
@@ -1977,12 +1957,12 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    118
+    117
    ]
   },
   {
    "name": "memchr",
-   "version": "2.8.3",
+   "version": "2.8.4",
    "source": "cargo",
    "declared": "Unlicense OR MIT",
    "license": "MIT",
@@ -1997,7 +1977,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    119
+    118
    ]
   },
   {
@@ -2007,7 +1987,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    120
+    119
    ]
   },
   {
@@ -2027,8 +2007,8 @@
    "declared": "MIT OR Zlib OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    121,
-    122
+    120,
+    121
    ]
   },
   {
@@ -2038,38 +2018,38 @@
    "declared": "MIT OR Zlib OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    121,
-    122
+    120,
+    121
    ]
   },
   {
    "name": "mio",
-   "version": "1.2.4",
+   "version": "1.2.6",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
+   "texts": [
+    122
+   ]
+  },
+  {
+   "name": "moxcms",
+   "version": "0.8.2",
+   "source": "cargo",
+   "declared": "BSD-3-Clause OR Apache-2.0",
+   "license": "Apache-2.0",
    "texts": [
     123
    ]
   },
   {
-   "name": "moxcms",
-   "version": "0.8.1",
-   "source": "cargo",
-   "declared": "BSD-3-Clause OR Apache-2.0",
-   "license": "Apache-2.0",
-   "texts": [
-    124
-   ]
-  },
-  {
    "name": "muda",
-   "version": "0.20.0",
+   "version": "0.22.3",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
    "texts": [
-    125
+    124
    ]
   },
   {
@@ -2079,7 +2059,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    126
+    125
    ]
   },
   {
@@ -2099,7 +2079,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    127
+    126
    ]
   },
   {
@@ -2129,7 +2109,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    128
+    127
    ]
   },
   {
@@ -2223,6 +2203,16 @@
    ]
   },
   {
+   "name": "objc2-uniform-type-identifiers",
+   "version": "0.3.2",
+   "source": "cargo",
+   "declared": "Zlib OR Apache-2.0 OR MIT",
+   "license": "MIT",
+   "texts": [
+    7
+   ]
+  },
+  {
    "name": "objc2-web-kit",
    "version": "0.3.2",
    "source": "cargo",
@@ -2259,7 +2249,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    129
+    128
    ]
   },
   {
@@ -2279,12 +2269,12 @@
    "declared": "MPL-2.0",
    "license": "MPL-2.0",
    "texts": [
-    130
+    129
    ]
   },
   {
    "name": "ordered-stream",
-   "version": "0.2.0",
+   "version": "0.2.1",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -2294,7 +2284,7 @@
   },
   {
    "name": "pango",
-   "version": "0.18.3",
+   "version": "0.22.9",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -2304,7 +2294,7 @@
   },
   {
    "name": "pango-sys",
-   "version": "0.18.0",
+   "version": "0.22.11",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -2329,7 +2319,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    110
+    109
    ]
   },
   {
@@ -2339,7 +2329,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    110
+    109
    ]
   },
   {
@@ -2349,7 +2339,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    131
+    130
    ]
   },
   {
@@ -2359,7 +2349,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    93
+    92
    ]
   },
   {
@@ -2369,17 +2359,17 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    132
+    131
    ]
   },
   {
    "name": "phf",
-   "version": "0.13.1",
+   "version": "0.14.0",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    132
+    131
    ]
   },
   {
@@ -2389,17 +2379,17 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    132
+    131
    ]
   },
   {
    "name": "phf_shared",
-   "version": "0.13.1",
+   "version": "0.14.0",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    132
+    131
    ]
   },
   {
@@ -2424,12 +2414,12 @@
   },
   {
    "name": "plist",
-   "version": "1.10.3",
+   "version": "1.11.0",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    133
+    132
    ]
   },
   {
@@ -2439,12 +2429,12 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    134
+    133
    ]
   },
   {
    "name": "polling",
-   "version": "3.11.0",
+   "version": "3.12.0",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
@@ -2459,7 +2449,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    106
+    105
    ]
   },
   {
@@ -2469,7 +2459,7 @@
    "declared": "Unicode-3.0",
    "license": "Unicode-3.0",
    "texts": [
-    92
+    91
    ]
   },
   {
@@ -2479,12 +2469,12 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    135
+    134
    ]
   },
   {
    "name": "proc-macro2",
-   "version": "1.0.107",
+   "version": "1.0.109",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -2494,12 +2484,12 @@
   },
   {
    "name": "pxfm",
-   "version": "0.1.30",
+   "version": "0.2.4",
    "source": "cargo",
    "declared": "BSD-3-Clause OR Apache-2.0",
    "license": "Apache-2.0",
    "texts": [
-    124
+    123
    ]
   },
   {
@@ -2509,7 +2499,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    136
+    135
    ]
   },
   {
@@ -2519,7 +2509,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    137
+    136
    ]
   },
   {
@@ -2539,37 +2529,37 @@
    "declared": "MIT OR Apache-2.0 OR Zlib",
    "license": "MIT",
    "texts": [
-    138
+    137
    ]
   },
   {
    "name": "react",
-   "version": "19.2.0",
+   "version": "19.3.1",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    139
+    138
    ]
   },
   {
    "name": "react-dom",
-   "version": "19.2.0",
+   "version": "19.3.1",
+   "source": "npm",
+   "declared": "MIT",
+   "license": "MIT",
+   "texts": [
+    138
+   ]
+  },
+  {
+   "name": "react-i18next",
+   "version": "18.0.5",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
     139
-   ]
-  },
-  {
-   "name": "react-i18next",
-   "version": "18.0.0",
-   "source": "npm",
-   "declared": "MIT",
-   "license": "MIT",
-   "texts": [
-    140
    ]
   },
   {
@@ -2584,7 +2574,7 @@
   },
   {
    "name": "regex",
-   "version": "1.13.1",
+   "version": "1.13.2",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -2594,7 +2584,7 @@
   },
   {
    "name": "regex-automata",
-   "version": "0.4.18",
+   "version": "0.4.19",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -2604,7 +2594,7 @@
   },
   {
    "name": "regex-syntax",
-   "version": "0.8.11",
+   "version": "0.8.12",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -2619,18 +2609,18 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    141
+    140
    ]
   },
   {
    "name": "rfd",
-   "version": "0.17.2",
+   "version": "0.18.0",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    142,
-    143
+    141,
+    142
    ]
   },
   {
@@ -2640,9 +2630,9 @@
    "declared": "Apache-2.0 AND ISC",
    "license": "Apache-2.0 AND ISC",
    "texts": [
+    143,
     144,
-    145,
-    146
+    145
    ]
   },
   {
@@ -2652,12 +2642,12 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    109
+    108
    ]
   },
   {
    "name": "rustc-hash",
-   "version": "2.1.3",
+   "version": "2.1.5",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
@@ -2677,7 +2667,7 @@
   },
   {
    "name": "rustix",
-   "version": "1.1.6",
+   "version": "1.1.7",
    "source": "cargo",
    "declared": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
    "license": "MIT",
@@ -2687,12 +2677,12 @@
   },
   {
    "name": "rustls",
-   "version": "0.23.46",
+   "version": "0.23.49",
    "source": "cargo",
    "declared": "Apache-2.0 OR ISC OR MIT",
    "license": "MIT",
    "texts": [
-    88
+    87
    ]
   },
   {
@@ -2702,17 +2692,17 @@
    "declared": "Apache-2.0 OR ISC OR MIT",
    "license": "MIT",
    "texts": [
-    88
+    87
    ]
   },
   {
    "name": "rustls-pki-types",
-   "version": "1.15.1",
+   "version": "1.16.0",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    147
+    146
    ]
   },
   {
@@ -2722,17 +2712,17 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    148
+    147
    ]
   },
   {
    "name": "rustls-webpki",
-   "version": "0.103.16",
+   "version": "0.103.17",
    "source": "cargo",
    "declared": "ISC",
    "license": "ISC",
    "texts": [
-    149
+    148
    ]
   },
   {
@@ -2742,7 +2732,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    150
+    149
    ]
   },
   {
@@ -2762,17 +2752,17 @@
    "declared": "Unlicense OR MIT",
    "license": "MIT",
    "texts": [
-    151
+    150
    ]
   },
   {
    "name": "scheduler",
-   "version": "0.27.0",
+   "version": "0.28.0",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    139
+    138
    ]
   },
   {
@@ -2782,7 +2772,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    152
+    151
    ]
   },
   {
@@ -2792,7 +2782,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    153
+    152
    ]
   },
   {
@@ -2802,7 +2792,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    153
+    152
    ]
   },
   {
@@ -2862,7 +2852,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    154
+    153
    ]
   },
   {
@@ -2872,17 +2862,17 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    155
+    154
    ]
   },
   {
    "name": "serde_with",
-   "version": "3.24.0",
+   "version": "3.25.0",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    156
+    155
    ]
   },
   {
@@ -2902,27 +2892,27 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    157
+    156
    ]
   },
   {
    "name": "seroval",
-   "version": "1.7.10",
+   "version": "1.9.9",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    158
+    157
    ]
   },
   {
    "name": "seroval-plugins",
-   "version": "1.7.8",
+   "version": "1.9.2",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    158
+    157
    ]
   },
   {
@@ -2932,17 +2922,17 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    118
+    117
    ]
   },
   {
    "name": "sha2",
-   "version": "0.11.1",
+   "version": "0.11.3",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    118
+    117
    ]
   },
   {
@@ -2952,27 +2942,27 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    159
+    158
    ]
   },
   {
    "name": "sigma",
-   "version": "3.0.2",
+   "version": "3.0.3",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    160
+    159
    ]
   },
   {
    "name": "signal-hook-registry",
-   "version": "1.4.8",
+   "version": "1.4.9",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    161
+    160
    ]
   },
   {
@@ -2982,12 +2972,12 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    162
+    161
    ]
   },
   {
    "name": "siphasher",
-   "version": "1.0.4",
+   "version": "1.0.6",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -3012,17 +3002,17 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    163
+    162
    ]
   },
   {
    "name": "smallvec",
-   "version": "1.16.5",
+   "version": "1.16.7",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    164
+    163
    ]
   },
   {
@@ -3037,7 +3027,7 @@
   },
   {
    "name": "socket2",
-   "version": "0.6.5",
+   "version": "0.6.7",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -3046,33 +3036,23 @@
    ]
   },
   {
-   "name": "softbuffer",
-   "version": "0.4.8",
-   "source": "cargo",
-   "declared": "MIT OR Apache-2.0",
-   "license": "MIT",
-   "texts": [
-    165
-   ]
-  },
-  {
    "name": "soup3",
-   "version": "0.5.0",
+   "version": "0.9.0",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    102
+    101
    ]
   },
   {
    "name": "soup3-sys",
-   "version": "0.5.0",
+   "version": "0.9.0",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    102
+    101
    ]
   },
   {
@@ -3082,7 +3062,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    166
+    164
    ]
   },
   {
@@ -3092,7 +3072,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    167
+    165
    ]
   },
   {
@@ -3102,8 +3082,8 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    131,
-    168
+    130,
+    166
    ]
   },
   {
@@ -3113,12 +3093,12 @@
    "declared": "BSD-3-Clause",
    "license": "BSD-3-Clause",
    "texts": [
-    169
+    167
    ]
   },
   {
    "name": "syn",
-   "version": "3.0.9",
+   "version": "3.0.10",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -3128,7 +3108,7 @@
   },
   {
    "name": "sync_wrapper",
-   "version": "1.0.2",
+   "version": "1.0.3",
    "source": "cargo",
    "declared": "Apache-2.0",
    "license": "Apache-2.0",
@@ -3138,18 +3118,18 @@
   },
   {
    "name": "tailwindcss",
-   "version": "4.1.16",
+   "version": "4.3.5",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    170
+    168
    ],
    "part": "preflight.css (base styles)"
   },
   {
    "name": "tao",
-   "version": "0.37.2",
+   "version": "0.38.0",
    "source": "cargo",
    "declared": "Apache-2.0",
    "license": "Apache-2.0",
@@ -3159,17 +3139,17 @@
   },
   {
    "name": "tauri",
-   "version": "2.12.5",
+   "version": "2.13.1",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
    "texts": [
-    171
+    169
    ]
   },
   {
    "name": "tauri-plugin-dialog",
-   "version": "2.8.4",
+   "version": "2.9.0",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
@@ -3179,7 +3159,7 @@
   },
   {
    "name": "tauri-plugin-fs",
-   "version": "2.7.1",
+   "version": "2.8.0",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
@@ -3189,7 +3169,7 @@
   },
   {
    "name": "tauri-plugin-opener",
-   "version": "2.7.2",
+   "version": "2.7.3",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
@@ -3209,32 +3189,32 @@
   },
   {
    "name": "tauri-runtime",
-   "version": "2.12.2",
+   "version": "2.13.1",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
    "texts": [
-    171
+    169
    ]
   },
   {
    "name": "tauri-runtime-wry",
-   "version": "2.12.3",
+   "version": "2.14.0",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
    "texts": [
-    171
+    169
    ]
   },
   {
    "name": "tauri-utils",
-   "version": "2.10.2",
+   "version": "2.11.1",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
    "texts": [
-    171
+    169
    ]
   },
   {
@@ -3244,22 +3224,12 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    172
+    170
    ]
   },
   {
    "name": "thiserror",
-   "version": "1.0.69",
-   "source": "cargo",
-   "declared": "MIT OR Apache-2.0",
-   "license": "MIT",
-   "texts": [
-    8
-   ]
-  },
-  {
-   "name": "thiserror",
-   "version": "2.0.21",
+   "version": "2.0.24",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -3274,7 +3244,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    110
+    109
    ]
   },
   {
@@ -3284,7 +3254,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    173
+    171
    ]
   },
   {
@@ -3294,7 +3264,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    173
+    171
    ]
   },
   {
@@ -3304,7 +3274,7 @@
    "declared": "BSD-3-Clause",
    "license": "BSD-3-Clause",
    "texts": [
-    174
+    172
    ]
   },
   {
@@ -3314,7 +3284,7 @@
    "declared": "Unicode-3.0",
    "license": "Unicode-3.0",
    "texts": [
-    92
+    91
    ]
   },
   {
@@ -3329,12 +3299,12 @@
   },
   {
    "name": "tokio",
-   "version": "1.54.1",
+   "version": "1.55.0",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    175
+    173
    ]
   },
   {
@@ -3344,17 +3314,17 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    176
+    174
    ]
   },
   {
    "name": "toml",
-   "version": "1.2.1+spec-1.1.0",
+   "version": "1.2.3+spec-1.1.0",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    154
+    153
    ]
   },
   {
@@ -3364,17 +3334,17 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    154
+    153
    ]
   },
   {
    "name": "toml_parser",
-   "version": "1.1.5+spec-1.1.0",
+   "version": "1.1.7+spec-1.1.0",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    154
+    153
    ]
   },
   {
@@ -3384,7 +3354,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    154
+    153
    ]
   },
   {
@@ -3394,7 +3364,7 @@
    "declared": "ISC",
    "license": "ISC",
    "texts": [
-    177
+    175
    ]
   },
   {
@@ -3404,7 +3374,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    178
+    176
    ]
   },
   {
@@ -3414,7 +3384,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    179
+    177
    ]
   },
   {
@@ -3424,7 +3394,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    178
+    176
    ]
   },
   {
@@ -3434,28 +3404,28 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    178
+    176
    ]
   },
   {
    "name": "tracing",
-   "version": "0.1.44",
+   "version": "0.1.45",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    180
+    178
    ]
   },
   {
    "name": "tracing-core",
-   "version": "0.1.36",
+   "version": "0.1.37",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    180,
-    181
+    178,
+    179
    ]
   },
   {
@@ -3465,17 +3435,17 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    180
+    178
    ]
   },
   {
    "name": "tracing-subscriber",
-   "version": "0.3.23",
+   "version": "0.3.24",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    180
+    178
    ]
   },
   {
@@ -3485,7 +3455,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    182
+    180
    ]
   },
   {
@@ -3505,8 +3475,8 @@
    "declared": "0BSD",
    "license": "0BSD",
    "texts": [
-    183,
-    184
+    181,
+    182
    ]
   },
   {
@@ -3516,7 +3486,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    185
+    183
    ]
   },
   {
@@ -3536,7 +3506,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    186
+    184
    ]
   },
   {
@@ -3547,17 +3517,17 @@
    "license": "MIT AND Unicode-3.0",
    "texts": [
     8,
-    187
+    185
    ]
   },
   {
    "name": "unicode-segmentation",
-   "version": "1.13.3",
+   "version": "1.14.0",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    79
+    186
    ]
   },
   {
@@ -3567,7 +3537,7 @@
    "declared": "ISC",
    "license": "ISC",
    "texts": [
-    188
+    187
    ]
   },
   {
@@ -3577,7 +3547,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    93
+    92
    ]
   },
   {
@@ -3587,7 +3557,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    189
+    188
    ]
   },
   {
@@ -3597,7 +3567,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    139
+    138
    ]
   },
   {
@@ -3607,7 +3577,7 @@
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
    "texts": [
-    190
+    189
    ]
   },
   {
@@ -3617,17 +3587,17 @@
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
    "texts": [
-    190
+    189
    ]
   },
   {
    "name": "uuid",
-   "version": "1.29.1",
+   "version": "1.30.0",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
    "texts": [
-    191
+    190
    ]
   },
   {
@@ -3637,13 +3607,13 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    192
+    191
    ],
    "part": "modulepreload polyfill and preload helper"
   },
   {
    "name": "walkdir",
-   "version": "2.5.0",
+   "version": "2.5.1",
    "source": "cargo",
    "declared": "Unlicense OR MIT",
    "license": "MIT",
@@ -3658,7 +3628,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    193
+    192
    ]
   },
   {
@@ -3668,27 +3638,27 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    194
+    193
    ]
   },
   {
    "name": "webkit2gtk",
-   "version": "2.0.2",
+   "version": "3.1.0",
+   "source": "cargo",
+   "declared": "MIT",
+   "license": "MIT",
+   "texts": [
+    194
+   ]
+  },
+  {
+   "name": "webkit2gtk-sys",
+   "version": "3.1.0",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
     195
-   ]
-  },
-  {
-   "name": "webkit2gtk-sys",
-   "version": "2.0.2",
-   "source": "cargo",
-   "declared": "MIT",
-   "license": "MIT",
-   "texts": [
-    196
    ]
   },
   {
@@ -3718,7 +3688,7 @@
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    197
+    196
    ]
   },
   {
@@ -3728,7 +3698,7 @@
    "declared": "Unlicense OR MIT",
    "license": "MIT",
    "texts": [
-    151
+    150
    ]
   },
   {
@@ -3738,7 +3708,7 @@
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
    "texts": [
-    198
+    197
    ]
   },
   {
@@ -3792,6 +3762,16 @@
    ]
   },
   {
+   "name": "windows-link",
+   "version": "0.101.0",
+   "source": "cargo",
+   "declared": "MIT OR Apache-2.0",
+   "license": "MIT",
+   "texts": [
+    7
+   ]
+  },
+  {
    "name": "windows-numerics",
    "version": "0.3.1",
    "source": "cargo",
@@ -3832,6 +3812,16 @@
    ]
   },
   {
+   "name": "windows-sys",
+   "version": "0.101.0",
+   "source": "cargo",
+   "declared": "MIT OR Apache-2.0",
+   "license": "MIT",
+   "texts": [
+    7
+   ]
+  },
+  {
    "name": "windows-threading",
    "version": "0.2.1",
    "source": "cargo",
@@ -3858,7 +3848,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    199
+    198
    ]
   },
   {
@@ -3868,7 +3858,7 @@
    "declared": "ISC",
    "license": "ISC",
    "texts": [
-    200
+    199
    ]
   },
   {
@@ -3888,17 +3878,17 @@
    "declared": "Unicode-3.0",
    "license": "Unicode-3.0",
    "texts": [
-    92
+    91
    ]
   },
   {
    "name": "wry",
-   "version": "0.57.1",
+   "version": "0.58.2",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
    "texts": [
-    201
+    200
    ]
   },
   {
@@ -3933,12 +3923,12 @@
   },
   {
    "name": "xmp-writer",
-   "version": "0.3.3",
+   "version": "0.3.4",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
    "texts": [
-    131
+    130
    ]
   },
   {
@@ -3948,7 +3938,7 @@
    "declared": "Unicode-3.0",
    "license": "Unicode-3.0",
    "texts": [
-    92
+    91
    ]
   },
   {
@@ -3958,7 +3948,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    202
+    201
    ]
   },
   {
@@ -3968,17 +3958,17 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    202
+    201
    ]
   },
   {
    "name": "zcheapstr",
-   "version": "1.2.0",
+   "version": "1.4.0",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    203
+    202
    ]
   },
   {
@@ -3988,17 +3978,17 @@
    "declared": "Unicode-3.0",
    "license": "Unicode-3.0",
    "texts": [
-    92
+    91
    ]
   },
   {
    "name": "zeroize",
-   "version": "1.9.1",
+   "version": "1.9.2",
    "source": "cargo",
    "declared": "Apache-2.0 OR MIT",
    "license": "MIT",
    "texts": [
-    204
+    203
    ]
   },
   {
@@ -4008,7 +3998,7 @@
    "declared": "Unicode-3.0",
    "license": "Unicode-3.0",
    "texts": [
-    92
+    91
    ]
   },
   {
@@ -4018,7 +4008,7 @@
    "declared": "Unicode-3.0",
    "license": "Unicode-3.0",
    "texts": [
-    92
+    91
    ]
   },
   {
@@ -4038,27 +4028,27 @@
    "declared": "BSD-3-Clause",
    "license": "BSD-3-Clause",
    "texts": [
-    205
+    204
    ]
   },
   {
    "name": "zune-core",
-   "version": "0.5.3",
+   "version": "0.5.6",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0 OR Zlib",
    "license": "MIT",
    "texts": [
-    206
+    205
    ]
   },
   {
    "name": "zune-jpeg",
-   "version": "0.5.15",
+   "version": "0.5.19",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0 OR Zlib",
    "license": "MIT",
    "texts": [
-    206
+    205
    ]
   },
   {
@@ -4068,7 +4058,7 @@
    "declared": "MIT",
    "license": "MIT",
    "texts": [
-    202
+    201
    ]
   },
   {
@@ -4401,10 +4391,6 @@
   },
   {
    "title": "MIT License",
-   "text": "Copyright (c) 2015 The Rust Project Developers\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE."
-  },
-  {
-   "title": "MIT License",
    "text": "Copyright (c) 2013-2014 The Rust Project Developers.\nCopyright (c) 2015-2020 The rust-hex Developers\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE."
   },
   {
@@ -4533,7 +4519,7 @@
   },
   {
    "title": "LICENSE",
-   "text": "ISC License\n\nCopyright (c) for portions of Lucide are held by Cole Bemis 2013-2023 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2025.\n\nPermission to use, copy, modify, and/or distribute this software for any\npurpose with or without fee is hereby granted, provided that the above\ncopyright notice and this permission notice appear in all copies.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\nWITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF\nMERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR\nANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\nWHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN\nACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF\nOR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.\n\n---\n\nThe MIT License (MIT) (for portions derived from Feather)\n\nCopyright (c) 2013-2023 Cole Bemis\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE."
+   "text": "ISC License\n\nCopyright (c) for portions of Lucide are held by Cole Bemis 2013-2026 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2026.\n\nPermission to use, copy, modify, and/or distribute this software for any\npurpose with or without fee is hereby granted, provided that the above\ncopyright notice and this permission notice appear in all copies.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\nWITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF\nMERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR\nANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\nWHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN\nACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF\nOR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.\n\n---\n\nThe MIT License (MIT) (for portions derived from Feather)\n\nCopyright (c) 2013-2026 Cole Bemis\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE."
   },
   {
    "title": "MIT License",
@@ -4745,10 +4731,6 @@
   },
   {
    "title": "MIT License",
-   "text": "Copyright 2022 Kirill Chibisov\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights to\nuse, copy, modify, merge, publish, distribute, sublicense, and/or sell copies\nof the Software, and to permit persons to whom the Software is furnished to do\nso, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL\nTHE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE."
-  },
-  {
-   "title": "MIT License",
    "text": "Copyright (c) 2017 Robert Grosse\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE."
   },
   {
@@ -4834,6 +4816,10 @@
   {
    "title": "Unicode License v3",
    "text": "UNICODE LICENSE V3\n\nCOPYRIGHT AND PERMISSION NOTICE\n\nCopyright © 1991-2023 Unicode, Inc.\n\nNOTICE TO USER: Carefully read the following legal agreement. BY\nDOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR\nSOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE\nTERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT\nDOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.\n\nPermission is hereby granted, free of charge, to any person obtaining a\ncopy of data files and any associated documentation (the \"Data Files\") or\nsoftware and any associated documentation (the \"Software\") to deal in the\nData Files or Software without restriction, including without limitation\nthe rights to use, copy, modify, merge, publish, distribute, and/or sell\ncopies of the Data Files or Software, and to permit persons to whom the\nData Files or Software are furnished to do so, provided that either (a)\nthis copyright and permission notice appear with all copies of the Data\nFiles or Software, or (b) this copyright and permission notice appear in\nassociated Documentation.\n\nTHE DATA FILES AND SOFTWARE ARE PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY\nKIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF\nMERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF\nTHIRD PARTY RIGHTS.\n\nIN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE\nBE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,\nOR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,\nWHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,\nARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA\nFILES OR SOFTWARE.\n\nExcept as contained in this notice, the name of a copyright holder shall\nnot be used in advertising or otherwise to promote the sale, use or other\ndealings in these Data Files or Software without prior written\nauthorization of the copyright holder."
+  },
+  {
+   "title": "MIT License",
+   "text": "Copyright (c) 2015 The Rust Project Developers\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE."
   },
   {
    "title": "ISC License",

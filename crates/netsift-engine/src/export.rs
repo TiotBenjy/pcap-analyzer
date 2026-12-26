@@ -549,6 +549,7 @@ struct Group {
 }
 
 /// What [`FlowFilter::classify`] says of a packet.
+#[derive(Clone, Copy)]
 enum Verdict {
     Take,
     Skip,
@@ -632,12 +633,20 @@ impl FlowFilter {
     /// Takes the next packet read.
     fn offer(&mut self, packet: RawPacket) {
         self.expire(packet.ts_ns);
-        match self.classify(&packet) {
+        let verdict = self.classify(&packet);
+        self.enqueue(verdict, packet);
+        // Whatever the verdict: a datagram dropped by `classify` leaves its fragments in the
+        // queue until they reach the front.
+        self.relieve();
+    }
+
+    /// Queues `packet` according to `verdict`.
+    fn enqueue(&mut self, verdict: Verdict, packet: RawPacket) {
+        match verdict {
             Verdict::Skip => {}
             Verdict::Take => {
                 self.queue_bytes = self.queue_bytes.saturating_add(queued_cost(&packet));
                 self.queue.push_back(Queued { packet, held: None });
-                self.relieve();
             }
             Verdict::Hold(key, last) => {
                 let len = packet.data.len();
@@ -676,7 +685,8 @@ impl FlowFilter {
     }
 
     /// Past [`MAX_QUEUE_BYTES`], the held fragments at the front are left out (as if their first
-    /// fragment never matched) so that the packets behind them can be written.
+    /// fragment never matched) so that the packets behind them can be written or, for the
+    /// fragments of datagrams already dropped, leave the queue.
     fn relieve(&mut self) {
         while self.queue_bytes > MAX_QUEUE_BYTES {
             let Some(key) = self.settle_front() else {
@@ -1090,6 +1100,59 @@ mod tests {
             (0, 0, 0, 0)
         );
         assert!(filter.held.is_empty() && filter.groups.is_empty());
+    }
+
+    /// An orphan fragment at the front that is never settled (constant timestamps), then, over and
+    /// over, the tail fragments of a datagram between the flow's hosts and its first fragment on
+    /// other ports, and never a packet of the flow: the dropped fragments waiting behind the
+    /// orphan stay within the queue bound.
+    #[test]
+    fn datagrams_dropped_behind_an_orphan_stay_bounded() {
+        use netsift_fixtures::craft::{self, FragSpec};
+        use netsift_fixtures::scenarios::hosts;
+        let (ws, srv) = (hosts::workstation(), hosts::tls_server());
+        let frags = |sport: u16, id: u32| {
+            let whole = craft::udp_frame(&ws, &srv, sport, 7100, &[1u8; 1400]);
+            let payload = craft::ip_payload(&whole).unwrap().to_vec();
+            craft::fragment_frames(&whole, id, &FragSpec::even(&payload, 200))
+        };
+        let raw = |data: &[u8]| RawPacket {
+            ts_ns: 0,
+            chunk_id: 0,
+            offset: 0,
+            linktype: 1,
+            orig_len: u32::try_from(data.len()).unwrap(),
+            snaplen: 0,
+            data: data.to_vec().into(),
+        };
+        let mut filter = FlowFilter::for_tuple(
+            17,
+            ((ws.ip, 6100), (srv.ip, 7100)),
+            (0, i64::MAX / 2),
+            false,
+        );
+        let orphan = frags(6100, 1);
+        filter.offer(raw(&orphan[1]));
+        let (mut peak, mut most) = (0usize, 0usize);
+        for i in 0..40_000u32 {
+            let f = frags(6101, 2 + i);
+            for tail in &f[1..] {
+                filter.offer(raw(tail));
+            }
+            filter.offer(raw(&f[0]));
+            assert!(filter.ready().is_none());
+            peak = peak.max(filter.queue_bytes);
+            most = most.max(filter.groups.len());
+        }
+        let largest = orphan[1].len() + QUEUED_OVERHEAD;
+        assert!(peak <= MAX_QUEUE_BYTES + largest, "{peak}");
+        assert!(
+            most * QUEUED_OVERHEAD <= MAX_QUEUE_BYTES + largest,
+            "{most}"
+        );
+        // The orphan was given up so that the queue could shrink.
+        assert!(filter.queue.len() * QUEUED_OVERHEAD <= MAX_QUEUE_BYTES + largest);
+        assert!(filter.held_packets <= MAX_HELD_PACKETS);
     }
 
     /// pcapng (little endian, Ethernet) whose packets carry `options` bytes of options each.

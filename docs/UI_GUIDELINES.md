@@ -134,8 +134,11 @@ Points de rupture : `sm` 640, `md` 768, `lg` 1024, `xl` 1280, `2xl` 1536.
   les bascules propres à la vue hors de l'ensemble (Network : orphelins, IPv6) par son `extra`, qui les range
   avec les autres dans le menu « Filtres » sous 768 px. Un choix exclusif parmi plus de trois valeurs de la
   capture (types, hôtes, suites) reste une liste native, comme dans Pictures, TLS et Hosts.
-- Tableaux : en-tête collant, virtualisés (TanStack Virtual) au-delà de 200 lignes, colonnes
-  redimensionnables ; sous 768 px, cartes empilées (`DataTable cards` : colonnes `meta.card` `title` et
+- Tableaux : en-tête collant, virtualisés (TanStack Virtual) au-delà de 200 lignes (`useVirtualList`, commun aux
+  listes virtualisées : rangées mesurées entre deux espaceurs, l'en-tête collant comme `scrollMargin`), colonnes
+  redimensionnables à la souris et au clavier (poignée focusable `role="separator"` par colonne : flèches, Maj pour
+  un grand pas, Début et Fin ; largeur annoncée dans une région live ; 48 à 960 px sauf bornes de la colonne) ;
+  sous 768 px, cartes empilées (`DataTable cards` : colonnes `meta.card` `title` et
   `action` sur la première ligne, `block` sur une ligne à elle sans libellé visible (badges, bannières), les
   autres en paires courtes « libellé valeur » qui se partagent les lignes, `hidden` omises ; une paire ou un bloc
   sans valeur est omis de sa carte, valeur vide ou `meta.empty`), sinon défilement

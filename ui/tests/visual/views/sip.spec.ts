@@ -20,7 +20,8 @@ async function expandDialog(ctx: ShotContext, type: 'call' | 'register', callId:
   const label = type === 'call' ? types.call : types.register;
   // Segmented control from 640 px, a select below.
   const radio = page.getByRole('radio', { name: label, exact: true });
-  if (await radio.isVisible()) await radio.click();
+  // The input is visually hidden under its label: checked directly.
+  if (await radio.isVisible()) await radio.check({ force: true });
   else await page.getByLabel(D.views.sip.dialogs.typeLabel, { exact: true }).selectOption(type);
   await page.getByPlaceholder(D.views.sip.dialogs.search, { exact: true }).fill(callId);
   await expect(dialogs.getByRole('button', { expanded: false })).toHaveCount(1);

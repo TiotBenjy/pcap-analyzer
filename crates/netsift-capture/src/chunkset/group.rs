@@ -483,8 +483,8 @@ mod tests {
 
     use super::*;
     use crate::chunkset::inventory::{CaptureMeta, EntryKind, Fingerprint};
-    use crate::source::{CaptureFormat, CaptureInfo, Compression};
     use crate::reason::ReadReason;
+    use crate::source::{CaptureFormat, CaptureInfo, Compression};
 
     fn capture_at(path: &str, first_ts: i64) -> InventoryEntry {
         let path = Path::new(path);

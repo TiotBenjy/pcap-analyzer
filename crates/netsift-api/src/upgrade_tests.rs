@@ -1350,7 +1350,9 @@ fn every_read_reason_is_a_code_of_the_contract() {
             &[],
         );
         let info = netsift_api_core::convert::anomaly_preview(row, None);
-        let got = info.reason.unwrap_or_else(|| panic!("{} unknown", reason.code()));
+        let got = info
+            .reason
+            .unwrap_or_else(|| panic!("{} unknown", reason.code()));
         assert_eq!(serde_json::to_value(got.code).unwrap(), reason.code());
         let names: Vec<&str> = reason.params().iter().map(|(name, _)| *name).collect();
         let mut got_names: Vec<&str> = got.params.keys().map(String::as_str).collect();

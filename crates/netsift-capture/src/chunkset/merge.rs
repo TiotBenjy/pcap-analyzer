@@ -25,8 +25,8 @@ use std::sync::Arc;
 use super::checks::{self, Anomaly, AnomalyKind, ContinuityConfig};
 use super::group::ChunkGroup;
 use super::{ChunkStats, Opener};
-use crate::reason::ReadReason;
 use crate::reader::MAX_WARNINGS;
+use crate::reason::ReadReason;
 use crate::source::{
     CaptureError, CaptureFormat, CaptureInfo, Compression, PacketSource, RawPacket, ReadWarning,
 };

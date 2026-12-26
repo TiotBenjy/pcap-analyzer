@@ -206,7 +206,9 @@ impl fmt::Display for ReadReason {
             Self::TimestampOutOfRange => f.write_str("timestamp out of range"),
             Self::SectionHeaderTruncated => f.write_str("truncated section header block"),
             Self::PcapngBadMagic => f.write_str("invalid pcapng byte-order magic"),
-            Self::SectionHeaderBadLength { len } => write!(f, "invalid section header length {len}"),
+            Self::SectionHeaderBadLength { len } => {
+                write!(f, "invalid section header length {len}")
+            }
             Self::PcapngVersionUnsupported { major } => {
                 write!(f, "unsupported pcapng major version {major}")
             }
@@ -272,11 +274,7 @@ mod tests {
     #[test]
     fn english_text_keeps_the_previous_messages() {
         assert_eq!(
-            ReadReason::RecordTooLong {
-                len: 9,
-                limit: 8
-            }
-            .to_string(),
+            ReadReason::RecordTooLong { len: 9, limit: 8 }.to_string(),
             "record length 9 exceeds the 8 byte limit"
         );
         assert_eq!(

@@ -194,9 +194,7 @@ impl PcapNgReader {
             return Ok(Step::Truncated);
         }
         let Some(endian) = byte_order(&bom) else {
-            return Err(self
-                .core
-                .malformed(start, ReadReason::PcapngBadMagic));
+            return Err(self.core.malformed(start, ReadReason::PcapngBadMagic));
         };
         let total = endian.u32_at(&head, 4).unwrap_or(0);
         if total < MIN_SHB_LEN || !total.is_multiple_of(4) || total > MAX_BLOCK_LEN {
@@ -224,8 +222,7 @@ impl PcapNgReader {
             return Ok(Step::Truncated);
         }
         if endian.u32_at(&trailer, 0) != Some(total) {
-            self.core
-                .skipped(start, ReadReason::SectionTrailerMismatch);
+            self.core.skipped(start, ReadReason::SectionTrailerMismatch);
         }
         self.endian = endian;
         self.interfaces.clear();
@@ -255,10 +252,8 @@ impl PcapNgReader {
                 return Ok(Step::Truncated);
             }
             if is_known {
-                self.core.skipped(
-                    start,
-                    ReadReason::BlockTooLarge { len: total },
-                );
+                self.core
+                    .skipped(start, ReadReason::BlockTooLarge { len: total });
             } else if !IGNORED_BLOCKS.contains(&block_type) {
                 self.core.warn(ReadWarning::UnknownBlock {
                     offset: start,
@@ -305,8 +300,7 @@ impl PcapNgReader {
         }
         let e = self.endian;
         let (Some(linktype), Some(snaplen)) = (e.u16_at(body, 0), e.u32_at(body, 4)) else {
-            self.core
-                .skipped(start, ReadReason::InterfaceBlockTooShort);
+            self.core.skipped(start, ReadReason::InterfaceBlockTooShort);
             self.interfaces.push(None);
             return;
         };
@@ -373,7 +367,8 @@ impl PcapNgReader {
     /// Simple Packet Block: interface 0, no timestamp (see the module documentation).
     fn on_spb(&mut self, start: u64, body: &Bytes) -> Step {
         let Some(orig_len) = self.endian.u32_at(body, 0) else {
-            self.core.skipped(start, ReadReason::SimplePacketBlockTooShort);
+            self.core
+                .skipped(start, ReadReason::SimplePacketBlockTooShort);
             return Step::Continue;
         };
         let Some(iface) = self.interface(start, 0) else {
@@ -406,10 +401,8 @@ impl PcapNgReader {
             .ok()
             .and_then(|i| self.interfaces.get(i).copied().flatten());
         if found.is_none() {
-            self.core.skipped(
-                start,
-                ReadReason::InterfaceUndescribed { interface: id },
-            );
+            self.core
+                .skipped(start, ReadReason::InterfaceUndescribed { interface: id });
         }
         found
     }

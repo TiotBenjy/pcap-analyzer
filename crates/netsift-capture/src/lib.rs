@@ -18,8 +18,8 @@
 
 pub mod chunkset;
 pub mod path;
-pub mod reason;
 pub mod reader;
+pub mod reason;
 pub mod source;
 pub mod writer;
 

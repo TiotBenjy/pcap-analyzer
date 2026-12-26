@@ -1,8 +1,8 @@
 //! Shared interface between the file readers (`reader`, task P1.1) and the chunk-set layer
 //! (`chunkset`, task P1.2). Frozen before both tasks start: change it only by agreement.
 
-use bytes::Bytes;
 use crate::reason::ReadReason;
+use bytes::Bytes;
 
 /// On-disk capture container, detected from the magic number (never from the extension).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

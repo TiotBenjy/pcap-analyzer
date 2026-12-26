@@ -14,11 +14,13 @@
 //! Nothing is decrypted and no key material is looked at.
 //!
 //! Bounds: a message longer than the analyzer bound is dropped, at most [`MAX_PENDING`] messages
-//! are rebuilt at a time per direction with at most [`MAX_RANGES`] disjoint received ranges each.
-//! Only the bytes received are held (fragments kept as received, a fragment already covered is
-//! not kept again), at most the analyzer bound per direction (a fragment beyond it is ignored): a
-//! one-byte fragment at the end of a long message costs one byte, not the message. The message is
-//! put together once complete. `message_seq` does not wrap: past 65,535 nothing more is handed
+//! are rebuilt at a time per direction with at most [`MAX_RANGES`] disjoint received ranges and
+//! [`MAX_PARTS`] kept fragments each (more drop the message). Only the bytes received are held
+//! (fragments kept as received, a fragment already covered or empty is not kept), at most the
+//! analyzer bound plus [`SLACK`] per direction (a fragment beyond it is ignored). The bytes held
+//! are counted at their cost, not their length: a kept fragment costs its list entry plus
+//! [`PART_COST`] and at least [`MIN_ALLOC`] bytes, so a one-byte fragment at the end of a long
+//! message costs some tens of bytes, not the message. The message is put together once complete. `message_seq` does not wrap: past 65,535 nothing more is handed
 //! over. Hostile input never panics.
 
 use super::hello::{self, ServerHello};
@@ -32,9 +34,26 @@ pub const HS_HEADER: usize = 12;
 pub const MAX_PENDING: usize = 4;
 /// Disjoint byte ranges received per message: more fragments than this drop the message.
 pub const MAX_RANGES: usize = 32;
-/// Bytes a direction may hold beyond the analyzer's message bound (range lists, overlapping
-/// fragments, the small messages that follow a long one): about twice the bound per flow.
-pub const SLACK: usize = 8 * 1024;
+/// Fragments kept per message (a 128 KiB message in fragments of 128 bytes): more drop the
+/// message.
+pub const MAX_PARTS: usize = 1024;
+/// Bytes a direction may hold beyond the analyzer's message bound (fragment and range lists,
+/// overlapping fragments, the small messages that follow a long one): about twice the bound per
+/// flow.
+pub const SLACK: usize = 16 * 1024;
+/// Allocator bookkeeping counted per kept fragment, on top of its list entry.
+pub const PART_COST: usize = 16;
+/// Smallest allocation counted for the bytes of a kept fragment.
+pub const MIN_ALLOC: usize = 16;
+/// Size of an entry of a fragment list.
+const PART_ENTRY: usize = std::mem::size_of::<(usize, Vec<u8>)>();
+/// Size of an entry of a range list.
+const RANGE_ENTRY: usize = std::mem::size_of::<(usize, usize)>();
+
+/// Cost of keeping a fragment of `len` bytes, its list entry aside.
+fn part_cost(len: usize) -> usize {
+    len.max(MIN_ALLOC).saturating_add(PART_COST)
+}
 
 const CHANGE_CIPHER_SPEC: u8 = 20;
 const ALERT: u8 = 21;
@@ -92,12 +111,27 @@ struct Pending {
 }
 
 impl Pending {
-    /// Bytes held.
+    /// Bytes held: the fragment and range lists at their capacity, and each kept fragment at its
+    /// cost ([`part_cost`]).
     fn held(&self) -> usize {
+        let lists = PART_ENTRY
+            .saturating_mul(self.parts.capacity())
+            .saturating_add(RANGE_ENTRY.saturating_mul(self.ranges.capacity()));
         self.parts
             .iter()
-            .map(|(_, b)| b.capacity())
-            .fold(16 * self.ranges.capacity(), usize::saturating_add)
+            .map(|(_, b)| part_cost(b.capacity()))
+            .fold(lists, usize::saturating_add)
+    }
+
+    /// Bytes added by keeping one more fragment of `len` bytes, list growth included.
+    fn cost_of_push(&self, len: usize) -> usize {
+        let growth = if self.parts.len() == self.parts.capacity() {
+            // `Vec` at least doubles, from 4 entries for an entry of this size.
+            PART_ENTRY.saturating_mul(self.parts.capacity().max(4))
+        } else {
+            0
+        };
+        part_cost(len).saturating_add(growth)
     }
 
     /// True when `[start, end)` was already received whole.
@@ -236,7 +270,8 @@ impl DtlsDir {
     }
 
     /// One fragment; ignored when it would take the bytes held by the direction past
-    /// `max_message` plus [`SLACK`].
+    /// `max_message` plus [`SLACK`]. An empty fragment only stands for a message of length 0: it
+    /// is never kept.
     fn fragment(
         &mut self,
         kind: u8,
@@ -246,6 +281,9 @@ impl DtlsDir {
         fragment: &[u8],
         max_message: usize,
     ) {
+        if fragment.is_empty() && len > 0 {
+            return; // carries nothing
+        }
         let next = *self.next_seq.get_or_insert(u32::from(seq));
         if u32::from(seq) < next {
             return; // retransmission of a message already handed over
@@ -271,13 +309,18 @@ impl DtlsDir {
         if p.kind != kind || p.len != len {
             return; // inconsistent fragment: ignored
         }
+        if fragment.is_empty() {
+            return; // message of length 0: complete as is
+        }
         let end = offset.saturating_add(fragment.len());
         if p.covers(offset, end) {
             return; // retransmitted fragment
         }
-        if held.saturating_add(fragment.len()).saturating_add(16)
-            > max_message.saturating_add(SLACK)
-        {
+        if p.parts.len() >= MAX_PARTS {
+            self.pending.remove(at);
+            return;
+        }
+        if held.saturating_add(p.cost_of_push(fragment.len())) > max_message.saturating_add(SLACK) {
             if p.parts.is_empty() {
                 self.pending.remove(at);
             }
@@ -513,6 +556,63 @@ mod tests {
         assert!(d.buffered() <= max + SLACK, "{}", d.buffered());
         d.abandon();
         assert_eq!((d.buffered(), d.next_seq), (0, Some(1)));
+    }
+
+    /// Fragments kept by a direction, counted apart from `buffered`.
+    fn kept(d: &DtlsDir) -> usize {
+        d.pending.iter().map(|p| p.parts.len()).sum()
+    }
+
+    /// Empty fragments of a message that is not empty are never kept; an empty message is still
+    /// handed over.
+    #[test]
+    fn empty_fragments_are_not_kept() {
+        let m = vec![1u8; 100];
+        let mut d = DtlsDir::default();
+        let mut events = Vec::new();
+        for i in 0..10_000usize {
+            let dg = record(HANDSHAKE, 0, &fragment(11, 0, &m, i % 100, 0));
+            d.feed(&dg, 1024, &mut events);
+        }
+        assert_eq!((kept(&d), d.pending.len(), d.buffered()), (0, 0, 0));
+        assert_eq!(events, Vec::new());
+        d.feed(
+            &record(HANDSHAKE, 0, &fragment(14, 0, &[], 0, 0)),
+            1024,
+            &mut events,
+        );
+        assert_eq!(events, vec![Event::Handshake(tls_form(14, &[]))]);
+        assert_eq!(kept(&d), 0);
+    }
+
+    /// One-byte fragments cost their list entry and allocation: the bytes held, counted from the
+    /// number of fragments kept, stay under the bound, and a message never keeps more than
+    /// `MAX_PARTS` fragments.
+    #[test]
+    fn tiny_fragments_are_counted_at_their_cost() {
+        let floor = PART_ENTRY + MIN_ALLOC + PART_COST;
+        for max in [1024, 128 * 1024] {
+            let m = vec![2u8; max];
+            let mut d = DtlsDir::default();
+            let mut events = Vec::new();
+            let mut most = 0;
+            for i in 0..10_000usize {
+                let dg = record(HANDSHAKE, 0, &fragment(11, 0, &m, i % (max - 1), 1));
+                d.feed(&dg, max, &mut events);
+                let n = kept(&d);
+                most = most.max(n);
+                assert!(n <= MAX_PARTS, "{n}");
+                assert!(n * floor <= max + SLACK, "{max}: {n} fragments");
+                assert!(d.buffered() >= n * floor, "{max}: {}", d.buffered());
+                assert!(d.buffered() <= max + SLACK, "{max}: {}", d.buffered());
+            }
+            assert_eq!(events, Vec::new());
+            if max > 1024 {
+                assert_eq!(most, MAX_PARTS);
+            } else {
+                assert!(most > 100, "{most}");
+            }
+        }
     }
 
     /// `message_seq` 65,535 handed over: no message is accepted again.

@@ -45,8 +45,10 @@ Analyseur `tls` (détection par contenu sur flux TCP réassemblé, et DTLS sur U
   propre borne, de même valeur (au-delà, la connexion n'est plus surveillée). Une poignée de main refusée faute de
   place est comptée (`meta` `tls.sessions_unfollowed`, somme des shards). Au-delà des octets en tampon, le sens
   qui vient d'être lu abandonne ce qu'il réassemblait (TLS comme DTLS). En DTLS, seuls les octets reçus sont
-  gardés (fragments tels quels, assemblés une fois le message complet), au plus la taille maximale d'un message
-  plus 8 Kio par sens ; `message_seq` ne reboucle pas (après 65 535, plus aucun message n'est remis).
+  gardés (fragments tels quels, assemblés une fois le message complet ; fragment vide d'un message non vide
+  ignoré), comptés à leur coût réel (entrée de liste, allocation d'au moins 16 octets et 16 octets de gestion par
+  fragment), au plus la taille maximale d'un message plus 16 Kio par sens, et 1 024 fragments gardés par message
+  (au-delà, le message est abandonné) ; `message_seq` ne reboucle pas (après 65 535, plus aucun message n'est remis).
   Rien n'extrait de secret de session ni n'aide à déchiffrer.
 
 API : `/tls/stats` (versions, suites top 15, matrice version x suite, SNI top), `/tls/sessions` (paginé, filtres

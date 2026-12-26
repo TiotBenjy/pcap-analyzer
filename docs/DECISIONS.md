@@ -2886,19 +2886,32 @@ acceptée : la remplacer par une nouvelle qui la référence.
     catégories, pays, conversations, ports serveur, éléments par constat et preuves dans le temps, listes des
     sections de protocoles, identifiants par protocole en nombres). Un graphique remplace un tableau quand il
     dit tout, sinon il le précède ; pas de graphique sous deux valeurs non nulles ;
-  - **palette** : 5 couleurs de séries plus « autres », vérifiées avec l'outil de validation de palette
-    (séparation pour les daltonismes, écart en vision normale) et ordonnées pour alterner clair et foncé en noir
-    et blanc ; gravités avec un repère de forme (rond, losange, carré) pour ne pas dépendre de la couleur ; la
-    couleur suit le protocole, pas son rang ;
+  - **palette** : les sept familles de teintes de l'application (bleu HTTP, sarcelle des sessions chiffrées,
+    ambre DNS, violet SMB, rose du transport, vert de la gestion du réseau, cyan NetBIOS ; autres protocoles par le
+    même hachage), dans le même ordre, plus un gris clair pour « autres » et un gris neutre pour les classements
+    qui ne sont pas des catégories. Les teintes restent celles de l'application à ±12° près (±30° pour le vert et
+    le cyan), mais leur clarté est réglée pour l'impression en noir et blanc : les cinq familles fréquentes et
+    le gris des autres à 20/255 de luma Rec. 601 au moins l'une de l'autre (la luma des conversions en niveaux
+    de gris, `pdftoppm -gray` compris ; la luminance relative les classe autrement : bleu et violet s'y
+    confondaient). Toutes les paires passent l'outil de validation de palette (séparation pour les daltonismes
+    13.3 au moins, vision normale 15 au moins, clarté et chroma dans les bornes). Les couleurs de l'application ne
+    sont pas reprises telles quelles : leurs clartés voisines (bleu, violet et rose entre 43 et 49 L*) donnent
+    le même gris. Gravités : trois gris distincts (élevée foncée, faible moyenne, moyenne claire) et un repère de
+    forme (rond, losange, carré). La couleur suit le protocole dans tout le rapport (`compose::Hues`), pas son
+    rang ;
   - **largeurs** : géométrie à 640 unités (PDF : 510 pt, taille 9 = 7,2 pt) ; en HTML, chaque graphique est émis
     deux fois (640 et 360 unités) et la CSS montre l'étroit sous 600 px, sans script ; largeur au plus 800 px ;
+  - **légendes** en colonnes de même largeur, sans jamais omettre une couleur dessinée ; texte de 12 et 11
+    unités dans la variante étroite ; des preuves trop proches pour être distinguées sont groupées sous un repère
+    qui porte leur nombre ;
   - **texte** : largeurs estimées par caractère de façon prudente (une police de repli à chasse fixe tient dans
     la place calculée, cas du Chromium du conteneur), chaque libellé porte sa largeur maximale et le PDF le
     recoupe avec les métriques réelles d'IBM Plex ;
   - **PDF** : un graphique n'est jamais coupé par un saut de page et un titre reste avec le graphique qui le suit ;
   - **relecture visuelle reproductible** : `./x.sh report-shots` (démo, `en` et `fr`, HTML et PDF, document de
-    stress), vérifications Playwright du HTML à 4 largeurs, pages PDF en PNG par `pdftoppm` (`poppler-utils`
-    ajouté à l'image de dev : outil GPL du conteneur, jamais lié ni distribué).
+    stress), vérifications Playwright du HTML à 4 largeurs (Liberation Sans substituée à la police par défaut à
+    chasse fixe de l'image), pages PDF en PNG, en couleur et en niveaux de gris, par `pdftoppm`
+    (`poppler-utils` ajouté à l'image de dev : outil GPL du conteneur, jamais lié ni distribué).
 - Options écartées :
   - **ECharts ou une bibliothèque JS dans le HTML** : script interdit par la CSP du rapport, et rien pour le PDF ;
   - **rendre le SVG dans le PDF** (svg2pdf, usvg) : dépendances lourdes et deux mises en page différentes à

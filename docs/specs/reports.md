@@ -72,28 +72,49 @@ pour le HTML et en tracés krilla pour le PDF. Cinq formes, aucune en camembert 
 | `Bars` | une barre par ligne avec sa valeur écrite (protocoles, pays, conversations, ports serveur, codes DNS, versions TLS, statuts HTTP, dialectes SMB, méthodes SIP, formats et origines des documents, noms DNS, identifiants par protocole, éléments par constat) |
 | `StackedBars` | hôtes principaux : envoyé et reçu, total écrit |
 | `Share` | barre à 100 % avec légende et parts (risques par gravité, catégories d'adresses) |
-| `Events` | preuves dans le temps : un repère par preuve (au plus 10 par constat), une ligne par constat |
+| `Events` | preuves dans le temps : un repère par preuve (au plus 10 par constat), une ligne par constat ; des preuves plus proches qu'un repère n'en font qu'un, leur nombre écrit à côté |
 
 Répartition : la synthèse en a deux (trafic dans le temps, risques par gravité) et tient en deux pages sur la
 démo ; le rapport technique a le trafic dans le temps et par protocole dans « En bref », puis ses graphiques
 dans les sections. Un graphique de comptes n'est dessiné qu'à partir de deux valeurs non nulles ; il remplace
-le tableau quand il dit tout (codes DNS, statuts HTTP, versions TLS, dialectes SMB, méthodes SIP, formats et
-origines des documents), il le précède quand le tableau ajoute des colonnes (hôtes, conversations, noms DNS).
+le tableau quand il dit tout (codes DNS, noms DNS, statuts HTTP, versions TLS, dialectes SMB, méthodes SIP,
+formats et origines des documents, catégories d'adresses), il le précède quand le tableau ajoute des colonnes
+(hôtes, conversations). Une version TLS inconnue (0) se lit « Inconnu » ; les protocoles prennent leur nom
+affiché, celui des titres et de l'application (« IBM MQ », « Telnet », « MQTT-SN »), quel que soit le libellé
+de la table (`ibm_mq`, `IBM-MQ`).
 
 Lisibilité :
 
 - axes arrondis avec unités : comptes par pas de 1, 2, 5 × 10ⁿ ; octets par pas de 1, 2, 5 × 10ⁿ × 1024ᵏ
   (jamais 1 000 Kio, et 512 Mio quand l'axe passe 1 Gio : 1 Gio, 1,5 Gio, 2 Gio) ; heures par pas ronds
-  alignés sur UTC (`HH:MM:SS`, `HH:MM`, `MM-JJ HH:MM`, `AAAA-MM-JJ` selon l'étendue), date et « UTC » en
+  alignés sur UTC (`HH:MM:SS`, `HH:MM`, `AAAA-MM-JJ` selon l'étendue ; sur plusieurs jours, `HH:MM` et la date
+  `MM-JJ` sur la graduation de minuit), date et « UTC » en
   légende ; grille claire, valeurs écrites au bout des barres ;
-- palette sûre pour les daltoniens et lisible en noir et blanc (luminances alternées), la même en HTML et PDF :
-  séries `#257de0`, `#f2a600`, `#6a4ce2`, `#ee7fac`, `#008a17`, « autres » `#c4c4cc` ; gravités (élevée
-  `#dc2626`, moyenne `#d97706`, faible `#52525b`) avec un repère de forme propre (rond, losange, carré) ;
-  un protocole garde sa couleur d'un graphique à l'autre ; le texte reste dans les encres du texte ;
+- couleurs, les mêmes en HTML et PDF : les familles de la palette de l'application (`ui/src/charts/palette.ts`)
+  dans le même ordre, HTTP bleu `#0541c3`, sessions chiffrées sarcelle `#119390`, DNS ambre `#e98a34`,
+  SMB violet `#7673ee`, transport rose `#863763`, gestion du réseau vert `#647102`, NetBIOS cyan
+  `#6ebbe8`, les autres protocoles répartis sur ces teintes par le même hachage que l'application ; « autres »
+  gris clair `#d7d7d9` ; classements à une couleur qui ne sont pas des catégories (noms, ports, pays,
+  conversations, codes) en gris neutre `#71717a` ; catégories d'adresses aux couleurs de l'application (les
+  catégories sans teinte réunies en « Autres » quand il y en a plusieurs) ; gravités élevée `#a71b1b`, moyenne
+  `#f2a600`, faible `#8a8a93`, chacune avec un repère de forme propre (rond, losange, carré) ;
+- un protocole a la même couleur dans tous les graphiques d'un rapport : par ordre de volume, les protocoles des
+  graphiques de trafic d'abord, ceux qui ont une famille propre avant les autres, chacun prend la teinte de sa
+  famille si elle est libre, sinon la première libre (DNS reste ambre et HTTP bleu, FTP prend une teinte libre) ;
+  au-delà de sept, la teinte de sa famille ; deux séries d'un empilement n'ont jamais la même couleur ;
+- palette vérifiée avec l'outil de validation de palette (toutes les paires : séparation pour les daltoniens et
+  vision normale, clarté, chroma) ; en noir et blanc, les cinq familles fréquentes, le gris des autres et les trois
+  gravités restent distinctes (luma Rec. 601, celle des conversions en niveaux de gris, à 20/255 au moins
+  l'une de l'autre) ; le texte reste dans les encres du texte ;
 - libellés coupés à leur place (`…`) et jamais superposés : largeurs estimées de façon prudente (une police
   de repli à chasse fixe tient), recoupées en PDF avec les métriques réelles des polices ; libellés à côté
-  des barres quand ils sont courts (ou quand les lignes sont nombreuses sur un graphique large, coupés à 40 %
-  de la largeur), au-dessus sinon ;
+  des barres quand ils sont courts (ou quand un graphique large a plus de dix lignes, coupés à 40 % de la
+  largeur), au-dessus sinon ; les graphiques des éléments et des preuves par constat ont les mêmes lignes et
+  coupent un libellé de la même façon ;
+- légendes en colonnes de même largeur (la plus large de leurs entrées), sur autant de lignes qu'il faut : une
+  légende nomme chaque couleur dessinée, sans en omettre ;
+- texte plus grand dans la variante étroite du HTML (12 et 11 unités au lieu de 11 et 10), qu'un téléphone montre
+  à peu près à sa taille ; axes du temps à sept graduations au plus, espacées d'au moins une graduation ;
 - bornes : 24 lignes, 8 séries, 240 points, 50 repères par ligne, 200 caractères par libellé, hauteur bornée.
 
 ### Règles de risque
@@ -294,5 +315,9 @@ système (un navigateur), le web le télécharge en pièce jointe.
   `.artifacts/reports/` ; Playwright (projet `reports`, `ui/tests/reports/`) photographie chaque HTML à 375, 768,
   1280 et 1920 px et vérifie qu'il n'y a ni débordement, ni graphique plus large que sa figure, ni libellé hors
   de son SVG ou superposé, puis l'imprime en A4 ; `pdftoppm` (poppler-utils, image de dev) met les pages des PDF
-  en PNG dans `.artifacts/reports/png/`. À relire à chaque changement des rapports.
+  en PNG dans `.artifacts/reports/png/`, en couleur et en niveaux de gris (`*-pdf-gray-*.png`, pour l'impression
+  en noir et blanc). L'image n'a que les polices Liberation et la police par défaut de fontconfig y est à chasse
+  fixe : le script donne au Chromium de Playwright une configuration qui lui substitue Liberation Sans, pour que
+  le HTML se lise comme chez un lecteur (synthèse imprimée en deux pages A4, comme le PDF). À relire à chaque
+  changement des rapports.
 - Mesures sur une grosse session : `docs/perf/reports.md`.

@@ -205,6 +205,8 @@ export interface LayoutReport {
   overlaps: string[];
   outside: string[];
   untitled: string[];
+  /** Column resize handles whose name is empty or not the visible header of their column (ADR-068). */
+  unnamedHandles: string[];
   /** Visible text fields whose placeholder is wider than the field. */
   clippedPlaceholders: string[];
 }
@@ -247,6 +249,7 @@ export async function inspectLayout(page: Page): Promise<LayoutReport> {
       overlaps: [],
       outside: [],
       untitled: [],
+      unnamedHandles: [],
       clippedPlaceholders: [],
     };
 
@@ -299,6 +302,14 @@ export async function inspectLayout(page: Page): Promise<LayoutReport> {
 
     for (const el of document.querySelectorAll('[data-testid="truncatable"]')) {
       if (!el.hasAttribute('title')) report.untitled.push(label(el));
+    }
+
+    // A resize handle announces the name of its column: the header the user sees, never an
+    // untranslated column id (`columnName` in DataTable).
+    for (const handle of document.querySelectorAll('[role="separator"][data-column-name]')) {
+      const name = handle.getAttribute('data-column-name') ?? '';
+      const header = handle.closest('th')?.textContent ?? '';
+      if (name === '' || !header.includes(name)) report.unnamedHandles.push(`"${name}" in "${header}"`);
     }
 
     // A placeholder names what a field takes: cut, it reads as something else. Its room is the
@@ -436,6 +447,7 @@ async function capture(page: Page, { view, shot, lang, theme, width, secrets }: 
     expect(r.overlaps, `overlapping chart labels (${when})`).toEqual([]);
     expect(r.outside, `chart labels outside their SVG (${when})`).toEqual([]);
     expect(r.untitled, `truncatable elements without title (${when})`).toEqual([]);
+    expect(r.unnamedHandles, `column resize handles without the name of their column (${when})`).toEqual([]);
     expect(r.clippedPlaceholders, `placeholders cut by their field (${when})`).toEqual([]);
   };
   await settled(page);

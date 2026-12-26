@@ -356,6 +356,7 @@ function ConversationsCard({ sessionId, enabled }: { sessionId: string; enabled:
         meta: { card: 'action' },
         header: () => <span className="sr-only">{t('views.exportPcap.flows.title')}</span>,
         size: 60,
+        enableResizing: false,
         cell: ({ row }) => {
           const c = row.original;
           const label = t('views.exportPcap.flows.actionLabel', { from: c.src.names[0] ?? c.src.ip, to: c.dst.names[0] ?? c.dst.ip });
@@ -398,14 +399,14 @@ function ConversationsCard({ sessionId, enabled }: { sessionId: string; enabled:
         id: 'sent',
         header: () => <span title={t('views.connections.table.sentTitle')}>{t('views.connections.table.sent')}</span>,
         size: 96,
-        meta: { align: 'right', card: 'hidden' },
+        meta: { align: 'right', card: 'hidden', label: t('views.connections.table.sent') },
         cell: ({ row }) => <span className="num text-muted">{formatBytes(row.original.bytes_fwd, lang)}</span>,
       },
       {
         id: 'received',
         header: () => <span title={t('views.connections.table.receivedTitle')}>{t('views.connections.table.received')}</span>,
         size: 96,
-        meta: { align: 'right', card: 'hidden' },
+        meta: { align: 'right', card: 'hidden', label: t('views.connections.table.received') },
         cell: ({ row }) => <span className="num text-muted">{formatBytes(row.original.bytes_rev, lang)}</span>,
       },
       {

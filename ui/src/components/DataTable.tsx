@@ -14,6 +14,7 @@ import { ArrowDown, ArrowUp, ChevronsRight, type LucideIcon } from 'lucide-react
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '../lib/cn';
+import { labelOf } from './wholeSessionHeader';
 import { MD_QUERY, useMediaQuery } from '../lib/useMediaQuery';
 import { useVirtualList } from '../lib/useVirtualList';
 import { CaptureText } from './CaptureText';
@@ -36,6 +37,12 @@ declare module '@tanstack/react-table' {
      * out. By default, a column whose value (`accessorFn`) is null, empty text or an empty list.
      */
     empty?: (row: TData) => boolean;
+    /**
+     * Translated name of a column whose `header` is not plain text (a function): announced by its
+     * resize handle. A column without a readable name must set `enableResizing: false` (icons,
+     * actions). `wholeSessionHeader` carries its label itself.
+     */
+    label?: string;
   }
 }
 
@@ -368,10 +375,17 @@ export function DataTable<T>({
 
 const NO_SORTING: SortingState = [];
 
-/** Text name of a column: its header when it is a string, else its id. */
+/**
+ * Readable name of a column: `meta.label`, else its header when it is text or carries a label
+ * (`wholeSessionHeader`). Never the column id, which is not translated: an unnamed resizable
+ * column gets an empty name, refused by the shots (`data-column-name`).
+ */
 function columnName<T>(header: Header<T, unknown>): string {
-  const h = header.column.columnDef.header;
-  return typeof h === 'string' ? h : header.column.id;
+  const def = header.column.columnDef;
+  if (def.meta?.label !== undefined) return def.meta.label;
+  const h = def.header;
+  if (typeof h === 'string') return h;
+  return labelOf(h) ?? '';
 }
 
 /**
@@ -413,6 +427,7 @@ function ResizeHandle<T>({
       role="separator"
       aria-orientation="vertical"
       aria-label={t('common.resizeColumn', { column: name })}
+      data-column-name={name}
       aria-valuenow={width}
       aria-valuemin={min}
       aria-valuemax={max}

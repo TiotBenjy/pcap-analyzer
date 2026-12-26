@@ -5,6 +5,7 @@ import '../i18n';
 import { setViewportWide } from '../test/renderApp';
 import { setupUser } from '../test/user';
 import { DataTable, RESIZE_STEP, RESIZE_STEP_LARGE } from './DataTable';
+import { wholeSessionHeader } from './wholeSessionHeader';
 
 interface Row {
   id: string;
@@ -250,5 +251,39 @@ describe('DataTable', () => {
     expect(handle).toHaveAttribute('aria-valuemax', '960');
     fireEvent.keyDown(handle, { key: 'End' });
     expect(handle).toHaveAttribute('aria-valuenow', '960');
+  });
+
+  it('names every resize handle after its visible header, never after the column id', () => {
+    setViewportWide(true);
+    const named: ColumnDef<Row, unknown>[] = [
+      { id: 'host', header: 'Host', cell: ({ row }) => row.original.host },
+      // A header drawn by a function names its column with `meta.label`.
+      { id: 'sent', header: () => <span title="Bytes sent">Sent</span>, meta: { label: 'Sent' }, cell: () => '1' },
+      // The "Whole session" header of a time range carries its label.
+      { id: 'packets', header: wholeSessionHeader('Packets', true), cell: () => '2' },
+      // Icons and actions have no visible name: not resizable.
+      { id: 'actions', header: () => <span className="sr-only">Actions</span>, enableResizing: false, cell: () => '' },
+    ];
+    render(<DataTable columns={named} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" />);
+    const handles = screen.getAllByRole('separator');
+    expect(handles.map((h) => h.getAttribute('aria-label'))).toEqual([
+      'Resize column Host',
+      'Resize column Sent',
+      'Resize column Packets',
+    ]);
+    for (const handle of handles) {
+      const name = handle.getAttribute('data-column-name') ?? '';
+      expect(name).not.toBe('');
+      expect(handle.closest('th')?.textContent).toContain(name);
+    }
+  });
+
+  it('gives an unnamed resizable column an empty name, refused by the shots, not its id', () => {
+    setViewportWide(true);
+    const unnamed: ColumnDef<Row, unknown>[] = [{ id: 'bytes_fwd', header: () => <span>Sent</span>, cell: () => '1' }];
+    render(<DataTable columns={unnamed} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" />);
+    const handle = screen.getByRole('separator');
+    expect(handle).toHaveAttribute('data-column-name', '');
+    expect(handle.getAttribute('aria-label')).not.toContain('bytes_fwd');
   });
 });

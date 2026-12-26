@@ -252,7 +252,7 @@ export function DataTable<T>({
   }
 
   return wrap(
-    <div className="flex w-full min-w-0 flex-col">
+    <div className="relative flex w-full min-w-0 flex-col">
       <div
         ref={attachScroll}
         className="relative w-full min-w-0 overflow-auto"

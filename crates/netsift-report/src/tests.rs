@@ -129,6 +129,8 @@ fn assert_safe(html: &str) {
         "svg",
         "text",
         "rect",
+        "circle",
+        "polygon",
         "line",
         "article",
         "span",
@@ -937,5 +939,184 @@ fn source_files_show_the_codec_of_each_chunk() {
                 format!("(pcap, {compressed})"),
             ]
         );
+    }
+}
+
+/// Charts with long names, IPv6 addresses and non-Latin scripts, in both languages.
+#[allow(clippy::too_many_lines)] // One literal document, read top to bottom.
+fn stress_document(lang: Lang) -> doc::Document {
+    use crate::doc::{BarRow, Block, Chart, EventRow, Part, Series, StackedRow, Tone, Unit};
+    let bar = |label: &str, value: u64, shown: &str, tone: Tone| BarRow {
+        label: label.to_owned(),
+        value,
+        shown: shown.to_owned(),
+        tone,
+    };
+    let start = 1_794_146_400_i64;
+    let long = "a-very-long-subdomain-name.of-a-department.example-organisation.example.com";
+    let names = [
+        long,
+        "\u{43f}\u{440}\u{438}\u{43c}\u{435}\u{440}.\u{438}\u{441}\u{43f}\u{44b}\u{442}\u{430}\u{43d}\u{438}\u{435}",
+        "\u{3b4}\u{3bf}\u{3ba}\u{3b9}\u{3bc}\u{3ae}.\u{3b5}\u{3bb}",
+        "\u{4f8b}\u{3048}.\u{30c6}\u{30b9}\u{30c8}",
+        "\u{c608}\u{c2dc}.\u{d14c}\u{c2a4}\u{d2b8}",
+        "[2001:db8:1234:5678:9abc:def0:1234:5678]:443",
+    ];
+    let protocols = ["TLS", "HTTP", "DNS", "SMB", "QUIC", "Other"];
+    let blocks = vec![
+        Block::Heading {
+            level: 1,
+            text: "Charts".to_owned(),
+            anchor: Some("charts".to_owned()),
+        },
+        Block::Chart(Chart::TimeSeries {
+            title: "Traffic over a day".to_owned(),
+            start_s: start,
+            step_s: 720,
+            unit: Unit::Bytes,
+            series: protocols
+                .iter()
+                .enumerate()
+                .map(|(k, p)| Series {
+                    label: (*p).to_owned(),
+                    tone: if k == 5 {
+                        Tone::Other
+                    } else {
+                        Tone::Series(u8::try_from(k).unwrap())
+                    },
+                    values: (0..120u64)
+                        .map(|i| {
+                            (i * 7919 + k as u64 * 104_729) % 900 * 1024 * 1024 / (k as u64 + 1)
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }),
+        Block::Chart(Chart::TimeSeries {
+            title: "Traffic over three days".to_owned(),
+            start_s: start,
+            step_s: 2160,
+            unit: Unit::Count,
+            series: vec![Series {
+                label: "Packets".to_owned(),
+                tone: Tone::Series(0),
+                values: (0..120u64).map(|i| i * i * 1000).collect(),
+            }],
+        }),
+        Block::Chart(Chart::Share {
+            title: "Share".to_owned(),
+            parts: protocols
+                .iter()
+                .enumerate()
+                .map(|(k, p)| {
+                    bar(
+                        p,
+                        600 / (k as u64 + 1),
+                        "12.3%",
+                        if k == 5 {
+                            Tone::Other
+                        } else {
+                            Tone::Series(u8::try_from(k).unwrap())
+                        },
+                    )
+                })
+                .collect(),
+        }),
+        Block::Chart(Chart::Bars {
+            title: "Names".to_owned(),
+            rows: names
+                .iter()
+                .enumerate()
+                .map(|(k, n)| {
+                    bar(
+                        n,
+                        1000 / (k as u64 + 1),
+                        &format!("{} queries", 1000 / (k + 1)),
+                        Tone::Series(0),
+                    )
+                })
+                .collect(),
+            legend: Vec::new(),
+        }),
+        Block::Chart(Chart::StackedBars {
+            title: "Hosts".to_owned(),
+            parts: vec![
+                Part {
+                    label: "Sent".to_owned(),
+                    tone: Tone::Series(0),
+                },
+                Part {
+                    label: "Received".to_owned(),
+                    tone: Tone::Series(1),
+                },
+            ],
+            rows: names
+                .iter()
+                .map(|n| StackedRow {
+                    label: (*n).to_owned(),
+                    values: vec![3_000_000, 1_000_000],
+                    shown: "3.8 MiB".to_owned(),
+                })
+                .collect(),
+        }),
+        Block::Chart(Chart::Events {
+            title: "Proofs".to_owned(),
+            from_ns: start * 1_000_000_000,
+            to_ns: (start + 86_400) * 1_000_000_000,
+            legend: vec![
+                Part {
+                    label: "High".to_owned(),
+                    tone: Tone::High,
+                },
+                Part {
+                    label: "Medium".to_owned(),
+                    tone: Tone::Medium,
+                },
+                Part {
+                    label: "Low".to_owned(),
+                    tone: Tone::Low,
+                },
+            ],
+            rows: [Tone::High, Tone::Medium, Tone::Low]
+                .into_iter()
+                .enumerate()
+                .map(|(k, tone)| EventRow {
+                    label: names[k].to_owned(),
+                    tone,
+                    times_ns: (0..10)
+                        .map(|i| {
+                            (start + i * 8000 + i64::try_from(k).unwrap() * 600) * 1_000_000_000
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }),
+    ];
+    doc::Document {
+        lang,
+        title: "Stress".to_owned(),
+        subtitle: long.to_owned(),
+        header: Vec::new(),
+        blocks,
+        footer: "NetSift test".to_owned(),
+    }
+}
+
+/// Charts of hostile shapes render in both formats, safely; written to
+/// `$NETSIFT_REPORT_RENDER_DIR` for the visual review (`./x.sh report-shots`).
+#[test]
+fn stress_charts_render_in_both_formats() {
+    for lang in [Lang::En, Lang::Fr] {
+        let doc = stress_document(lang);
+        let html = html::render(&doc);
+        assert_safe(&html);
+        let pdf = pdf::render(&doc).unwrap();
+        let text = crate::pdf::tests::squeezed(&crate::pdf::tests::inspect(&pdf).text);
+        assert!(text.contains("Traffic"), "{text}");
+        if let Ok(dir) = std::env::var("NETSIFT_REPORT_RENDER_DIR") {
+            let dir = Path::new(&dir);
+            std::fs::write(dir.join(format!("stress-{}.html", lang.as_str())), html).unwrap();
+            std::fs::write(dir.join(format!("stress-{}.pdf", lang.as_str())), pdf).unwrap();
+        }
     }
 }

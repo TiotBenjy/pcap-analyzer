@@ -196,6 +196,8 @@ fn draw(s: &mut Surface<'_>, fonts: &Fonts, flow: &Flow<'_>, op: &Op) {
                 s.draw_path(&p);
             }
         }
+        Op::Circle { cx, cy, r, color } => fill_path(s, circle_path(*cx, *cy, *r), *color),
+        Op::Polygon { points, color } => fill_path(s, polygon_path(points), *color),
         Op::PageRef {
             right,
             y,
@@ -216,6 +218,39 @@ fn draw(s: &mut Surface<'_>, fonts: &Fonts, flow: &Flow<'_>, op: &Op) {
         }
         Op::Link { .. } => {}
     }
+}
+
+fn fill_path(s: &mut Surface<'_>, path: Option<krilla::geom::Path>, color: Rgb) {
+    if let Some(p) = path {
+        fill(s, color);
+        s.draw_path(&p);
+    }
+}
+
+/// A circle of four cubic curves.
+fn circle_path(cx: f32, cy: f32, r: f32) -> Option<krilla::geom::Path> {
+    let k = 0.552_284_8 * r;
+    let mut pb = PathBuilder::new();
+    pb.move_to(cx + r, cy);
+    pb.cubic_to(cx + r, cy + k, cx + k, cy + r, cx, cy + r);
+    pb.cubic_to(cx - k, cy + r, cx - r, cy + k, cx - r, cy);
+    pb.cubic_to(cx - r, cy - k, cx - k, cy - r, cx, cy - r);
+    pb.cubic_to(cx + k, cy - r, cx + r, cy - k, cx + r, cy);
+    pb.close();
+    pb.finish()
+}
+
+fn polygon_path(points: &[(f32, f32)]) -> Option<krilla::geom::Path> {
+    let mut pb = PathBuilder::new();
+    for (i, (x, y)) in points.iter().enumerate() {
+        if i == 0 {
+            pb.move_to(*x, *y);
+        } else {
+            pb.line_to(*x, *y);
+        }
+    }
+    pb.close();
+    pb.finish()
 }
 
 /// Running header (from the second page) and footer.

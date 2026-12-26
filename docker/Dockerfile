@@ -20,6 +20,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential pkg-config curl ca-certificates git file xz-utils unzip \
       cmake clang lld nasm python3 jq zip \
+      # pages des rapports PDF en images (./x.sh report-shots) :
+      poppler-utils \
       libssl-dev \
       libwebkit2gtk-4.1-dev libsoup-3.0-dev \
       libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf \

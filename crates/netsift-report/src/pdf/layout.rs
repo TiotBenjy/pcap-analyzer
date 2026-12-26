@@ -74,6 +74,15 @@ pub(crate) enum Op {
         color: Rgb,
         width: f32,
     },
+    /// Filled circle (marks of the charts).
+    Circle {
+        cx: f32,
+        cy: f32,
+        r: f32,
+        color: Rgb,
+    },
+    /// Filled polygon (marks of the charts).
+    Polygon { points: Vec<(f32, f32)>, color: Rgb },
     /// Internal link over a rectangle to an anchor of the document.
     Link {
         x: f32,

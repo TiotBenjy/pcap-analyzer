@@ -257,16 +257,26 @@ fn sample(lang: Lang) -> Document {
                     more: Some("10 of 120 shown.".to_owned()),
                 }),
             }),
-            Block::Chart(Chart::Series {
+            Block::Chart(Chart::TimeSeries {
                 title: "Traffic over time".to_owned(),
-                values: (0..120).map(|i| i * 10).collect(),
-                max_label: "1.2 KiB".to_owned(),
-                start_label: "2026-11-08 14:00:00".to_owned(),
-                end_label: "2026-11-08 16:00:00".to_owned(),
+                start_s: 1_794_146_400,
+                step_s: 60,
+                unit: crate::doc::Unit::Bytes,
+                series: vec![crate::doc::Series {
+                    label: "TLS".to_owned(),
+                    tone: crate::doc::Tone::Series(0),
+                    values: (0..120).map(|i| i * 10).collect(),
+                }],
             }),
             Block::Chart(Chart::Bars {
                 title: "Traffic by protocol".to_owned(),
-                rows: vec![("TLS".to_owned(), 100, "100 B (90.9%)".to_owned())],
+                rows: vec![crate::doc::BarRow {
+                    label: "TLS".to_owned(),
+                    value: 100,
+                    shown: "100 B (90.9%)".to_owned(),
+                    tone: crate::doc::Tone::Series(0),
+                }],
+                legend: Vec::new(),
             }),
             Block::List(vec!["Use TLS everywhere.".to_owned()]),
             Block::Warning("Secrets are printed in clear.".to_owned()),
@@ -367,7 +377,10 @@ mod hostile {
     use proptest::prelude::*;
 
     use super::super::render;
-    use crate::doc::{Block, CellKind, Chart, Column, Document, FindingBlock, Table};
+    use crate::doc::{
+        BarRow, Block, CellKind, Chart, Column, Document, EventRow, FindingBlock, Part, Series,
+        StackedRow, Table, Tone, Unit,
+    };
     use crate::model::Severity;
     use crate::options::Lang;
 
@@ -410,28 +423,118 @@ mod hostile {
             })
     }
 
+    fn tone() -> impl Strategy<Value = Tone> {
+        prop_oneof![
+            any::<u8>().prop_map(Tone::Series),
+            Just(Tone::Other),
+            Just(Tone::High),
+            Just(Tone::Medium),
+            Just(Tone::Low),
+        ]
+    }
+
+    fn bar_row() -> impl Strategy<Value = BarRow> {
+        (text(), any::<u64>(), text(), tone()).prop_map(|(label, value, shown, tone)| BarRow {
+            label,
+            value,
+            shown,
+            tone,
+        })
+    }
+
+    fn part() -> impl Strategy<Value = Part> {
+        (text(), tone()).prop_map(|(label, tone)| Part { label, tone })
+    }
+
     fn chart() -> impl Strategy<Value = Chart> {
         prop_oneof![
             (
                 text(),
-                proptest::collection::vec((text(), any::<u64>(), text()), 0..14)
+                proptest::collection::vec(bar_row(), 0..30),
+                proptest::collection::vec(part(), 0..12)
             )
-                .prop_map(|(title, rows)| Chart::Bars { title, rows }),
+                .prop_map(|(title, rows, legend)| Chart::Bars {
+                    title,
+                    rows,
+                    legend
+                }),
             (
                 text(),
-                proptest::collection::vec(any::<u64>(), 0..300),
-                text(),
-                text(),
-                text()
+                proptest::collection::vec(part(), 0..10),
+                proptest::collection::vec(
+                    (
+                        text(),
+                        proptest::collection::vec(any::<u64>(), 0..10),
+                        text()
+                    )
+                        .prop_map(|(label, values, shown)| StackedRow {
+                            label,
+                            values,
+                            shown
+                        }),
+                    0..30
+                )
             )
-                .prop_map(|(title, values, max_label, start_label, end_label)| {
-                    Chart::Series {
+                .prop_map(|(title, parts, rows)| Chart::StackedBars {
+                    title,
+                    parts,
+                    rows
+                }),
+            (text(), proptest::collection::vec(bar_row(), 0..12))
+                .prop_map(|(title, parts)| Chart::Share { title, parts }),
+            (
+                text(),
+                any::<i64>(),
+                any::<i64>(),
+                any::<bool>(),
+                proptest::collection::vec(
+                    (
+                        text(),
+                        tone(),
+                        proptest::collection::vec(any::<u64>(), 0..300)
+                    )
+                        .prop_map(|(label, tone, values)| Series {
+                            label,
+                            tone,
+                            values
+                        }),
+                    0..10
+                )
+            )
+                .prop_map(|(title, start_s, step_s, bytes, series)| {
+                    Chart::TimeSeries {
                         title,
-                        values,
-                        max_label,
-                        start_label,
-                        end_label,
+                        start_s,
+                        step_s,
+                        unit: if bytes { Unit::Bytes } else { Unit::Count },
+                        series,
                     }
+                }),
+            (
+                text(),
+                any::<i64>(),
+                any::<i64>(),
+                proptest::collection::vec(part(), 0..5),
+                proptest::collection::vec(
+                    (
+                        text(),
+                        tone(),
+                        proptest::collection::vec(any::<i64>(), 0..60)
+                    )
+                        .prop_map(|(label, tone, times_ns)| EventRow {
+                            label,
+                            tone,
+                            times_ns
+                        }),
+                    0..30
+                )
+            )
+                .prop_map(|(title, from_ns, to_ns, legend, rows)| Chart::Events {
+                    title,
+                    from_ns,
+                    to_ns,
+                    legend,
+                    rows
                 }),
         ]
     }

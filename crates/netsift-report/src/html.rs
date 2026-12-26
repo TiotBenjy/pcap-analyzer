@@ -8,15 +8,16 @@ use std::fmt::Write as _;
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
 
-use crate::doc::{Block, CellKind, Chart, Document, FindingBlock, Table};
+use crate::doc::{Block, CellKind, Document, FindingBlock, Table};
 use crate::model::Severity;
+use crate::options::Lang;
 
 /// Style sheet of every report (no `url()`, no `@import`, no web font: system fonts only).
 const CSS: &str = r#"
 :root{--fg:#18181b;--muted:#52525b;--faint:#71717a;--line:#e4e4e7;--bg:#fff;--subtle:#f4f4f5;--accent:#2563eb;--high:#dc2626;--medium:#d97706;--low:#52525b}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Liberation Sans","Noto Sans","DejaVu Sans",sans-serif}
 .page{max-width:1080px;margin:0 auto;padding:32px 24px 48px}
 h1,h2,h3,h4{line-height:1.25;margin:0}
 .doc-title{font-size:22px;font-weight:600}
@@ -49,7 +50,9 @@ th,td.nowrap{white-space:nowrap;overflow-wrap:normal}
 .empty,.more{color:var(--faint);font-size:12px;margin:4px 0 12px}
 figure{margin:12px 0}
 figcaption{font-size:13px;font-weight:600;margin-bottom:4px}
-svg.chart{display:block;max-width:100%;height:auto}
+svg.chart{display:block;width:100%;max-width:800px;height:auto;font-family:inherit}
+svg.chart.narrow{display:none;max-width:480px}
+@media (max-width:600px){svg.chart.wide{display:none}svg.chart.narrow{display:block}.page{padding:20px 16px 32px}}
 .finding{border:1px solid var(--line);border-left-width:4px;border-radius:8px;padding:10px 14px;margin:12px 0}
 .finding.high{border-left-color:var(--high)}
 .finding.medium{border-left-color:var(--medium)}
@@ -71,11 +74,11 @@ footer{margin-top:40px;padding-top:8px;border-top:1px solid var(--line);color:va
 @media print{
 body{font-size:9pt;line-height:1.4}
 p{margin:4px 0}
-li{margin:1px 0}
+li{margin:0}
 dl.meta{font-size:8.5pt}
 .doc-subtitle{margin-bottom:8px}
 figure{margin:6px 0}
-.finding.compact{padding:3px 10px;margin:4px 0}
+.finding.compact{padding:2px 10px;margin:3px 0}
 .finding.compact .finding-title{font-size:10pt}
 footer{margin-top:10px;padding-top:4px;font-size:8pt}
 .stats{grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;margin:6px 0}
@@ -88,7 +91,9 @@ h2.h1{font-size:13pt}
 .table-wrap{overflow:visible}
 table{font-size:8.5pt}
 thead{display:table-header-group}
-tr,.stat,.finding-head,figure{break-inside:avoid}
+tr,.stat,.finding-head,figure,svg.chart{break-inside:avoid}
+svg.chart.wide{display:block;width:100%;max-width:100%}
+svg.chart.narrow{display:none}
 h2.h1,h3.h2,h4.h3{break-after:avoid}
 .contents a{color:inherit}
 .warning{background:none}
@@ -167,7 +172,7 @@ pub fn render(doc: &Document) -> String {
             out.push_str("<section class=\"s1\">\n");
             open_section = true;
         }
-        block_html(&mut out, block);
+        block_html(&mut out, block, doc.lang);
     }
     if open_section {
         out.push_str("</section>\n");
@@ -180,7 +185,7 @@ pub fn render(doc: &Document) -> String {
     out
 }
 
-fn block_html(out: &mut String, block: &Block) {
+fn block_html(out: &mut String, block: &Block, lang: Lang) {
     match block {
         Block::Heading {
             level,
@@ -247,23 +252,11 @@ fn block_html(out: &mut String, block: &Block) {
         }
         Block::Table(t) => table_html(out, t),
         Block::Chart(c) => {
-            let (title, svg) = match c {
-                Chart::Bars { title, rows } => (title, crate::svg::bars(title, rows)),
-                Chart::Series {
-                    title,
-                    values,
-                    max_label,
-                    start_label,
-                    end_label,
-                } => (
-                    title,
-                    crate::svg::series(title, values, max_label, start_label, end_label),
-                ),
-            };
             let _ = writeln!(
                 out,
-                "<figure><figcaption>{}</figcaption>{svg}</figure>",
-                escape(title)
+                "<figure><figcaption>{}</figcaption>{}</figure>",
+                escape(c.title()),
+                crate::svg::chart(c, lang)
             );
         }
         Block::Finding(f) => finding_html(out, f),

@@ -8,11 +8,14 @@
 // and one function per section, as long as the section.
 #![allow(clippy::many_single_char_names, clippy::too_many_lines)]
 
-use crate::doc::{Block, Chart, Column, Document, FindingBlock, Table};
+use crate::doc::{
+    BarRow, Block, Chart, Column, Document, EventRow, FindingBlock, Part, Series, StackedRow,
+    Table, Tone, Unit,
+};
 use crate::i18n::{self, Strings, observed, strings};
 use crate::model::{
     Count, CredentialsData, Evidence, FactKey, Finding, HostsData, Indicators, ListKey, ModuleData,
-    Report, Sources, TrafficData,
+    Report, Severity, Sources, TrafficData,
 };
 use crate::options::{Lang, ReportKind, Section};
 use crate::text;
@@ -119,23 +122,178 @@ fn stats(r: &Report, s: &Strings) -> Block {
     ])
 }
 
-fn traffic_chart(t: &TrafficData, lang: Lang, s: &Strings) -> Block {
-    let max = t.bytes.iter().copied().max().unwrap_or(0);
-    let end = t.start_s.saturating_add(
-        t.step_s
-            .saturating_mul(i64::try_from(t.bytes.len()).unwrap_or(0)),
-    );
-    Block::Chart(Chart::Series {
-        title: format!(
-            "{} ({} / {})",
-            s.traffic_chart,
-            s.c_bytes,
-            text::duration(lang, t.step_s.saturating_mul(1_000_000_000))
-        ),
-        values: t.bytes.clone(),
-        max_label: text::bytes(lang, max),
-        start_label: text::timestamp(t.start_s.saturating_mul(1_000_000_000)),
-        end_label: text::timestamp(end.saturating_mul(1_000_000_000)),
+/// Identifier of a protocol label, the same in every table: `IBM-MQ`, `ibm_mq` -> `ibm_mq`.
+fn protocol_id(label: &str) -> String {
+    label.trim().to_ascii_lowercase().replace(['-', ' '], "_")
+}
+
+/// Display name of a protocol, as in the titles and the application (`IBM MQ`, `Telnet`).
+fn protocol_name(label: &str) -> String {
+    let id = protocol_id(label);
+    match id.as_str() {
+        "ibm_mq" => "IBM MQ".to_owned(),
+        "mqtt_sn" => "MQTT-SN".to_owned(),
+        "telnet" => "Telnet".to_owned(),
+        "kerberos" => "Kerberos".to_owned(),
+        "netbios" => "NetBIOS".to_owned(),
+        "mdns" => "mDNS".to_owned(),
+        "syslog" => "Syslog".to_owned(),
+        "wifi_mgmt" => "Wi-Fi".to_owned(),
+        "other_tcp" => "TCP".to_owned(),
+        "other_udp" => "UDP".to_owned(),
+        _ => id.replace('_', " ").to_uppercase(),
+    }
+}
+
+/// Hue of a protocol, the application's (`ui/src/charts/palette.ts`, `colorFor`): a family per
+/// group of protocols, others by the same hash over the seven hues; `None` for the rest.
+fn protocol_family(label: &str) -> Option<u8> {
+    let id = protocol_id(label);
+    let family = match id.as_str() {
+        "" | "other" | "unknown" => return None,
+        "http" | "llmnr" => 0,
+        "tls" | "quic" | "ssh" | "dtls" | "mdns" => 1,
+        "dns" => 2,
+        "smb" => 3,
+        "tcp" | "other_tcp" | "udp" | "other_udp" | "icmp" => 4,
+        "dhcp" | "snmp" | "wifi_mgmt" => 5,
+        "netbios" | "nbns" => 6,
+        other => {
+            // FNV-1a over the UTF-16 units, as in the application.
+            let mut h: u32 = 2_166_136_261;
+            for unit in other.encode_utf16() {
+                h ^= u32::from(unit);
+                h = h.wrapping_mul(16_777_619);
+            }
+            u8::try_from(h % 7).unwrap_or(0)
+        }
+    };
+    Some(family)
+}
+
+/// Colours of the protocols of a report, the same in every chart: each protocol of the report,
+/// in the order of their volume, takes the hue of its family (`protocol_family`, the application's
+/// colours) if no protocol before it has it, else the first hue still free; past seven protocols,
+/// its family's hue again (never a generated colour). The protocols with a fixed family are served
+/// first, so DNS stays amber and HTTP blue as in the application.
+struct Hues(Vec<(String, Tone)>);
+
+impl Hues {
+    fn of(r: &Report) -> Self {
+        let mut traffic: Vec<&str> = Vec::new();
+        if let Some(t) = &r.traffic {
+            traffic.extend(t.series.iter().map(|x| x.label.as_str()));
+            traffic.extend(t.protocols.iter().map(|c| c.label.as_str()));
+        }
+        let mut rest: Vec<&str> = Vec::new();
+        if let Some(h) = &r.hosts {
+            rest.extend(h.app_protocols.iter().map(|c| c.label.as_str()));
+        }
+        if let Some(c) = &r.credentials {
+            rest.extend(c.by_protocol.iter().map(|x| x.label.as_str()));
+        }
+        for m in &r.modules {
+            for list in m.lists.iter().filter(|x| x.key == ListKey::DocumentSources) {
+                rest.extend(list.rows.iter().map(|x| x.label.as_str()));
+            }
+        }
+        Self::from_labels(&[traffic, rest])
+    }
+
+    /// Colours of protocol labels in groups served in turn (the traffic charts, then the other
+    /// charts), each in the order of volume; within a group, the protocols with a family of their
+    /// own first.
+    fn from_labels(groups: &[Vec<&str>]) -> Self {
+        let mut ids: Vec<(usize, String)> = Vec::new();
+        for (g, labels) in groups.iter().enumerate() {
+            for id in labels.iter().map(|l| protocol_id(l)) {
+                if protocol_family(&id).is_some() && !ids.iter().any(|(_, x)| *x == id) {
+                    ids.push((g, id));
+                }
+            }
+        }
+        // Stable: the order of volume stays within each group and kind.
+        ids.sort_by_key(|(g, id)| (*g, !fixed_family(id)));
+        let mut used: Vec<u8> = Vec::new();
+        let mut tones = Vec::new();
+        for (_, id) in ids {
+            let Some(family) = protocol_family(&id) else {
+                continue;
+            };
+            let hue = if used.contains(&family) {
+                (0..7u8).find(|h| !used.contains(h)).unwrap_or(family)
+            } else {
+                family
+            };
+            if !used.contains(&hue) {
+                used.push(hue);
+            }
+            tones.push((id, Tone::Series(hue)));
+        }
+        Self(tones)
+    }
+
+    /// Tone of a protocol label: its colour in the report, the grey of the rest for `other` and
+    /// unknown protocols.
+    fn tone(&self, label: &str) -> Tone {
+        let id = protocol_id(label);
+        self.0.iter().find(|(x, _)| *x == id).map_or_else(
+            || protocol_family(&id).map_or(Tone::Other, Tone::Series),
+            |(_, tone)| *tone,
+        )
+    }
+}
+
+/// Whether a protocol has a family of its own in the application's palette (not a hashed hue).
+fn fixed_family(id: &str) -> bool {
+    matches!(
+        id,
+        "http"
+            | "llmnr"
+            | "tls"
+            | "quic"
+            | "ssh"
+            | "dtls"
+            | "mdns"
+            | "dns"
+            | "smb"
+            | "tcp"
+            | "other_tcp"
+            | "udp"
+            | "other_udp"
+            | "icmp"
+            | "dhcp"
+            | "snmp"
+            | "wifi_mgmt"
+            | "netbios"
+            | "nbns"
+    )
+}
+
+/// Bytes over time, stacked per protocol (the largest at the bottom), with rounded axes.
+fn traffic_chart(t: &TrafficData, hues: &Hues, s: &Strings) -> Block {
+    let series = if t.series.is_empty() {
+        vec![Series {
+            label: s.volume.to_owned(),
+            tone: Tone::Series(0),
+            values: t.bytes.clone(),
+        }]
+    } else {
+        t.series
+            .iter()
+            .map(|x| Series {
+                label: protocol_label(&x.label, s),
+                tone: hues.tone(&x.label),
+                values: x.bytes.clone(),
+            })
+            .collect()
+    };
+    Block::Chart(Chart::TimeSeries {
+        title: s.traffic_chart.to_owned(),
+        start_s: t.start_s,
+        step_s: t.step_s,
+        unit: Unit::Bytes,
+        series,
     })
 }
 
@@ -143,34 +301,154 @@ fn protocol_label(label: &str, s: &Strings) -> String {
     match label {
         "other" => s.other.to_owned(),
         "" => s.unknown.to_owned(),
-        l => l.to_uppercase().replace('_', "-"),
+        l => protocol_name(l),
     }
 }
 
-fn protocols_chart(t: &TrafficData, lang: Lang, s: &Strings) -> Option<Block> {
-    let total: u64 = t
-        .protocols
-        .iter()
-        .map(|c| c.value)
-        .fold(0, u64::saturating_add);
+fn sum(values: impl IntoIterator<Item = u64>) -> u64 {
+    values.into_iter().fold(0, u64::saturating_add)
+}
+
+/// Bytes per protocol, with their share (technical report).
+fn protocols_chart(t: &TrafficData, hues: &Hues, lang: Lang, s: &Strings) -> Option<Block> {
+    let total = sum(t.protocols.iter().map(|c| c.value));
     (total > 0).then(|| {
         Block::Chart(Chart::Bars {
             title: s.protocols_chart.to_owned(),
             rows: t
                 .protocols
                 .iter()
-                .map(|c| {
-                    (
-                        protocol_label(&c.label, s),
-                        c.value,
-                        format!(
-                            "{} ({})",
-                            text::bytes(lang, c.value),
-                            text::percent(lang, c.value, total)
-                        ),
-                    )
+                .map(|c| BarRow {
+                    label: protocol_label(&c.label, s),
+                    value: c.value,
+                    shown: format!(
+                        "{} ({})",
+                        text::bytes(lang, c.value),
+                        text::percent(lang, c.value, total)
+                    ),
+                    tone: hues.tone(&c.label),
                 })
                 .collect(),
+            legend: Vec::new(),
+        })
+    })
+}
+
+fn severity_tone(severity: Severity) -> Tone {
+    match severity {
+        Severity::High => Tone::High,
+        Severity::Medium => Tone::Medium,
+        Severity::Low => Tone::Low,
+    }
+}
+
+/// `Title (unit)`: the unit of the values of a chart, in lower case.
+fn titled(title: &str, unit: &str) -> String {
+    format!("{title} ({})", unit.to_lowercase())
+}
+
+/// Bars of counts, one per row, in the tone of each row (`tone_of` on the raw label: the hue of a
+/// protocol, the neutral grey of a ranking); `None` under two counts above zero (a single bar says
+/// nothing a table does not).
+fn count_chart(
+    lang: Lang,
+    s: &Strings,
+    title: String,
+    rows: &[Count],
+    label_of: impl Fn(&str) -> String,
+    tone_of: impl Fn(&str) -> Tone,
+) -> Option<Block> {
+    (rows.iter().filter(|c| c.value > 0).count() >= 2).then(|| {
+        Block::Chart(Chart::Bars {
+            title,
+            rows: rows
+                .iter()
+                .map(|c| BarRow {
+                    label: if c.label.is_empty() {
+                        s.unknown.to_owned()
+                    } else {
+                        label_of(&c.label)
+                    },
+                    value: c.value,
+                    shown: text::count(lang, c.value),
+                    tone: tone_of(&c.label),
+                })
+                .collect(),
+            legend: Vec::new(),
+        })
+    })
+}
+
+/// Share of the risks per severity, every severity in the legend with its count (summary).
+fn severity_chart(r: &Report, s: &Strings) -> Block {
+    let l = r.lang;
+    Block::Chart(Chart::Share {
+        title: s.findings_by_severity.to_owned(),
+        parts: [Severity::High, Severity::Medium, Severity::Low]
+            .into_iter()
+            .map(|sev| {
+                let n = r.findings.iter().filter(|f| f.severity == sev).count() as u64;
+                BarRow {
+                    label: i18n::severity(l, sev).to_owned(),
+                    value: n,
+                    shown: text::count(l, n),
+                    tone: severity_tone(sev),
+                }
+            })
+            .collect(),
+    })
+}
+
+fn severity_legend(lang: Lang, findings: &[Finding]) -> Vec<Part> {
+    [Severity::High, Severity::Medium, Severity::Low]
+        .into_iter()
+        .filter(|sev| findings.iter().any(|f| f.severity == *sev))
+        .map(|sev| Part {
+            label: i18n::severity(lang, sev).to_owned(),
+            tone: severity_tone(sev),
+        })
+        .collect()
+}
+
+/// Items of each finding, coloured by severity (technical report).
+fn findings_chart(r: &Report, s: &Strings) -> Block {
+    let l = r.lang;
+    Block::Chart(Chart::Bars {
+        title: s.items_per_finding.to_owned(),
+        rows: r
+            .findings
+            .iter()
+            .map(|f| BarRow {
+                label: i18n::rule(l, f.rule).0.to_owned(),
+                value: f.total,
+                shown: i18n::finding_total(l, f.rule, f.total),
+                tone: severity_tone(f.severity),
+            })
+            .collect(),
+        legend: severity_legend(l, &r.findings),
+    })
+}
+
+/// The instants of the proofs of each finding over the period of the report; `None` without a
+/// dated proof.
+fn evidence_chart(r: &Report, s: &Strings) -> Option<Block> {
+    let (from, to) = r.period.bounds()?;
+    let rows: Vec<EventRow> = r
+        .findings
+        .iter()
+        .map(|f| EventRow {
+            label: i18n::rule(r.lang, f.rule).0.to_owned(),
+            tone: severity_tone(f.severity),
+            times_ns: f.evidence.iter().filter_map(|e| e.ts_ns).collect(),
+        })
+        .collect();
+    rows.iter().any(|x| !x.times_ns.is_empty()).then(|| {
+        Block::Chart(Chart::Events {
+            title: s.evidence_timeline.to_owned(),
+            from_ns: from,
+            to_ns: to,
+            legend: severity_legend(r.lang, &r.findings),
+            rows,
         })
     })
 }
@@ -254,7 +532,7 @@ fn summary(r: &Report, s: &Strings, out: &mut Vec<Block>) {
     out.push(h(1, s.at_a_glance, Some("glance")));
     out.push(stats(r, s));
     if let Some(t) = &r.traffic {
-        out.push(traffic_chart(t, l, s));
+        out.push(traffic_chart(t, &Hues::of(r), s));
     }
 
     out.push(h(1, s.observed, Some("observed")));
@@ -303,6 +581,7 @@ fn summary(r: &Report, s: &Strings, out: &mut Vec<Block>) {
         out.push(Block::Paragraph(s.no_risk.to_owned()));
     } else {
         out.push(Block::Paragraph(s.risks_intro.to_owned()));
+        out.push(severity_chart(r, s));
         for f in &r.findings {
             out.push(Block::Finding(finding_block(r, f, false)));
         }
@@ -326,6 +605,7 @@ fn summary(r: &Report, s: &Strings, out: &mut Vec<Block>) {
 
 fn technical(r: &Report, s: &Strings, out: &mut Vec<Block>) {
     let l = r.lang;
+    let hues = Hues::of(r);
     let mut contents = vec![("glance".to_owned(), s.at_a_glance.to_owned())];
     contents.extend(
         r.sections
@@ -338,8 +618,8 @@ fn technical(r: &Report, s: &Strings, out: &mut Vec<Block>) {
     out.push(h(1, s.at_a_glance, Some("glance")));
     out.push(stats(r, s));
     if let Some(t) = &r.traffic {
-        out.push(traffic_chart(t, l, s));
-        if let Some(chart) = protocols_chart(t, l, s) {
+        out.push(traffic_chart(t, &hues, s));
+        if let Some(chart) = protocols_chart(t, &hues, l, s) {
             out.push(chart);
         }
     }
@@ -355,12 +635,12 @@ fn technical(r: &Report, s: &Strings, out: &mut Vec<Block>) {
             }
             Section::Traffic => {
                 if let Some(hosts) = &r.hosts {
-                    traffic(l, s, hosts, out);
+                    traffic(l, s, hosts, &hues, out);
                 }
             }
             Section::Web | Section::Files | Section::Messaging | Section::Local => {
                 for m in r.modules.iter().filter(|m| m.module.section() == *section) {
-                    module(l, s, m, out);
+                    module(l, s, m, &hues, out);
                 }
             }
             Section::Indicators => {
@@ -370,7 +650,7 @@ fn technical(r: &Report, s: &Strings, out: &mut Vec<Block>) {
             }
             Section::Credentials => {
                 if let Some(c) = &r.credentials {
-                    credentials(l, s, c, r.show_credentials, out);
+                    credentials(l, s, c, r.show_credentials, &hues, out);
                 }
             }
             Section::Appendix => appendix(l, s, out),
@@ -383,6 +663,12 @@ fn findings(r: &Report, s: &Strings, out: &mut Vec<Block>) {
     out.push(Block::Note(s.evidence_note.to_owned()));
     if r.findings.is_empty() {
         out.push(Block::Paragraph(s.no_risk.to_owned()));
+    } else {
+        out.push(findings_chart(r, s));
+        if let Some(chart) = evidence_chart(r, s) {
+            out.push(chart);
+            out.push(Block::Note(s.evidence_timeline_note.to_owned()));
+        }
     }
     for f in &r.findings {
         out.push(Block::Finding(finding_block(r, f, true)));
@@ -437,6 +723,23 @@ fn list_value_column(key: ListKey, label: &str) -> Column {
     }
 }
 
+/// Whether a top list of a protocol section is drawn as a chart instead of a table: short codes
+/// and names, whose chart writes every value (labels above the bars when long). Addresses, server
+/// names and user agents stay tables (texts to copy, extra columns).
+fn charted_list(key: ListKey) -> bool {
+    matches!(
+        key,
+        ListKey::DnsCodes
+            | ListKey::DnsNames
+            | ListKey::HttpStatus
+            | ListKey::TlsVersions
+            | ListKey::SmbDialects
+            | ListKey::SipMethods
+            | ListKey::DocumentFormats
+            | ListKey::DocumentSources
+    )
+}
+
 /// Value of a top list, translated where it is a code.
 fn list_label(lang: Lang, key: ListKey, value: &str) -> String {
     match (key, value) {
@@ -444,8 +747,17 @@ fn list_label(lang: Lang, key: ListKey, value: &str) -> String {
             i18n::metric(lang, crate::model::MetricKey::DnsUnanswered).to_owned()
         }
         // Protocol codes of the objects table (`http`, `ftp`, `smb`).
-        (ListKey::DocumentSources, v) => v.to_ascii_uppercase(),
+        (ListKey::DocumentSources, v) => protocol_name(v),
         _ => value.to_owned(),
+    }
+}
+
+/// Tone of a bar of a top list: the protocol's for the origins of the documents, the neutral grey
+/// of a ranking otherwise.
+fn list_tone(hues: &Hues, key: ListKey, value: &str) -> Tone {
+    match key {
+        ListKey::DocumentSources => hues.tone(value),
+        _ => Tone::Neutral,
     }
 }
 
@@ -589,8 +901,93 @@ fn sources(l: Lang, s: &Strings, src: &Sources, out: &mut Vec<Block>) {
     }));
 }
 
-fn traffic(l: Lang, s: &Strings, d: &HostsData, out: &mut Vec<Block>) {
+/// Hosts per address category, in the colours of the application (`ADDRESS_CATEGORIES`); the
+/// categories without a hue (unspecified, reserved, unknown) share the grey of the rest, folded
+/// into one part when there are several. Every part is named in the legend.
+fn categories_chart(l: Lang, s: &Strings, categories: &[Count]) -> Option<Block> {
+    let total = sum(categories.iter().map(|c| c.value));
+    if total == 0 {
+        return None;
+    }
+    let hue = |c: &str| match c {
+        "private" => Some(0),
+        "public" => Some(2),
+        "broadcast" => Some(4),
+        "multicast" => Some(1),
+        "link_local" => Some(6),
+        "loopback" => Some(5),
+        "cgnat" => Some(3),
+        _ => None,
+    };
+    let part = |label: String, value: u64, tone: Tone| BarRow {
+        label,
+        value,
+        shown: format!(
+            "{} ({})",
+            text::count(l, value),
+            text::percent(l, value, total)
+        ),
+        tone,
+    };
+    let mut parts: Vec<BarRow> = categories
+        .iter()
+        .filter(|c| c.value > 0)
+        .filter_map(|c| {
+            hue(&c.label).map(|h| part(i18n::category(l, &c.label), c.value, Tone::Series(h)))
+        })
+        .collect();
+    let rest: Vec<&Count> = categories
+        .iter()
+        .filter(|c| c.value > 0 && hue(&c.label).is_none())
+        .collect();
+    match rest.as_slice() {
+        [] => {}
+        [one] => parts.push(part(i18n::category(l, &one.label), one.value, Tone::Other)),
+        many => parts.push(part(
+            s.other.to_owned(),
+            sum(many.iter().map(|c| c.value)),
+            Tone::Other,
+        )),
+    }
+    Some(Block::Chart(Chart::Share {
+        title: titled(s.categories, s.c_hosts),
+        parts,
+    }))
+}
+
+fn traffic(l: Lang, s: &Strings, d: &HostsData, hues: &Hues, out: &mut Vec<Block>) {
     out.push(h(2, s.main_hosts, None));
+    if d.top_hosts
+        .iter()
+        .any(|x| x.bytes_sent > 0 || x.bytes_received > 0)
+    {
+        out.push(Block::Chart(Chart::StackedBars {
+            title: s.hosts_chart.to_owned(),
+            parts: vec![
+                // Blue and amber: far apart in grey too.
+                Part {
+                    label: s.c_sent.to_owned(),
+                    tone: Tone::Series(0),
+                },
+                Part {
+                    label: s.c_received.to_owned(),
+                    tone: Tone::Series(2),
+                },
+            ],
+            rows: d
+                .top_hosts
+                .iter()
+                .map(|x| StackedRow {
+                    label: match &x.name {
+                        Some(name) => format!("{} ({name})", x.ip),
+                        None => x.ip.clone(),
+                    },
+                    values: vec![x.bytes_sent, x.bytes_received],
+                    shown: text::bytes(l, x.bytes_sent.saturating_add(x.bytes_received)),
+                })
+                .collect(),
+        }));
+    }
     out.push(Block::Table(Table {
         caption: None,
         columns: vec![
@@ -618,24 +1015,45 @@ fn traffic(l: Lang, s: &Strings, d: &HostsData, out: &mut Vec<Block>) {
         empty: s.empty_table.to_owned(),
         more: None,
     }));
-    out.push(count_table(
+    if let Some(chart) = categories_chart(l, s, &d.categories) {
+        out.push(chart);
+    }
+    match count_chart(
         l,
         s,
-        s.categories,
-        (Column::text(s.c_category), s.c_hosts),
-        &d.categories,
-        |c| i18n::category(l, c),
-    ));
-    out.push(count_table(
-        l,
-        s,
-        s.countries,
-        (Column::text(s.c_country), s.c_hosts),
+        titled(s.countries, s.c_hosts),
         &d.countries,
         plain,
-    ));
+        |_| Tone::Neutral,
+    ) {
+        Some(chart) => out.push(chart),
+        None => out.push(count_table(
+            l,
+            s,
+            s.countries,
+            (Column::text(s.c_country), s.c_hosts),
+            &d.countries,
+            plain,
+        )),
+    }
 
     out.push(h(2, s.main_conversations, None));
+    if d.conversations.iter().any(|c| c.bytes > 0) {
+        out.push(Block::Chart(Chart::Bars {
+            title: s.conversations_chart.to_owned(),
+            rows: d
+                .conversations
+                .iter()
+                .map(|c| BarRow {
+                    label: format!("{} \u{2192} {}", c.client, c.server),
+                    value: c.bytes,
+                    shown: text::bytes(l, c.bytes),
+                    tone: Tone::Neutral,
+                })
+                .collect(),
+            legend: Vec::new(),
+        }));
+    }
     out.push(Block::Table(Table {
         caption: None,
         columns: vec![
@@ -696,14 +1114,41 @@ fn traffic(l: Lang, s: &Strings, d: &HostsData, out: &mut Vec<Block>) {
         empty: s.empty_table.to_owned(),
         more: None,
     }));
-    out.push(count_table(
+    if d.app_protocols.iter().any(|c| c.value > 0) {
+        out.push(Block::Chart(Chart::Bars {
+            title: titled(s.app_protocols, s.c_flows),
+            rows: d
+                .app_protocols
+                .iter()
+                .map(|c| BarRow {
+                    label: protocol_label(&c.label, s),
+                    value: c.value,
+                    shown: text::count(l, c.value),
+                    tone: hues.tone(&c.label),
+                })
+                .collect(),
+            legend: Vec::new(),
+        }));
+    } else {
+        out.push(count_table(
+            l,
+            s,
+            s.app_protocols,
+            (Column::text(s.c_protocol), s.c_flows),
+            &d.app_protocols,
+            |p| protocol_label(p, s),
+        ));
+    }
+    if let Some(chart) = count_chart(
         l,
         s,
-        s.app_protocols,
-        (Column::text(s.c_protocol), s.c_flows),
-        &d.app_protocols,
-        |p| protocol_label(p, s),
-    ));
+        titled(s.server_ports, s.c_flows),
+        &d.server_ports,
+        plain,
+        |_| Tone::Neutral,
+    ) {
+        out.push(chart);
+    }
 
     out.push(h(2, s.servers, None));
     out.push(Block::Table(Table {
@@ -719,7 +1164,7 @@ fn traffic(l: Lang, s: &Strings, d: &HostsData, out: &mut Vec<Block>) {
             .map(|x| {
                 vec![
                     // `ibm_mq` -> `IBM MQ`.
-                    x.role.replace('_', " ").to_uppercase(),
+                    protocol_name(&x.role),
                     x.ip.clone(),
                     x.name.clone().unwrap_or_default(),
                 ]
@@ -760,7 +1205,7 @@ fn traffic(l: Lang, s: &Strings, d: &HostsData, out: &mut Vec<Block>) {
     }));
 }
 
-fn module(l: Lang, s: &Strings, m: &ModuleData, out: &mut Vec<Block>) {
+fn module(l: Lang, s: &Strings, m: &ModuleData, hues: &Hues, out: &mut Vec<Block>) {
     out.push(h(2, i18n::module(l, m.module), None));
     if !m.analyzed {
         out.push(Block::Note(s.not_analyzed.to_owned()));
@@ -786,6 +1231,19 @@ fn module(l: Lang, s: &Strings, m: &ModuleData, out: &mut Vec<Block>) {
     for list in &m.lists {
         if !list.rows.is_empty() {
             let (value, count) = i18n::list_columns(l, list.key);
+            if charted_list(list.key)
+                && let Some(chart) = count_chart(
+                    l,
+                    s,
+                    titled(i18n::list(l, list.key), count),
+                    &list.rows,
+                    |x| list_label(l, list.key, x),
+                    |x| list_tone(hues, list.key, x),
+                )
+            {
+                out.push(chart);
+                continue;
+            }
             out.push(count_table(
                 l,
                 s,
@@ -893,7 +1351,14 @@ fn indicators(l: Lang, s: &Strings, i: &Indicators, out: &mut Vec<Block>) {
     }));
 }
 
-fn credentials(l: Lang, s: &Strings, c: &CredentialsData, shown: bool, out: &mut Vec<Block>) {
+fn credentials(
+    l: Lang,
+    s: &Strings,
+    c: &CredentialsData,
+    shown: bool,
+    hues: &Hues,
+    out: &mut Vec<Block>,
+) {
     if shown {
         out.push(Block::Warning(s.credentials_shown.to_owned()));
     } else {
@@ -913,14 +1378,24 @@ fn credentials(l: Lang, s: &Strings, c: &CredentialsData, shown: bool, out: &mut
             text::count(l, c.recoverable),
         ),
     ]));
-    out.push(count_table(
+    match count_chart(
         l,
         s,
-        s.c_protocol,
-        (Column::text(s.c_protocol), s.c_credentials),
+        s.credentials_by_protocol.to_owned(),
         &c.by_protocol,
-        str::to_uppercase,
-    ));
+        protocol_name,
+        |p| hues.tone(p),
+    ) {
+        Some(chart) => out.push(chart),
+        None => out.push(count_table(
+            l,
+            s,
+            s.c_protocol,
+            (Column::text(s.c_protocol), s.c_credentials),
+            &c.by_protocol,
+            protocol_name,
+        )),
+    }
     out.push(Block::Table(Table {
         caption: None,
         columns: vec![
@@ -946,7 +1421,7 @@ fn credentials(l: Lang, s: &Strings, c: &CredentialsData, shown: bool, out: &mut
                     (None, false) => s.secret_none.to_owned(),
                 };
                 vec![
-                    x.protocol.to_uppercase(),
+                    protocol_name(&x.protocol),
                     i18n::credential_kind(l, &x.kind),
                     i18n::secret_state(l, &x.state),
                     x.client.clone().unwrap_or_default(),
@@ -1027,18 +1502,71 @@ fn sanitize(doc: &mut Document) {
                 }
             }
             Block::Table(t) => sanitize_table(t),
-            Block::Chart(Chart::Bars { title, rows }) => {
-                v(title);
-                for (a, _, b) in rows {
-                    v(a);
-                    v(b);
-                }
-            }
-            Block::Chart(Chart::Series { title, .. }) => v(title),
+            Block::Chart(c) => sanitize_chart(c),
             Block::Finding(f) => {
                 if let Some(t) = &mut f.evidence {
                     sanitize_table(t);
                 }
+            }
+        }
+    }
+}
+
+fn sanitize_chart(c: &mut Chart) {
+    let v = |x: &mut String| {
+        let max = x.chars().count().max(crate::model::MAX_TEXT + 1);
+        *x = text::visible_within(x, max);
+    };
+    match c {
+        Chart::Bars {
+            title,
+            rows,
+            legend,
+        } => {
+            v(title);
+            for r in rows {
+                v(&mut r.label);
+                v(&mut r.shown);
+            }
+            for p in legend.iter_mut() {
+                v(&mut p.label);
+            }
+        }
+        Chart::StackedBars { title, parts, rows } => {
+            v(title);
+            for p in parts.iter_mut() {
+                v(&mut p.label);
+            }
+            for r in rows {
+                v(&mut r.label);
+                v(&mut r.shown);
+            }
+        }
+        Chart::Share { title, parts } => {
+            v(title);
+            for r in parts {
+                v(&mut r.label);
+                v(&mut r.shown);
+            }
+        }
+        Chart::TimeSeries { title, series, .. } => {
+            v(title);
+            for x in series.iter_mut() {
+                v(&mut x.label);
+            }
+        }
+        Chart::Events {
+            title,
+            legend,
+            rows,
+            ..
+        } => {
+            v(title);
+            for p in legend.iter_mut() {
+                v(&mut p.label);
+            }
+            for x in rows.iter_mut() {
+                v(&mut x.label);
             }
         }
     }
@@ -1054,5 +1582,96 @@ fn sanitize_table(t: &mut Table) {
     }
     if let Some(c) = &mut t.caption {
         v(c);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protocols_keep_the_application_colours_and_stay_apart() {
+        // FTP hashes to amber like DNS: DNS, with a family of its own, keeps it; FTP takes the
+        // first free hue. UDP shares the family of TCP and comes once all hues are taken: it gets
+        // its family's again.
+        let hues = Hues::from_labels(&[
+            vec!["http", "smb", "tcp", "tls", "ftp", "dns", "IBM-MQ"],
+            vec!["udp", "snmp"],
+        ]);
+        assert_eq!(hues.tone("HTTP"), Tone::Series(0));
+        assert_eq!(hues.tone("dns"), Tone::Series(2));
+        assert_eq!(hues.tone("smb"), Tone::Series(3));
+        assert_eq!(hues.tone("tcp"), Tone::Series(4));
+        let distinct: Vec<Tone> = ["http", "smb", "tcp", "tls", "ftp", "dns", "ibm_mq"]
+            .iter()
+            .map(|p| hues.tone(p))
+            .collect();
+        for (i, a) in distinct.iter().enumerate() {
+            assert!(distinct.iter().skip(i + 1).all(|b| b != a), "{distinct:?}");
+        }
+        // The same label written two ways is one protocol; the rest is grey.
+        assert_eq!(hues.tone("IBM-MQ"), hues.tone("ibm_mq"));
+        assert_eq!(hues.tone("other"), Tone::Other);
+        assert_eq!(hues.tone(""), Tone::Other);
+        // The protocols of the traffic charts are served first: SNMP, seen only in another chart,
+        // takes no hue from them (all seven are taken: its family's again).
+        assert_eq!(hues.tone("ftp"), Tone::Series(5), "first free hue, lime");
+        assert_eq!(hues.tone("snmp"), Tone::Series(5));
+        assert_eq!(hues.tone("udp"), Tone::Series(4));
+        // A protocol outside the report takes its family's hue, as in the application.
+        assert_eq!(hues.tone("netbios"), Tone::Series(6));
+    }
+
+    #[test]
+    fn protocols_read_with_their_display_names() {
+        assert_eq!(protocol_name("IBM-MQ"), "IBM MQ");
+        assert_eq!(protocol_name("ibm_mq"), "IBM MQ");
+        assert_eq!(protocol_name("TELNET"), "Telnet");
+        assert_eq!(protocol_name("mqtt_sn"), "MQTT-SN");
+        assert_eq!(protocol_name("ftp"), "FTP");
+    }
+
+    #[test]
+    fn address_categories_take_the_application_colours_and_fold_the_greys() {
+        let s = strings(Lang::Fr);
+        let rows = [
+            Count::new("private", 49),
+            Count::new("reserved", 21),
+            Count::new("public", 5),
+            Count::new("unspecified", 2),
+            Count::new("", 1),
+            Count::new("multicast", 5),
+            Count::new("link_local", 5),
+            Count::new("broadcast", 1),
+            Count::new("loopback", 1),
+            Count::new("cgnat", 1),
+        ];
+        let Some(Block::Chart(Chart::Share { parts, .. })) = categories_chart(Lang::Fr, s, &rows)
+        else {
+            panic!("a share");
+        };
+        let tones: Vec<Tone> = parts.iter().map(|p| p.tone).collect();
+        assert_eq!(parts.len(), 8, "seven hues and the rest: {tones:?}");
+        assert_eq!(
+            parts.first().map(|p| p.tone),
+            Some(Tone::Series(0)),
+            "private"
+        );
+        let last = parts.last().unwrap();
+        assert_eq!(
+            (last.label.as_str(), last.value, last.tone),
+            (s.other, 24, Tone::Other)
+        );
+        for (i, a) in tones.iter().enumerate() {
+            assert!(tones.iter().skip(i + 1).all(|b| b != a), "{tones:?}");
+        }
+        // One grey category keeps its name.
+        let one = [Count::new("private", 3), Count::new("reserved", 2)];
+        let Some(Block::Chart(Chart::Share { parts, .. })) =
+            categories_chart(Lang::En, strings(Lang::En), &one)
+        else {
+            panic!("a share");
+        };
+        assert_eq!(parts.get(1).map(|p| p.label.as_str()), Some("Reserved"));
     }
 }

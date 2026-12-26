@@ -9,6 +9,7 @@ const PORT = Number(process.env.NETSIFT_PREVIEW_PORT ?? 4173);
 // missing system libraries in the cache volume, then exports its launcher path. In CI, WebKit is
 // installed at the default location by `playwright install --with-deps webkit`.
 const WEBKIT_EXECUTABLE = process.env.NETSIFT_WEBKIT_EXECUTABLE;
+const REPORTS = (process.env.NETSIFT_REPORTS_DIR ?? '') !== '';
 
 export default defineConfig({
   outputDir: 'test-results',
@@ -28,6 +29,8 @@ export default defineConfig({
     // Overview display time on the benchmark session (`./x.sh bench ui`, docs/PERFORMANCE.md).
     { name: 'perf', testDir: 'tests/perf' },
     { name: 'desktop-chromium', testDir: 'tests/desktop' },
+    // HTML reports opened from their files (`./x.sh report-shots`): no server needed.
+    { name: 'reports', testDir: 'tests/reports' },
     {
       name: 'desktop-webkit',
       testDir: 'tests/desktop',
@@ -38,12 +41,17 @@ export default defineConfig({
       },
     },
   ],
-  webServer: {
-    command: `npm run preview -- --host 127.0.0.1 --port ${PORT} --strictPort`,
-    url: `http://127.0.0.1:${PORT}`,
-    reuseExistingServer: false,
-    timeout: 60_000,
-    stdout: 'ignore',
-    stderr: 'pipe',
-  },
+  // The report review opens files: the preview server (and the UI build it serves) is not needed.
+  ...(REPORTS
+    ? {}
+    : {
+        webServer: {
+          command: `npm run preview -- --host 127.0.0.1 --port ${PORT} --strictPort`,
+          url: `http://127.0.0.1:${PORT}`,
+          reuseExistingServer: false,
+          timeout: 60_000,
+          stdout: 'ignore',
+          stderr: 'pipe',
+        },
+      }),
 });

@@ -529,9 +529,23 @@ type FragKey = (IpAddr, IpAddr, u32);
 /// A packet read for a flow export, in read order.
 struct Queued {
     packet: RawPacket,
-    /// A fragment held until its first fragment says whether it belongs to the flow: its
-    /// datagram, and whether it is the last fragment.
-    held: Option<(FragKey, bool)>,
+    /// A fragment held until its first fragment says whether it belongs to the flow: its group
+    /// in [`FlowFilter::groups`].
+    held: Option<u64>,
+}
+
+/// The fragments of one datagram held in a flow export's queue.
+struct Group {
+    key: FragKey,
+    /// Its packets still in the queue.
+    left: usize,
+    /// Bytes of those packets while not settled.
+    bytes: usize,
+    /// The last fragment is among them.
+    last: bool,
+    /// Settled: kept (`true`) or dropped. Its packets are kept or dropped when they reach the
+    /// front of the queue, so that settling a datagram never walks the queue.
+    keep: Option<bool>,
 }
 
 /// What [`FlowFilter::classify`] says of a packet.
@@ -556,11 +570,15 @@ struct FlowFilter {
     /// Fragmented datagrams whose first fragment matched: (source, destination, id).
     fragments: HashSet<FragKey>,
     queue: VecDeque<Queued>,
-    /// Fragments held in `queue` by datagram, and their bytes.
-    held: HashMap<FragKey, usize>,
+    /// Group of the fragments of each datagram held in `queue` and not settled yet.
+    held: HashMap<FragKey, u64>,
+    /// Groups with packets in `queue`, settled or not.
+    groups: HashMap<u64, Group>,
+    next_group: u64,
+    /// Packets and bytes of the groups not settled.
     held_packets: usize,
     held_bytes: usize,
-    /// Cost of everything in `queue` (see [`MAX_QUEUE_BYTES`]).
+    /// Cost of everything in `queue`, settled groups included (see [`MAX_QUEUE_BYTES`]).
     queue_bytes: usize,
 }
 
@@ -571,16 +589,32 @@ fn queued_cost(packet: &RawPacket) -> usize {
 
 impl FlowFilter {
     fn new(flow: &FlowRow, strict_start: bool) -> Self {
+        Self::for_tuple(
+            flow.transport,
+            ((flow.src_ip, flow.src_port), (flow.dst_ip, flow.dst_port)),
+            (flow.first_ts, flow.last_ts),
+            strict_start,
+        )
+    }
+
+    fn for_tuple(
+        proto: u8,
+        (a, b): ((IpAddr, u16), (IpAddr, u16)),
+        (first_ts, last_ts): (i64, i64),
+        strict_start: bool,
+    ) -> Self {
         Self {
-            proto: flow.transport,
-            a: (flow.src_ip, flow.src_port),
-            b: (flow.dst_ip, flow.dst_port),
-            first_ts: flow.first_ts,
-            last_ts: flow.last_ts,
+            proto,
+            a,
+            b,
+            first_ts,
+            last_ts,
             strict_start,
             fragments: HashSet::new(),
             queue: VecDeque::new(),
             held: HashMap::new(),
+            groups: HashMap::new(),
+            next_group: 0,
             held_packets: 0,
             held_bytes: 0,
             queue_bytes: 0,
@@ -606,18 +640,36 @@ impl FlowFilter {
                 self.relieve();
             }
             Verdict::Hold(key, last) => {
+                let len = packet.data.len();
                 if self.held_packets >= MAX_HELD_PACKETS
-                    || self.held_bytes.saturating_add(packet.data.len()) > MAX_HELD_BYTES
+                    || self.held_bytes.saturating_add(len) > MAX_HELD_BYTES
                 {
                     return;
                 }
                 self.held_packets += 1;
-                self.held_bytes = self.held_bytes.saturating_add(packet.data.len());
+                self.held_bytes = self.held_bytes.saturating_add(len);
                 self.queue_bytes = self.queue_bytes.saturating_add(queued_cost(&packet));
-                *self.held.entry(key).or_default() += 1;
+                let id = if let Some(&id) = self.held.get(&key) {
+                    id
+                } else {
+                    let id = self.next_group;
+                    self.next_group = self.next_group.wrapping_add(1);
+                    self.held.insert(key, id);
+                    id
+                };
+                let group = self.groups.entry(id).or_insert(Group {
+                    key,
+                    left: 0,
+                    bytes: 0,
+                    last: false,
+                    keep: None,
+                });
+                group.left += 1;
+                group.bytes = group.bytes.saturating_add(len);
+                group.last |= last;
                 self.queue.push_back(Queued {
                     packet,
-                    held: Some((key, last)),
+                    held: Some(id),
                 });
             }
         }
@@ -627,28 +679,71 @@ impl FlowFilter {
     /// fragment never matched) so that the packets behind them can be written.
     fn relieve(&mut self) {
         while self.queue_bytes > MAX_QUEUE_BYTES {
-            let Some(Queued {
-                held: Some((key, _)),
-                ..
-            }) = self.queue.front()
-            else {
+            let Some(key) = self.settle_front() else {
                 return;
             };
-            let key = *key;
             if !self.unhold(key, false) {
                 self.pop();
             }
         }
     }
 
+    /// Applies the outcome of the settled groups at the front of the queue: their packets become
+    /// ordinary packets (kept) or leave the queue (dropped). Returns the datagram of the front
+    /// packet when it is held and not settled.
+    fn settle_front(&mut self) -> Option<FragKey> {
+        loop {
+            let front = self.queue.front_mut()?;
+            let id = front.held?;
+            let Some(group) = self.groups.get_mut(&id) else {
+                front.held = None; // never happens: kept rather than lost
+                return None;
+            };
+            let Some(keep) = group.keep else {
+                return Some(group.key);
+            };
+            group.left = group.left.saturating_sub(1);
+            if group.left == 0 {
+                self.groups.remove(&id);
+            }
+            if keep {
+                front.held = None;
+                return None;
+            }
+            if let Some(q) = self.queue.pop_front() {
+                self.queue_bytes = self.queue_bytes.saturating_sub(queued_cost(&q.packet));
+            }
+        }
+    }
+
+    /// Removes the front packet, whatever it is.
     fn pop(&mut self) -> Option<Queued> {
         let q = self.queue.pop_front()?;
         self.queue_bytes = self.queue_bytes.saturating_sub(queued_cost(&q.packet));
+        if let Some(id) = q.held
+            && let Some(group) = self.groups.get_mut(&id)
+        {
+            group.left = group.left.saturating_sub(1);
+            if group.keep.is_none() {
+                let len = q.packet.data.len();
+                group.bytes = group.bytes.saturating_sub(len);
+                self.held_packets = self.held_packets.saturating_sub(1);
+                self.held_bytes = self.held_bytes.saturating_sub(len);
+            }
+            if group.left == 0 {
+                let key = group.key;
+                self.groups.remove(&id);
+                if self.held.get(&key) == Some(&id) {
+                    self.held.remove(&key);
+                }
+            }
+        }
         Some(q)
     }
 
     /// The next packet to write, in read order, if no held fragment is before it.
     fn ready(&mut self) -> Option<RawPacket> {
+        self.settle_front();
         if self.queue.front().is_some_and(|q| q.held.is_none()) {
             self.pop().map(|q| q.packet)
         } else {
@@ -658,7 +753,11 @@ impl FlowFilter {
 
     /// End of the read: the fragments still held are not the flow's.
     fn finish(&mut self) {
-        self.queue.retain(|q| q.held.is_none());
+        let groups = std::mem::take(&mut self.groups);
+        self.queue.retain_mut(|q| match q.held.take() {
+            None => true,
+            Some(id) => groups.get(&id).is_some_and(|g| g.keep == Some(true)),
+        });
         self.queue_bytes = self.queue.iter().map(|q| queued_cost(&q.packet)).sum();
         self.held.clear();
         self.held_packets = 0;
@@ -668,47 +767,35 @@ impl FlowFilter {
     /// Drops the held fragments at the front older than the reassembly timeout of the flow
     /// table: their datagram can no longer be completed.
     fn expire(&mut self, now: i64) {
-        while let Some(Queued {
-            packet,
-            held: Some((key, _)),
-        }) = self.queue.front()
-        {
-            if packet.ts_ns.saturating_add(FRAGMENT_SLACK_NS) >= now {
+        while let Some(key) = self.settle_front() {
+            let old = self
+                .queue
+                .front()
+                .is_some_and(|q| q.packet.ts_ns.saturating_add(FRAGMENT_SLACK_NS) < now);
+            if !old {
                 break;
             }
-            let key = *key;
             if !self.unhold(key, false) {
                 self.pop();
             }
         }
     }
 
-    /// Settles the held fragments of `key`: kept (their first fragment matched) or dropped.
-    /// False when none was held.
+    /// Settles the held fragments of `key`: kept (their first fragment matched) or dropped,
+    /// once they reach the front of the queue ([`Self::settle_front`]). False when none was
+    /// held.
     fn unhold(&mut self, key: FragKey, keep: bool) -> bool {
-        if self.held.remove(&key).is_none() {
+        let Some(id) = self.held.remove(&key) else {
             return false;
-        }
-        let mut completed = false;
-        let (mut packets, mut bytes, mut dropped) = (0usize, 0usize, 0usize);
-        self.queue.retain_mut(|q| match q.held {
-            Some((k, last)) if k == key => {
-                packets += 1;
-                bytes = bytes.saturating_add(q.packet.data.len());
-                if !keep {
-                    dropped = dropped.saturating_add(queued_cost(&q.packet));
-                }
-                completed |= last;
-                q.held = None;
-                keep
+        };
+        if let Some(group) = self.groups.get_mut(&id) {
+            group.keep = Some(keep);
+            self.held_packets = self.held_packets.saturating_sub(group.left);
+            self.held_bytes = self.held_bytes.saturating_sub(group.bytes);
+            group.bytes = 0;
+            if keep && group.last {
+                self.fragments.remove(&key);
             }
-            _ => true,
-        });
-        self.held_packets = self.held_packets.saturating_sub(packets);
-        self.held_bytes = self.held_bytes.saturating_sub(bytes);
-        self.queue_bytes = self.queue_bytes.saturating_sub(dropped);
-        if keep && completed {
-            self.fragments.remove(&key);
         }
         true
     }
@@ -904,20 +991,12 @@ mod tests {
             snaplen: 0,
             data: data.to_vec().into(),
         };
-        let mut filter = FlowFilter {
-            proto: 17,
-            a: (ws.ip, 6100),
-            b: (srv.ip, 7100),
-            first_ts: 0,
-            last_ts: i64::MAX / 2,
-            strict_start: false,
-            fragments: HashSet::new(),
-            queue: VecDeque::new(),
-            held: HashMap::new(),
-            held_packets: 0,
-            held_bytes: 0,
-            queue_bytes: 0,
-        };
+        let mut filter = FlowFilter::for_tuple(
+            17,
+            ((ws.ip, 6100), (srv.ip, 7100)),
+            (0, i64::MAX / 2),
+            false,
+        );
         filter.offer(raw(0, &tail));
         let packet = craft::udp_frame(&ws, &srv, 6100, 7100, &[2u8; 1400]);
         let (mut written, mut peak) = (0usize, 0usize);
@@ -939,6 +1018,78 @@ mod tests {
             "{peak}"
         );
         assert_eq!((filter.queue_bytes, filter.held_packets), (0, 0));
+    }
+
+    /// Datagrams settled behind a held fragment, kept or dropped in turn: each is settled without
+    /// walking the queue, and the packets still come out in read order, the dropped ones left
+    /// out.
+    #[test]
+    fn datagrams_settled_behind_a_held_fragment_keep_the_read_order() {
+        use netsift_fixtures::craft::{self, FragSpec};
+        use netsift_fixtures::scenarios::hosts;
+        let (ws, srv) = (hosts::workstation(), hosts::tls_server());
+        let frags = |sport: u16, id: u32| {
+            let whole = craft::udp_frame(&ws, &srv, sport, 7100, &[1u8; 300]);
+            let payload = craft::ip_payload(&whole).unwrap().to_vec();
+            craft::fragment_frames(&whole, id, &FragSpec::even(&payload, 128))
+        };
+        let raw = |i: usize, data: &[u8]| RawPacket {
+            ts_ns: i64::try_from(i).unwrap(),
+            chunk_id: 0,
+            offset: 0,
+            linktype: 1,
+            orig_len: u32::try_from(data.len()).unwrap(),
+            snaplen: 0,
+            data: data.to_vec().into(),
+        };
+        let mut filter = FlowFilter::for_tuple(
+            17,
+            ((ws.ip, 6100), (srv.ip, 7100)),
+            (0, i64::MAX / 2),
+            false,
+        );
+        let front = frags(6100, 1);
+        let (mut read, mut expected) = (Vec::new(), Vec::new());
+        read.extend(front[1..].iter().cloned());
+        expected.extend(front[1..].iter().cloned());
+        for i in 0..2_000u32 {
+            let mine = i % 2 == 0;
+            let f = frags(if mine { 6100 } else { 6101 }, 100 + i);
+            let between = craft::udp_frame(&srv, &ws, 7100, 6100, &i.to_be_bytes());
+            read.extend(f[1..].iter().cloned());
+            read.push(between.clone());
+            read.push(f[0].clone());
+            if mine {
+                expected.extend(f[1..].iter().cloned());
+            }
+            expected.push(between);
+            if mine {
+                expected.push(f[0].clone());
+            }
+        }
+        read.push(front[0].clone());
+        expected.push(front[0].clone());
+        let mut written = Vec::new();
+        for (i, data) in read.iter().enumerate() {
+            filter.offer(raw(i, data));
+            while let Some(p) = filter.ready() {
+                written.push(p.data.to_vec());
+            }
+            if i + 1 < read.len() {
+                assert_eq!(written.len(), 0);
+            }
+        }
+        assert!(written == expected, "{} written", written.len());
+        assert_eq!(
+            (
+                filter.queue.len(),
+                filter.queue_bytes,
+                filter.held_packets,
+                filter.held_bytes
+            ),
+            (0, 0, 0, 0)
+        );
+        assert!(filter.held.is_empty() && filter.groups.is_empty());
     }
 
     /// pcapng (little endian, Ethernet) whose packets carry `options` bytes of options each.
@@ -1002,20 +1153,12 @@ mod tests {
         let options = 64 * 1024;
         let file = pcapng_with_options(&frames, options);
         let mut source = netsift_capture::reader::from_reader(io::Cursor::new(file)).unwrap();
-        let mut filter = FlowFilter {
-            proto: 17,
-            a: (ws.ip, 6100),
-            b: (srv.ip, 7100),
-            first_ts: 0,
-            last_ts: i64::MAX / 2,
-            strict_start: false,
-            fragments: HashSet::new(),
-            queue: VecDeque::new(),
-            held: HashMap::new(),
-            held_packets: 0,
-            held_bytes: 0,
-            queue_bytes: 0,
-        };
+        let mut filter = FlowFilter::for_tuple(
+            17,
+            ((ws.ip, 6100), (srv.ip, 7100)),
+            (0, i64::MAX / 2),
+            false,
+        );
         while let Some(p) = source.next_packet().unwrap() {
             filter.offer(p);
             assert!(filter.ready().is_none());

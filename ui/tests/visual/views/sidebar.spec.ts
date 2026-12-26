@@ -27,7 +27,7 @@ defineShots({
       if (width < 1024) await page.getByRole('button', { name: D.nav.openMenu }).click();
       const nav = page.getByRole('navigation', { name: D.app.name }).last();
       await expect(nav.getByRole('link', { name: D.nav.items.dns })).toContainText(/1[,\u202f\u00a0 ]?234[,\u202f\u00a0 ]?567/);
-      await expect(nav.getByRole('link', { name: D.nav.items.http })).toContainText('0');
+      await expect(nav.getByRole('link', { name: D.nav.items.http, exact: true })).toContainText('0');
     },
   },
 });

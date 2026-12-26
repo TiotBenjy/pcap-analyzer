@@ -41,7 +41,7 @@ export async function mockUnreadableList(page: Page): Promise<void> {
 }
 
 /** The statistics of a session view say its tables were added after the import. */
-export async function mockNotAnalyzed(page: Page, stats: 'connections' | 'open-ports'): Promise<void> {
+export async function mockNotAnalyzed(page: Page, stats: 'connections' | 'credentials' | 'open-ports'): Promise<void> {
   await page.route(
     (url) => url.pathname.endsWith(`/${stats}/stats`),
     async (route) => {

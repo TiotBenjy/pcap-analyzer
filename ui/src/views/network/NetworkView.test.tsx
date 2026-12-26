@@ -120,6 +120,7 @@ function detail(): NetworkNodeDetail {
     open_ports: [{ port: 443, transport: 'tcp', service: 'https' }],
     neighbors: [{ endpoint: ep('192.168.1.1', 'private', ['server.lan']), bytes_sent: 1_000, bytes_received: 5_000, protocols: ['tls'] }],
     roles: ['http', 'smb'],
+    roles_analyzed: true,
   };
 }
 
@@ -223,6 +224,17 @@ describe('Network view', () => {
     await user.clear(screen.getByRole('searchbox'));
     await user.type(screen.getByRole('searchbox'), 'nothing here');
     expect(await screen.findByText('No node matches the search')).toBeInTheDocument();
+  });
+
+  it('says when the server roles of a host were not analyzed', async () => {
+    vi.mocked(networkApi.getNetworkNode).mockResolvedValue({ ...detail(), roles: [], roles_analyzed: false });
+    const user = setupUser();
+    renderApp(`/sessions/${ID}/network`);
+    await screen.findByRole('list', { name: 'Links ranked by bytes' });
+    await user.type(screen.getByRole('searchbox'), '81.2.3');
+    const panel = screen.getByRole('complementary', { name: 'Node details' });
+    expect(await within(panel).findByText('Server roles not analyzed')).toBeInTheDocument();
+    expect(within(panel).queryByText('HTTP server')).toBeNull();
   });
 
   it('expands a country cluster from its detail', async () => {

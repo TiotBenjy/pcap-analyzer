@@ -31,7 +31,8 @@ version/suite/SNI/serveur), `/tls/sessions/{id}`, `/tls/certificates` (+ téléc
 2. Heatmap « Version x Suite » (remplace le nuage de bulles de la référence).
 3. Barre de filtres : version, suite, SNI/serveur (recherche), « faibles uniquement », « certificats problématiques ».
 4. Tableau des sessions : client `Endpoint`, serveur `Endpoint` + SNI, version (badge), suite, ALPN, JA3/JA4 (mono,
-   copiable), certificat (CN + badge expiré/auto-signé). Ligne dépliée : onglets Aperçu, Client Hello,
+   copiable), certificat (CN + badge expiré/auto-signé). Sous 1 800 px, client, ALPN et JA3 ne sont que dans le
+   détail : leur place va au SNI et au nom du certificat (P7.7). Ligne dépliée : onglets Aperçu, Client Hello,
    Server Hello, Certificats (n) — chaîne affichée en liste avec champs clés et boutons DER/PEM.
 5. Onglet secondaire « Certificats » : liste unique dédupliquée par SHA-256 avec nombre de sessions.
 

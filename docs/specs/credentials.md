@@ -40,7 +40,10 @@ NetSift ne réalise aucune récupération.
 
 ## Traitement des secrets (règles strictes)
 
-- Tout secret est **masqué par défaut** dans l'UI (`SecretValue` : points, bouton Révéler, bouton Copier).
+- Tout secret est **masqué par défaut** dans l'UI (`SecretValue` : mention « Masqué (n caractères) », bouton
+  Révéler, bouton Copier). Décision P7.7 : la longueur reste affichée plutôt que des points de longueur fixe ; elle
+  sert au tri (secret vide, très court, longueur d'un mot de passe par défaut ou d'un jeton) sans rien montrer du
+  contenu, et la valeur elle-même n'est jamais rendue avant le clic sur Révéler (captures comprises).
 - Les secrets ne sont **jamais écrits dans les logs** ni envoyés nulle part (aucune sortie réseau).
 - L'export (CSV, ou format pour outil de récupération hors ligne) est une action explicite par entrée ou par
   sélection, confirmée, et tracée dans un bandeau « contient des données sensibles ».

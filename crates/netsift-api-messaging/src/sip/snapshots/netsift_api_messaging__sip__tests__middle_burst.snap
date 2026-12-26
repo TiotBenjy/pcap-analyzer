@@ -13,6 +13,7 @@ expression: "(stats, dialogs)"
     ],
     "calls": 1,
     "dialogs": 2,
+    "dialogs_pending": false,
     "messages": 11,
     "methods": [
       {

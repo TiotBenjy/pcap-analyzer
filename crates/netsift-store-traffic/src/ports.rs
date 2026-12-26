@@ -130,18 +130,26 @@ fn conditions(filter: &PortFilter) -> Result<Conditions> {
             [Value::Text(service.clone()), Value::Text(service)],
         );
     }
-    if let Some(text) = filter
+    if let Some(raw) = filter
         .text
-        .as_ref()
-        .map(|s| s.trim().to_lowercase())
+        .as_deref()
+        .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        c.push(
-            "instr(o.ip, ?) > 0 \
-             OR o.ip IN (SELECT ip FROM hosts WHERE instr(lower(names), ?) > 0) \
-             OR instr(coalesce(o.service, ''), ?) > 0 OR instr(coalesce(o.detected, ''), ?) > 0 \
-             OR CAST(o.port AS TEXT) = ?",
-            [0, 1, 2, 3, 4].map(|_| Value::Text(text.clone())),
+        let text = raw.to_lowercase();
+        // Host names folded beyond ASCII (P7.7).
+        let (names, params) = crate::query::names_contain("names", raw);
+        let mut values = vec![Value::Text(text.clone())];
+        values.extend(params);
+        values.extend([0, 1, 2].map(|_| Value::Text(text.clone())));
+        c.push_owned(
+            format!(
+                "instr(o.ip, ?) > 0 \
+                 OR o.ip IN (SELECT ip FROM hosts WHERE {names}) \
+                 OR instr(coalesce(o.service, ''), ?) > 0 OR instr(coalesce(o.detected, ''), ?) > 0 \
+                 OR CAST(o.port AS TEXT) = ?"
+            ),
+            values,
         );
     }
     Ok(c)

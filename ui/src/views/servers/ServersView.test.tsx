@@ -10,6 +10,7 @@ import type { ServersOverview } from '../../api/types/ServersOverview';
 import { renderApp, setViewportWide } from '../../test/renderApp';
 import { session } from '../../test/sessionFixtures';
 import { setupUser } from '../../test/user';
+import { activeFilter } from './filter';
 
 vi.mock('../../api/sessions');
 vi.mock('../../api/servers');
@@ -129,9 +130,16 @@ it('says that nothing matches the search rather than that nothing was detected',
   await screen.findByRole('table', { name: 'DNS servers' });
   vi.mocked(serversApi.getServers).mockResolvedValue(overview());
   await user.type(screen.getByRole('searchbox'), 'no-such-server');
-  expect(await screen.findByText('No server matches the search or the address categories.')).toBeInTheDocument();
-  expect(screen.getByText('No DNS server matches the search or the categories')).toBeInTheDocument();
+  expect(await screen.findByText('No server name or address matches the search.')).toBeInTheDocument();
+  expect(screen.getByText('No DNS server matches the search')).toBeInTheDocument();
   expect(screen.queryByText('No DNS server detected')).toBeNull();
+});
+
+it('names the filter that leaves nothing', () => {
+  expect(activeFilter(false, false)).toBeNull();
+  expect(activeFilter(true, false)).toBe('search');
+  expect(activeFilter(false, true)).toBe('categories');
+  expect(activeFilter(true, true)).toBe('both');
 });
 
 it('presents a session imported before the view as not analyzed', async () => {

@@ -95,6 +95,14 @@ describe('Telnet view', () => {
     expect(telnetApi.getTelnetSession).not.toHaveBeenCalled();
   });
 
+  it('expands the only session of the capture at start', async () => {
+    vi.mocked(telnetApi.listTelnetSessions).mockResolvedValue(page([info()]));
+    renderApp(`/sessions/${ID}/telnet`);
+    const list = await screen.findByRole('list', { name: 'Telnet sessions' });
+    expect(within(list).getByRole('button', { expanded: true })).toBeInTheDocument();
+    expect(await screen.findByTestId('telnet-transcript')).toBeInTheDocument();
+  });
+
   it('expands a transcript with the password masked, as escaped text', async () => {
     const user = setupUser();
     renderApp(`/sessions/${ID}/telnet`);
@@ -130,6 +138,16 @@ describe('Telnet view', () => {
         null,
       );
     });
+  });
+
+  it('opens the session left by a search', async () => {
+    const user = setupUser();
+    renderApp(`/sessions/${ID}/telnet`);
+    const list = await screen.findByRole('list', { name: 'Telnet sessions' });
+    expect(within(list).queryByRole('button', { expanded: true })).toBeNull();
+    vi.mocked(telnetApi.listTelnetSessions).mockResolvedValue(page([info()]));
+    await user.type(screen.getByRole('searchbox', { name: 'Search address, user, command' }), 'fake');
+    expect(await screen.findByTestId('telnet-transcript')).toBeInTheDocument();
   });
 
   it('marks the byte counters as whole session under a range', async () => {

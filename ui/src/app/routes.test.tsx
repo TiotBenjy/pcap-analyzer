@@ -69,6 +69,49 @@ describe('session routes', () => {
     );
   });
 
+  it('shows the item counts of the session in the sidebar, dimming the views at 0', async () => {
+    vi.mocked(client.apiGet).mockImplementation((path: string) =>
+      Promise.resolve(
+        path.endsWith('/summary')
+          ? { modules: [{ id: 'dns', count: 12345, scope: null }, { id: 'http', count: 0, scope: null }] }
+          : { version: 'test', read_only: false, can_browse: true, status: 'ok' },
+      ),
+    );
+    renderApp(`/sessions/${ID}/sources`);
+    const nav = await sidebar();
+    const dns = nav.getByRole('link', { name: 'DNS' });
+    await waitFor(() => {
+      expect(dns).toHaveTextContent('12,345');
+    });
+    // At 0, a lighter icon and label, not the look of a disabled entry; the badge stays readable.
+    const http = nav.getByRole('link', { name: 'HTTP' });
+    expect(http).not.toHaveClass('opacity-60');
+    expect(within(http).getByText('HTTP')).toHaveClass('opacity-70');
+    expect(within(http).getByText('0').closest('[title]')).toBeNull();
+    // No count for a view without a module counter.
+    expect(nav.getByRole('link', { name: 'Sources' })).toHaveTextContent(/^Sources$/);
+    // Whole-session counters, never under the range of the URL.
+    expect(vi.mocked(client.apiGet).mock.calls.map((c) => c[0]).filter((p) => p.endsWith('/summary'))).toEqual([
+      `/sessions/${ID}/summary`,
+    ]);
+  });
+
+  it('titles the sidebar counts as whole session under a time range', async () => {
+    vi.mocked(client.apiGet).mockImplementation((path: string) =>
+      Promise.resolve(
+        path.endsWith('/summary')
+          ? { modules: [{ id: 'dns', count: 7, scope: null }] }
+          : { version: 'test', read_only: false, can_browse: true, status: 'ok' },
+      ),
+    );
+    renderApp(`/sessions/${ID}/dns?from_us=1700000000000000&to_us=1700000060000000`);
+    const nav = await sidebar();
+    const dns = nav.getByRole('link', { name: 'DNS' });
+    await waitFor(() => {
+      expect(within(dns).getByText('7').closest('[title]')).toHaveAttribute('title', 'Whole session');
+    });
+  });
+
   it('remembers the opened session and points the sidebar and /overview to it', async () => {
     const first = renderApp(`/sessions/${ID}/sources`);
     expect(await screen.findByRole('heading', { level: 1, name: 'Sources' })).toBeInTheDocument();

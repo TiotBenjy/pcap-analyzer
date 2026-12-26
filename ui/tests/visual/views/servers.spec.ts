@@ -29,7 +29,7 @@ async function categories({ page, D, view }: ShotContext): Promise<void> {
   if (view === 'servers-empty') {
     // LAN servers off: the roles served only on the LAN say that none matches the categories.
     await page.getByRole('checkbox', { name: D.addressCategories.private }).uncheck();
-    await expect(page.getByText(filled(D.views.servers.emptyFiltered, { role: 'LDAP' }))).toBeVisible();
+    await expect(page.getByText(filled(D.views.servers.emptyFiltered.categories, { role: 'LDAP' }))).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('group', { name: D.views.servers.categories })).toBeHidden();
   }
@@ -41,4 +41,15 @@ defineShots({
   'servers-empty': { path: sessionView('servers'), check: categories },
   'servers-filter': { path: sessionView('servers'), check: categories },
   'servers-range': { path: async (page) => rangedPath(page, 'servers'), check: serversData },
+  'servers-search': {
+    // A search that finds nothing (P7.7): the message names the search, not the categories.
+    path: sessionView('servers'),
+    check: async ({ page, D }) => {
+      await expect(page.getByRole('list', { name: D.views.servers.rolesLabel })).toBeVisible();
+      await page.getByRole('searchbox', { name: D.views.servers.search }).fill('no-such-host');
+      await expect(page.getByText(D.views.servers.noMatch.search)).toBeVisible();
+      await expect(page.getByText(filled(D.views.servers.emptyFiltered.search, { role: 'DNS' }))).toBeVisible();
+      await page.waitForLoadState('networkidle');
+    },
+  },
 });

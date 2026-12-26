@@ -59,6 +59,17 @@ export const connectionsEn = {
     empty: 'No conversation in this session',
     noMatch: 'No conversation matches the filters',
     loadError: 'The conversations could not be loaded',
+    protocol: 'Protocol',
+    anyProtocol: 'All protocols',
+    categories: 'Address categories',
+    sort: 'Order',
+    sorts: {
+      bytes: 'Most bytes',
+      packets: 'Most packets',
+      flows: 'Most flows',
+      last: 'Latest activity',
+      first: 'Earliest activity',
+    },
   },
 };
 
@@ -116,6 +127,17 @@ export const connectionsFr: typeof connectionsEn = {
     last: 'Dernière activité',
     empty: 'Aucune conversation dans cette session',
     noMatch: 'Aucune conversation ne correspond aux filtres',
+    protocol: 'Protocole',
+    anyProtocol: 'Tous les protocoles',
+    categories: "Catégories d'adresses",
+    sort: 'Ordre',
+    sorts: {
+      bytes: "Plus d'octets",
+      packets: 'Plus de paquets',
+      flows: 'Plus de flux',
+      last: 'Activité la plus récente',
+      first: 'Activité la plus ancienne',
+    },
     loadError: "Les conversations n'ont pas pu être chargées",
   },
 };

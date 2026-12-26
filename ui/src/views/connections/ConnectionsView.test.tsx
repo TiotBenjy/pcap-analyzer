@@ -162,7 +162,7 @@ describe('Connections view', () => {
     expect(rows[1]).toHaveTextContent('192.168.1.3');
     expect(rows[1]).toHaveTextContent('cdn.example.test');
     expect(rows[1]).toHaveTextContent('3.2 KiB');
-    expect(rows[1]).toHaveTextContent('dns, tls');
+    expect(rows[1]).toHaveTextContent('DNS, TLS');
     expect(rows[1]).toHaveTextContent('1 min 30 s');
 
     await user.type(screen.getByRole('searchbox', { name: 'Filter sources' }), '1.2');
@@ -172,6 +172,34 @@ describe('Connections view', () => {
     await waitFor(() => {
       expect(within(screen.getByRole('table', { name: 'Conversations between hosts' })).getAllByRole('row')).toHaveLength(2);
     });
+  });
+
+  it('filters the conversations by protocol and address category, and orders them', async () => {
+    const user = setupUser();
+    setViewportWide(true);
+    renderApp(`/sessions/${ID}/connections`);
+    await screen.findByRole('table', { name: 'Conversations between hosts' });
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Protocol' }), 'IBM MQ');
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Order' }), 'Latest activity');
+    await user.click(screen.getByRole('button', { name: /Address categories/ }));
+    await user.click(screen.getByRole('checkbox', { name: 'Public' }));
+    await waitFor(() => {
+      expect(connectionsApi.listConversations).toHaveBeenLastCalledWith(
+        ID,
+        {
+          from: '',
+          to: '',
+          protocol: 'ibm_mq',
+          categories: expect.not.arrayContaining(['public']) as string[],
+          sort: 'last',
+        },
+        null,
+        expect.anything(),
+        null,
+      );
+    });
+    const filters = vi.mocked(connectionsApi.listConversations).mock.lastCall?.[1];
+    expect(filters?.categories).toContain('private');
   });
 
   it('stacks the conversations as cards below 768 px', async () => {

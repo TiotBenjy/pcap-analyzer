@@ -1,15 +1,23 @@
 import { getRouteApi } from '@tanstack/react-router';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Cable, Globe2, ListTree } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useConnectionStats, useConnectionTop, useConversations } from '../../api/connectionQueries';
-import { TOP_SIZES, type TopSize } from '../../api/connections';
+import {
+  CONVERSATION_PROTOCOLS,
+  CONVERSATION_SORTS,
+  protocolName,
+  TOP_SIZES,
+  type ConversationSort,
+  type TopSize,
+} from '../../api/connections';
+import type { AddressCategory } from '../../api/types/AddressCategory';
 import { useSession } from '../../api/sessionQueries';
 import type { ConnectionMatrix } from '../../api/types/ConnectionMatrix';
 import type { ConversationInfo } from '../../api/types/ConversationInfo';
 import type { CountrySide } from '../../api/types/CountrySide';
-import { ADDRESS_CATEGORIES, OTHER_COLOR } from '../../charts/palette';
+import { ADDRESS_CATEGORIES, ADDRESS_CATEGORY_ORDER, OTHER_COLOR } from '../../charts/palette';
 import { AddressLegend } from '../../components/AddressLegend';
 import { Badge } from '../../components/Badge';
 import { BarList } from '../../components/BarList';
@@ -20,6 +28,7 @@ import { Endpoint } from '../../components/Endpoint';
 import { EmptyState } from '../../components/EmptyState';
 import { ErrorState } from '../../components/ErrorState';
 import { Flag } from '../../components/Flag';
+import { MultiSelect } from '../../components/MultiSelect';
 import { PageHeader } from '../../components/PageHeader';
 import { WholeFlowsNote } from '../../components/WholeFlowsNote';
 import { SearchInput } from '../../components/SearchInput';
@@ -306,11 +315,30 @@ function PairList({ data, nodes }: { data: ConnectionMatrix; nodes: readonly Cho
   );
 }
 
+const SELECT_CLASS = 'h-8 w-full min-w-0 rounded-md border border-line bg-surface px-2 text-body sm:w-auto sm:max-w-56';
+
 function ConversationsCard({ sessionId, enabled }: { sessionId: string; enabled: boolean }) {
   const { t, i18n } = useTranslation();
+  const protocolId = useId();
+  const sortId = useId();
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const filters = useDebounced(useMemo(() => ({ from, to }), [from, to]));
+  const [protocol, setProtocol] = useState('');
+  const [categories, setCategories] = useState<ReadonlySet<AddressCategory>>(() => new Set(ADDRESS_CATEGORY_ORDER));
+  const allCategories = categories.size === ADDRESS_CATEGORY_ORDER.length;
+  const [sort, setSort] = useState<ConversationSort>('bytes');
+  const filters = useDebounced(
+    useMemo(
+      () => ({
+        from,
+        to,
+        ...(protocol === '' ? {} : { protocol }),
+        ...(allCategories ? {} : { categories: ADDRESS_CATEGORY_ORDER.filter((c) => categories.has(c)) }),
+        ...(sort === 'bytes' ? {} : { sort }),
+      }),
+      [from, to, protocol, allCategories, categories, sort],
+    ),
+  );
   const list = useConversations(sessionId, filters, enabled);
   const rows = useMemo(() => list.data?.pages.flatMap((p) => p.items) ?? [], [list.data]);
   const total = list.data?.pages[0]?.total_estimate ?? null;
@@ -395,7 +423,8 @@ function ConversationsCard({ sessionId, enabled }: { sessionId: string; enabled:
         header: t('views.connections.table.protocols'),
         size: 150,
         cell: ({ row }) => {
-          const text = row.original.protocols.join(', ');
+          // Labels of `classify.rs` by their display name (`ibm_mq` -> `IBM MQ`).
+          const text = row.original.protocols.map(protocolName).join(', ');
           return (
             <span data-testid="truncatable" title={visibleText(text)} className="block truncate">
               <CaptureText value={text} />
@@ -425,9 +454,10 @@ function ConversationsCard({ sessionId, enabled }: { sessionId: string; enabled:
     ],
     [t, lang],
   );
-  // The server sorts (bytes, descending): client-side sorting of a partial list would mislead.
+  // The server sorts (the order selector): client-side sorting of a partial list would mislead.
   const unsorted = useMemo(() => columns.map((c) => ({ ...c, enableSorting: false })), [columns]);
-  const filtered = from.trim() !== '' || to.trim() !== '';
+  const filtered = from.trim() !== '' || to.trim() !== '' || protocol !== '' || !allCategories;
+  const categoryOptions = ADDRESS_CATEGORY_ORDER.map((c) => ({ value: c, label: t(`addressCategories.${c}`) }));
 
   return (
     <Card
@@ -437,10 +467,57 @@ function ConversationsCard({ sessionId, enabled }: { sessionId: string; enabled:
           {total !== null && <Badge>{formatCount(total)}</Badge>}
         </span>
       }
+      actions={
+        <>
+          <label htmlFor={sortId} className="sr-only">
+            {t('views.connections.table.sort')}
+          </label>
+          {/* An order, not a filter: at the right of the title (docs/UI_GUIDELINES.md). */}
+          <select
+            id={sortId}
+            value={sort}
+            onChange={(e) => {
+              setSort(e.target.value as ConversationSort);
+            }}
+            className="h-8 min-w-0 rounded-md border border-line bg-surface px-2 text-body"
+          >
+            {CONVERSATION_SORTS.map((o) => (
+              <option key={o} value={o}>
+                {t(`views.connections.table.sorts.${o}`)}
+              </option>
+            ))}
+          </select>
+        </>
+      }
       filters={
-        <div className="flex min-w-0 flex-wrap gap-2">
-          <SearchInput placeholder={t('views.connections.table.fromFilter')} value={from} onChange={setFrom} className="flex-1 basis-40 sm:max-w-56" />
-          <SearchInput placeholder={t('views.connections.table.toFilter')} value={to} onChange={setTo} className="flex-1 basis-40 sm:max-w-56" />
+        <div role="search" className="flex min-w-0 flex-wrap items-center gap-2">
+          <SearchInput placeholder={t('views.connections.table.fromFilter')} value={from} onChange={setFrom} className="min-w-48 flex-1 basis-48 sm:max-w-56" />
+          <SearchInput placeholder={t('views.connections.table.toFilter')} value={to} onChange={setTo} className="min-w-48 flex-1 basis-48 sm:max-w-56" />
+          <label htmlFor={protocolId} className="sr-only">
+            {t('views.connections.table.protocol')}
+          </label>
+          <select
+            id={protocolId}
+            value={protocol}
+            onChange={(e) => {
+              setProtocol(e.target.value);
+            }}
+            className={SELECT_CLASS}
+          >
+            <option value="">{t('views.connections.table.anyProtocol')}</option>
+            {CONVERSATION_PROTOCOLS.map((p) => (
+              <option key={p} value={p}>
+                {protocolName(p)}
+              </option>
+            ))}
+          </select>
+          <MultiSelect
+            label={t('views.connections.table.categories')}
+            options={categoryOptions}
+            selected={categories}
+            onChange={setCategories}
+            className="w-full sm:w-auto"
+          />
         </div>
       }
       flush

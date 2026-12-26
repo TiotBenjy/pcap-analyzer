@@ -115,15 +115,15 @@ fn entry(r: &rusqlite::Row<'_>) -> rusqlite::Result<HostEntry> {
 /// The active filters, on `h` (`hosts`) only.
 fn conditions(filter: &HostFilter) -> Result<Conditions> {
     let mut c = Conditions::new();
-    if let Some(q) = filter
-        .q
-        .as_deref()
-        .map(|q| q.trim().to_lowercase())
-        .filter(|q| !q.is_empty())
-    {
-        c.push(
-            "substr(h.ip, 1, length(?)) = ? OR instr(lower(h.names), ?) > 0",
-            [0, 1, 2].map(|_| Value::Text(q.clone())),
+    if let Some(q) = filter.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+        // Addresses are stored in lower case; names are folded beyond ASCII (P7.7).
+        let ip = q.to_lowercase();
+        let (names, params) = crate::query::names_contain("h.names", q);
+        c.push_owned(
+            format!("substr(h.ip, 1, length(?)) = ? OR {names}"),
+            [Value::Text(ip.clone()), Value::Text(ip)]
+                .into_iter()
+                .chain(params),
         );
     }
     if let Some(categories) = filter

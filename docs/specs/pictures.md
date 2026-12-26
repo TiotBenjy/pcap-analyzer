@@ -24,8 +24,10 @@ toujours en pièce jointe `application/octet-stream`, jamais affiché. La webvie
 - **Grille régulière** de vignettes de taille fixe (ratio conservé, recadrage centré, fond neutre),
   `grid` responsive (`repeat(auto-fill, minmax(140px, 1fr))`) — correction directe du défaut de la référence
   (images de tailles disparates posées sans alignement). Lazy-loading, virtualisation au-delà de ~300 items.
-- Survol : URL tronquée + taille. Clic : visionneuse (URL ou chemin FTP ou SMB, hôte ou partage SMB, protocole, flux) (aperçu PNG ré-encodé de 1 600 px au plus, sur fond neutre ;
-  métadonnées, bouton Télécharger, navigation précédent/suivant au clic et aux flèches). Barre de filtres : recherche URL, type, hôte.
+- Survol : URL tronquée + taille. Clic : visionneuse (URL ou chemin FTP ou SMB, hôte (HTTP) ou partage (SMB), protocole, flux) (aperçu PNG ré-encodé de 1 600 px au plus, sur fond neutre ;
+  métadonnées, bouton Télécharger, navigation précédent/suivant au clic et aux flèches). L'hôte et le type déclaré
+  n'existent qu'en HTTP (en-têtes `Host` et `Content-Type`) : un fichier FTP ou SMB n'a pas ces lignes plutôt que
+  « Inconnu » (P7.7). Barre de filtres : recherche (URL, chemin, hôte ou début d'empreinte SHA-256), type, hôte.
 - Vignette = image statique servie par le backend (jamais le contenu distant ; aucune requête réseau sortante).
 
 ## Critères d'acceptation

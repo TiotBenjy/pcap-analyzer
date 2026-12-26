@@ -413,6 +413,9 @@ pub struct NetworkNodeDetail {
     pub neighbors: Vec<NetworkNeighbor>,
     /// Server roles (Servers view, ADR-017), in display order.
     pub roles: Vec<ServerRole>,
+    /// False when the Servers view was not analyzed for this session (imported before it,
+    /// ADR-013): no role then says nothing about the host.
+    pub roles_analyzed: bool,
 }
 
 async fn node(
@@ -428,6 +431,7 @@ async fn node(
     blocking(&state, move |s| {
         let (_, view) = open_view(s, &id, params, &cancel)?;
         let d = store::node_detail(view.conn(), ip)?.ok_or(ApiError::NotFound)?;
+        let roles_analyzed = netsift_store_traffic::servers::analyzed(view.conn())?;
         let roles = server_roles(store::host_roles(view.conn(), &[ip])?.remove(&ip));
         Ok(NetworkNodeDetail {
             endpoint: Endpoint::new(d.ip, d.info),
@@ -460,6 +464,7 @@ async fn node(
                 })
                 .collect(),
             roles,
+            roles_analyzed,
         })
     })
     .await

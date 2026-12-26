@@ -15,7 +15,9 @@ const ITEMS: Item[] = [
   { id: 'b', name: 'Second' },
 ];
 
-function renderList(overrides: { hasMore?: boolean; onLoadMore?: () => void; items?: Item[] } = {}) {
+function renderList(
+  overrides: { hasMore?: boolean; onLoadMore?: () => void; items?: Item[]; defaultExpanded?: (item: Item) => boolean } = {},
+) {
   return render(
     <ExpandableList
       items={overrides.items ?? ITEMS}
@@ -29,6 +31,7 @@ function renderList(overrides: { hasMore?: boolean; onLoadMore?: () => void; ite
       loadingMore={false}
       onLoadMore={overrides.onLoadMore ?? vi.fn()}
       maxHeight={480}
+      {...(overrides.defaultExpanded === undefined ? {} : { defaultExpanded: overrides.defaultExpanded })}
     />,
   );
 }
@@ -53,6 +56,31 @@ describe('ExpandableList', () => {
     expect(screen.queryByText('Detail of Second')).not.toBeInTheDocument();
     await user.click(row);
     expect(screen.queryByText('Detail of First')).not.toBeInTheDocument();
+  });
+
+  it('expands the rows asked at start, and only when the list appears', async () => {
+    const user = setupUser();
+    const { rerender } = renderList({ defaultExpanded: (i) => i.id === 'b' });
+    expect(screen.getByRole('button', { name: 'Show Second' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Detail of Second')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show Second' }));
+    expect(screen.queryByText('Detail of Second')).not.toBeInTheDocument();
+    // A row loaded later starts closed.
+    rerender(
+      <ExpandableList
+        items={[...ITEMS, { id: 'c', name: 'Third' }]}
+        getKey={(i) => i.id}
+        ariaLabel="Items"
+        renderRow={(i) => i.name}
+        renderDetail={(i) => `Detail of ${i.name}`}
+        rowLabel={(i) => `Show ${i.name}`}
+        hasMore={false}
+        loadingMore={false}
+        onLoadMore={vi.fn()}
+        defaultExpanded={() => true}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Show Third' })).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('links a row to its detail with a valid id, whatever the text key', async () => {

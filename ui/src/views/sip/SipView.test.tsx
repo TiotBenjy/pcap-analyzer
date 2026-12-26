@@ -33,6 +33,7 @@ function stats(overrides: Partial<SipStats> = {}): SipStats {
     senders: 6,
     user_agents: 5,
     dialogs: 10,
+    dialogs_pending: false,
     calls: 4,
     call_states: [
       { state: 'cancelled', count: 1 },
@@ -273,9 +274,10 @@ describe('SIP view', () => {
     await waitFor(() => {
       expect(sipApi.getSipStats).toHaveBeenCalledWith(ID, expect.anything(), range);
     });
-    expect(sipApi.listSipDialogs).toHaveBeenCalledWith(ID, expect.anything(), expect.anything(), range);
     expect(sipApi.listSipScanners).toHaveBeenCalledWith(ID, expect.anything(), range);
+    // The dialogs are asked once the statistics say they are built.
     await screen.findByRole('list', { name: 'SIP dialogs' });
+    expect(sipApi.listSipDialogs).toHaveBeenCalledWith(ID, expect.anything(), expect.anything(), range);
     expect(screen.getAllByText('Whole session').length).toBeGreaterThan(0);
   });
 
@@ -286,5 +288,28 @@ describe('SIP view', () => {
     vi.mocked(sipApi.listSipScanners).mockResolvedValue([]);
     renderApp(`/sessions/${ID}/sip`);
     expect(await screen.findByText('No SIP message')).toBeInTheDocument();
+  });
+
+  it('shows the error of the statistics with a retry, not a card loading forever', async () => {
+    vi.mocked(sipApi.getSipStats).mockRejectedValue(new Error('boom'));
+    renderApp(`/sessions/${ID}/sip`);
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'SIP dialogs' })).toBeNull();
+    expect(screen.queryByText('Calls and dialogs')).toBeNull();
+  });
+
+  it('says that the calls are pending while their step has not run', async () => {
+    vi.mocked(sipApi.getSipStats).mockResolvedValue(
+      stats({ dialogs: 0, dialogs_pending: true, calls: 0, call_states: [], registrations: 0, call_duration_us: 0 }),
+    );
+    renderApp(`/sessions/${ID}/sip`);
+    expect(await screen.findByText('Calls and dialogs not built yet')).toBeInTheDocument();
+    const summary = screen.getByTestId('sip-summary');
+    expect(within(summary).getAllByText('Pending')).toHaveLength(3);
+    // The three pending figures say the same thing.
+    expect(within(summary).getAllByText('Built at the end of the import')).toHaveLength(3);
+    // The messages are still listed; the dialogs are never requested.
+    expect(await screen.findByRole('list', { name: 'SIP messages' })).toBeInTheDocument();
+    expect(sipApi.listSipDialogs).not.toHaveBeenCalled();
   });
 });

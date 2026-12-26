@@ -20,6 +20,8 @@ interface MultiSelectProps<T extends string> {
   onChange: (selected: Set<T>) => void;
   /** Edge of the button the panel is aligned on: `end` for a control at the right of a header. */
   align?: 'start' | 'end';
+  /** Width of the control (`w-full sm:w-auto` to fill a narrow filter band like a native select). */
+  className?: string;
 }
 
 /**
@@ -27,7 +29,7 @@ interface MultiSelectProps<T extends string> {
  * its left edge (place the control first in its toolbar) or, with `align="end"`, on its right edge
  * (a control at the right of a card header), and closes on Escape or outside click.
  */
-export function MultiSelect<T extends string>({ label, options, selected, onChange, align = 'start' }: MultiSelectProps<T>) {
+export function MultiSelect<T extends string>({ label, options, selected, onChange, align = 'start', className }: MultiSelectProps<T>) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -62,7 +64,7 @@ export function MultiSelect<T extends string>({ label, options, selected, onChan
   };
 
   return (
-    <div ref={root} className="relative min-w-0">
+    <div ref={root} className={cn('relative min-w-0', className)}>
       <button
         ref={button}
         type="button"
@@ -71,9 +73,10 @@ export function MultiSelect<T extends string>({ label, options, selected, onChan
         onClick={() => {
           setOpen((o) => !o);
         }}
-        className="inline-flex h-8 max-w-full items-center gap-1.5 rounded-md border border-line bg-surface px-3 text-body hover:bg-subtle"
+        // As wide as its box: the content, or the band when the box is stretched (`className`).
+        className="inline-flex h-8 w-full max-w-full items-center gap-1.5 rounded-md border border-line bg-surface px-3 text-body hover:bg-subtle"
       >
-        <span className="truncate">{label}</span>
+        <span className="min-w-0 flex-1 truncate text-left">{label}</span>
         <span className="num text-meta text-muted">
           {count}/{options.length}
         </span>

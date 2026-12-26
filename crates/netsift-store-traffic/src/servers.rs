@@ -11,6 +11,7 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 
+use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::connections::EndpointInfo;
@@ -534,8 +535,25 @@ fn collect_evidence(
 /// the step `servers` stored the ranks.
 fn ranking_evidence(conn: &Connection, q: &EvidenceQuery<'_>, limit: u32) -> Result<RoleEvidence> {
     let categories = q.categories.map(serde_json::to_string).transpose()?;
-    let search = q.search.map(str::to_lowercase);
     let (evidence_from, _) = role_relations(conn)?;
+    // The search: an address prefix (stored in lower case), or a name folded beyond ASCII (P7.7).
+    // Every placeholder of `names_contain` binds the same pattern, `?5`.
+    let (search_sql, search_params) = match q.search {
+        Some(text) => {
+            let (names, params) = crate::query::names_contain("h.names", text);
+            (
+                format!(
+                    "AND (substr(lower(e.ip), 1, length(?4)) = ?4 OR {})",
+                    names.replace('?', "?5")
+                ),
+                vec![
+                    Value::Text(text.to_lowercase()),
+                    params.into_iter().next().unwrap_or(Value::Null),
+                ],
+            )
+        }
+        None => ("AND ?4 IS NULL".to_owned(), vec![Value::Null]),
+    };
     let mut stmt = conn.prepare(&format!(
         "WITH e AS MATERIALIZED (
              SELECT e.role, e.ip, e.kind, e.count, e.clients, e.first_ts, e.last_ts, e.example,
@@ -544,8 +562,7 @@ fn ranking_evidence(conn: &Connection, q: &EvidenceQuery<'_>, limit: u32) -> Res
              WHERE e.ip IS NOT NULL AND (?1 IS NULL OR e.role = ?1)
                AND (?2 IS NULL OR h.category IS NULL
                     OR h.category IN (SELECT value FROM json_each(?2)))
-               AND (?4 IS NULL OR substr(lower(e.ip), 1, length(?4)) = ?4
-                    OR instr(lower(coalesce(h.names, '')), ?4) > 0)),
+               {search_sql}),
          r AS (
              SELECT role, ip,
                     row_number() OVER (PARTITION BY role ORDER BY sum(count) DESC, ip) AS rank,
@@ -558,7 +575,18 @@ fn ranking_evidence(conn: &Connection, q: &EvidenceQuery<'_>, limit: u32) -> Res
          ORDER BY e.role, r.rank, e.count DESC, e.kind, e.example"
     ))?;
     let rows = stmt
-        .query_map(params![q.role, categories, limit, search], evidence_row)?
+        .query_map(
+            rusqlite::params_from_iter(
+                [
+                    q.role.map_or(Value::Null, |r| Value::Text(r.to_owned())),
+                    categories.map_or(Value::Null, Value::Text),
+                    Value::Integer(i64::from(limit)),
+                ]
+                .into_iter()
+                .chain(search_params),
+            ),
+            evidence_row,
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(collect_evidence(rows.into_iter()))
 }

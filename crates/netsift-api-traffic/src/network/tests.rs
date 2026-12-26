@@ -284,12 +284,41 @@ async fn node_detail_of_a_host() {
     assert_eq!(d["macs"], serde_json::json!(["02:00:5e:10:00:01"]));
     assert!(d["first_ts_us"].is_i64());
     assert_eq!(d["roles"], serde_json::json!(["dns"]));
+    assert_eq!(d["roles_analyzed"], true);
     let client = env.ok(&format!("{base}/81.0.0.200")).await;
     assert_eq!(client["roles"], serde_json::json!([]));
     let (status, _) = env.get(&format!("{base}/10.9.9.9")).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = env.get(&format!("{base}/not-an-ip")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn node_detail_says_when_the_roles_were_not_analyzed() {
+    let env = Env::new();
+    let id = env.import("two-hundred", &two_hundred_public());
+    // A session imported before the Servers view: its evidence view was added by an upgrade.
+    let catalog = env.catalog();
+    let session = Session::open(
+        catalog.session_dir(&id.parse().unwrap()),
+        OpenMode::ReadWrite,
+    )
+    .unwrap();
+    session
+        .conn()
+        .execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+            [
+                netsift_store_core::session::TABLES_ADDED_AFTER_IMPORT,
+                netsift_store_traffic::servers::EVIDENCE_VIEW,
+            ],
+        )
+        .unwrap();
+    drop(session);
+    let d = env
+        .ok(&format!("/api/v1/sessions/{id}/network/node/192.168.1.1"))
+        .await;
+    assert_eq!(d["roles_analyzed"], false);
 }
 
 #[tokio::test]

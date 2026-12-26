@@ -270,20 +270,20 @@ function SummaryBand({
         value={
           s === null ? null : hasPeriod ? formatDuration((r?.duration_us ?? s.duration_us ?? 0) / 1e6) : t('views.overview.noPeriod')
         }
-        hint={period === '' ? ' ' : period}
+        hint={period}
       />
       <StatCard
         icon={Layers}
         label={t('views.overview.stat.packets')}
         value={s === null ? null : formatCount(packets)}
-        hint={r !== null ? inRange : links === '' ? ' ' : t('views.overview.linktypes', { list: links })}
+        hint={r !== null ? inRange : links === '' ? '' : t('views.overview.linktypes', { list: links })}
       />
       <StatCard
         icon={HardDrive}
         label={t('views.overview.stat.volume')}
         value={s === null ? null : formatBytes(bytes)}
         {...(s === null ? {} : { title: formatByteCount(bytes) })}
-        hint={avg === null ? ' ' : t('views.overview.avgPacket', { size: avg })}
+        hint={avg === null ? '' : t('views.overview.avgPacket', { size: avg })}
       />
       <StatCard
         icon={Monitor}
@@ -302,7 +302,7 @@ function SummaryBand({
         label={t('views.overview.stat.chunks')}
         value={s === null ? null : formatCount(s.chunk_count)}
         tone={s !== null && s.anomaly_count > 0 ? 'warning' : 'neutral'}
-        hint={s === null ? ' ' : t('views.overview.anomalies', { count: s.anomaly_count })}
+        hint={s === null ? '' : t('views.overview.anomalies', { count: s.anomaly_count })}
       />
     </section>
   );

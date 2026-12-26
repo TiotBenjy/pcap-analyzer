@@ -442,3 +442,39 @@ fn the_per_host_table_is_read_in_key_order() {
     );
     assert!(!p.contains("TEMP B-TREE"), "{p}");
 }
+
+#[test]
+fn host_names_are_searched_folded_beyond_ascii() {
+    let conn = db();
+    fixture(&conn);
+    insert(
+        &conn,
+        StoreRecord::OpenPort(port("10.0.0.9", 6, 631, "syn_ack")),
+    );
+    insert(
+        &conn,
+        StoreRecord::Host(host(
+            "10.0.0.9",
+            "private",
+            None,
+            &["Imprimante-Étage", "nas"],
+        )),
+    );
+    let hosts = |text: &str| -> Vec<String> {
+        all(
+            &conn,
+            &PortFilter {
+                text: Some(text.into()),
+                ..PortFilter::default()
+            },
+            100,
+        )
+        .into_iter()
+        .map(|h| h.ip.to_string())
+        .collect()
+    };
+    assert_eq!(hosts("ÉTAGE"), ["10.0.0.9"]);
+    assert_eq!(hosts("imprimante-étage"), ["10.0.0.9"]);
+    // One name at a time, never the JSON syntax between two of them.
+    assert_eq!(hosts("Étage\",\"nas"), Vec::<String>::new());
+}

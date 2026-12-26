@@ -75,7 +75,12 @@ function literalText(node: ts.Node): string | null {
 /** Literals reachable from an attribute value: direct, or both arms of a conditional. */
 function literalTexts(node: ts.Expression): string[] {
   if (ts.isConditionalExpression(node)) return [...literalTexts(node.whenTrue), ...literalTexts(node.whenFalse)];
-  if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.BarBarToken || node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)) {
+  if (
+    ts.isBinaryExpression(node) &&
+    (node.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
+      node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+      node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+  ) {
     return literalTexts(node.right);
   }
   const text = literalText(node);
@@ -108,6 +113,10 @@ function scan(file: string, source: string): Finding[] {
   };
   const visit = (node: ts.Node) => {
     if (ts.isJsxText(node) && isVisible(node.text)) report(node, node.text);
+    // A literal written as a child expression: `{'Total'}`, `{busy ? 'Saving' : label}`.
+    if (ts.isJsxExpression(node) && node.expression !== undefined && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))) {
+      for (const text of literalTexts(node.expression)) if (isVisible(text)) report(node, text);
+    }
     if (ts.isJsxAttribute(node) && VISIBLE_ATTRIBUTES.has(node.name.getText(sf)) && node.initializer !== undefined) {
       const init = node.initializer;
       const texts = ts.isStringLiteral(init)
@@ -169,6 +178,7 @@ describe('hard-coded UI strings', () => {
       'el.textContent = "Total";',
       'const empty = "No data found"; throw new Error("Bad state here");',
       'const line = `${label}: ${value}`;',
+      'export const C = () => <p title={open && "Close"}>{busy ? "Saving" : label}{"Done"}</p>;',
     ].join('\n');
     expect(scan('sample.tsx', sample).map((f) => f.text)).toEqual([
       'Open file',
@@ -179,6 +189,9 @@ describe('hard-coded UI strings', () => {
       'Total',
       'No data found',
       'hard-coded colon: use labelled()',
+      'Close',
+      'Saving',
+      'Done',
     ]);
   });
 });

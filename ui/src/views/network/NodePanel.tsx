@@ -126,6 +126,8 @@ function HostDetail({ sessionId, node, resolveNames }: { sessionId: string; node
           {roles.map((r) => (
             <Badge key={r}>{t('views.network.panel.role', { role: t(`views.servers.roles.${r}`) })}</Badge>
           ))}
+          {/* Imported before the Servers view: no role would wrongly say "not a server". */}
+          {d?.roles_analyzed === false && <span className="text-faint">{t('views.network.panel.rolesNotAnalyzed')}</span>}
           {/* The flag is already beside the address above: the country name only. */}
           {endpoint.country !== null && <span className="text-muted">{countryName(endpoint.country, lang)}</span>}
         </div>

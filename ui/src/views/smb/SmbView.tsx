@@ -13,6 +13,7 @@ import type { SmbAnnounceInfo } from '../../api/types/SmbAnnounceInfo';
 import type { SmbAuthInfo } from '../../api/types/SmbAuthInfo';
 import type { SmbStats } from '../../api/types/SmbStats';
 import { osParts } from './osParts';
+import { filterAnnounces, filterAuth } from './filter';
 import { CHART_HEIGHT } from '../../charts/sizes';
 import { Badge } from '../../components/Badge';
 import { Card } from '../../components/Card';
@@ -22,6 +23,7 @@ import { DataTable } from '../../components/DataTable';
 import { Endpoint } from '../../components/Endpoint';
 import { ErrorState } from '../../components/ErrorState';
 import { PageHeader } from '../../components/PageHeader';
+import { SearchInput } from '../../components/SearchInput';
 import { SegmentedControl } from '../../components/SegmentedControl';
 import { Skeleton } from '../../components/Skeleton';
 import { WholeSessionValue } from '../../components/WholeSession';
@@ -121,9 +123,7 @@ export default function SmbView() {
             />
           </div>
           {tab === 'announces' ? (
-            <Card flush>
-              <AnnounceTable query={announces} />
-            </Card>
+            <AnnounceTable query={announces} />
           ) : (
             <AuthPanel query={auth} sessionId={sessionId} hasAuth={(stats.data?.auth_count ?? 0) > 0} />
           )}
@@ -314,19 +314,22 @@ function Name({ announce }: { announce: SmbAnnounceInfo }) {
 /** Columns of the host announcements; a card shows the count on its first line, the roles on a line of their own. */
 function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDef<SmbAnnounceInfo, unknown>[] {
   const times = (a: SmbAnnounceInfo) => t('views.smb.announce.times', { count: Number(a.announce_count) });
+  // Under a range the count column widens for "Whole session" (48 px): the name, source, OS and
+  // roles give that room, not the comment, which would be cut to a word (990 px in both cases).
+  const size = (normal: number, under: number) => (ranged ? under : normal);
   return [
     {
       id: 'name',
       header: t('views.smb.announce.server'),
       accessorFn: (a) => a.server_name,
-      size: 145,
+      size: size(145, 137),
       meta: { card: 'title' },
       cell: ({ row }) => <Name announce={row.original} />,
     },
     {
       id: 'source',
       header: t('views.smb.announce.source'),
-      size: 120,
+      size: size(120, 112),
       cell: ({ row }) => <Endpoint endpoint={row.original.source} />,
     },
     {
@@ -344,7 +347,7 @@ function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDe
       id: 'os',
       header: t('views.smb.announce.os'),
       accessorFn: (a) => a.os_label,
-      size: 200,
+      size: size(200, 176),
       cell: ({ row }) => {
         const a = row.original;
         return (
@@ -357,7 +360,7 @@ function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDe
     {
       id: 'roles',
       header: t('views.smb.announce.roles'),
-      size: 170,
+      size: size(170, 162),
       meta: { card: 'block' },
       cell: ({ row }) => <Roles roles={row.original.roles} />,
     },
@@ -365,7 +368,7 @@ function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDe
       id: 'comment',
       header: t('views.smb.announce.comment'),
       accessorFn: (a) => a.comment,
-      size: ranged ? 97 : 145,
+      size: 145,
       cell: ({ row }) =>
         row.original.comment === '' ? null : (
           <span data-testid="truncatable" className="block truncate text-muted" title={visibleText(row.original.comment)}>
@@ -378,7 +381,7 @@ function announceColumns(t: TFunction, ranged: boolean, wide: boolean): ColumnDe
       // Folded per host: under a range the count stays that of the session.
       header: wholeSessionHeader(t('views.smb.announce.count'), ranged),
       accessorFn: (a) => Number(a.announce_count),
-      size: ranged ? 128 : 80,
+      size: size(80, 128),
       meta: { align: 'right', card: 'action' },
       cell: ({ row }) =>
         wide ? (
@@ -397,20 +400,45 @@ function AnnounceTable({ query }: { query: ListQuery<SmbAnnounceInfo> }) {
   const wide = useMediaQuery(MD_QUERY);
   const ranged = useViewRange() !== null;
   const columns = useMemo(() => announceColumns(t, ranged, wide), [t, ranged, wide]);
+  const [search, setSearch] = useState('');
+  const shown = useMemo(() => filterAnnounces(query.data?.items ?? [], search), [query.data, search]);
+  const searched = search.trim() !== '';
   return (
-    <Block query={query}>
-      {(items) => (
-        <DataTable
-          columns={columns}
-          data={items}
-          getRowId={(a) => `${a.source.ip}-${a.server_name}-${a.dst_name}`}
-          ariaLabel={t('views.smb.announce.label')}
-          emptyText={t('views.smb.announce.empty')}
-          emptyIcon={FolderTree}
-          cards
-        />
-      )}
-    </Block>
+    <Card flush filters={
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <SearchInput value={search} onChange={setSearch} placeholder={t('views.smb.announce.search')} />
+        </div>
+      }>
+      <Block query={query}>
+        {(items) => (
+          <>
+            <TruncatedNote shown={query.data?.truncated === true} text={t('views.smb.announce.truncated', { count: items.length })} />
+            <DataTable
+            columns={columns}
+            data={shown}
+            getRowId={(a) => `${a.source.ip}-${a.server_name}-${a.dst_name}`}
+            ariaLabel={t('views.smb.announce.label')}
+            emptyText={searched ? t('views.smb.announce.noMatch') : t('views.smb.announce.empty')}
+            emptyIcon={FolderTree}
+            cards
+          />
+          </>
+        )}
+      </Block>
+    </Card>
+  );
+}
+
+/**
+ * The lists are loaded whole up to a bound (`fetchAll`) and searched in the page: past the bound,
+ * say so, or a search would claim that nothing matches.
+ */
+function TruncatedNote({ shown, text }: { shown: boolean; text: string }) {
+  if (!shown) return null;
+  return (
+    <p role="status" className="border-b border-line px-3 py-2 text-meta text-muted sm:px-4">
+      {text}
+    </p>
   );
 }
 
@@ -517,6 +545,9 @@ function AuthPanel({ query, sessionId, hasAuth }: { query: ListQuery<SmbAuthInfo
   const { t } = useTranslation();
   const wide = useMediaQuery(MD_QUERY);
   const columns = useMemo(() => authColumns(t, wide), [t, wide]);
+  const [search, setSearch] = useState('');
+  const shown = useMemo(() => filterAuth(query.data?.items ?? [], search), [query.data, search]);
+  const searched = search.trim() !== '';
   return (
     <div className="flex flex-col gap-2">
       {hasAuth && (
@@ -530,18 +561,25 @@ function AuthPanel({ query, sessionId, hasAuth }: { query: ListQuery<SmbAuthInfo
           )}
         </div>
       )}
-      <Card flush>
+      <Card flush filters={
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <SearchInput value={search} onChange={setSearch} placeholder={t('views.smb.auth.search')} />
+        </div>
+      }>
         <Block query={query}>
           {(items) => (
-            <DataTable
+            <>
+              <TruncatedNote shown={query.data?.truncated === true} text={t('views.smb.auth.truncated', { count: items.length })} />
+              <DataTable
               columns={columns}
-              data={items}
+              data={shown}
               getRowId={(s) => String(s.flow_id)}
               ariaLabel={t('views.smb.auth.label')}
-              emptyText={t('views.smb.auth.empty')}
+              emptyText={searched ? t('views.smb.auth.noMatch') : t('views.smb.auth.empty')}
               emptyIcon={KeyRound}
               cards
             />
+            </>
           )}
         </Block>
       </Card>

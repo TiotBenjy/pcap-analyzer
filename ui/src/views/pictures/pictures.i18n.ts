@@ -18,7 +18,7 @@ export const picturesEn = {
     hosts: 'Hosts',
   },
   filters: {
-    search: 'URL or host',
+    search: 'URL, path, host or SHA-256',
     type: 'Type',
     anyType: 'All types',
     host: 'Host',
@@ -78,7 +78,7 @@ export const picturesFr: typeof picturesEn = {
     hosts: 'Hôtes',
   },
   filters: {
-    search: 'URL ou hôte',
+    search: 'URL, chemin, hôte ou SHA-256',
     type: 'Type',
     anyType: 'Tous les types',
     host: 'Hôte',

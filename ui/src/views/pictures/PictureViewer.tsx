@@ -172,17 +172,29 @@ function Metadata({ item }: { item: ObjectItem }) {
         : 'views.pictures.viewer.url',
   );
   const shaLabel = t('views.pictures.viewer.sha256');
+  // Only HTTP names a host (`Host` header) and declares a type (`Content-Type`): an FTP or SMB
+  // file has neither, and "Unknown" would read as missing data (its server is the row below).
+  const http = item.source === 'http';
   const rows: [string, ReactNode][] = [
     [urlLabel, url === null ? unknown : <Copyable value={url} name={urlLabel} />],
-    item.source === 'smb'
-      ? [t('views.pictures.viewer.share'), item.share === null ? unknown : <CaptureText value={item.share} />]
-      : [t('views.pictures.viewer.host'), item.host === null ? unknown : <CaptureText value={item.host} />],
+    ...(item.source === 'smb'
+      ? [[t('views.pictures.viewer.share'), item.share === null ? unknown : <CaptureText value={item.share} />] as [string, ReactNode]]
+      : http || item.host !== null
+        ? [[t('views.pictures.viewer.host'), item.host === null ? unknown : <CaptureText value={item.host} />] as [string, ReactNode]]
+        : []),
     [t('views.pictures.viewer.protocol'), item.source.toUpperCase()],
     [t('views.pictures.viewer.server'), <Endpoint endpoint={item.server} port={item.server_port} />],
     [t('views.pictures.viewer.client'), <Endpoint endpoint={item.client} />],
     [t('views.pictures.viewer.flow'), item.flow_id],
     [t('views.pictures.viewer.type'), <CaptureText value={`${typeLabel(item.mime)} (${item.mime})`} />],
-    [t('views.pictures.viewer.declared'), item.declared_type === null ? unknown : <CaptureText value={item.declared_type} />],
+    ...(http || item.declared_type !== null
+      ? [
+          [
+            t('views.pictures.viewer.declared'),
+            item.declared_type === null ? unknown : <CaptureText value={item.declared_type} />,
+          ] as [string, ReactNode],
+        ]
+      : []),
     [t('views.pictures.viewer.dimensions'), dimensions(item) ?? unknown],
     [t('views.pictures.viewer.size'), `${formatBytes(item.size)} (${formatCount(item.size)})`],
     [t('views.pictures.viewer.occurrences'), formatCount(item.occurrences)],

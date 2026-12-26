@@ -381,6 +381,10 @@ pub struct SipStats {
     pub user_agents: u64,
     /// Dialogs (overlapping the range under a range).
     pub dialogs: u64,
+    /// True while the end-of-import step that builds the dialogs has not run (a session served
+    /// read-only before its steps, a failed step): `dialogs`, `calls` and `registrations` are 0
+    /// without meaning that there are none.
+    pub dialogs_pending: bool,
     pub calls: u64,
     /// Calls by state.
     pub call_states: Vec<SipStateCount>,
@@ -477,6 +481,7 @@ async fn stats(
             senders: r.senders,
             user_agents: r.agents,
             dialogs: r.dialogs,
+            dialogs_pending: r.dialogs_pending,
             calls: r.calls,
             call_states: r
                 .call_states

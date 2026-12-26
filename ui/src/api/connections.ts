@@ -18,11 +18,71 @@ export type TopSize = (typeof TOP_SIZES)[number];
 /** Rows per page of the tables (the server allows up to 1000). */
 export const PAGE_SIZE = 100;
 
+/** Orders of the conversation list (`sort` and `order` of `/connections`). */
+export const CONVERSATION_SORTS = ['bytes', 'packets', 'flows', 'last', 'first'] as const;
+export type ConversationSort = (typeof CONVERSATION_SORTS)[number];
+
+const SORT_PARAMS: Record<ConversationSort, { sort: string; order: 'asc' | 'desc' }> = {
+  bytes: { sort: 'bytes', order: 'desc' },
+  packets: { sort: 'packets', order: 'desc' },
+  flows: { sort: 'flows', order: 'desc' },
+  // Latest activity first, or the earliest conversations first.
+  last: { sort: 'last_ts', order: 'desc' },
+  first: { sort: 'first_ts', order: 'asc' },
+};
+
+/**
+ * Protocol labels a conversation can carry (`netsift_analyze_core::classify`, stable): the
+ * choices of the protocol filter. `tcp`, `udp`, `icmp` and `ip` mark flows without an identified
+ * application protocol (`non_ip` frames make no conversation).
+ */
+export const CONVERSATION_PROTOCOLS = [
+  'dhcp',
+  'dns',
+  'ftp',
+  'http',
+  'ibm_mq',
+  'imap',
+  'kerberos',
+  'ldap',
+  'mqtt',
+  'mqtt_sn',
+  'netbios',
+  'ntp',
+  'pop3',
+  'rdp',
+  'sip',
+  'smb',
+  'smtp',
+  'snmp',
+  'ssdp',
+  'ssh',
+  'syslog',
+  'telnet',
+  'tls',
+  'tcp',
+  'udp',
+  'icmp',
+  'ip',
+] as const;
+
+/** Display name of a protocol label (`ibm_mq` -> `IBM MQ`). */
+export function protocolName(label: string): string {
+  if (label === 'mqtt_sn') return 'MQTT-SN';
+  return label.replaceAll('_', ' ').toUpperCase();
+}
+
 export interface ConversationFilters {
   /** Substring of the source IP or name. */
   from?: string;
   /** Substring of the destination IP or name. */
   to?: string;
+  /** Protocol label carried by at least one flow. */
+  protocol?: string;
+  /** Address categories, one end at least in one of them; `undefined` = all. */
+  categories?: readonly AddressCategory[];
+  /** Order of the list; by bytes when absent. */
+  sort?: ConversationSort;
 }
 
 export interface PortFilters {
@@ -53,7 +113,16 @@ export function listConversations(
   signal?: AbortSignal,
   range: TimeRange | null = null,
 ): Promise<Page<ConversationInfo>> {
-  const q = query({ limit: PAGE_SIZE, cursor, from: trimmed(filters.from), to: trimmed(filters.to) });
+  const order = SORT_PARAMS[filters.sort ?? 'bytes'];
+  const q = query({
+    limit: PAGE_SIZE,
+    cursor,
+    from: trimmed(filters.from),
+    to: trimmed(filters.to),
+    protocol: filters.protocol,
+    category: filters.categories?.join(','),
+    ...(filters.sort === undefined || filters.sort === 'bytes' ? {} : order),
+  });
   return apiGet(withRange(`${sessionPath(id)}/connections${q}`, range), signal);
 }
 

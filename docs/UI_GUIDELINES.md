@@ -49,7 +49,7 @@ quelle que soit la quantité de données. Les captures de `docs/reference/` serv
   famille. Une nuance claire ou foncée d'une même teinte ne distingue pas deux séries : vérifié au validateur de
   palette, aucune ne garde l'écart minimal en clair et en sombre.
 - Catégories d'adresses : LAN, Public, Broadcast, Multicast, Link-local, Loopback, CGNAT, puis « Autres » en gris
-  (réservées, non spécifiées, hôtes regroupés) — couleur et forme de nœud définies une seule fois
+  (réservées, non spécifiées, hôtes regroupés) — couleur définie une seule fois
   (`ADDRESS_CATEGORIES`), une seule légende (`components/AddressLegend.tsx`) dans Connections et Network.
 - Parties sans couleur attitrée (systèmes d'exploitation, valeurs de la capture) : `rankColor(i)`, la palette dans
   son ordre, jamais recyclée ; au-delà de sept parties, les suivantes sont regroupées en **une seule** partie
@@ -163,7 +163,8 @@ Points de rupture : `sm` 640, `md` 768, `lg` 1024, `xl` 1280, `2xl` 1536.
   contenir autre chose que du texte : sinon un élément `absolute` sans ancêtre positionné (un libellé
   `sr-only`, par exemple) s'en échappe à sa position statique et allonge la page ou le conteneur parent.
 - Texte long (URL, noms DNS, hash) : `truncate` + infobulle + bouton copier ; police mono pour IP, ports, hash.
-- La sidebar affiche le nombre d'éléments par onglet (badge neutre), estompe les onglets à 0. « Captures » (la
+- La sidebar affiche le nombre d'éléments par onglet (badge neutre, compteurs des modules de la session entière,
+  ceux de l'Overview, même sous plage), estompe les onglets à 0. « Captures » (la
   liste de toutes les sessions) est en tête, sans intitulé de groupe : il n'appartient pas à la session ouverte
   (groupe « Session »). L'entrée active est défilée en vue dans la liste (sans faire défiler la page) à chaque
   changement de vue, de session ou de repli.

@@ -53,6 +53,11 @@ describe('BarList', () => {
     );
     expect(screen.getAllByRole('button')).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'Filter b.test' })).toHaveAttribute('aria-pressed', 'true');
+    // The name is the action; the figures of the row stay in its description.
+    const b = items.find((i) => i.key === 'b');
+    expect(screen.getByRole('button', { name: 'Filter b.test' })).toHaveAccessibleDescription(
+      [b?.detail, b?.valueText].filter((s) => s !== undefined).join(', '),
+    );
     await user.click(screen.getByRole('button', { name: 'Filter very-long-host-name.example.test' }));
     expect(onSelect).toHaveBeenCalledWith('a');
   });

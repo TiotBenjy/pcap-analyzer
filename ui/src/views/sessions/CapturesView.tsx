@@ -187,7 +187,8 @@ function SessionList(props: ListProps) {
 function SessionTable({ sessions, readOnly, onRename, onDelete }: ListProps) {
   const { t } = useTranslation();
   const open = useOpenSession();
-  // Keeps every column, actions included, visible at 1280 px with the sidebar open.
+  // Keeps every column, actions included, visible at 1280 px with the sidebar open (984 px without
+  // the duration), with room for a name and a one-day period in full.
   const showDuration = useMediaQuery(XXL_QUERY);
 
   const columns = useMemo<ColumnDef<SessionSummary, unknown>[]>(
@@ -196,7 +197,7 @@ function SessionTable({ sessions, readOnly, onRename, onDelete }: ListProps) {
         id: 'name',
         accessorFn: (s) => s.name,
         header: t('views.captures.col.name'),
-        size: 160,
+        size: 184,
         cell: ({ row }) => (
           <span className="flex min-w-0 items-center gap-1.5">
             <WatchMarker session={row.original} />
@@ -210,7 +211,7 @@ function SessionTable({ sessions, readOnly, onRename, onDelete }: ListProps) {
         id: 'period',
         accessorFn: (s) => s.first_ts_us ?? Number.MAX_SAFE_INTEGER,
         header: t('views.captures.col.period'),
-        size: 224,
+        size: 240,
         cell: ({ row }) => <Period session={row.original} />,
       },
       {
@@ -226,7 +227,7 @@ function SessionTable({ sessions, readOnly, onRename, onDelete }: ListProps) {
         meta: { align: 'right' },
         accessorFn: (s) => s.source_bytes,
         header: t('views.captures.col.size'),
-        size: 84,
+        size: 80,
         cell: ({ row }) => <span className="num">{formatBytes(row.original.source_bytes)}</span>,
       },
       {
@@ -234,7 +235,7 @@ function SessionTable({ sessions, readOnly, onRename, onDelete }: ListProps) {
         meta: { align: 'right' },
         accessorFn: (s) => s.packets,
         header: t('views.captures.col.packets'),
-        size: 92,
+        size: 84,
         cell: ({ row }) => <span className="num">{formatCount(row.original.packets)}</span>,
       },
       {
@@ -249,7 +250,7 @@ function SessionTable({ sessions, readOnly, onRename, onDelete }: ListProps) {
         id: 'state',
         accessorFn: (s) => s.state,
         header: t('views.captures.col.state'),
-        size: 116,
+        size: 96,
         cell: ({ row }) => (
           <SessionStateBadge state={row.original.state} detail={row.original.state_detail} problem={row.original.problem} />
         ),

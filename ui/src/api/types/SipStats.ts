@@ -23,7 +23,13 @@ user_agents: number,
 /**
  * Dialogs (overlapping the range under a range).
  */
-dialogs: number, calls: number, 
+dialogs: number, 
+/**
+ * True while the end-of-import step that builds the dialogs has not run (a session served
+ * read-only before its steps, a failed step): `dialogs`, `calls` and `registrations` are 0
+ * without meaning that there are none.
+ */
+dialogs_pending: boolean, calls: number, 
 /**
  * Calls by state.
  */

@@ -208,19 +208,18 @@ fn conditions(filter: &ConversationFilter) -> Result<Conditions> {
 
 fn conditions_with(filter: &ConversationFilter, plan: CategoryPlan) -> Result<Conditions> {
     let mut c = Conditions::new();
-    if let Some(from) = text_filter(filter.from.as_ref()) {
-        c.push(
-            "instr(c.src_ip, ?) > 0 \
-             OR c.src_ip IN (SELECT ip FROM hosts WHERE instr(lower(names), ?) > 0)",
-            [Value::Text(from.clone()), Value::Text(from)],
-        );
-    }
-    if let Some(to) = text_filter(filter.to.as_ref()) {
-        c.push(
-            "instr(c.dst_ip, ?) > 0 \
-             OR c.dst_ip IN (SELECT ip FROM hosts WHERE instr(lower(names), ?) > 0)",
-            [Value::Text(to.clone()), Value::Text(to)],
-        );
+    for (end, value) in [
+        ("c.src_ip", filter.from.as_ref()),
+        ("c.dst_ip", filter.to.as_ref()),
+    ] {
+        if let Some(raw) = value.map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            // Host names folded beyond ASCII (P7.7); addresses are stored in lower case.
+            let (names, params) = crate::query::names_contain("names", raw);
+            c.push_owned(
+                format!("instr({end}, ?) > 0 OR {end} IN (SELECT ip FROM hosts WHERE {names})"),
+                std::iter::once(Value::Text(raw.to_lowercase())).chain(params),
+            );
+        }
     }
     if let Some(protocol) = &filter.protocol {
         c.push(
@@ -347,10 +346,6 @@ fn category_plan(
 
 fn json_list(values: Option<&[String]>) -> Result<Option<String>> {
     Ok(values.map(serde_json::to_string).transpose()?)
-}
-
-fn text_filter(v: Option<&String>) -> Option<String> {
-    v.map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty())
 }
 
 fn json_strings(raw: Option<String>, col: usize) -> rusqlite::Result<Vec<String>> {

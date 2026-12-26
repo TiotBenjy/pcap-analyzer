@@ -264,6 +264,8 @@ describe('TLS view', () => {
     });
     // A click on a bar selects its suite, a second click clears it.
     const bar = screen.getByRole('button', { name: 'Show the sessions of RSA_WITH_RC4_128_SHA' });
+    // The reason of the weakness (the amber dot) is read with the row.
+    expect(bar).toHaveAccessibleDescription(/^RC4, /);
     await user.click(bar);
     expect(screen.getByRole('combobox', { name: 'Cipher suite' })).toHaveValue(String(0x0005));
     expect(bar).toHaveAttribute('aria-pressed', 'true');

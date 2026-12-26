@@ -589,3 +589,38 @@ fn timings() {
         crate::network::host_roles(&conn, &[heavy]).unwrap();
     });
 }
+
+#[test]
+fn names_are_searched_folded_beyond_ascii_one_by_one() {
+    let conn = db();
+    small(&conn);
+    insert(
+        &conn,
+        timed(
+            host("192.168.1.20", "private", None, &["Café.lan", "print"]),
+            10,
+            20,
+        ),
+    );
+    let q = |text: &str| HostFilter {
+        q: Some(text.to_owned()),
+        ..HostFilter::default()
+    };
+    assert_eq!(
+        all(&conn, &q("CAFÉ"), HostSort::Address, 10),
+        ["192.168.1.20"]
+    );
+    assert_eq!(
+        all(&conn, &q("café.LAN"), HostSort::Address, 10),
+        ["192.168.1.20"]
+    );
+    // Never across two names, nor on the JSON syntax between them.
+    assert_eq!(
+        all(&conn, &q("lan\",\"print"), HostSort::Address, 10),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        all(&conn, &q("\","), HostSort::Address, 10),
+        Vec::<String>::new()
+    );
+}

@@ -116,7 +116,7 @@ function StatBand({ stats }: { stats: TelnetStats }) {
         icon={Scissors}
         label={t('views.telnet.stat.truncated')}
         value={formatCount(stats.truncated)}
-        hint={stats.truncated > 0 ? t('views.telnet.stat.truncatedHint') : ' '}
+        hint={stats.truncated > 0 ? t('views.telnet.stat.truncatedHint') : ''}
       />
     </section>
   );
@@ -159,6 +159,7 @@ function SessionsCard({ sessionId, enabled, oneDay, ranged }: SessionsCardProps)
     void query.fetchNextPage();
   }, [query]);
 
+  const single = items.length === 1 && !query.hasNextPage;
   let body: ReactNode;
   if (query.isPending) body = <ListLoading />;
   else if (query.isError)
@@ -175,6 +176,8 @@ function SessionsCard({ sessionId, enabled, oneDay, ranged }: SessionsCardProps)
   else
     body = (
       <ExpandableList
+        // Mounted again when the list comes down to one session (a search): it opens then too.
+        key={single ? 'single' : 'many'}
         items={items}
         getKey={(s) => s.flow_id}
         ariaLabel={t('views.telnet.sessions.label')}
@@ -191,6 +194,8 @@ function SessionsCard({ sessionId, enabled, oneDay, ranged }: SessionsCardProps)
         hasMore={query.hasNextPage}
         loadingMore={query.isFetchingNextPage}
         onLoadMore={loadMore}
+        // A single session (or a search that finds one): its transcript is what one came for.
+        defaultExpanded={() => single}
       />
     );
 
@@ -368,6 +373,8 @@ function SessionDetail({ sessionId, session: s }: { sessionId: string; session: 
           <span className="text-meta font-medium">{t('views.telnet.detail.transcript')}</span>
           <span className="min-w-0 text-meta text-faint">{t('views.telnet.detail.transcriptNote')}</span>
         </div>
+        {/* Before the transcript: a long one must not hide that its end is missing. */}
+        {s.truncated && <p className="text-meta text-warning">{t('views.telnet.detail.truncated')}</p>}
         {detail.isPending ? (
           <Skeleton height={160} />
         ) : detail.isError ? (
@@ -381,7 +388,6 @@ function SessionDetail({ sessionId, session: s }: { sessionId: string; session: 
         ) : (
           <Transcript runs={detail.data.runs} />
         )}
-        {s.truncated && <p className="text-meta text-warning">{t('views.telnet.detail.truncated')}</p>}
       </div>
     </div>
   );

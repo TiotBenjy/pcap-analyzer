@@ -84,7 +84,7 @@ describe('import tracker', () => {
 
   it('caps the warning log but counts every warning', async () => {
     m.streamImportEvents.mockImplementation((_id, onEvent) => {
-      const w: ImportEvent = { type: 'warning', id: null, code: 'time_gap', chunk: 1, ts_us: null, detail: {} };
+      const w: ImportEvent = { type: 'warning', id: null, code: 'time_gap', chunk: 1, ts_us: null, detail: {}, reason: null };
       for (let i = 0; i < MAX_WARNINGS + 5; i++) onEvent(w);
       onEvent({ type: 'done', state: 'ready', packets: 1, flows: 1, anomalies: 1, duration_s: 1 });
       return Promise.resolve();

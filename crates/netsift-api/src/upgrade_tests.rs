@@ -1272,3 +1272,91 @@ async fn a_session_before_migration_2700_answers_the_same_after_its_opening() {
         );
     }
 }
+
+/// Read reasons (ADR-068): a stable code and its parameters for this build, the stored English
+/// text for a session imported before the codes (or a code this build does not know).
+#[tokio::test]
+async fn read_reasons_of_an_older_session_fall_back_to_their_text() {
+    let env = Env::new(false);
+    let path = env.captures.join("cut.pcap");
+    let mut bytes = encode(&generate(Kind::Dns, 4, 1), &Encoding::pcap()).unwrap();
+    // A record longer than the reader accepts (little-endian header): reading stops there.
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+    std::fs::write(&path, bytes).unwrap();
+    let id = ingest(
+        &env.catalog(),
+        &path,
+        &IngestOptions::default(),
+        &CancelToken::new(),
+        &mut |_| {},
+    )
+    .unwrap()
+    .session;
+    let uri = format!("/api/v1/sessions/{id}/anomalies");
+    let read_error = |json: &Value| {
+        json["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["code"] == "read_error")
+            .cloned()
+            .unwrap()
+    };
+
+    let (status, _, json) = env.get(&uri).await;
+    assert_eq!(status, StatusCode::OK);
+    let current = read_error(&json);
+    assert_eq!(current["reason"]["code"], "record_too_long");
+    assert_eq!(current["reason"]["params"]["len"], u64::from(u32::MAX));
+    assert!(current["detail"].get("reason_code").is_none());
+    let text = current["detail"]["reason"].as_str().unwrap().to_owned();
+    assert!(text.starts_with("record length 4294967295"), "{text}");
+
+    // As stored by the previous build: the English text only.
+    env.tamper(
+        &id,
+        "UPDATE anomalies SET detail = json_remove(detail, '$.reason_code', '$.reason_params');",
+    );
+    let (status, _, json) = env.get(&uri).await;
+    assert_eq!(status, StatusCode::OK);
+    let older = read_error(&json);
+    assert_eq!(older["reason"], Value::Null);
+    assert_eq!(older["detail"]["reason"], text.as_str());
+
+    // A code of a later version: the text again.
+    env.tamper(
+        &id,
+        "UPDATE anomalies SET detail = json_set(detail, '$.reason_code', 'from_the_future');",
+    );
+    let (_, _, json) = env.get(&uri).await;
+    assert_eq!(read_error(&json)["reason"], Value::Null);
+}
+
+/// Every reason the capture layer can produce is a code of the API contract (ADR-068).
+#[test]
+fn every_read_reason_is_a_code_of_the_contract() {
+    use netsift_capture::ReadReason;
+    use netsift_capture::chunkset::{Anomaly, AnomalyKind};
+    for reason in ReadReason::EXAMPLES {
+        let row = netsift_engine::translate::anomaly_row(
+            &Anomaly {
+                chunk: Some(0),
+                kind: AnomalyKind::ReadError {
+                    reason: reason.clone(),
+                },
+            },
+            &[],
+        );
+        let info = netsift_api_core::convert::anomaly_preview(row, None);
+        let got = info.reason.unwrap_or_else(|| panic!("{} unknown", reason.code()));
+        assert_eq!(serde_json::to_value(got.code).unwrap(), reason.code());
+        let names: Vec<&str> = reason.params().iter().map(|(name, _)| *name).collect();
+        let mut got_names: Vec<&str> = got.params.keys().map(String::as_str).collect();
+        got_names.sort_unstable();
+        let mut want = names.clone();
+        want.sort_unstable();
+        assert_eq!(got_names, want, "{}", reason.code());
+    }
+}

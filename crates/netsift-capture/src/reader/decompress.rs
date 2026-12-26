@@ -54,10 +54,6 @@ impl Codec {
         }
     }
 
-    pub(crate) fn name(self) -> &'static str {
-        self.compression().as_str()
-    }
-
     /// Public form of the codec.
     pub(crate) fn compression(self) -> Compression {
         match self {

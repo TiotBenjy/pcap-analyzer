@@ -484,6 +484,7 @@ mod tests {
     use super::*;
     use crate::chunkset::inventory::{CaptureMeta, EntryKind, Fingerprint};
     use crate::source::{CaptureFormat, CaptureInfo, Compression};
+    use crate::reason::ReadReason;
 
     fn capture_at(path: &str, first_ts: i64) -> InventoryEntry {
         let path = Path::new(path);
@@ -1026,7 +1027,7 @@ mod tests {
             meta.info.snaplen = Some(256);
         }
         if let EntryKind::Capture(meta) = &mut ethernet.kind {
-            meta.read_error = Some("boom".into());
+            meta.read_error = Some(ReadReason::PacketBlockTooShort);
         }
         let entries = vec![
             ethernet,
@@ -1075,7 +1076,7 @@ mod tests {
                 (
                     Some(4),
                     AnomalyKind::UnreadableChunk {
-                        reason: "file too short to be a capture".into(),
+                        reason: ReadReason::FileTooShort,
                         last: true
                     }
                 ),
@@ -1084,7 +1085,7 @@ mod tests {
                 (
                     Some(0),
                     AnomalyKind::ReadError {
-                        reason: "boom".into()
+                        reason: ReadReason::PacketBlockTooShort
                     }
                 ),
             ]

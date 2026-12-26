@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next';
 import type { AnomalyInfo } from '../../api/types/AnomalyInfo';
+import type { ReadReasonCode } from '../../api/types/ReadReasonCode';
 import { en } from '../../i18n/en';
 import { formatCount, formatDuration, formatPreciseDuration } from '../../lib/format';
 
@@ -148,8 +149,39 @@ export function anomalyDetail(t: TFunction, a: AnomalyInfo): string {
       return analyzer === null ? '' : t('anomalies.analyzer', { analyzer });
     }
     default:
-      return text(d, 'reason') ?? '';
+      return readReasonText(t, a) ?? text(d, 'reason') ?? '';
   }
+}
+
+/**
+ * Translated read reason of a `skipped_record`, `read_error` or `unreadable_chunk` anomaly
+ * (ADR-068), `null` without a code (sessions imported before the codes, or a code of a later
+ * version: the caller shows the stored English text). The message of the system or of the
+ * decoder, when there is one, follows in parentheses as a technical detail.
+ */
+export function readReasonText(t: TFunction, a: Pick<AnomalyInfo, 'reason' | 'detail'>): string | null {
+  if (a.reason === null) return null;
+  const params: Record<string, string> = {};
+  for (const [key, value] of Object.entries(a.reason.params)) {
+    if (key === 'block_type' && typeof value === 'number') params[key] = `0x${value.toString(16).padStart(8, '0')}`;
+    else params[key] = typeof value === 'number' ? formatCount(value) : value;
+  }
+  // The default value only satisfies the typing of a key built at run time: every code is translated.
+  const reason = t(`anomalies.reasons.${a.reason.code}`, { ...params, defaultValue: a.reason.code });
+  const technical = technicalDetail(a.reason.code, a.detail);
+  return technical === null ? reason : t('anomalies.withTechnical', { reason, technical });
+}
+
+/** Message of the system (`io_error`) or of the decoder (`stream_*`) in the stored English text. */
+function technicalDetail(code: ReadReasonCode, detail: Record<string, unknown>): string | null {
+  const stored = text(detail, 'reason');
+  if (stored === null || stored === '') return null;
+  if (code === 'io_error') return stored;
+  if (code !== 'stream_corrupt' && code !== 'stream_unsupported') return null;
+  // "corrupt gzip stream: <message>"
+  const at = stored.indexOf(': ');
+  const message = at < 0 ? '' : stored.slice(at + 2).trim();
+  return message === '' ? null : message;
 }
 
 /** Where the anomaly applies: a chunk, or the whole capture. */

@@ -21,16 +21,25 @@ function backwards(chunk: number, stepUs: number, i: number): AnomalyInfo {
     chunk,
     ts_us: ts,
     detail: { offset: 4096 + i * 128, previous_us: ts + stepUs, ts_us: ts },
+    reason: null,
   };
 }
 
 const WARNINGS: AnomalyInfo[] = [
-  { id: null, code: 'missing_sequence', chunk: 12, ts_us: null, detail: { first: 13, last: 13 } },
+  { id: null, code: 'missing_sequence', chunk: 12, ts_us: null, detail: { first: 13, last: 13 }, reason: null },
   ...Array.from({ length: 10 }, (_, i) => backwards(6, [180, 1_234, 950, 2_400][i % 4] ?? 1, i)),
-  { id: null, code: 'time_gap', chunk: 29, ts_us: T0, detail: { previous: 28, gap_us: 44_000_000, threshold_us: 5_000_000 } },
+  { id: null, code: 'time_gap', chunk: 29, ts_us: T0, detail: { previous: 28, gap_us: 44_000_000, threshold_us: 5_000_000 }, reason: null },
   ...Array.from({ length: 10 }, (_, i) => backwards(31, 3_000_000 + i * 250_000, i)),
   backwards(40, 42, 0),
-  { id: null, code: 'truncated_tail', chunk: 44, ts_us: null, detail: { offset: 104_857_590 } },
+  { id: null, code: 'truncated_tail', chunk: 44, ts_us: null, detail: { offset: 104_857_590 }, reason: null },
+  {
+    id: null,
+    code: 'skipped_record',
+    chunk: 45,
+    ts_us: null,
+    detail: { offset: 2_048, reason: 'invalid length 7 for block type 0x00000006' },
+    reason: { code: 'block_bad_length', params: { len: 7, block_type: 6 } },
+  },
 ];
 
 function sse(events: ImportEvent[]): string {
@@ -115,9 +124,22 @@ export async function mockBackwardAnomalies(page: Page): Promise<void> {
             chunk: chunk.id,
             ts_us: ts,
             detail: { offset: 4096 + i * 128, previous_us: ts + step, ts_us: ts },
+            reason: null,
           },
         ];
       });
+      // A read reason translated from its stable code (ADR-068).
+      const last = chunks.items.at(-1);
+      if (last !== undefined) {
+        extra.push({
+          id: 'skipped-record',
+          code: 'skipped_record',
+          chunk: last.id,
+          ts_us: last.first_ts_us,
+          detail: { offset: 2_048, reason: 'invalid length 7 for block type 0x00000006' },
+          reason: { code: 'block_bad_length', params: { len: 7, block_type: 6 } },
+        });
+      }
       return route.fulfill({ response: res, json: { ...body, items: [...body.items, ...extra] } });
     },
   );

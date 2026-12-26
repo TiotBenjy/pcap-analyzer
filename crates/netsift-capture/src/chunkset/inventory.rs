@@ -8,6 +8,7 @@ use std::time::UNIX_EPOCH;
 use sha2::{Digest, Sha256};
 
 use super::{ChunkSetError, ChunkStats, Opener};
+use crate::reason::ReadReason;
 use crate::source::{CaptureError, CaptureInfo, ReadWarning};
 
 /// Files shorter than this cannot hold any capture header (pcapng needs 12 bytes to be detected).
@@ -75,7 +76,7 @@ pub struct CaptureMeta {
     /// Timestamp of the first packet, `None` when the file holds no packet.
     pub first_ts: Option<i64>,
     /// Error met while reading the first packet (or the whole file with `full_scan`).
-    pub read_error: Option<String>,
+    pub read_error: Option<ReadReason>,
     /// Reader warnings met while probing (all of them with `full_scan`).
     pub warnings: Vec<ReadWarning>,
     /// SHA-256 of the captured bytes of the first packet (recognizes a `.gz` copy of a file).
@@ -96,7 +97,7 @@ pub enum EntryKind {
     /// Not a pcap/pcapng/gzip-capture file (detected by magic number).
     Unrecognized,
     /// Looks like a capture but cannot be opened (I/O error, truncated or corrupt header).
-    Unreadable { reason: String },
+    Unreadable { reason: ReadReason },
 }
 
 /// One file of the inventory.
@@ -359,7 +360,9 @@ pub(crate) fn probe(path: PathBuf, full_scan: bool, opener: &Opener) -> Inventor
         }
         Err(e) => {
             entry.kind = EntryKind::Unreadable {
-                reason: e.to_string(),
+                reason: ReadReason::Io {
+                    detail: e.to_string(),
+                },
             };
             return entry;
         }
@@ -371,7 +374,9 @@ pub(crate) fn probe(path: PathBuf, full_scan: bool, opener: &Opener) -> Inventor
         Ok(fp) => entry.fingerprint = Some(fp),
         Err(e) => {
             entry.kind = EntryKind::Unreadable {
-                reason: e.to_string(),
+                reason: ReadReason::Io {
+                    detail: e.to_string(),
+                },
             };
             return entry;
         }
@@ -395,7 +400,7 @@ pub(crate) fn probe(path: PathBuf, full_scan: bool, opener: &Opener) -> Inventor
                 }
                 Ok(None) => stats.complete = true,
                 Err(e) => {
-                    stats.error = Some(e.to_string());
+                    stats.error = Some(ReadReason::of_error(&e));
                     stats.complete = true;
                 }
             }
@@ -411,7 +416,7 @@ pub(crate) fn probe(path: PathBuf, full_scan: bool, opener: &Opener) -> Inventor
         }
         Err(CaptureError::UnknownFormat) => EntryKind::Unrecognized,
         Err(e) => EntryKind::Unreadable {
-            reason: e.to_string(),
+            reason: ReadReason::of_error(&e),
         },
     };
     entry

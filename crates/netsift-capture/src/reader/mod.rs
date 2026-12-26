@@ -27,6 +27,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use flate2::read::MultiGzDecoder;
 
+use crate::reason::ReadReason;
 use crate::source::{
     CaptureError, CaptureFormat, CaptureInfo, Compression, PacketSource, ReadWarning,
 };
@@ -119,7 +120,10 @@ fn open_stream<R: Read + Send + 'static>(
         Err(CaptureError::Io(e)) if e.kind() == io::ErrorKind::Unsupported => {
             return Err(CaptureError::Malformed {
                 offset: 0,
-                reason: format!("unsupported {} stream: {e}", codec.name()),
+                reason: ReadReason::StreamUnsupported {
+                    codec: codec.compression(),
+                    detail: e.to_string(),
+                },
             });
         }
         Err(e) => return Err(e),
@@ -154,10 +158,9 @@ fn read_inner_prefix(decoder: &mut dyn Read, codec: Codec) -> Result<Vec<u8>, Ca
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
                 return Err(CaptureError::Malformed {
                     offset: u64::try_from(filled).unwrap_or(0),
-                    reason: format!(
-                        "{} stream cut short before the capture header",
-                        codec.name()
-                    ),
+                    reason: ReadReason::StreamCutShort {
+                        codec: codec.compression(),
+                    },
                 });
             }
             Err(e) => return Err(e.into()),
@@ -302,14 +305,18 @@ impl Input {
         let Some(codec) = self.codec else {
             return CaptureError::Io(e);
         };
-        let what = match e.kind() {
-            io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput => "corrupt",
-            io::ErrorKind::Unsupported => "unsupported",
+        let codec = codec.compression();
+        let detail = e.to_string();
+        let reason = match e.kind() {
+            io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput => {
+                ReadReason::StreamCorrupt { codec, detail }
+            }
+            io::ErrorKind::Unsupported => ReadReason::StreamUnsupported { codec, detail },
             _ => return CaptureError::Io(e),
         };
         CaptureError::Malformed {
             offset: self.pos,
-            reason: format!("{what} {} stream: {e}", codec.name()),
+            reason,
         }
     }
 
@@ -433,7 +440,7 @@ impl Core {
         } else if len + 1 == MAX_WARNINGS {
             self.warnings.push(ReadWarning::SkippedRecord {
                 offset: self.input.pos,
-                reason: "warning limit reached; further warnings dropped".into(),
+                reason: ReadReason::WarningLimit,
             });
         }
     }
@@ -446,11 +453,8 @@ impl Core {
         result
     }
 
-    fn skipped(&mut self, offset: u64, reason: impl Into<String>) {
-        self.warn(ReadWarning::SkippedRecord {
-            offset,
-            reason: reason.into(),
-        });
+    fn skipped(&mut self, offset: u64, reason: ReadReason) {
+        self.warn(ReadWarning::SkippedRecord { offset, reason });
     }
 
     /// Records a new link type (distinct values, in order of first appearance).
@@ -491,12 +495,9 @@ impl Core {
     }
 
     /// Ends reading on a fatal format error.
-    fn malformed(&mut self, offset: u64, reason: impl Into<String>) -> CaptureError {
+    fn malformed(&mut self, offset: u64, reason: ReadReason) -> CaptureError {
         self.done = true;
-        CaptureError::Malformed {
-            offset,
-            reason: reason.into(),
-        }
+        CaptureError::Malformed { offset, reason }
     }
 
     fn bytes_read(&self) -> u64 {

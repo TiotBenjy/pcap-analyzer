@@ -148,7 +148,7 @@ describe('Import wizard', () => {
     expect(within(dialog).getByText('30 s')).toBeInTheDocument();
     expect(within(dialog).getByText('ring_00025_20261108.pcapng')).toHaveAttribute('title');
 
-    stream.emit({ type: 'warning', id: null, code: 'missing_sequence', chunk: 12, ts_us: null, detail: { first: 13, last: 13 } });
+    stream.emit({ type: 'warning', id: null, code: 'missing_sequence', chunk: 12, ts_us: null, detail: { first: 13, last: 13 }, reason: null });
     expect(within(dialog).getByText('1 missing file')).toBeInTheDocument();
 
     // Identical warnings share one line with their count and largest backward step.
@@ -160,6 +160,7 @@ describe('Import wizard', () => {
         chunk: 6,
         ts_us: 1_000,
         detail: { offset: 1, previous_us: 1_000 + step, ts_us: 1_000 },
+        reason: null,
       });
     }
     const warnings = within(dialog).getByRole('region', { name: 'Warnings' });
@@ -241,7 +242,7 @@ describe('Import wizard', () => {
     const { user, router } = await startTwoGroupImport();
     const dialog = await screen.findByRole('dialog', { name: 'Import progress' });
     stream.emit({ ...progress(100), warnings_found: 12 });
-    stream.emit({ type: 'warning', id: null, code: 'time_gap', chunk: 3, ts_us: null, detail: { gap_us: 6e6 } });
+    stream.emit({ type: 'warning', id: null, code: 'time_gap', chunk: 3, ts_us: null, detail: { gap_us: 6e6 }, reason: null });
     // Running: the full list is not there yet.
     expect(within(dialog).getByText(/^11 more warnings not shown/)).toHaveTextContent(
       '11 more warnings not shown (full list in Sources)',

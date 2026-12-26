@@ -130,9 +130,59 @@ pub struct AnomalyInfo {
     /// Index of the chunk concerned in its group, when any.
     pub chunk: Option<u32>,
     pub ts_us: Option<i64>,
-    /// Structured details (gap duration, missing numbers, ...). Shape depends on `code`.
+    /// Structured details (gap duration, missing numbers, ...). Shape depends on `code`. A read
+    /// reason keeps its English text in `detail.reason`, a technical detail (ADR-068).
     #[ts(type = "Record<string, unknown>")]
     pub detail: serde_json::Value,
+    /// Why a record, a chunk or a file could not be read (`skipped_record`, `read_error`,
+    /// `unreadable_chunk`), translated by the UI. `null` for other codes and for reasons this build
+    /// does not know (sessions created before ADR-068, or by a later version): the UI then shows
+    /// `detail.reason`.
+    pub reason: Option<ReadReasonInfo>,
+}
+
+/// Stable code of a read reason (ADR-068), `netsift_capture::ReadReason::code`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum ReadReasonCode {
+    PcapHeaderTruncated,
+    PcapBadMagic,
+    RecordTooLong,
+    TimestampOutOfRange,
+    SectionHeaderTruncated,
+    PcapngBadMagic,
+    SectionHeaderBadLength,
+    PcapngVersionUnsupported,
+    SectionTrailerMismatch,
+    BlockBadLength,
+    BlockTooLarge,
+    BlockTrailerMismatch,
+    TooManyInterfaces,
+    InterfaceBlockTooShort,
+    PacketBlockTooShort,
+    CapturedLengthExceedsBlock,
+    SimplePacketBlockTooShort,
+    SimplePacketWithoutTimestamp,
+    InterfaceUndescribed,
+    StreamCorrupt,
+    StreamUnsupported,
+    StreamCutShort,
+    WarningLimit,
+    IoError,
+    NotACapture,
+    EmptyFile,
+    FileTooShort,
+}
+
+/// Read reason of an anomaly: its code and the parameters of its translation (`len`, `limit`,
+/// `block_type`, `interface`, `major`: numbers; `codec`: `gzip`, `zstd` or `lz4`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ReadReasonInfo {
+    pub code: ReadReasonCode,
+    #[ts(type = "Record<string, number | string>")]
+    pub params: serde_json::Map<String, serde_json::Value>,
 }
 
 /// One detected chunk set.

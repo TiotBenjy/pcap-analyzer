@@ -25,6 +25,7 @@ use std::sync::Arc;
 use super::checks::{self, Anomaly, AnomalyKind, ContinuityConfig};
 use super::group::ChunkGroup;
 use super::{ChunkStats, Opener};
+use crate::reason::ReadReason;
 use crate::reader::MAX_WARNINGS;
 use crate::source::{
     CaptureError, CaptureFormat, CaptureInfo, Compression, PacketSource, RawPacket, ReadWarning,
@@ -305,7 +306,7 @@ impl ChunkSetSource {
         } else if len + 1 == MAX_WARNINGS {
             self.warnings.push(ReadWarning::SkippedRecord {
                 offset: 0,
-                reason: "warning limit reached; further warnings dropped".into(),
+                reason: ReadReason::WarningLimit,
             });
         }
     }
@@ -404,7 +405,7 @@ impl ChunkSetSource {
     }
 
     fn chunk_error(&mut self, chunk: u32, error: &CaptureError) {
-        let reason = error.to_string();
+        let reason = ReadReason::of_error(error);
         let offset = match error {
             CaptureError::Malformed { offset, .. } => *offset,
             _ => 0,
@@ -414,7 +415,7 @@ impl ChunkSetSource {
         }
         self.push_warning(ReadWarning::SkippedRecord {
             offset,
-            reason: format!("chunk {chunk}: {reason}"),
+            reason: reason.clone(),
         });
         self.push_anomaly(Anomaly {
             chunk: Some(chunk),
@@ -590,7 +591,7 @@ mod tests {
                 self.next = usize::MAX;
                 return Err(CaptureError::Malformed {
                     offset: 7,
-                    reason: "bad".into(),
+                    reason: ReadReason::PacketBlockTooShort,
                 });
             }
             let Some(&ts) = self.script.ts.get(self.next) else {

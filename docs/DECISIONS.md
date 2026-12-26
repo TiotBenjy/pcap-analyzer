@@ -2920,3 +2920,44 @@ acceptée : la remplacer par une nouvelle qui la référence.
 - Conséquences : un nouveau graphique est une variante de données dans `compose.rs` ; une nouvelle forme se
   dessine une fois dans `chart.rs`. Le modèle gagne `TrafficData.series` (5 protocoles et « autres ») et
   `HostsData.server_ports`, sans migration. L'image de dev doit être reconstruite pour `pdftoppm`.
+
+## ADR-067 — SIP sur WebSocket, jetons Bearer SIP et RTP compté par appel
+
+- Contexte : P7.11. Des architectures WebRTC font passer SIP sur WebSocket (RFC 7118, souvent depuis un
+  navigateur) et confient l'authentification à un fournisseur OAuth 2.0 / OIDC comme Keycloak (RFC 8898 : défi
+  `Bearer`, puis `Authorization: Bearer <jeton>`). Les flux RTP joints à un appel étaient comptés en entier, faux
+  quand un même flux UDP porte plusieurs appels (port réutilisé avant l'expiration du flux).
+- Décision :
+  - **WebSocket dans l'analyseur `sip`**, comme MQTT (ADR-044) : il lit lui-même la requête `Upgrade` sur tout
+    port, exige le sous-protocole `sip` offert (et choisi par le `101`, ou aucun choisi), puis décode les trames
+    avec `netsift_dissect::websocket` et réutilise les aides de lecture de la tête de `mqtt::ws` (même crate de
+    groupe). Mémoire bornée par un budget partagé entre shards (`SipConfig::max_ws_bytes`, ADR-023). WSS et SIP
+    sur TLS ne sont que comptés (`encrypted_sessions`, sessions TLS vers 5061 et 7443).
+  - **Le jeton Bearer est un secret, jamais une donnée de vue** : masqué dans le brut avant stockage (ADR-057),
+    retiré du message par l'analyseur avant l'enregistrement, gardé seulement comme secret de l'identifiant
+    `sip-bearer` (`plaintext`, coupé à 512 caractères comme `oauth-token`, P7.5). Les tables SIP ne gardent que
+    sa forme (JWT ou opaque, longueur, coupe) et les revendications non secrètes d'un JWT
+    (`netsift_analyze_core::credential::jwt`, partagé par les groupes), données comme **non vérifiées** : la
+    signature n'est ni gardée à part ni contrôlée.
+  - **Échanges avec le fournisseur calculés à la lecture**, par `/sip/dialogs` : requêtes SQL du groupe
+    messaging sur `http_transactions` (hôte, avec ou sans port) et `tls_sessions` (SNI) du groupe web (ADR-053),
+    dans une fenêtre d'une heure avant le dialogue à une minute après, 8 de chaque au plus. Une étape de fin
+    d'import aurait dépendu de l'ordre des étapes de deux groupes et aurait dû être rejouée à chaque ajout.
+  - **RTP en séquences par SSRC** : l'analyseur `sip` (qui voit tous les flux UDP de son shard) coupe les
+    paquets RTP de chaque flux en séquences (SSRC, silence de plus de 5 s), confirmées par un second paquet au
+    numéro de séquence voisin ; l'étape `sip` (version 4) donne chaque séquence au média du flux dont la fenêtre
+    la chevauche et dont l'offre est la plus récente avant elle. Les compteurs du flux entier restent à côté ;
+    les exacts sont `NULL` quand ils sont inconnus (session antérieure, flux non suivi, pas du RTP).
+- Options écartées :
+  - **analyseur `sip-ws` à part ou passage par l'analyseur HTTP** : HTTP est dans un autre groupe (pas de
+    dépendance entre groupes, ADR-034) et un second analyseur aurait dupliqué l'émission des identifiants ;
+  - **vérifier la signature** (clés `certs` du fournisseur) : demanderait un accès réseau ou des clés capturées,
+    et l'outil n'a pas à valider l'authentification d'un tiers ;
+  - **garder le jeton chiffré ou haché dans les tables SIP** : un hachage sans clé d'un jeton est rejouable, et
+    l'identifiant suffit pour le retrouver ;
+  - **compter le RTP par fenêtre de temps du dialogue seule** : deux appels qui se recouvrent sur un même flux
+    se mélangent ; la SSRC les sépare, la fenêtre ne sert qu'à choisir l'appel d'une séquence.
+- Conséquences : migration `4200_sip_oauth.sql`, étape `sip` en version 4 (rejouée à l'ouverture d'une session
+  antérieure : schéma `digest` retrouvé d'après l'identifiant Digest, compteurs exacts inconnus) ; nouveau type
+  d'identifiant `sip-bearer`. Suggestion pour le rapport (hors périmètre de P7.11, `netsift-report`) : une règle
+  de risque « jeton SIP Bearer transmis en clair » (SIP sur UDP, TCP ou WebSocket non chiffré).

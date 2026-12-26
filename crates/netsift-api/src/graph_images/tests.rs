@@ -126,7 +126,7 @@ async fn an_image_is_written_in_the_exports_folder_under_a_name_of_the_server() 
     assert!(name.starts_with(&prefix), "{name}");
     assert_eq!(kind_of(&name), Some(ExportFileKind::GraphSvg));
     assert_eq!(saved["size"], SVG.len());
-    assert_eq!(env.exported(), [name.clone()]);
+    assert_eq!(env.exported(), std::slice::from_ref(&name));
     let written = std::fs::read(env.data.join(EXPORTS_DIR).join(&name)).unwrap();
     assert_eq!(written, SVG.as_bytes());
 
@@ -141,7 +141,11 @@ async fn an_image_is_written_in_the_exports_folder_under_a_name_of_the_server() 
     assert_eq!(kind_of(png), Some(ExportFileKind::GraphPng));
     // Listed with the other exported files, no partial file left.
     assert_eq!(env.exported().len(), 2);
-    assert!(env.exported().iter().all(|n| !n.ends_with(".part")));
+    assert!(env.exported().iter().all(|n| {
+        !std::path::Path::new(n)
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("part"))
+    }));
 }
 
 #[tokio::test]
@@ -184,7 +188,7 @@ async fn a_read_only_server_refuses_to_write_an_image() {
         )
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{problem}");
-    assert!(env.exported().is_empty());
+    assert_eq!(env.exported(), Vec::<String>::new());
 }
 
 #[test]

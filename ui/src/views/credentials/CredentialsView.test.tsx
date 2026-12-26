@@ -5,6 +5,7 @@ import * as api from '../../api/sessions';
 import type { CredentialInfo } from '../../api/types/CredentialInfo';
 import type { CredentialStats } from '../../api/types/CredentialStats';
 import type { Endpoint } from '../../api/types/Endpoint';
+import { formatTimestamp } from '../../lib/format';
 import { renderApp, setViewportWide } from '../../test/renderApp';
 import { page, session } from '../../test/sessionFixtures';
 import { setupUser } from '../../test/user';
@@ -177,6 +178,34 @@ it('qualifies a write community and an OAuth token, and shows a Digest realm apa
   expect(screen.getByText('Algorithm')).toBeInTheDocument();
   expect(screen.getByText('Only metadata was observed: no secret to recover.')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Export hashcat line' })).toBeNull();
+});
+
+it('shows the claims of a SIP bearer token as not verified, with local times and a named format', async () => {
+  const bearer = cred({
+    id: 'a1'.repeat(32),
+    protocol: 'sip',
+    kind: 'sip-bearer',
+    username: 'dave',
+    domain: 'kc.example.test',
+    details: [
+      { key: 'token_format', value: 'jwt' },
+      { key: 'token_scope', value: 'openid sip' },
+      { key: 'iat', value: '2026-11-08T10:00:00Z' },
+    ],
+  });
+  vi.mocked(credApi.listCredentials).mockResolvedValue(page([bearer]));
+  vi.mocked(credApi.getCredential).mockResolvedValue({ info: bearer, secret: null, hashcat_line: null });
+  const user = setupUser();
+  renderApp(`/sessions/${ID}/credentials`);
+  await user.click(await screen.findByRole('button', { name: 'Show details of SIP SIP bearer token' }));
+  await screen.findByText('Login (unverified)');
+  expect(screen.getByText('Domain (unverified)')).toBeInTheDocument();
+  expect(screen.getByText('Scope (unverified)')).toBeInTheDocument();
+  expect(screen.getByText('JWT')).toBeInTheDocument();
+  expect(screen.queryByText('jwt')).toBeNull();
+  // The UTC time of the token, shown as every other time.
+  expect(screen.queryByText('2026-11-08T10:00:00Z')).toBeNull();
+  expect(screen.getByText('Issued (unverified)').nextElementSibling).toHaveTextContent(formatTimestamp(T0));
 });
 
 it('fetches the secret on expansion and keeps it masked until revealed', async () => {

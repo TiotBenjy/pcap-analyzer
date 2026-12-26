@@ -235,6 +235,9 @@ it('virtualizes long grids', async () => {
   // jsdom has no layout: give the scrolling area a size, as a browser would.
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(720);
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1000);
+  // TanStack Virtual 3.15 reads the scrolling area from clientWidth / clientHeight.
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(720);
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
   const many = Array.from({ length: 1200 }, (_, i) =>
     picture({ sha256: i.toString(16).padStart(64, '0'), uri: `/img/${i}.jpg` }),
   );

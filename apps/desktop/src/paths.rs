@@ -60,6 +60,9 @@ pub fn install_format(bundle: Option<&BundleType>, appimage_env: bool) -> Option
         Some(BundleType::Nsis) => Some(PackageFormat::Nsis),
         // macOS: `App` for any bundled app; only the .dmg is published.
         Some(BundleType::App | BundleType::Dmg) => Some(PackageFormat::Dmg),
+        // Arch packages (Tauri 2.13) are not published: offer the default installer, as in
+        // development builds.
+        Some(BundleType::Pacman) => None,
         None => appimage_env.then_some(PackageFormat::AppImage),
     }
 }
@@ -238,6 +241,7 @@ mod tests {
             install_format(Some(&BundleType::App), false),
             Some(PackageFormat::Dmg)
         );
+        assert_eq!(install_format(Some(&BundleType::Pacman), true), None);
         assert_eq!(install_format(None, true), Some(PackageFormat::AppImage));
         assert_eq!(install_format(None, false), None);
     }

@@ -419,6 +419,12 @@ impl Outbound {
 /// the platform verifier (system trust store).
 fn tls_config() -> Result<rustls::ClientConfig, OutboundError> {
     use rustls_platform_verifier::BuilderVerifierExt as _;
+    // rustls 0.23.48 deprecates the `ring` provider (no post-quantum key exchange). It stays the
+    // provider of ADR-015 (no C toolchain, no OpenSSL license) until a decision on aws-lc-rs.
+    #[expect(
+        deprecated,
+        reason = "ring provider kept by ADR-015; post-quantum key exchange not required"
+    )]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

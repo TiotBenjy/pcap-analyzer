@@ -36,7 +36,7 @@ env:
   CARGO_TERM_COLOR: always
   RUST_VERSION: "1.99.1"
   NODE_VERSION: "22.14.0"
-  TAURI_CLI_VERSION: "2.12.4"
+  TAURI_CLI_VERSION: "2.13.1"
   GIT_CLIFF_VERSION: "v2.14.2" # = scripts/ct/cliff.sh (CHANGELOG.md local)
 
 jobs:

@@ -14,7 +14,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PATH=/usr/local/cargo/bin:/usr/local/bin:$PATH \
     RUST_VERSION=1.99.1 \
     NODE_VERSION=22.14.0 \
-    PLAYWRIGHT_VERSION=1.65.0
+    PLAYWRIGHT_VERSION=1.66.1
 
 # --- Dépendances système : build Tauri (webkitgtk), outils, et bibliothèques Chromium/Playwright ---
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -47,7 +47,7 @@ RUN curl -L --proto '=https' --tlsv1.2 -sSf \
         cargo-nextest@0.9.151 \
         sccache@0.19.0 \
         cargo-deny@0.20.2 \
-        tauri-cli@2.12.4 \
+        tauri-cli@2.13.1 \
     && rm -rf /usr/local/cargo/registry
 
 # cargo-xwin : utile uniquement pour le build Windows local expérimental (./x.sh desktop-win).

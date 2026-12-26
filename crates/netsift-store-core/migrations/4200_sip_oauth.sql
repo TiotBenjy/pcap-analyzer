@@ -15,7 +15,7 @@ ALTER TABLE sip_messages ADD COLUMN provider TEXT;
 
 -- Authentication of a dialog (step `sip`, version 4): `bearer`, `digest` or another scheme of its
 -- requests, NULL without any; provider host; JSON of the first bearer token's claims, the first
--- Bearer challenge and the challenge schemes.
+-- Bearer challenge (or the latest one with an error) and the challenge schemes.
 ALTER TABLE sip_dialogs ADD COLUMN auth_scheme TEXT;
 ALTER TABLE sip_dialogs ADD COLUMN auth_provider TEXT;
 ALTER TABLE sip_dialogs ADD COLUMN auth_info TEXT;

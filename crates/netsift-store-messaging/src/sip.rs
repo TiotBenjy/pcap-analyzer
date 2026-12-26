@@ -174,9 +174,18 @@ impl SipBearerInfo {
         let v: serde_json::Value = serde_json::from_str(raw).ok()?;
         Some(Self {
             header: opt_text(&v, "header")?,
-            jwt: v.get("jwt").and_then(serde_json::Value::as_bool).unwrap_or(false),
-            length: v.get("length").and_then(serde_json::Value::as_u64).unwrap_or(0),
-            cut: v.get("cut").and_then(serde_json::Value::as_bool).unwrap_or(false),
+            jwt: v
+                .get("jwt")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+            length: v
+                .get("length")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0),
+            cut: v
+                .get("cut")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
             claims: v
                 .get("claims")
                 .filter(|c| c.is_object())
@@ -421,7 +430,9 @@ impl SipRow {
             self.auth_scheme,
             (!self.challenge_schemes.is_empty()).then(|| self.challenge_schemes.join(",")),
             self.bearer.as_ref().map(SipBearerInfo::to_json),
-            self.bearer_challenge.as_ref().map(SipBearerChallenge::to_json),
+            self.bearer_challenge
+                .as_ref()
+                .map(SipBearerChallenge::to_json),
             self.provider,
         ])?;
         Ok(())
@@ -719,13 +730,21 @@ impl Dialog {
             }
             return;
         }
-        if self.auth.challenge.is_none() {
-            self.auth.challenge = m
-                .bearer_challenge
-                .as_deref()
-                .and_then(SipBearerChallenge::parse);
+        // The first challenge, replaced by a later one that tells an error (a refused token).
+        if let Some(c) = m
+            .bearer_challenge
+            .as_deref()
+            .and_then(SipBearerChallenge::parse)
+            && (self.auth.challenge.is_none() || c.error.is_some())
+        {
+            self.auth.challenge = Some(c);
         }
-        for scheme in m.challenge_schemes.as_deref().unwrap_or_default().split(',') {
+        for scheme in m
+            .challenge_schemes
+            .as_deref()
+            .unwrap_or_default()
+            .split(',')
+        {
             if !scheme.is_empty()
                 && !self.auth.challenge_schemes.iter().any(|s| s == scheme)
                 && self.auth.challenge_schemes.len() < MAX_SCHEMES
@@ -931,6 +950,8 @@ pub(crate) fn finalize(conn: &Connection) -> Result<()> {
 /// flow; the result does not depend on the order of the rows (ties broken by media id).
 pub(crate) fn attribute_rtp_runs(conn: &Connection) -> Result<()> {
     use std::collections::HashMap;
+    /// `(offer, window end, media id)` of the media of one end.
+    type EndMedia = Vec<(i64, i64, i64)>;
     let any: bool = conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM sip_rtp_runs) AND EXISTS (SELECT 1 FROM sip_media WHERE port > 0)",
         [],
@@ -940,8 +961,6 @@ pub(crate) fn attribute_rtp_runs(conn: &Connection) -> Result<()> {
         return Ok(());
     }
     // (ip, port) -> [(offer, window end, media id)], sorted by offer then id.
-    /// `(offer, window end, media id)` of the media of one end.
-    type EndMedia = Vec<(i64, i64, i64)>;
     let mut ends: HashMap<(String, i64), EndMedia> = HashMap::new();
     {
         let mut stmt = conn.prepare(
@@ -952,9 +971,11 @@ pub(crate) fn attribute_rtp_runs(conn: &Connection) -> Result<()> {
         while let Some(r) = rows.next()? {
             let (id, ip, port, offer, last): (i64, String, i64, i64, i64) =
                 (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
-            ends.entry((ip, port))
-                .or_default()
-                .push((offer, last.saturating_add(RTP_GRACE_NS), id));
+            ends.entry((ip, port)).or_default().push((
+                offer,
+                last.saturating_add(RTP_GRACE_NS),
+                id,
+            ));
         }
     }
     for list in ends.values_mut() {
@@ -1704,7 +1725,11 @@ pub struct SipProviderLink {
 /// `None` for any other path. Keycloak paths (`/realms/<realm>/protocol/openid-connect/<x>`) and
 /// the generic ones of other providers (`/oauth2/token`, `/authorize`...).
 pub fn oidc_endpoint(path: &str) -> Option<&'static str> {
-    let p = path.split(['?', '#']).next().unwrap_or_default().to_ascii_lowercase();
+    let p = path
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     let p = p.trim_end_matches('/');
     if p.ends_with("/.well-known/openid-configuration")
         || p.ends_with("/.well-known/oauth-authorization-server")

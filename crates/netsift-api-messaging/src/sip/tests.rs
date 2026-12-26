@@ -50,35 +50,7 @@ impl Env {
             .map(|(a, b)| (a / 1000, b / 1000))
             .collect();
 
-        let tmp = tempfile::TempDir::new().unwrap();
-        let data = tmp.path().join("data");
-        let captures = tmp.path().join("captures");
-        std::fs::create_dir_all(&captures).unwrap();
-        let path = captures.join("sip.pcap");
-        std::fs::write(&path, encode(sc.packets(), &Encoding::pcap()).unwrap()).unwrap();
-        let catalog = Catalog::open(&data).unwrap();
-        let id = ingest(
-            &catalog,
-            &path,
-            &IngestOptions::default(),
-            &CancelToken::new(),
-            &mut |_| {},
-        )
-        .unwrap()
-        .session
-        .to_string();
-        let config = ApiConfig {
-            token: TOKEN.to_owned(),
-            data_dir: data,
-            captures_roots: vec![captures],
-            read_only: true,
-            cors_origins: vec![HeaderValue::from_static("tauri://localhost")],
-            allow_any_path: false,
-            max_imports: DEFAULT_MAX_IMPORTS,
-            geoip_fallback_path: None,
-        };
-        let app =
-            netsift_api_testkit::app(config, crate::routes().merge(netsift_api_traffic::routes()));
+        let (tmp, app, id) = session(&sc);
         Self {
             _tmp: tmp,
             app,
@@ -131,6 +103,40 @@ impl Env {
             }
         }
     }
+}
+
+/// An imported session of `sc` served read-only by the SIP and traffic routes.
+fn session(sc: &Scenario) -> (tempfile::TempDir, Router, String) {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let data = tmp.path().join("data");
+    let captures = tmp.path().join("captures");
+    std::fs::create_dir_all(&captures).unwrap();
+    let path = captures.join("sip.pcap");
+    std::fs::write(&path, encode(sc.packets(), &Encoding::pcap()).unwrap()).unwrap();
+    let catalog = Catalog::open(&data).unwrap();
+    let id = ingest(
+        &catalog,
+        &path,
+        &IngestOptions::default(),
+        &CancelToken::new(),
+        &mut |_| {},
+    )
+    .unwrap()
+    .session
+    .to_string();
+    let config = ApiConfig {
+        token: TOKEN.to_owned(),
+        data_dir: data,
+        captures_roots: vec![captures],
+        read_only: true,
+        cors_origins: vec![HeaderValue::from_static("tauri://localhost")],
+        allow_any_path: false,
+        max_imports: DEFAULT_MAX_IMPORTS,
+        geoip_fallback_path: None,
+    };
+    let app =
+        netsift_api_testkit::app(config, crate::routes().merge(netsift_api_traffic::routes()));
+    (tmp, app, id)
 }
 
 fn last_ts(sc: &Scenario) -> i64 {
@@ -436,4 +442,121 @@ async fn pages_have_no_duplicate_nor_gap() {
         .all(&format!("/sip/messages?kind=response&{}", env.burst(2)), 2)
         .await;
     assert_eq!(ranged.len(), 4);
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // one session, every route in turn
+async fn websocket_bearer_dialogs_provider_links_and_exact_rtp() {
+    use netsift_fixtures::sip_oauth as ox;
+    let mut sc = Scenario::new();
+    ox::sip_oauth_showcase(&mut sc);
+    let (_tmp, app, id) = session(&sc);
+    let env = Env {
+        _tmp: tempfile::TempDir::new().unwrap(),
+        app,
+        id,
+        counts: ShowcaseCounts {
+            requests: 0,
+            responses: 0,
+            scanner: 0,
+            dialogs: 0,
+            calls: 0,
+            rtp: 0,
+        },
+        bursts: Vec::new(),
+    };
+    let tokens = [
+        ox::dave_token(),
+        ox::erin_token(),
+        ox::OPAQUE_TOKEN.to_owned(),
+    ];
+    let no_token = |v: &Value| {
+        let text = v.to_string();
+        for t in &tokens {
+            assert!(!text.contains(t.as_str()), "a token left the server");
+        }
+    };
+
+    let ws = env.ok("/sip/messages?q=ws-reg").await;
+    no_token(&ws);
+    assert!(
+        ws["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m["transport"] == "ws")
+    );
+    let registers = env.all("/sip/dialogs?type=register", 50).await;
+    for d in &registers {
+        no_token(d);
+    }
+    let by = |call: &str| {
+        registers
+            .iter()
+            .find(|d| d["call_id"] == call)
+            .unwrap_or_else(|| panic!("{call}"))
+            .clone()
+    };
+    let kc = by(ox::REGISTER_KC);
+    assert_eq!(kc["transport"], "ws");
+    assert_eq!(kc["state"], "ok");
+    assert_eq!(kc["auth_user"], "dave");
+    let auth = &kc["auth"];
+    assert_eq!(auth["scheme"], "bearer");
+    assert_eq!(auth["provider"], ox::KC_HOST);
+    assert_eq!(auth["token"]["jwt"], true);
+    assert_eq!(auth["token"]["claims"]["azp"], "webphone");
+    assert_eq!(auth["token"]["claims"]["iat_us"], ox::TOKEN_IAT * 1_000_000);
+    assert_eq!(auth["challenge"]["scope"], "openid sip");
+    let endpoints: Vec<&str> = auth["provider_links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| {
+            assert_eq!(l["kind"], "http");
+            assert_eq!(l["same_client"], true);
+            l["endpoint"].as_str().unwrap()
+        })
+        .collect();
+    assert_eq!(endpoints, ["discovery", "token", "certs"]);
+    let sso = by(ox::REGISTER_SSO);
+    assert_eq!(sso["auth"]["provider"], ox::SSO_HOST);
+    let links = sso["auth"]["provider_links"].as_array().unwrap();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0]["kind"], "tls");
+    assert_eq!(links[0]["sni"], ox::SSO_HOST);
+    let opaque = by(ox::REGISTER_OPAQUE);
+    assert_eq!(opaque["state"], "rejected");
+    assert_eq!(opaque["auth"]["token"]["jwt"], false);
+    assert_eq!(opaque["auth"]["challenge"]["error"], "invalid_token");
+
+    // Credentials: three bearer tokens, listed without their secret.
+    let creds = env.ok("/credentials?protocol=sip").await;
+    no_token(&creds);
+    let kinds: Vec<&str> = creds["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds.iter().filter(|k| **k == "sip-bearer").count(), 3);
+
+    // The TLS session to 7443 (WSS) is signalled.
+    let stats = env.ok("/sip/stats").await;
+    assert_eq!(stats["encrypted_sessions"], 1);
+
+    // Two calls on one RTP flow: each gets its own packets.
+    let calls = env.all("/sip/dialogs?type=call", 50).await;
+    for (call, packets) in [
+        (ox::SHARED_FIRST, ox::SHARED_FIRST_PACKETS),
+        (ox::SHARED_SECOND, ox::SHARED_SECOND_PACKETS),
+    ] {
+        let d = calls.iter().find(|d| d["call_id"] == call).unwrap();
+        let whole = 2 * (ox::SHARED_FIRST_PACKETS + ox::SHARED_SECOND_PACKETS) as u64;
+        for m in d["media"].as_array().unwrap() {
+            assert_eq!(m["packets"], whole, "{call}: the flow counted whole");
+            assert_eq!(m["rtp_streams"], 2, "{call}");
+            assert_eq!(m["rtp_packets"], 2 * packets as u64, "{call}");
+        }
+    }
 }

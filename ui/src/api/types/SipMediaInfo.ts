@@ -24,8 +24,18 @@ offered_by: string, offer_ts_us: number,
 /**
  * UDP flows with this address and port during the dialog.
  */
-flow_count: number, packets: number, bytes: number, 
+flow_count: number, 
+/**
+ * Packets and bytes of those flows, whole (a flow that carries several calls counts for each).
+ */
+packets: number, bytes: number, 
 /**
  * The joined flow that started first, for a link to the flow.
  */
-first_flow_id: number | null, };
+first_flow_id: number | null, 
+/**
+ * RTP streams (SSRC) of those flows that belong to this dialog, with their exact packets and
+ * bytes; `null` when the flows had none (not RTP, not followed, or a session imported
+ * before): `packets` and `bytes` then stand.
+ */
+rtp_streams: number | null, rtp_packets: number | null, rtp_bytes: number | null, };

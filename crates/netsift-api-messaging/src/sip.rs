@@ -211,6 +211,8 @@ pub struct SipBearerChallengeInfo {
     pub authz_server: Option<String>,
     /// `invalid_token`, `insufficient_scope`...
     pub error: Option<String>,
+    /// Text of the error for a person, as the server wrote it.
+    pub error_description: Option<String>,
 }
 
 fn challenge_info(c: SipBearerChallenge) -> SipBearerChallengeInfo {
@@ -219,6 +221,7 @@ fn challenge_info(c: SipBearerChallenge) -> SipBearerChallengeInfo {
         scope: c.scope,
         authz_server: c.authz_server,
         error: c.error,
+        error_description: c.error_description,
     }
 }
 

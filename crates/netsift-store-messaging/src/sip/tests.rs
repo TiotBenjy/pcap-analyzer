@@ -1111,6 +1111,7 @@ fn dialogs_carry_their_authentication_and_provider_links() {
                 scope: Some("openid sip".to_owned()),
                 authz_server: Some("http://kc.example.test:8080/realms/voip".to_owned()),
                 error: None,
+                error_description: None,
             }),
             provider: Some("kc.example.test".to_owned()),
             ..response(1_000 * S + 1, 2, 40, 401, "REGISTER", "reg-bearer")

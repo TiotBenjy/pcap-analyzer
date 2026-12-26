@@ -11,4 +11,8 @@ authz_server: string | null,
 /**
  * `invalid_token`, `insufficient_scope`...
  */
-error: string | null, };
+error: string | null, 
+/**
+ * Text of the error for a person, as the server wrote it.
+ */
+error_description: string | null, };

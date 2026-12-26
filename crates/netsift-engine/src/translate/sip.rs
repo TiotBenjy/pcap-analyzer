@@ -84,6 +84,7 @@ pub(super) fn sip_row(r: SipRecord) -> SipRow {
         scope: c.scope,
         authz_server: c.authz_server,
         error: c.error,
+        error_description: c.error_description,
     });
     SipRow {
         ts: r.ts,

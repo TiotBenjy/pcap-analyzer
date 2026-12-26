@@ -733,6 +733,15 @@ fn hostile_bearer_headers_never_panic_nor_leak() {
     .unwrap();
     let b = m.bearer_challenge.unwrap();
     assert_eq!(b.authz_server, None);
+    // A refused token: its error and the text for a person.
+    let m = parse(
+        b"SIP/2.0 401 x\r\nWWW-Authenticate: Bearer error=\"invalid_token\", \
+          error_description=\"Token is not active\"\r\n\r\n",
+    )
+    .unwrap();
+    let b = m.bearer_challenge.unwrap();
+    assert_eq!(b.error.as_deref(), Some("invalid_token"));
+    assert_eq!(b.error_description.as_deref(), Some("Token is not active"));
     // Bounded scheme list.
     let mut msg = String::from("SIP/2.0 401 x\r\n");
     for i in 0..10 {

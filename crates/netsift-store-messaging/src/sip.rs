@@ -116,6 +116,7 @@ pub struct SipBearerChallenge {
     pub scope: Option<String>,
     pub authz_server: Option<String>,
     pub error: Option<String>,
+    pub error_description: Option<String>,
 }
 
 fn opt_text(v: &serde_json::Value, key: &str) -> Option<String> {
@@ -198,7 +199,7 @@ impl SipBearerChallenge {
     fn to_json(&self) -> String {
         serde_json::json!({
             "realm": self.realm, "scope": self.scope, "authz_server": self.authz_server,
-            "error": self.error,
+            "error": self.error, "error_description": self.error_description,
         })
         .to_string()
     }
@@ -211,6 +212,7 @@ impl SipBearerChallenge {
             scope: opt_text(&v, "scope"),
             authz_server: opt_text(&v, "authz_server"),
             error: opt_text(&v, "error"),
+            error_description: opt_text(&v, "error_description"),
         })
     }
 }

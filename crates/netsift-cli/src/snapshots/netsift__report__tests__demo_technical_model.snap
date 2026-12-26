@@ -36,7 +36,7 @@ expression: report
   "show_credentials": false,
   "volume": {
     "packets": 26619,
-    "bytes": 13986143,
+    "bytes": 13986184,
     "flows": 1698,
     "hosts": 90,
     "public_hosts": 5,
@@ -49,7 +49,7 @@ expression: report
     "bytes": [
       5810619,
       1496871,
-      647549,
+      647590,
       358378,
       380003,
       343269,
@@ -140,7 +140,7 @@ expression: report
       },
       {
         "label": "tcp",
-        "value": 1413248
+        "value": 1413289
       },
       {
         "label": "tls",
@@ -2094,7 +2094,7 @@ expression: report
   "sources": {
     "chunks": 50,
     "chunks_read": 50,
-    "file_bytes": 14887708,
+    "file_bytes": 14887752,
     "statuses": [
       {
         "label": "ok",
@@ -2186,7 +2186,7 @@ expression: report
         "codec": "none",
         "status": "ok",
         "packets": 846,
-        "file_size": 428032,
+        "file_size": 428076,
         "first_ns": 1700000024085500000,
         "last_ns": 1700000028037500000,
         "head_hash": "33caaf74f46ff1319df87da6f03e6c27b70ef346c0f05a7cc3c35407940cb479"

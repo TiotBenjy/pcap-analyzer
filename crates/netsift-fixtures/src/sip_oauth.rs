@@ -358,7 +358,8 @@ pub fn ws_register_bearer(
         let refused = answer(phone, call_id, 2, status, reason).header(
             challenge_header,
             format!(
-                "Bearer realm=\"{}\", error=\"invalid_token\", authz_server=\"{authz_server}\"",
+                "Bearer realm=\"{}\", error=\"invalid_token\", \
+                 error_description=\"Token is not active\", authz_server=\"{authz_server}\"",
                 sip::REALM
             ),
         );

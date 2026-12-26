@@ -123,6 +123,8 @@ pub struct BearerChallenge {
     pub authz_server: Option<String>,
     /// `error` of a refused token (`invalid_token`, `insufficient_scope`...).
     pub error: Option<String>,
+    /// `error_description`: text for a person, from the server.
+    pub error_description: Option<String>,
 }
 
 /// A decoded SIP message. Text fields are bounded and free of control characters.
@@ -988,6 +990,7 @@ fn bearer_challenge(value: &[u8]) -> Option<BearerChallenge> {
             "scope" => &mut out.scope,
             "authz_server" => &mut out.authz_server,
             "error" => &mut out.error,
+            "error_description" => &mut out.error_description,
             _ => continue,
         };
         if slot.is_none() {

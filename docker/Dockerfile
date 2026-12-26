@@ -47,7 +47,7 @@ RUN curl -L --proto '=https' --tlsv1.2 -sSf \
         cargo-nextest@0.9.151 \
         sccache@0.19.0 \
         cargo-deny@0.20.2 \
-        tauri-cli@2.12.4 \
+        tauri-cli@2.13.1 \
     && rm -rf /usr/local/cargo/registry
 
 # cargo-xwin : utile uniquement pour le build Windows local expérimental (./x.sh desktop-win).

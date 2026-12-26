@@ -19,6 +19,7 @@ fn run(sc: &Scenario) -> (Vec<SipRecord>, Vec<Credential>) {
         match r {
             MessagingRecord::Sip(s) => sip.push(*s),
             MessagingRecord::Credential(c) => creds.push(c),
+            MessagingRecord::SipRtp(_) => {}
             other => panic!("unexpected record {other:?}"),
         }
     }
@@ -279,4 +280,183 @@ fn malformed_messages_never_keep_a_secret() {
             assert!(!shown.contains(&secret[..5]), "{secret}: {shown}");
         }
     }
+}
+
+fn rtp_runs(sc: &Scenario) -> Vec<super::SipRtpRun> {
+    let mut analyzer = SipAnalyzer::new(&MessagingConfig::default());
+    testutil::run(&mut analyzer, sc.packets())
+        .into_iter()
+        .filter_map(|r| match r {
+            MessagingRecord::SipRtp(run) => Some(run),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn sip_over_websocket_with_bearer_tokens() {
+    use netsift_fixtures::sip_oauth as ox;
+    let mut sc = Scenario::new();
+    ox::sip_oauth_showcase(&mut sc);
+    let (sip, creds) = run(&sc);
+    let ws: Vec<&SipRecord> = sip
+        .iter()
+        .filter(|r| r.transport == SipTransport::Ws)
+        .collect();
+    // Three registrations of 4 messages, a MESSAGE after each of the two accepted ones. The chat
+    // WebSocket (a SIP-looking text, subprotocol `chat`) is not SIP.
+    assert_eq!(
+        ws.len(),
+        3 * 4 + 2,
+        "{:?}",
+        ws.iter().map(|r| r.message.method()).collect::<Vec<_>>()
+    );
+    assert!(
+        ws.iter()
+            .all(|r| r.dst.port == ox::WS_PORT || r.src.port == ox::WS_PORT)
+    );
+    // The fragmented first REGISTER is whole.
+    let first = ws
+        .iter()
+        .find(|r| r.message.call_id.as_deref() == Some(ox::REGISTER_KC))
+        .unwrap();
+    assert_eq!(first.message.method(), Some("REGISTER"));
+    assert_eq!(first.message.cseq, Some(1));
+    assert_eq!(
+        first.message.user_agent.as_deref(),
+        Some("WebPhone/2.4 (WebRTC)")
+    );
+    // The challenge names the provider.
+    let challenge = ws
+        .iter()
+        .find(|r| {
+            r.message.status() == Some(401) && r.message.call_id.as_deref() == Some(ox::REGISTER_KC)
+        })
+        .unwrap();
+    assert_eq!(challenge.provider.as_deref(), Some(ox::KC_HOST));
+    let bc = challenge.message.bearer_challenge.as_ref().unwrap();
+    assert_eq!(bc.scope.as_deref(), Some("openid sip"));
+    // The authenticated REGISTER: claims, never the token.
+    let token = ox::dave_token();
+    let reg = ws
+        .iter()
+        .find(|r| r.bearer.is_some() && r.message.call_id.as_deref() == Some(ox::REGISTER_KC))
+        .unwrap();
+    let b = reg.bearer.as_ref().unwrap();
+    assert!(b.jwt && !b.cut);
+    assert_eq!(b.length, token.len());
+    let claims = b.claims.as_ref().unwrap();
+    assert_eq!(claims.preferred_username.as_deref(), Some("dave"));
+    assert_eq!(claims.azp.as_deref(), Some("webphone"));
+    assert_eq!(claims.iat, Some(ox::TOKEN_IAT));
+    assert_eq!(reg.provider.as_deref(), Some(ox::KC_HOST));
+    assert!(
+        reg.message.bearer.is_none(),
+        "the token is taken out of the record"
+    );
+    for r in &sip {
+        let shown = format!("{r:?} {}", r.message.raw);
+        assert!(!shown.contains(&token), "token in a record");
+        assert!(
+            !shown.contains(ox::OPAQUE_TOKEN),
+            "opaque token in a record"
+        );
+    }
+    // Credentials: three bearer tokens (two JWT, one opaque), masked as secrets.
+    let bearer: Vec<&Credential> = creds.iter().filter(|c| c.kind == "sip-bearer").collect();
+    assert_eq!(bearer.len(), 3);
+    let dave = bearer
+        .iter()
+        .find(|c| c.username.as_deref() == Some("dave"))
+        .unwrap();
+    assert_eq!(dave.secret.as_deref(), Some(&token[..token.len().min(512)]));
+    assert_eq!(dave.secret_state, SecretState::Plaintext);
+    assert_eq!(dave.domain.as_deref(), Some(ox::KC_HOST));
+    let detail = |c: &Credential, k: &str| {
+        c.details
+            .iter()
+            .find(|(key, _)| key == k)
+            .map(|(_, v)| v.clone())
+    };
+    assert_eq!(detail(dave, "token_format").as_deref(), Some("jwt"));
+    assert_eq!(detail(dave, "header").as_deref(), Some("Authorization"));
+    let erin = bearer
+        .iter()
+        .find(|c| c.username.as_deref() == Some("erin"))
+        .unwrap();
+    assert_eq!(
+        detail(erin, "header").as_deref(),
+        Some("Proxy-Authorization")
+    );
+    assert_eq!(erin.domain.as_deref(), Some(ox::SSO_HOST));
+    let opaque = bearer.iter().find(|c| c.username.is_none()).unwrap();
+    assert_eq!(opaque.secret.as_deref(), Some(ox::OPAQUE_TOKEN));
+    assert_eq!(detail(opaque, "token_format").as_deref(), Some("opaque"));
+    assert!(
+        !format!("{opaque:?}").contains(ox::OPAQUE_TOKEN),
+        "Debug redacts"
+    );
+}
+
+#[test]
+fn websocket_gaps_and_hostile_frames_never_panic() {
+    use netsift_fixtures::sip_oauth as ox;
+    let mut sc = Scenario::new();
+    ox::ws_register_bearer(
+        &mut sc,
+        &ox::dave_phone(),
+        ox::REGISTER_KC,
+        "http://kc.example.test:8080/realms/voip",
+        &ox::dave_token(),
+        ox::Challenge::Www,
+        true,
+    );
+    let full = run(&sc).0.len();
+    assert_eq!(full, 5);
+    // Every packet removed in turn (a reassembly hole), and every truncation: no panic, never
+    // more messages than the whole connection.
+    let packets = sc.packets().to_vec();
+    for i in 0..packets.len() {
+        let mut copy = packets.clone();
+        copy.remove(i);
+        let mut analyzer = SipAnalyzer::new(&MessagingConfig::default());
+        let n = testutil::run(&mut analyzer, &copy)
+            .iter()
+            .filter(|r| matches!(r, MessagingRecord::Sip(_)))
+            .count();
+        assert!(n <= full, "packet {i} removed: {n} messages");
+    }
+}
+
+#[test]
+fn rtp_runs_split_calls_sharing_one_flow() {
+    use netsift_fixtures::sip_oauth as ox;
+    let mut sc = Scenario::new();
+    ox::shared_rtp_calls(&mut sc);
+    let runs = rtp_runs(&sc);
+    // Two calls, two directions: four runs on one flow, with their exact packets.
+    assert_eq!(runs.len(), 4, "{runs:?}");
+    let flow = runs[0].flow_id;
+    assert!(runs.iter().all(|r| r.flow_id == flow));
+    let mut packets: Vec<(u32, u64)> = runs.iter().map(|r| (r.ssrc, r.packets)).collect();
+    packets.sort_unstable();
+    let (a, b) = (
+        ox::SHARED_FIRST_PACKETS as u64,
+        ox::SHARED_SECOND_PACKETS as u64,
+    );
+    assert_eq!(
+        packets,
+        [
+            (0x5100_0001, a),
+            (0x5100_0002, a),
+            (0x5200_0001, b),
+            (0x5200_0002, b)
+        ]
+    );
+    // SIP messages and other UDP never make a run.
+    let mut sc = Scenario::new();
+    fx::sip_showcase(&mut sc);
+    let runs = rtp_runs(&sc);
+    assert_eq!(runs.len(), 2, "the complete call: one run each way");
+    assert!(runs.iter().all(|r| r.packets == fx::RTP_PACKETS as u64));
 }

@@ -584,8 +584,8 @@ impl MqttAnalyzer {
     }
 }
 
-/// Outcome of a head read across segments.
-enum Read<'a, T> {
+/// Outcome of a head read across segments (shared with SIP over WebSocket).
+pub(crate) enum Read<'a, T> {
     Wait,
     Invalid,
     /// The head, and the bytes that follow it in what was read.
@@ -594,20 +594,20 @@ enum Read<'a, T> {
 
 /// Bytes after a head: borrowed from the segment when it held the whole head (no copy), else
 /// gathered from the kept head bytes and the segment.
-enum Rest<'a> {
+pub(crate) enum Rest<'a> {
     Borrowed(&'a [u8]),
     Owned(Vec<u8>),
 }
 
 impl Rest<'_> {
-    fn bytes(&self) -> &[u8] {
+    pub(crate) fn bytes(&self) -> &[u8] {
         match self {
             Self::Borrowed(b) => b,
             Self::Owned(v) => v,
         }
     }
 
-    fn into_vec(self) -> Vec<u8> {
+    pub(crate) fn into_vec(self) -> Vec<u8> {
         match self {
             Self::Borrowed(b) => b.to_vec(),
             Self::Owned(v) => v,
@@ -617,7 +617,7 @@ impl Rest<'_> {
 
 /// Reads a head from the bytes kept in `head` (at most `MAX_HEAD`) followed by `data`, parsed
 /// in place when `data` holds it whole (the usual case: no copy).
-fn read_head<'a, T>(
+pub(crate) fn read_head<'a, T>(
     head: &mut Vec<u8>,
     data: &'a [u8],
     parse: fn(&[u8]) -> Head<T>,

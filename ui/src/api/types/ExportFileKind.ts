@@ -3,4 +3,4 @@
 /**
  * What a file of the exports folder holds, from its extension.
  */
-export type ExportFileKind = "pcap" | "report_html" | "report_pdf";
+export type ExportFileKind = "pcap" | "report_html" | "report_pdf" | "graph_png" | "graph_svg";

@@ -175,7 +175,7 @@ update-download.json  destination et PID du téléchargement de mise à jour en 
 ```
 
 Fichiers temporaires laissés par un arrêt brutal (ADR-047), supprimés au démarrage d'un serveur non `--read-only` :
-`.part` des exports et des rapports, `.tmp` de l'installation GeoIP et, sur des threads de fond, `.part` d'un
+`.part` des exports, des rapports et des images du graphe, `.tmp` de l'installation GeoIP et, sur des threads de fond, `.part` d'un
 téléchargement de mise à jour (d'après `update-download.json`, dans le dossier choisi) et `.tmp` des objets et
 miniatures des sessions. Seuls des fichiers réguliers aux noms exacts de ces temporaires, jamais un fichier de ce processus ;
 ceux des mises à jour, objets et miniatures seulement s'ils n'ont pas changé depuis 5 minutes.
@@ -239,7 +239,11 @@ jusqu'à un réimport (ADR-013).
 - Save PCAP : `POST /sessions/{id}/exports/pcap` -> job (202), polling `GET /exports/{job}`,
   annulation `POST /exports/{job}/cancel`, fichier `GET /exports/{job}/file` (web) ; le fichier est
   écrit par un thread dédié dans `<données>/exports/` sous un nom choisi par le serveur (ADR-021).
-- Fichiers du dossier d'exports (ADR-047) : `GET /export-files` (fichiers `netsift-*.pcapng|html|pdf` réguliers, du
+- Image du graphe Network (ADR-068) : `POST /sessions/{id}/exports/graph?format=png|svg`, corps = l'image dessinée
+  par l'UI (16 Mio au plus, PNG par sa signature, SVG limité aux éléments et attributs que l'UI écrit), écrite dans
+  `<données>/exports/` sous un nom choisi par le serveur (`netsift-<session>-graph-<aléa>.png|svg`, `.part` puis
+  renommage) ; refusée en `--read-only` ; jamais rendue dans la webview.
+- Fichiers du dossier d'exports (ADR-047) : `GET /export-files` (fichiers `netsift-*.pcapng|html|pdf|png|svg` réguliers, du
   plus récent au plus ancien), `GET /export-files/{name}` (pièce jointe), `DELETE /export-files/{name}` (refusé en
   `--read-only` et pour le fichier d'un job en cours) ; nom validé strictement, aucun lien suivi. Un job annulé ou
   en échec ne laisse aucun fichier à lui.

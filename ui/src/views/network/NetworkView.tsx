@@ -1,7 +1,7 @@
 import { getRouteApi } from '@tanstack/react-router';
 import type Graph from 'graphology';
 import { Share2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { type GraphParams, NETWORK_PROTOCOLS } from '../../api/network';
 import { useNetworkGraph } from '../../api/networkQueries';
@@ -32,7 +32,8 @@ import { buildGraph, type EdgeAttributes, findNode, type NodeAttributes, type No
 import { computeLayout } from './layout';
 import { NodePanel } from './NodePanel';
 import { PairList } from './PairList';
-import { SigmaGraph } from './SigmaGraph';
+import { SigmaGraph, type SigmaGraphHandle } from './SigmaGraph';
+import { GraphExport } from './GraphExport';
 import { hasWebGL } from './webgl';
 
 const route = getRouteApi('/sessions/$sessionId');
@@ -117,6 +118,7 @@ function GraphCard({ sessionId, enabled }: { sessionId: string; enabled: boolean
   const wide = useMediaQuery(MD_QUERY);
   const webgl = useMemo(() => hasWebGL(), []);
   const labels = useNodeLabels();
+  const sigmaRef = useRef<SigmaGraphHandle>(null);
 
   const params = useMemo<GraphParams>(
     () => ({
@@ -190,20 +192,27 @@ function GraphCard({ sessionId, enabled }: { sessionId: string; enabled: boolean
           <Skeleton height={420} />
         </div>
       ) : (
-        <SigmaGraph
-          graph={graph}
-          theme={theme}
-          selected={selectedNode?.id ?? null}
-          focus={found}
-          onSelect={onSelect}
-          onExpand={onExpandNode}
-          ariaLabel={t('views.network.graph.chartLabel', { nodes: graph.order, edges: graph.size })}
-          labels={{
-            zoomIn: t('views.network.graph.zoomIn'),
-            zoomOut: t('views.network.graph.zoomOut'),
-            reset: t('views.network.graph.resetView'),
-          }}
-        />
+        <div className="flex min-w-0 flex-col gap-3">
+          <SigmaGraph
+            handleRef={sigmaRef}
+            graph={graph}
+            theme={theme}
+            selected={selectedNode?.id ?? null}
+            focus={found}
+            onSelect={onSelect}
+            onExpand={onExpandNode}
+            ariaLabel={t('views.network.graph.chartLabel', { nodes: graph.order, edges: graph.size })}
+            labels={{
+              zoomIn: t('views.network.graph.zoomIn'),
+              zoomOut: t('views.network.graph.zoomOut'),
+              reset: t('views.network.graph.resetView'),
+            }}
+          />
+          <GraphExport
+            sessionId={sessionId}
+            scene={() => sigmaRef.current?.scene(t('views.network.graph.chartLabel', { nodes: graph.order, edges: graph.size })) ?? null}
+          />
+        </div>
       )
     ) : (
       <div className="flex min-w-0 flex-col gap-2">

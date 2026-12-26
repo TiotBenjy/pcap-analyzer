@@ -79,13 +79,23 @@ export async function errorFromResponse(res: Response): Promise<ApiError> {
 /** Sends a request with the bearer token (desktop) and maps failures to `ApiError`. */
 export async function apiFetch(
   path: ApiPath,
-  init: { method?: string; body?: unknown; accept?: string; signal?: AbortSignal | undefined } = {},
+  init: {
+    method?: string;
+    body?: unknown;
+    /** Body sent as is (an image), instead of JSON. */
+    raw?: Blob;
+    accept?: string;
+    signal?: AbortSignal | undefined;
+  } = {},
 ): Promise<Response> {
   const { baseUrl, token } = await getEndpoint();
   const headers: Record<string, string> = { Accept: init.accept ?? 'application/json' };
   if (token !== null) headers.Authorization = `Bearer ${token}`;
   const request: RequestInit = { method: init.method ?? 'GET', headers };
-  if (init.body !== undefined) {
+  if (init.raw !== undefined) {
+    headers['Content-Type'] = init.raw.type === '' ? 'application/octet-stream' : init.raw.type;
+    request.body = init.raw;
+  } else if (init.body !== undefined) {
     headers['Content-Type'] = 'application/json';
     request.body = JSON.stringify(init.body);
   }

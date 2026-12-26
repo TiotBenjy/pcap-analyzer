@@ -12,6 +12,7 @@
 
 mod export_files;
 mod exports;
+mod graph_images;
 mod imports;
 mod reports;
 mod sessions;
@@ -82,6 +83,7 @@ impl ServerState {
         let online = Arc::new(OnlineState::new(Arc::clone(&core)));
         if !core.config.read_only {
             exports::remove_orphans(&core.config.data_dir);
+            graph_images::remove_orphans(&core.config.data_dir);
             reports::remove_orphans(&core.config.data_dir);
             spawn_temp_cleanup(&core.config.data_dir);
         }
@@ -222,6 +224,7 @@ pub(crate) fn build(config: ApiConfig, ingest: IngestOptions) -> (Router, Arc<Se
             Router::new()
                 .merge(export_files::routes())
                 .merge(exports::routes())
+                .merge(graph_images::routes())
                 .merge(imports::routes())
                 .merge(reports::routes())
                 .merge(sessions::routes())

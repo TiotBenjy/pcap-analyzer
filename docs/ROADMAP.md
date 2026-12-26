@@ -903,7 +903,7 @@ P7.6 3700).
 ### Vague 7.D — Avant la 1.0.0 : rapports, SIP et composants (parallèle, après 7.C) — en cours
 
 Demandée le 2026-12-26 avant la publication de la 1.0.0. Numéros réservés : ADR-066 (P7.10), ADR-067 (P7.11),
-ADR-068 (P7.12) ; migrations 4100 (P7.10), 4200 (P7.11), 4300 (P7.12).
+ADR-068 (P7.12), ADR-069 (P7.13) ; migrations 4100 (P7.10), 4200 (P7.11), 4300 (P7.12), 4400 (P7.13).
 
 - [~] **P7.10** `feat/report-charts` — Rapports HTML et PDF avec de vrais graphiques, lisibles dans les deux formats :
       trafic dans le temps par protocole, répartition des protocoles, principaux hôtes et conversations, pays,
@@ -917,4 +917,12 @@ ADR-068 (P7.12) ; migrations 4100 (P7.10), 4200 (P7.11), 4300 (P7.12).
 - [~] **P7.12** `feat/ui-foundations` — Codes de raison stables envoyés par le moteur et traduits par l'UI, refonte de
       `DataTable` (en-tête collant des listes virtualisées, redimensionnement des colonnes au clavier), cartes
       choroplèthes des pays (Connections), export PNG/SVG du graphe Network.
+- [ ] **P7.13** `feat/session-reanalyze` — Sessions créées par une version antérieure (constaté par l'utilisateur de 0.4.0
+      à 0.5.0) : aujourd'hui seules les migrations sont appliquées (ADR-013), les modules ajoutés depuis restent
+      « non analysés » et les compléments des analyseurs existants vides, sans autre recours qu'un nouvel import à la
+      main. Version de l'application qui a analysé la session enregistrée, bandeau « analysée par une version
+      antérieure » avec la liste de ce qui manque, action « Réanalyser » qui relit les chunks sources (vérifiés
+      inchangés) dans une nouvelle base puis la substitue à l'ancienne sous le même identifiant et le même nom,
+      l'ancienne restant intacte jusqu'au succès ; progression, annulation, arrêt de l'application. Lancée dès
+      qu'un worktree de la vague est libéré (disque).
 

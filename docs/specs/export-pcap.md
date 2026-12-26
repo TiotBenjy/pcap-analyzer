@@ -52,7 +52,10 @@ de l'import (chunks fusionnés, doublons écartés).
   de lecture s'il est du flux, écarté sinon ; retenu 30 s au plus, 4 096 fragments et 16 Mio à la fois
   au plus (au-delà, un tel fragment n'est pas inclus). La file d'attente entière (fragments retenus et
   paquets lus derrière eux) est bornée à 16 Mio : au-delà, le fragment retenu en tête est écarté et les
-  paquets qui le suivent sont écrits.
+  paquets qui le suivent sont écrits. Ces bornes comptent les données des paquets (plus 64 octets par paquet
+  pour la file) ; le lecteur pcapng copie les données d'un paquet hors d'un bloc nettement plus grand
+  qu'elles (options longues), si bien qu'un paquet ne garde jamais plus du double de ses données, et
+  4 Kio au plus en sus, en mémoire.
 - Erreurs ICMP (P7.8) : une erreur `ICMPv4` (destination injoignable, source quench, redirection, délai
   dépassé, problème de paramètre) ou `ICMPv6` (types 1 à 4) dont le datagramme cité a le protocole et
   les extrémités du flux, dans un sens ou l'autre, est incluse jusqu'à 5 s après le dernier paquet du

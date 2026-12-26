@@ -95,6 +95,10 @@ petit fichier coupé avant son premier bloc complet est signalé illisible (`unr
      sortent hors ordre (`merge_fanout_limit` avec le nombre de lecteurs ouverts, `out_of_order`) ;
    - pcapng : gérer plusieurs IDB (une interface = un linktype + une résolution de timestamp),
      blocs SHB multiples (pcapng concaténés), EPB/SPB/PB, ignorer proprement les blocs inconnus ;
+     les données d'un paquet sont découpées sans copie dans le bloc lu, sauf si le bloc les dépasse de
+     plus de leur propre taille ou de plus de 4 Kio (options longues, octets après les données d'un SPB) :
+     elles sont alors copiées et le bloc libéré, pour que les bornes comptées sur les données des paquets
+     (octets en vol de l'import, files de Save PCAP) restent celles de la mémoire réelle ;
    - pcap : microsecondes et nanosecondes (magic `a1b23c4d`), deux endianness.
 6. **Continuité d'état** : la table de flux, le réassemblage TCP, les transactions DNS/HTTP, etc.
    ne sont **pas** réinitialisés entre deux chunks. Seul le temps paquet fait expirer les flux :

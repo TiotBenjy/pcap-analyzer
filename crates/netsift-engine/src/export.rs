@@ -941,6 +941,102 @@ mod tests {
         assert_eq!((filter.queue_bytes, filter.held_packets), (0, 0));
     }
 
+    /// pcapng (little endian, Ethernet) whose packets carry `options` bytes of options each.
+    fn pcapng_with_options(frames: &[Vec<u8>], options: usize) -> Vec<u8> {
+        fn block(out: &mut Vec<u8>, kind: u32, body: &[u8]) {
+            let total = u32::try_from(body.len() + 12).unwrap();
+            out.extend(kind.to_le_bytes());
+            out.extend(total.to_le_bytes());
+            out.extend(body);
+            out.extend(total.to_le_bytes());
+        }
+        let mut out = Vec::new();
+        let mut shb = 0x1a2b_3c4du32.to_le_bytes().to_vec();
+        shb.extend([1, 0, 0, 0]);
+        shb.extend((-1i64).to_le_bytes());
+        block(&mut out, 0x0a0d_0d0a, &shb);
+        block(&mut out, 1, &[1, 0, 0, 0, 0, 0, 0, 0]);
+        for (i, frame) in frames.iter().enumerate() {
+            let len = u32::try_from(frame.len()).unwrap();
+            let mut body = Vec::new();
+            body.extend(0u32.to_le_bytes());
+            body.extend(0u32.to_le_bytes());
+            body.extend(u32::try_from(i).unwrap().to_le_bytes());
+            body.extend(len.to_le_bytes());
+            body.extend(len.to_le_bytes());
+            body.extend(frame);
+            while body.len() % 4 != 0 {
+                body.push(0);
+            }
+            // Comments of zeros (`opt_comment`), then `opt_endofopt`.
+            let mut left = options;
+            while left > 0 {
+                let n = left.min(65_532);
+                body.extend(1u16.to_le_bytes());
+                body.extend(u16::try_from(n).unwrap().to_le_bytes());
+                body.resize(body.len() + n, 0);
+                left -= n;
+            }
+            body.extend([0; 4]);
+            block(&mut out, 6, &body);
+        }
+        out
+    }
+
+    /// Packets read from blocks full of options, queued behind a held fragment: what the queue
+    /// really keeps alive stays close to what it counts (the reader copies the packet data out
+    /// of such blocks), never the blocks.
+    #[test]
+    fn packets_queued_behind_a_held_fragment_do_not_keep_their_blocks() {
+        use netsift_fixtures::craft::{self, FragSpec};
+        use netsift_fixtures::scenarios::hosts;
+        let (ws, srv) = (hosts::workstation(), hosts::tls_server());
+        let whole = craft::udp_frame(&ws, &srv, 6100, 7100, &[1u8; 300]);
+        let payload = craft::ip_payload(&whole).unwrap().to_vec();
+        let tail = craft::fragment_frames(&whole, 0x5151, &FragSpec::even(&payload, 128))
+            .pop()
+            .unwrap();
+        let packet = craft::udp_frame(&ws, &srv, 6100, 7100, &[2u8; 18]);
+        let mut frames = vec![tail];
+        frames.extend(std::iter::repeat_n(packet, 300));
+        let options = 64 * 1024;
+        let file = pcapng_with_options(&frames, options);
+        let mut source = netsift_capture::reader::from_reader(io::Cursor::new(file)).unwrap();
+        let mut filter = FlowFilter {
+            proto: 17,
+            a: (ws.ip, 6100),
+            b: (srv.ip, 7100),
+            first_ts: 0,
+            last_ts: i64::MAX / 2,
+            strict_start: false,
+            fragments: HashSet::new(),
+            queue: VecDeque::new(),
+            held: HashMap::new(),
+            held_packets: 0,
+            held_bytes: 0,
+            queue_bytes: 0,
+        };
+        while let Some(p) = source.next_packet().unwrap() {
+            filter.offer(p);
+            assert!(filter.ready().is_none());
+        }
+        assert_eq!((filter.queue.len(), filter.held_packets), (301, 1));
+        let counted = filter.queue_bytes;
+        // Each buffer is unique once its block is gone: its capacity from the data on is what
+        // the packet keeps alive.
+        let kept: usize = std::mem::take(&mut filter.queue)
+            .into_iter()
+            .map(|q| {
+                q.packet
+                    .data
+                    .try_into_mut()
+                    .map_or(usize::MAX, |m| m.capacity())
+            })
+            .sum();
+        assert!(kept <= 2 * counted, "{kept} kept for {counted} counted");
+        assert!(kept < options, "{kept}");
+    }
+
     #[test]
     fn part_path_appends_the_suffix() {
         assert_eq!(

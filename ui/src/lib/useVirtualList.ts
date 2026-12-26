@@ -32,7 +32,11 @@ export interface VirtualList {
   measureElement: ((el: Element | null) => void) | undefined;
 }
 
-/** Spacers around the drawn rows: their starts include the scroll margin, the total size does not. */
+/**
+ * Spacers around the drawn rows: their starts include the scroll margin, the total size does not.
+ * Before any row is drawn (scroll container not measured yet), the bottom spacer holds the whole
+ * list: the container then gets its height, and the virtualizer a range to draw.
+ */
 export function virtualPadding(
   items: readonly Pick<VirtualItem, 'start' | 'end'>[],
   totalSize: number,
@@ -40,7 +44,7 @@ export function virtualPadding(
 ): { padTop: number; padBottom: number } {
   const first = items[0];
   const last = items.at(-1);
-  if (first === undefined || last === undefined) return { padTop: 0, padBottom: 0 };
+  if (first === undefined || last === undefined) return { padTop: 0, padBottom: Math.max(0, totalSize) };
   return {
     padTop: Math.max(0, first.start - scrollMargin),
     padBottom: Math.max(0, totalSize - (last.end - scrollMargin)),

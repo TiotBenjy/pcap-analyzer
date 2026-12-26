@@ -44,7 +44,11 @@ defineShots({
       await page.getByRole('button', { name: filled(D.views.captures.progress, { name: 'office-ring-buffer' }) }).click();
       const dialog = page.getByRole('dialog', { name: D.views.import.titleProgress });
       await expect(dialog.getByText(D.views.import.done, { exact: true })).toBeVisible();
-      await expect(dialog.getByRole('region', { name: D.views.import.warnings }).getByRole('listitem')).toHaveCount(6);
+      // Six continuity groups and a skipped record whose reason is translated from its code (ADR-068).
+      const warnings = dialog.getByRole('region', { name: D.views.import.warnings });
+      await expect(warnings.getByRole('listitem')).toHaveCount(7);
+      const reason = D.anomalies.reasons.block_bad_length.replace('{{len}}', '7').replace('{{block_type}}', '0x00000006');
+      await expect(warnings.getByText(pattern(reason, { anywhere: true })).first()).toBeVisible();
     },
   },
   'captures-watch': {

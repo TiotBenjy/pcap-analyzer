@@ -80,7 +80,9 @@ const MAX_FRAGMENT_KEYS: usize = 4096;
 const MAX_HELD_PACKETS: usize = 4096;
 const MAX_HELD_BYTES: usize = 16 * 1024 * 1024;
 /// Bytes of every packet waiting in a flow export's queue (held fragments and the packets behind
-/// them, [`QUEUED_OVERHEAD`] each): beyond, the held fragment at the front is left out.
+/// them, [`QUEUED_OVERHEAD`] each): beyond, the oldest datagrams held are left out until what was
+/// read from the oldest one still held on fits (`FlowFilter::relieve`). The queue holds at most
+/// this once emptied of what can be written, and this plus one packet before.
 const MAX_QUEUE_BYTES: usize = 16 * 1024 * 1024;
 /// Cost of a queued packet besides its bytes.
 const QUEUED_OVERHEAD: usize = 64;
@@ -543,6 +545,10 @@ struct Group {
     bytes: usize,
     /// The last fragment is among them.
     last: bool,
+    /// Time of its first packet.
+    first_ts: i64,
+    /// [`FlowFilter::pushed`] before its first packet.
+    start: u64,
     /// Settled: kept (`true`) or dropped. Its packets are kept or dropped when they reach the
     /// front of the queue, so that settling a datagram never walks the queue.
     keep: Option<bool>,
@@ -575,7 +581,13 @@ struct FlowFilter {
     held: HashMap<FragKey, u64>,
     /// Groups with packets in `queue`, settled or not.
     groups: HashMap<u64, Group>,
+    /// Groups not settled, oldest first (ids of groups settled since are skipped, and dropped
+    /// from the front after each packet).
+    unsettled: VecDeque<u64>,
     next_group: u64,
+    /// Cost of every packet ever queued: what was queued from a group's first packet on, still in
+    /// the queue or not, is `pushed - start`.
+    pushed: u64,
     /// Packets and bytes of the groups not settled.
     held_packets: usize,
     held_bytes: usize,
@@ -615,7 +627,9 @@ impl FlowFilter {
             queue: VecDeque::new(),
             held: HashMap::new(),
             groups: HashMap::new(),
+            unsettled: VecDeque::new(),
             next_group: 0,
+            pushed: 0,
             held_packets: 0,
             held_bytes: 0,
             queue_bytes: 0,
@@ -630,14 +644,21 @@ impl FlowFilter {
         (src == self.a.0 && dst == self.b.0) || (src == self.b.0 && dst == self.a.0)
     }
 
-    /// Takes the next packet read.
+    /// Takes the next packet read. Afterwards, once [`Self::ready`] has given every packet it
+    /// can, the queue costs at most [`MAX_QUEUE_BYTES`] (see [`Self::relieve`]), and at most that
+    /// plus the packet just read before.
     fn offer(&mut self, packet: RawPacket) {
         self.expire(packet.ts_ns);
         let verdict = self.classify(&packet);
         self.enqueue(verdict, packet);
-        // Whatever the verdict: a datagram dropped by `classify` leaves its fragments in the
-        // queue until they reach the front.
         self.relieve();
+        while self
+            .unsettled
+            .front()
+            .is_some_and(|id| self.groups.get(id).is_none_or(|g| g.keep.is_some()))
+        {
+            self.unsettled.pop_front();
+        }
     }
 
     /// Queues `packet` according to `verdict`.
@@ -645,8 +666,7 @@ impl FlowFilter {
         match verdict {
             Verdict::Skip => {}
             Verdict::Take => {
-                self.queue_bytes = self.queue_bytes.saturating_add(queued_cost(&packet));
-                self.queue.push_back(Queued { packet, held: None });
+                self.push(Queued { packet, held: None });
             }
             Verdict::Hold(key, last) => {
                 let len = packet.data.len();
@@ -657,13 +677,13 @@ impl FlowFilter {
                 }
                 self.held_packets += 1;
                 self.held_bytes = self.held_bytes.saturating_add(len);
-                self.queue_bytes = self.queue_bytes.saturating_add(queued_cost(&packet));
                 let id = if let Some(&id) = self.held.get(&key) {
                     id
                 } else {
                     let id = self.next_group;
                     self.next_group = self.next_group.wrapping_add(1);
                     self.held.insert(key, id);
+                    self.unsettled.push_back(id);
                     id
                 };
                 let group = self.groups.entry(id).or_insert(Group {
@@ -671,12 +691,14 @@ impl FlowFilter {
                     left: 0,
                     bytes: 0,
                     last: false,
+                    first_ts: packet.ts_ns,
+                    start: self.pushed,
                     keep: None,
                 });
                 group.left += 1;
                 group.bytes = group.bytes.saturating_add(len);
                 group.last |= last;
-                self.queue.push_back(Queued {
+                self.push(Queued {
                     packet,
                     held: Some(id),
                 });
@@ -684,33 +706,53 @@ impl FlowFilter {
         }
     }
 
-    /// Past [`MAX_QUEUE_BYTES`], the held fragments at the front are left out (as if their first
-    /// fragment never matched) so that the packets behind them can be written or, for the
-    /// fragments of datagrams already dropped, leave the queue.
+    fn push(&mut self, q: Queued) {
+        let cost = queued_cost(&q.packet);
+        self.queue_bytes = self.queue_bytes.saturating_add(cost);
+        self.pushed = self
+            .pushed
+            .saturating_add(u64::try_from(cost).unwrap_or(u64::MAX));
+        self.queue.push_back(q);
+    }
+
+    /// Past [`MAX_QUEUE_BYTES`], the oldest datagrams still held are left out (as if their first
+    /// fragment never matched) until what was queued from the oldest one still held on is within
+    /// the bound, or none is held: since [`Self::ready`] gives every packet up to the oldest
+    /// datagram still held (the whole queue when none is), the queue is then within the bound once
+    /// emptied that far. The packets before that datagram do not keep it held.
     fn relieve(&mut self) {
-        while self.queue_bytes > MAX_QUEUE_BYTES {
-            let Some(key) = self.settle_front() else {
+        if self.queue_bytes <= MAX_QUEUE_BYTES {
+            return;
+        }
+        let bound = u64::try_from(MAX_QUEUE_BYTES).unwrap_or(u64::MAX);
+        while let Some(&id) = self.unsettled.front() {
+            if let Some(g) = self.groups.get(&id)
+                && g.keep.is_none()
+                && self.pushed.saturating_sub(g.start) <= bound
+            {
                 return;
-            };
-            if !self.unhold(key, false) {
-                self.pop();
             }
+            self.unsettled.pop_front();
+            self.settle(id, false);
         }
     }
 
     /// Applies the outcome of the settled groups at the front of the queue: their packets become
-    /// ordinary packets (kept) or leave the queue (dropped). Returns the datagram of the front
-    /// packet when it is held and not settled.
-    fn settle_front(&mut self) -> Option<FragKey> {
+    /// ordinary packets (kept) or leave the queue (dropped).
+    fn settle_front(&mut self) {
         loop {
-            let front = self.queue.front_mut()?;
-            let id = front.held?;
+            let Some(front) = self.queue.front_mut() else {
+                return;
+            };
+            let Some(id) = front.held else {
+                return;
+            };
             let Some(group) = self.groups.get_mut(&id) else {
                 front.held = None; // never happens: kept rather than lost
-                return None;
+                return;
             };
             let Some(keep) = group.keep else {
-                return Some(group.key);
+                return;
             };
             group.left = group.left.saturating_sub(1);
             if group.left == 0 {
@@ -718,7 +760,7 @@ impl FlowFilter {
             }
             if keep {
                 front.held = None;
-                return None;
+                return;
             }
             if let Some(q) = self.queue.pop_front() {
                 self.queue_bytes = self.queue_bytes.saturating_sub(queued_cost(&q.packet));
@@ -726,36 +768,13 @@ impl FlowFilter {
         }
     }
 
-    /// Removes the front packet, whatever it is.
-    fn pop(&mut self) -> Option<Queued> {
-        let q = self.queue.pop_front()?;
-        self.queue_bytes = self.queue_bytes.saturating_sub(queued_cost(&q.packet));
-        if let Some(id) = q.held
-            && let Some(group) = self.groups.get_mut(&id)
-        {
-            group.left = group.left.saturating_sub(1);
-            if group.keep.is_none() {
-                let len = q.packet.data.len();
-                group.bytes = group.bytes.saturating_sub(len);
-                self.held_packets = self.held_packets.saturating_sub(1);
-                self.held_bytes = self.held_bytes.saturating_sub(len);
-            }
-            if group.left == 0 {
-                let key = group.key;
-                self.groups.remove(&id);
-                if self.held.get(&key) == Some(&id) {
-                    self.held.remove(&key);
-                }
-            }
-        }
-        Some(q)
-    }
-
     /// The next packet to write, in read order, if no held fragment is before it.
     fn ready(&mut self) -> Option<RawPacket> {
         self.settle_front();
         if self.queue.front().is_some_and(|q| q.held.is_none()) {
-            self.pop().map(|q| q.packet)
+            let q = self.queue.pop_front()?;
+            self.queue_bytes = self.queue_bytes.saturating_sub(queued_cost(&q.packet));
+            Some(q.packet)
         } else {
             None
         }
@@ -770,44 +789,59 @@ impl FlowFilter {
         });
         self.queue_bytes = self.queue.iter().map(|q| queued_cost(&q.packet)).sum();
         self.held.clear();
+        self.unsettled.clear();
         self.held_packets = 0;
         self.held_bytes = 0;
     }
 
-    /// Drops the held fragments at the front older than the reassembly timeout of the flow
-    /// table: their datagram can no longer be completed.
+    /// Drops the datagrams held since longer than the reassembly timeout of the flow table:
+    /// they can no longer be completed.
     fn expire(&mut self, now: i64) {
-        while let Some(key) = self.settle_front() {
-            let old = self
-                .queue
-                .front()
-                .is_some_and(|q| q.packet.ts_ns.saturating_add(FRAGMENT_SLACK_NS) < now);
-            if !old {
-                break;
+        while let Some(&id) = self.unsettled.front() {
+            let expired = match self.groups.get(&id) {
+                Some(g) if g.keep.is_none() => g.first_ts.saturating_add(FRAGMENT_SLACK_NS) < now,
+                _ => true, // already settled: skipped
+            };
+            if !expired {
+                return;
             }
-            if !self.unhold(key, false) {
-                self.pop();
-            }
+            self.unsettled.pop_front();
+            self.settle(id, false);
         }
     }
 
-    /// Settles the held fragments of `key`: kept (their first fragment matched) or dropped,
-    /// once they reach the front of the queue ([`Self::settle_front`]). False when none was
-    /// held.
+    /// Settles the held fragments of `key`: kept (their first fragment matched) or dropped.
+    /// False when none was held.
     fn unhold(&mut self, key: FragKey, keep: bool) -> bool {
-        let Some(id) = self.held.remove(&key) else {
-            return false;
-        };
-        if let Some(group) = self.groups.get_mut(&id) {
-            group.keep = Some(keep);
-            self.held_packets = self.held_packets.saturating_sub(group.left);
-            self.held_bytes = self.held_bytes.saturating_sub(group.bytes);
-            group.bytes = 0;
-            if keep && group.last {
-                self.fragments.remove(&key);
+        match self.held.get(&key) {
+            Some(&id) => {
+                self.settle(id, keep);
+                true
             }
+            None => false,
         }
-        true
+    }
+
+    /// Settles group `id` if it is not yet: its packets are kept or dropped when they reach the
+    /// front of the queue ([`Self::settle_front`]), so that settling never walks the queue.
+    fn settle(&mut self, id: u64, keep: bool) {
+        let Some(group) = self.groups.get_mut(&id) else {
+            return;
+        };
+        if group.keep.is_some() {
+            return;
+        }
+        group.keep = Some(keep);
+        self.held_packets = self.held_packets.saturating_sub(group.left);
+        self.held_bytes = self.held_bytes.saturating_sub(group.bytes);
+        group.bytes = 0;
+        let key = group.key;
+        if self.held.get(&key) == Some(&id) {
+            self.held.remove(&key);
+        }
+        if keep && group.last {
+            self.fragments.remove(&key);
+        }
     }
 
     fn classify(&mut self, packet: &RawPacket) -> Verdict {
@@ -1153,6 +1187,207 @@ mod tests {
         // The orphan was given up so that the queue could shrink.
         assert!(filter.queue.len() * QUEUED_OVERHEAD <= MAX_QUEUE_BYTES + largest);
         assert!(filter.held_packets <= MAX_HELD_PACKETS);
+    }
+
+    /// Raw packet `index` of a filter test: read at `ts_ns`, its index in `offset`.
+    fn indexed(index: usize, ts_ns: i64, data: &[u8]) -> RawPacket {
+        RawPacket {
+            ts_ns,
+            chunk_id: 0,
+            offset: u64::try_from(index).unwrap(),
+            linktype: 1,
+            orig_len: u32::try_from(data.len()).unwrap(),
+            snaplen: 0,
+            data: data.to_vec().into(),
+        }
+    }
+
+    /// A packet of the flow padded to `len` bytes (trailing bytes after the IP datagram).
+    fn padded(frame: Vec<u8>, len: usize) -> Vec<u8> {
+        let mut frame = frame;
+        frame.resize(len.max(frame.len()), 0);
+        frame
+    }
+
+    /// Orphan fragments of distinct datagrams, each followed by a small packet of the flow, then
+    /// large packets of the flow (constant timestamps): the queue never holds much more than its
+    /// bound, though every orphan sits before a packet that could be written.
+    #[test]
+    fn orphans_between_packets_of_the_flow_stay_bounded() {
+        use netsift_fixtures::craft::{self, FragSpec};
+        use netsift_fixtures::scenarios::hosts;
+        let (ws, srv) = (hosts::workstation(), hosts::tls_server());
+        let mut filter = FlowFilter::for_tuple(
+            17,
+            ((ws.ip, 6100), (srv.ip, 7100)),
+            (0, i64::MAX / 2),
+            false,
+        );
+        let small = craft::udp_frame(&ws, &srv, 6100, 7100, b"small");
+        let big = padded(
+            craft::udp_frame(&srv, &ws, 7100, 6100, &[3u8; 1000]),
+            1 << 20,
+        );
+        let mut read = Vec::new();
+        for i in 0..MAX_HELD_PACKETS {
+            let whole = craft::udp_frame(&ws, &srv, 6100, 7100, &[1u8; 300]);
+            let payload = craft::ip_payload(&whole).unwrap().to_vec();
+            let id = u32::try_from(i).unwrap();
+            let tail = craft::fragment_frames(&whole, id, &FragSpec::even(&payload, 128))
+                .pop()
+                .unwrap();
+            read.push(tail);
+            read.push(small.clone());
+        }
+        read.extend(std::iter::repeat_n(big.clone(), 40));
+        let (mut written, mut peak) = (0usize, 0usize);
+        for (i, data) in read.iter().enumerate() {
+            filter.offer(indexed(i, 0, data));
+            peak = peak.max(filter.queue_bytes);
+            while filter.ready().is_some() {
+                written += 1;
+            }
+            assert!(
+                filter.queue_bytes <= MAX_QUEUE_BYTES,
+                "{i}: {}",
+                filter.queue_bytes
+            );
+        }
+        assert!(
+            peak <= MAX_QUEUE_BYTES + big.len() + QUEUED_OVERHEAD,
+            "{peak}"
+        );
+        // Every packet of the flow is written; the orphans given up are not.
+        filter.finish();
+        while filter.ready().is_some() {
+            written += 1;
+        }
+        assert_eq!(written, MAX_HELD_PACKETS + 40);
+    }
+
+    /// Small seeded generator (xorshift64*), so that the interleavings are reproducible.
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+        }
+
+        fn below(&mut self, n: usize) -> usize {
+            usize::try_from(self.next() % u64::try_from(n).unwrap()).unwrap()
+        }
+    }
+
+    /// Seeded interleavings of orphan fragments, fragments held then kept or dropped, first
+    /// fragments in and out of the flow, small and large packets of the flow, packets of other
+    /// flows, with constant or advancing timestamps: after every packet the bounds hold, and the
+    /// packets come out in read order, once each, every packet of the flow among them.
+    #[test]
+    fn seeded_interleavings_keep_the_bounds_and_the_order() {
+        use netsift_fixtures::craft::{self, FragSpec};
+        use netsift_fixtures::scenarios::hosts;
+        let (ws, srv, other) = (
+            hosts::workstation(),
+            hosts::tls_server(),
+            hosts::web_server(),
+        );
+        let datagram = |sport: u16, id: u32, size: usize| {
+            let whole = craft::udp_frame(&ws, &srv, sport, 7100, &vec![5u8; size]);
+            let payload = craft::ip_payload(&whole).unwrap().to_vec();
+            craft::fragment_frames(&whole, id, &FragSpec::even(&payload, 256))
+        };
+        for (seed, constant) in [(1u64, true), (7, false), (0x5eed, true), (42, false)] {
+            let mut rng = Rng(seed);
+            let mut filter = FlowFilter::for_tuple(
+                17,
+                ((ws.ip, 6100), (srv.ip, 7100)),
+                (0, i64::MAX / 2),
+                false,
+            );
+            // Datagrams in progress: fragments still to read, first fragment last.
+            let mut open: Vec<Vec<Vec<u8>>> = Vec::new();
+            let (mut ts, mut next_id) = (0i64, 0u32);
+            let (mut written, mut takes) = (Vec::new(), Vec::new());
+            let mut largest = 0usize;
+            for i in 0..30_000usize {
+                if !constant {
+                    ts += if rng.below(500) == 0 {
+                        40_000_000_000
+                    } else {
+                        1_000_000
+                    };
+                }
+                let data = match rng.below(100) {
+                    0..=24 => {
+                        // A new datagram, in the flow or not, or an orphan (no first fragment).
+                        next_id += 1;
+                        let sport = if rng.below(2) == 0 { 6100 } else { 6101 };
+                        let mut f = datagram(sport, next_id, 300 + rng.below(1500));
+                        if rng.below(4) == 0 {
+                            f.remove(0);
+                        } else {
+                            f.rotate_left(1);
+                        }
+                        let first = f.remove(0);
+                        if !f.is_empty() {
+                            open.push(f);
+                        }
+                        first
+                    }
+                    25..=59 if !open.is_empty() => {
+                        let at = rng.below(open.len());
+                        let f = open[at].remove(0);
+                        if open[at].is_empty() {
+                            open.swap_remove(at);
+                        }
+                        f
+                    }
+                    60..=84 => {
+                        takes.push(i);
+                        craft::udp_frame(&srv, &ws, 7100, 6100, &[7u8; 40])
+                    }
+                    85..=89 => {
+                        takes.push(i);
+                        let len = 1000 + rng.below(512 * 1024);
+                        padded(craft::udp_frame(&ws, &srv, 6100, 7100, &[8u8; 100]), len)
+                    }
+                    _ => craft::udp_frame(&ws, &other, 6100, 7100, b"elsewhere"),
+                };
+                largest = largest.max(data.len() + QUEUED_OVERHEAD);
+                filter.offer(indexed(i, ts, &data));
+                assert!(
+                    filter.queue_bytes <= MAX_QUEUE_BYTES + largest,
+                    "{seed} {i}"
+                );
+                while let Some(p) = filter.ready() {
+                    written.push(p.offset);
+                }
+                assert!(filter.queue_bytes <= MAX_QUEUE_BYTES, "{seed} {i}");
+                assert!(filter.held_packets <= MAX_HELD_PACKETS, "{seed} {i}");
+                assert!(filter.held_bytes <= MAX_HELD_BYTES, "{seed} {i}");
+                assert!(
+                    filter.groups.len() * QUEUED_OVERHEAD <= MAX_QUEUE_BYTES + largest,
+                    "{seed} {i}"
+                );
+                assert!(filter.unsettled.len() <= filter.groups.len(), "{seed} {i}");
+            }
+            filter.finish();
+            while let Some(p) = filter.ready() {
+                written.push(p.offset);
+            }
+            assert!(written.windows(2).all(|w| w[0] < w[1]), "{seed}");
+            let written: HashSet<u64> = written.into_iter().collect();
+            assert!(
+                takes
+                    .iter()
+                    .all(|&i| written.contains(&u64::try_from(i).unwrap())),
+                "{seed}"
+            );
+            assert!(written.len() > takes.len(), "{seed}: no fragment written");
+        }
     }
 
     /// pcapng (little endian, Ethernet) whose packets carry `options` bytes of options each.

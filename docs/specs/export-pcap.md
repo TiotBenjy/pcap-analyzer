@@ -51,8 +51,11 @@ de l'import (chunks fusionnés, doublons écartés).
   avec les paquets du flux lus après lui, jusqu'à ce premier fragment : inclus à sa place dans l'ordre
   de lecture s'il est du flux, écarté sinon ; retenu 30 s au plus, 4 096 fragments et 16 Mio à la fois
   au plus (au-delà, un tel fragment n'est pas inclus). La file d'attente entière (fragments retenus et
-  paquets lus derrière eux) est bornée à 16 Mio : au-delà, le fragment retenu en tête est écarté et les
-  paquets qui le suivent sont écrits. Ces bornes comptent les données des paquets (plus 64 octets par paquet
+  paquets lus derrière eux) est bornée à 16 Mio : au-delà, les datagrammes retenus les plus anciens sont
+  écartés jusqu'à ce que ce qui a été lu depuis le plus ancien encore retenu tienne dans la borne, et les
+  paquets qui les suivent sont écrits. Après chaque paquet lu, une fois écrit ce qui peut l'être, la file
+  tient donc dans 16 Mio, et dans 16 Mio plus ce paquet avant. Régler un datagramme (gardé ou écarté) ne
+  parcourt pas la file : ses fragments sont gardés ou écartés en arrivant en tête. Ces bornes comptent les données des paquets (plus 64 octets par paquet
   pour la file) ; le lecteur pcapng copie les données d'un paquet hors d'un bloc nettement plus grand
   qu'elles (options longues), si bien qu'un paquet ne garde jamais plus du double de ses données, et
   4 Kio au plus en sus, en mémoire.

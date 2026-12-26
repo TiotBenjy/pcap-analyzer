@@ -814,7 +814,7 @@ fn dictionaries_and_legacy_lz4_are_not_supported() {
     let raw = plain(&traffic()[..2], false);
     match from_reader(Cursor::new(zstd_frame(15 << 3, Some(7), &raw))) {
         Err(CaptureError::Malformed { reason, .. }) => {
-            assert!(reason.to_string().contains("dictionar"))
+            assert!(reason.to_string().contains("dictionar"));
         }
         other => panic!("{:?}", other.map(|_| ())),
     }
@@ -828,7 +828,7 @@ fn dictionaries_and_legacy_lz4_are_not_supported() {
     frame.extend(0u32.to_le_bytes());
     match from_reader(Cursor::new(frame)) {
         Err(CaptureError::Malformed { reason, .. }) => {
-            assert!(reason.to_string().contains("dictionar"))
+            assert!(reason.to_string().contains("dictionar"));
         }
         other => panic!("{:?}", other.map(|_| ())),
     }

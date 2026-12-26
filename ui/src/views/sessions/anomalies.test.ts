@@ -74,7 +74,7 @@ describe('groupAnomalies', () => {
     ]);
     expect(groups.map((g) => g.detail)).toEqual([
       `Goes back up to 1.2${NBSP}ms`,
-      'Number 13',
+      'Number 13 absent from the series',
       `Goes back 5${NBSP}s`,
       '',
     ]);
@@ -188,9 +188,9 @@ describe('read reasons', () => {
       { reason: 'corrupt gzip stream: invalid checksum' },
       { code: 'stream_corrupt', params: { codec: 'gzip' } },
     );
-    expect(readReasonText(t, corrupt)).toBe('Corrupt gzip stream (invalid checksum)');
+    expect(readReasonText(t, corrupt)).toBe('Corrupt gzip data (invalid checksum)');
     const cut = anomaly('read_error', 0, { reason: 'lz4 stream cut short' }, { code: 'stream_cut_short', params: { codec: 'lz4' } });
-    expect(readReasonText(t, cut)).toBe('lz4 stream cut short before the capture header');
+    expect(readReasonText(t, cut)).toBe('Compressed lz4 data cut short before the capture header');
   });
 
   it('falls back to the stored text without a code', () => {

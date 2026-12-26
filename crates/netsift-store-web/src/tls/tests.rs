@@ -38,6 +38,8 @@ fn cert(sha: char, cn: &str, self_signed: bool, not_after: i64) -> CertificateRo
 
 fn session(id: u64, ts: i64, version: Option<u16>, suite: Option<u16>) -> TlsSessionRow {
     TlsSessionRow {
+        flow_id: id,
+        dtls: false,
         id,
         ts,
         client_ip: "192.168.1.10".parse().unwrap(),
@@ -715,4 +717,13 @@ fn suite_tally_is_bounded() {
     assert!(tally.cells.is_none());
     assert_eq!((tally.versions.len(), tally.suites.len()), (300, 300));
     assert_eq!(tally.sessions, 90_000);
+}
+
+#[test]
+fn unfollowed_handshakes_add_up() {
+    let conn = db();
+    assert_eq!(TlsUnfollowedRow::read(&conn).unwrap(), 0);
+    TlsUnfollowedRow(3).insert(&conn).unwrap();
+    TlsUnfollowedRow(2).insert(&conn).unwrap();
+    assert_eq!(TlsUnfollowedRow::read(&conn).unwrap(), 5);
 }

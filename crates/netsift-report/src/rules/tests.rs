@@ -127,17 +127,25 @@ fn tls_rules() {
         tls_row(3, 300, Some(0x0304), None, 0),
         tls_row(4, 400, None, None, 0),
         tls_row(5, 500, Some(0x0300), None, 0),
+        tls_row(6, 600, Some(0xfefd), None, 0),
+        tls_row(7, 700, Some(0xfeff), None, 0),
     ]
     .concat();
     s.conn().execute_batch(&rows).unwrap();
+    // Session 7 is the second session of flow 6 (ADR-064): its evidence links to flow 6.
+    s.conn()
+        .execute_batch("UPDATE tls_sessions SET flow_id = 6 WHERE id = 7")
+        .unwrap();
 
     let (n, ev) = run(&s, RuleId::ObsoleteTls, ALL);
     assert_eq!(
-        n, 2,
-        "TLS 1.0 and SSL 3.0; 1.2, 1.3 and unknown are not obsolete"
+        n, 3,
+        "TLS 1.0, SSL 3.0 and DTLS 1.0; 1.2, 1.3, DTLS 1.2 and unknown are not obsolete"
     );
     assert_eq!(fact_of(&ev[0], FactKey::Version), Some("TLS 1.0"));
     assert_eq!(fact_of(&ev[1], FactKey::Version), Some("SSL 3.0"));
+    assert_eq!(fact_of(&ev[2], FactKey::Version), Some("DTLS 1.0"));
+    assert_eq!(ev[2].flow, Some(6));
     assert_eq!(fact_of(&ev[0], FactKey::ServerName), Some("old.example"));
     assert_eq!(ev[0].flow, Some(1));
 

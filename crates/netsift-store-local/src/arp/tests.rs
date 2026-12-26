@@ -218,17 +218,150 @@ fn conflicts_and_their_signs() {
 
 #[test]
 fn successive_owners_are_told_apart() {
-    let side = |first, last| ConflictSide {
-        mac: String::new(),
-        first_ts: first,
-        last_ts: last,
-        messages: 1,
-        gratuitous: 0,
-        unsolicited: 0,
-        other_ips: 0,
+    assert_eq!(overlap(vec![(0, 10), (11, 20)]), None);
+    assert_eq!(overlap(vec![(11, 20), (0, 11)]), Some((11, 11)));
+    // Instants covered twice lie between the second start and the second end.
+    assert_eq!(
+        overlap(vec![(0, 100), (50, 60), (90, 200)]),
+        Some((50, 100))
+    );
+    let facts = |spans_overlap, close_messages| SignFacts {
+        spans_overlap,
+        close_messages,
+        ..SignFacts::default()
     };
-    assert_eq!(signs(&[side(0, 10), side(11, 20)]), vec!["successive"]);
-    assert_eq!(signs(&[side(11, 20), side(0, 11)]), vec!["simultaneous"]);
+    assert_eq!(signs(facts(false, Some(false))), vec!["successive"]);
+    assert_eq!(signs(facts(true, Some(false))), vec!["successive"]);
+    assert_eq!(signs(facts(true, Some(true))), vec!["simultaneous"]);
+    // Messages not read (too many): the periods decide.
+    assert_eq!(signs(facts(true, None)), vec!["simultaneous"]);
+}
+
+/// "Simultaneous" is judged on messages close in time, not on periods of activity: a MAC address
+/// seen at both ends of the capture and another one in the middle, far from both, took turns.
+#[test]
+fn simultaneous_means_messages_close_in_time() {
+    const S: i64 = 1_000_000_000;
+    let conn = db();
+    for ts in [0, 1_000 * S] {
+        row(ts, "reply", (1, 1), 10, false).insert(&conn).unwrap();
+    }
+    row(500 * S, "reply", (1, 66), 10, false)
+        .insert(&conn)
+        .unwrap();
+    let ip = v4(1).to_string();
+    let f = conflict_signs(&conn, &ip, None, &mut { usize::MAX }).unwrap();
+    assert!(f.spans_overlap);
+    assert_eq!(f.close_messages, Some(false));
+    assert_eq!(
+        conflicts(&conn, 10, 16, None).unwrap().0[0].signs,
+        vec!["successive"]
+    );
+    // A reply of the router 20 s after the other card: both answer.
+    row(520 * S, "reply", (1, 1), 10, false)
+        .insert(&conn)
+        .unwrap();
+    assert_eq!(
+        conflict_signs(&conn, &ip, None, &mut { usize::MAX })
+            .unwrap()
+            .close_messages,
+        Some(true)
+    );
+    // Outside a range that keeps only the first two messages.
+    let early = TimeRange::new(0, 510 * S);
+    assert_eq!(
+        conflict_signs(&conn, &ip, early, &mut { usize::MAX })
+            .unwrap()
+            .close_messages,
+        Some(false)
+    );
+    // The two messages of the overlap, read within a budget, or not read beyond it.
+    let mut budget = 2;
+    let f = conflict_signs(&conn, &ip, None, &mut budget).unwrap();
+    assert_eq!((f.close_messages, budget), (Some(true), 0));
+    let mut budget = 1;
+    let f = conflict_signs(&conn, &ip, None, &mut budget).unwrap();
+    assert_eq!((f.close_messages, budget), (None, 0));
+    assert_eq!(signs(f)[0], "simultaneous");
+}
+
+/// The signs read every MAC address of the conflict, not only those the list shows.
+#[test]
+fn signs_read_beyond_the_listed_sides() {
+    let conn = db();
+    for m in 0..20_u8 {
+        row(i64::from(m) * 10, "reply", (1, m), 10, m == 19)
+            .insert(&conn)
+            .unwrap();
+    }
+    let (items, _) = conflicts(&conn, 10, 16, None).unwrap();
+    assert_eq!(items[0].sides.len(), 16);
+    assert_eq!(items[0].mac_count, 20);
+    assert!(
+        items[0].signs.contains(&"unsolicited"),
+        "{:?}",
+        items[0].signs
+    );
+}
+
+/// The address filter reads both address indexes in order: same pages as the plain condition,
+/// under any range and with the other filters.
+#[test]
+fn address_filter_pages_match_the_plain_condition() {
+    let conn = db();
+    fill_random(&conn);
+    for range in ranges() {
+        for (ip, kinds, unsolicited) in [
+            (v4(3), vec![], false),
+            (v4(7), vec!["reply".to_owned()], false),
+            (v4(20), vec![], true),
+            (v4(99), vec![], false),
+        ] {
+            let filters = MessageFilters {
+                ip: Some(ip),
+                kinds,
+                unsolicited,
+                ..MessageFilters::default()
+            };
+            let c = filters.conditions(range);
+            let want: Vec<i64> = conn
+                .prepare(&format!(
+                    "SELECT m.id FROM arp_messages m WHERE {} ORDER BY m.ts, m.id",
+                    c.sql().unwrap()
+                ))
+                .unwrap()
+                .query_map(c.params().as_slice(), |r| r.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect();
+            for limit in [1, 7, 500] {
+                let mut got = Vec::new();
+                let mut request = PageRequest::first(limit);
+                loop {
+                    let page = messages_page(&conn, &filters, &request, range).unwrap();
+                    got.extend(page.items.iter().map(|m| m.id));
+                    match page.next_cursor {
+                        Some(c) => request.cursor = Some(c),
+                        None => break,
+                    }
+                }
+                assert_eq!(got, want, "{ip} {range:?} limit {limit}");
+            }
+        }
+    }
+    // Each side walks its address index in order: no sort of every message of the address.
+    let plan: String = conn
+        .prepare(
+            "EXPLAIN QUERY PLAN SELECT m.id FROM arp_messages m WHERE m.sender_ip = '192.168.1.3' \
+             AND m.ts >= 0 AND (m.ts > 0 OR m.id > 0) ORDER BY m.ts, m.id LIMIT 10",
+        )
+        .unwrap()
+        .query_map([], |r| r.get::<_, String>(3))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert!(plan.contains("arp_messages_sender_ip"), "{plan}");
+    assert!(!plan.contains("TEMP B-TREE"), "{plan}");
 }
 
 #[test]
@@ -617,4 +750,45 @@ fn timings() {
             count_bindings(&conn, &only, range).unwrap();
         });
     }
+}
+
+/// Forged worst case of the conflict signs (`docs/perf/arp.md`): 100 addresses each claimed in
+/// turn by two MAC addresses, one message every 40 s (never close enough), 10 000 messages each,
+/// and one address claimed the same way by 400 000 messages. Run on demand:
+/// `./x.sh test -p netsift-store-local --run-ignored only sign_timings --no-capture`.
+#[test]
+#[ignore = "measurement, run on demand"]
+fn sign_timings() {
+    const S: i64 = 1_000_000_000;
+    let conn = db();
+    conn.execute_batch("BEGIN").unwrap();
+    let claim = |ip: Ipv4Addr, n: i64, side: u8| {
+        for i in 0..n {
+            let side_mac = u8::try_from(i % 2).unwrap() + side;
+            ArpRow {
+                sender_mac: Some([2, 0, 0, ip.octets()[2], ip.octets()[3], side_mac]),
+                sender_ip: Some(IpAddr::V4(ip)),
+                ..row(i * 40 * S, "reply", (1, 1), 1, true)
+            }
+            .insert(&conn)
+            .unwrap();
+        }
+    };
+    for k in 0..100u8 {
+        claim(Ipv4Addr::new(10, 0, 1, k), 10_000, 0);
+    }
+    claim(Ipv4Addr::new(10, 0, 2, 1), 400_000, 0);
+    conn.execute_batch("COMMIT; ANALYZE").unwrap();
+    let time = |label: &str, f: &dyn Fn()| crate::testutil::time("whole", label, f);
+    time("signs, 10 000 messages", &|| {
+        conflict_signs(&conn, "10.0.1.7", None, &mut { usize::MAX }).unwrap();
+    });
+    time("signs, 400 000 messages", &|| {
+        let facts = conflict_signs(&conn, "10.0.2.1", None, &mut { usize::MAX }).unwrap();
+        assert_eq!(facts.close_messages, None);
+    });
+    time("conflicts, 101 with their signs", &|| {
+        let (list, total) = conflicts(&conn, 100, 16, None).unwrap();
+        assert_eq!((list.len(), total), (100, 101));
+    });
 }

@@ -35,9 +35,9 @@ Fonctions pures, sans I/O, sans panique, fuzzées (cible `lineproto`) :
   n'importe où dans le texte, entre parenthèses ou non), argument d'`EPRT` (`|1|ipv4|port|`,
   `|2|ipv6|port|`, délimiteur quelconque ASCII 33-126, RFC 2428) et réponse `229`
   (`(|||port|)`, RFC 2428). Chaque nombre est borné (0-255, port 1-65535) ; un argument hors de ces
-  formes est ignoré (pas d'attente de canal).
-
-`LPRT` / `LPSV` (RFC 1639) ne sont pas reconnus.
+  formes est ignoré (pas d'attente de canal) ;
+- `LPRT af,hal,h1,...,pal,p1,p2` et réponse `228` à `LPSV` (`(af,hal,...,pal,p1,p2)`, RFC 1639, P7.8) : `af`
+  4 avec 4 octets d'adresse (IPv4) ou 6 avec 16 (IPv6), `pal` 2, port 1-65535 ; toute autre forme est ignorée.
 
 ### Analyseur `ftp` (`crates/netsift-analyze-files/src/ftp/`)
 
@@ -76,7 +76,7 @@ Fonctions pures, sans I/O, sans panique, fuzzées (cible `lineproto`) :
   correspondance consomme l'attente ; une attente non consommée tombe à la réponse définitive du transfert
   ou à l'annonce suivante. Le flux est rattaché au transfert en cours, ou au suivant si le client ouvre le
   canal avant d'envoyer `RETR` (mode passif) ; un canal ouvert d'avance et jamais réclamé est abandonné à
-  l'annonce suivante. La commande vue (`PASV`, `EPSV`, `PORT`, `EPRT`) est gardée avec le transfert.
+  l'annonce suivante. La commande vue (`PASV`, `EPSV`, `LPSV`, `PORT`, `EPRT`, `LPRT`) est gardée avec le transfert.
 - **Transferts** : commandes `RETR` (téléchargement), `STOR`, `STOU`, `APPE` (dépôt), `LIST`, `NLST`,
   `MLSD` (listage). Pour chacun : horodatage de la commande, chemin tel qu'envoyé (borné à 1 024
   octets), sens, mode (actif / passif), flux de données, octets reçus sur le canal, réponse définitive

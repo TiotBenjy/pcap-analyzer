@@ -186,6 +186,59 @@ fn ldap_needs_its_response() {
     assert!(matches!(state, Sniff::Detected(v) if v.swapped()));
 }
 
+/// HTTP/2 with prior knowledge: the client preface and `SETTINGS`, then the server's `SETTINGS`.
+#[test]
+fn h2c_needs_both_prefaces() {
+    // Preface, SETTINGS with one setting (6 bytes), then the start of a HEADERS frame.
+    let mut client = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+    client.extend([0, 0, 6, 4, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 100]);
+    client.extend([0, 0, 5, 1, 4, 0, 0, 0, 1]);
+    let server = [0u8, 0, 0, 4, 0, 0, 0, 0, 0];
+    assert_eq!(sniff(&[(C, &client)]).0, Sniff::Pending);
+    assert_eq!(
+        sniff(&[(C, &client), (S, &server)]),
+        (detected(AppProto::Http, S), 1)
+    );
+    // Cut anywhere in the preface: pending until whole.
+    let (a, b) = client.split_at(10);
+    assert_eq!(sniff(&[(C, a)]).0, Sniff::Pending);
+    assert_eq!(
+        sniff(&[(C, a), (C, b), (S, &server)]).0,
+        detected(AppProto::Http, S)
+    );
+    // The server's SETTINGS cut in two.
+    assert_eq!(
+        sniff(&[(C, &client), (S, &server[..4]), (S, &server[4..])]).0,
+        detected(AppProto::Http, S)
+    );
+    // A wrong preface, a client frame that is not SETTINGS, a server that answers otherwise
+    // (an acknowledgement, a HTTP/1.1 reply).
+    let mut bad = client.clone();
+    bad[5] = b'X';
+    assert_eq!(sniff(&[(C, &bad), (S, &server)]).0, Sniff::Rejected);
+    let mut headers_first = client.clone();
+    headers_first[27] = 1;
+    assert_eq!(
+        sniff(&[(C, &headers_first), (S, &server)]).0,
+        Sniff::Rejected
+    );
+    let mut odd = client.clone();
+    odd[26] = 5;
+    assert_eq!(sniff(&[(C, &odd), (S, &server)]).0, Sniff::Rejected);
+    let ack = [0u8, 0, 0, 4, 1, 0, 0, 0, 0];
+    assert_eq!(sniff(&[(C, &client), (S, &ack)]).0, Sniff::Rejected);
+    assert_eq!(
+        sniff(&[(C, &client), (S, b"HTTP/1.1 400 Bad\r\n")]).0,
+        Sniff::Rejected
+    );
+    // A SIP request whose method starts like the preface is still SIP.
+    let prack =
+        b"PRACK sip:b@example.test SIP/2.0\r\nVia: SIP/2.0/TCP 10.0.0.1:5070;branch=z9hG4bK2\r\n\
+Max-Forwards: 70\r\nFrom: <sip:a@example.test>;tag=1\r\nTo: <sip:b@example.test>;tag=2\r\n\
+Call-ID: abc@10.0.0.1\r\nCSeq: 2 PRACK\r\nContent-Length: 0\r\n\r\n";
+    assert_eq!(sniff(&[(C, prack)]).0, detected(AppProto::Sip, S));
+}
+
 #[test]
 fn gaps_bounds_and_finality() {
     let mut s = TcpSniffer::new();

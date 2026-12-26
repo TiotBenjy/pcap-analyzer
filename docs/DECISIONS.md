@@ -2846,3 +2846,28 @@ acceptée : la remplacer par une nouvelle qui la référence.
   des paquets hors ordre là où elle aurait pu consommer jusqu'à 2 Gio. Le rapport (fichiers sources)
   affiche le codec après le format (`pcapng, zstd`), « compressé » pour un chunk compressé d'une session
   antérieure dont le nom ne donnait pas le codec.
+
+## ADR-064 — Identifiant des sessions TLS et DTLS multiples par flux
+
+- Contexte : P7.8. Une connexion TCP peut porter plusieurs poignées de main en clair (nouvel essai après un
+  refus, nouveau `ClientHello` après une session aboutie) et un flux UDP plusieurs poignées de main DTLS (autre
+  aléa client). Jusqu'ici `tls_sessions.id` valait l'identifiant du flux (une session par flux), et rien ne
+  disait de quel flux venait une session.
+- Décision :
+  - **première session d'un flux = identifiant du flux** ; une suivante prend l'**index de trame global** de la
+    trame qui livre le début de sa poignée de main (ADR-022), au plus une nouvelle session par trame. Les index de
+    trame sont uniques dans la session et un flux a l'index de sa première trame : deux sessions ne peuvent pas
+    avoir le même identifiant, ni entre shards, ni entre chunks, ni après un ajout (ADR-040, index qui reprennent
+    où la session s'arrêtait) ; l'identifiant ne dépend ni du shard ni de l'ordre de traitement ;
+  - colonne **`flow_id`** (migration `3900`) : le flux de la session ; NULL pour une session importée avant
+    3900, lue `coalesce(flow_id, id)` (une session par flux à l'époque) ; colonne **`transport`** (`tcp`, `udp`) ;
+  - **aucune jointure ne suppose `tls_sessions.id = flows.id`** : les liens vers le flux (détail, Save PCAP du
+    flux, onglets TLS de MQTT et d'IBM MQ) passent par `flow_id`, exposé par les DTO. Aucune requête ne filtre ni
+    ne joint sur `flow_id` : pas d'index ; à ajouter avec la première vue qui en aurait besoin.
+- Options écartées :
+  - **clé composite `(flow_id, n)`** : `n` dépend de l'ordre des sessions vu par un shard et d'un ajout de chunks,
+    et toutes les tables filles (`tls_client_hellos`, `tls_server_hellos`, `tls_session_certs`...) auraient dû
+    migrer vers une clé à deux colonnes ;
+  - **hachage** (flux, aléa client) : collisions provocables par une capture hostile (même raison qu'ADR-022).
+- Conséquences : un lien vers le flux d'une session utilise `flow_id`, jamais `id`. Les sessions importées avant
+  P7.8 restent à une par flux jusqu'à un réimport.

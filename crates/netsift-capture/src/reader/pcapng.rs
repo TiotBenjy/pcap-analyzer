@@ -8,6 +8,11 @@
 //!   order and never produces a `TimestampBackwards` warning by itself. An SPB met before any
 //!   timestamped packet is skipped (`SkippedRecord`): a made-up timestamp would distort the
 //!   ordering and overlap checks of chunk sets.
+//! - Packet data is sliced out of the block read, without a copy, unless the block is much larger
+//!   than the data (long options, padding after the data of an SPB): the data is then copied so
+//!   that the block is freed at once ([`detach`]). A packet thus never keeps more than twice its
+//!   data, and at most [`DETACH_SLACK`] bytes besides, alive: the bounds counted on the packet
+//!   data downstream (packet queues of the import and of the exports) hold.
 //! - Name resolution, interface statistics, systemd journal, decryption secrets and custom
 //!   blocks are skipped silently; any other block type yields `ReadWarning::UnknownBlock`.
 
@@ -39,6 +44,8 @@ const MIN_BLOCK_LEN: u32 = 12;
 const MIN_SHB_LEN: u32 = 28;
 /// Interfaces kept per section; further IDBs are skipped (bounded memory).
 const MAX_INTERFACES: usize = 4096;
+/// Bytes of a block, besides its packet data, that a packet may keep alive (see [`detach`]).
+const DETACH_SLACK: usize = 4096;
 
 const OPT_ENDOFOPT: u16 = 0;
 const OPT_IF_TSRESOL: u16 = 9;
@@ -261,7 +268,7 @@ impl PcapNgReader {
         if buf.len() < len {
             return Ok(Step::Truncated);
         }
-        // Packet data is sliced out of this buffer without another copy.
+        // Packet data is sliced out of this buffer without another copy (see `detach`).
         let block = Bytes::from(buf);
         let body_len = len.saturating_sub(4);
         let (Some(body), Some(trailer)) = (sub(&block, 0..body_len), block.get(body_len..)) else {
@@ -347,7 +354,14 @@ impl PcapNgReader {
             self.core.skipped(start, "timestamp out of range");
             return Step::Continue;
         };
-        self.emit(start, ts_ns, iface.linktype, orig_len, data)
+        let data = detach(data, body.len());
+        self.emit(
+            start,
+            ts_ns,
+            (iface.linktype, iface.snaplen),
+            orig_len,
+            data,
+        )
     }
 
     /// Simple Packet Block: interface 0, no timestamp (see the module documentation).
@@ -371,8 +385,14 @@ impl PcapNgReader {
                 .skipped(start, "simple packet block without a reference timestamp");
             return Step::Continue;
         };
-        let data = sub(body, 4..4 + len).unwrap_or_default();
-        self.emit(start, ts_ns, iface.linktype, orig_len, data)
+        let data = detach(sub(body, 4..4 + len).unwrap_or_default(), body.len());
+        self.emit(
+            start,
+            ts_ns,
+            (iface.linktype, iface.snaplen),
+            orig_len,
+            data,
+        )
     }
 
     fn interface(&mut self, start: u64, id: u32) -> Option<Interface> {
@@ -388,7 +408,15 @@ impl PcapNgReader {
         found
     }
 
-    fn emit(&mut self, start: u64, ts_ns: i64, linktype: u32, orig_len: u32, data: Bytes) -> Step {
+    /// A packet of the interface whose link type and snaplen are `interface`.
+    fn emit(
+        &mut self,
+        start: u64,
+        ts_ns: i64,
+        (linktype, snaplen): (u32, u32),
+        orig_len: u32,
+        data: Bytes,
+    ) -> Step {
         self.core.check_order(start, ts_ns);
         self.section_last_ts = Some(ts_ns);
         Step::Packet(RawPacket {
@@ -397,8 +425,21 @@ impl PcapNgReader {
             offset: start,
             linktype,
             orig_len,
+            snaplen,
             data,
         })
+    }
+}
+
+/// `data`, sliced out of a block body of `body_len` bytes, copied when keeping the body alive
+/// would cost more than the data again or more than [`DETACH_SLACK`] bytes besides it (an EPB
+/// of a few bytes with megabytes of options); the zero-copy slice otherwise.
+fn detach(data: Bytes, body_len: usize) -> Bytes {
+    let extra = body_len.saturating_sub(data.len());
+    if extra > data.len().min(DETACH_SLACK) {
+        Bytes::copy_from_slice(&data)
+    } else {
+        data
     }
 }
 
@@ -458,7 +499,38 @@ impl PacketSource for PcapNgReader {
 
 #[cfg(test)]
 mod tests {
-    use super::{TsResol, to_ns};
+    use bytes::Bytes;
+
+    use super::{DETACH_SLACK, TsResol, detach, to_ns};
+
+    /// Capacity of the buffer that `data` keeps alive, from its start: the buffer is unique
+    /// once the block is dropped, so it can be taken back as a `BytesMut`.
+    fn kept(data: Bytes) -> usize {
+        data.try_into_mut().map_or(usize::MAX, |m| m.capacity())
+    }
+
+    #[test]
+    fn data_of_a_large_block_is_copied() {
+        // EPB header (20 bytes), 60 bytes of data, then long options.
+        for options in [0, 32, DETACH_SLACK, 1024 * 1024] {
+            let block = Bytes::from(vec![7u8; 20 + 60 + options]);
+            let data = detach(block.slice(20..80), block.len());
+            drop(block);
+            let kept = kept(data);
+            if options + 20 > 60 {
+                assert_eq!(kept, 60, "{options}");
+            } else {
+                assert!(kept >= 60 + options, "{options}: {kept}");
+            }
+        }
+        // A large packet keeps its block up to the slack, then is copied too.
+        for (options, copied) in [(DETACH_SLACK - 20, false), (DETACH_SLACK, true)] {
+            let block = Bytes::from(vec![1u8; 20 + 65_536 + options]);
+            let data = detach(block.slice(20..20 + 65_536), block.len());
+            drop(block);
+            assert_eq!(kept(data) == 65_536, copied, "{options}");
+        }
+    }
 
     #[test]
     fn converts_power_of_ten_resolutions() {

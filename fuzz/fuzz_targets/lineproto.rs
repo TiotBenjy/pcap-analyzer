@@ -39,10 +39,12 @@ fuzz_target!(|data: &[u8]| {
             if let Some(cmd) = ftp::parse_command(line) {
                 let _ = ftp::parse_port_arg(cmd.arg);
                 let _ = ftp::parse_eprt_arg(cmd.arg);
+                let _ = ftp::parse_lprt_arg(cmd.arg);
             }
             if let Some(reply) = ftp::parse_reply(line) {
                 let _ = ftp::parse_pasv_reply(reply.text);
                 let _ = ftp::parse_epsv_reply(reply.text);
+                let _ = ftp::parse_lpsv_reply(reply.text);
             }
         }
     }

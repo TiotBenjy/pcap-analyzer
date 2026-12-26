@@ -204,6 +204,31 @@ impl Env {
         .session
     }
 
+    /// Imports the SIP showcase, on one shard.
+    fn import_sip(&self) -> SessionId {
+        let path = self.captures.join("sip.pcap");
+        if !path.exists() {
+            let mut sc = netsift_fixtures::Scenario::new();
+            netsift_fixtures::sip::sip_showcase(&mut sc);
+            let packets = sc.into_packets();
+            std::fs::write(&path, encode(&packets, &Encoding::pcap()).unwrap()).unwrap();
+        }
+        let options = IngestOptions {
+            name: Some("sip".to_owned()),
+            shards: Some(1),
+            ..IngestOptions::default()
+        };
+        ingest(
+            &self.catalog(),
+            &path,
+            &options,
+            &CancelToken::new(),
+            &mut |_| {},
+        )
+        .unwrap()
+        .session
+    }
+
     /// Asserts that `paths` (relative to the session) answer the same for both sessions, ids
     /// aside; every path that differs is reported.
     async fn same_answers(&self, want_id: &SessionId, got_id: &SessionId, paths: &[&str]) {
@@ -747,7 +772,7 @@ const READ_BEFORE_STEPS: &[&str] = &[
 /// in version 2, and no steps `connections` nor `ports`.
 const BEFORE_0802: &str = "DROP TABLE server_ranks; DROP TABLE conversation_categories; \
     DROP TABLE open_port_hosts; DELETE FROM schema_migrations WHERE version IN (402, 802); \
-    UPDATE meta SET value = replace(replace(replace(value, 'servers:4', 'servers:2'), \
+    UPDATE meta SET value = replace(replace(replace(value, 'servers:5', 'servers:2'), \
         ',connections:1', ''), ',ports:1', '') WHERE key = 'finalizers';";
 
 /// Paths of the views that P4.8 reads from tables of its steps.
@@ -782,7 +807,7 @@ async fn a_session_of_the_previous_build_gets_the_ranks_and_counts_at_its_openin
     env.same_answers(&current, &previous, P48_PATHS).await;
     assert!(!env.outdated(&previous));
     let done = markers(&env, &previous);
-    for step in ["servers:4", "connections:1", "ports:1"] {
+    for step in ["servers:5", "connections:1", "ports:1"] {
         assert!(done.contains(&step.to_owned()), "{step}: {done:?}");
     }
     assert!(!done.contains(&"servers:2".to_owned()));
@@ -798,7 +823,7 @@ async fn roles_of_version_2_are_read_while_the_ranks_are_missing() {
     let partial = env.import_showcase();
     env.tamper(
         &partial,
-        "DELETE FROM server_ranks; UPDATE meta SET value = replace(value, 'servers:4', \
+        "DELETE FROM server_ranks; UPDATE meta SET value = replace(value, 'servers:5', \
          'servers:2') WHERE key = 'finalizers';",
     );
     env.same_answers(&current, &partial, P48_PATHS).await;
@@ -822,7 +847,7 @@ const BEFORE_2800: &str = "DROP VIEW server_evidence_source; DROP VIEW server_ro
     DELETE FROM server_roles WHERE role IN ('mqtt', 'ibm_mq'); \
     DELETE FROM server_ranks WHERE role IN ('mqtt', 'ibm_mq'); \
     DELETE FROM schema_migrations WHERE version = 2800; \
-    UPDATE meta SET value = replace(value, 'servers:4', 'servers:3') WHERE key = 'finalizers';";
+    UPDATE meta SET value = replace(value, 'servers:5', 'servers:3') WHERE key = 'finalizers';";
 
 #[tokio::test]
 async fn a_session_of_the_build_before_brokers_gets_them_at_its_opening() {
@@ -846,7 +871,7 @@ async fn a_session_of_the_build_before_brokers_gets_them_at_its_opening() {
     )
     .await;
     assert!(!env.outdated(&previous));
-    assert!(markers(&env, &previous).contains(&"servers:4".to_owned()));
+    assert!(markers(&env, &previous).contains(&"servers:5".to_owned()));
     let (_, _, json) = env
         .get(&format!("/api/v1/sessions/{previous}/servers"))
         .await;
@@ -862,6 +887,99 @@ async fn a_session_of_the_build_before_brokers_gets_them_at_its_opening() {
     };
     assert_eq!(role("mqtt")["total"], 1);
     assert_eq!(role("ibm_mq")["total"], 1);
+}
+
+/// What a build before P7.8 leaves: no migrations 3900 (TLS session flow and transport) and 3901
+/// (DHCPv6 columns, NTP broadcasts, the source views of 3700 here as placeholders), the step
+/// `servers` in version 4.
+const BEFORE_3900: &str = "DROP VIEW server_evidence_source; DROP VIEW server_roles_source; \
+    ALTER TABLE dhcp_messages DROP COLUMN client_duid; \
+    ALTER TABLE dhcp_messages DROP COLUMN server_duid; \
+    ALTER TABLE dhcp_messages DROP COLUMN prefix; \
+    ALTER TABLE ntp_responses DROP COLUMN broadcast; \
+    ALTER TABLE tls_sessions DROP COLUMN flow_id; ALTER TABLE tls_sessions DROP COLUMN transport; \
+    CREATE VIEW server_evidence_source AS SELECT 1; CREATE VIEW server_roles_source AS SELECT 1; \
+    DELETE FROM schema_migrations WHERE version IN (3900, 3901); \
+    UPDATE meta SET value = replace(value, 'servers:5', 'servers:4') WHERE key = 'finalizers';";
+
+#[tokio::test]
+async fn a_session_of_the_build_before_protocol_followups_reads_the_same() {
+    let env = Env::new(false);
+    let current = env.import_showcase();
+    let previous = env.import_showcase();
+    env.tamper(&previous, BEFORE_3900);
+    assert!(env.outdated(&previous));
+    // First opening: migrations 3900 and 3901, then the step `servers` (v5). A TLS session of an
+    // older build has no flow column: its flow is its id (one session per flow then).
+    env.same_answers(
+        &current,
+        &previous,
+        &[
+            "servers",
+            "servers?role=dhcp",
+            "servers?role=ntp",
+            "tls/stats",
+            "tls/sessions?limit=100",
+        ],
+    )
+    .await;
+    assert!(!env.outdated(&previous));
+    assert!(markers(&env, &previous).contains(&"servers:5".to_owned()));
+}
+
+/// What a build before P7.8 leaves for SSDP: no migration 3902 (devices ordered by their key on
+/// equal counts).
+const BEFORE_3902: &str = "DROP INDEX ssdp_devices_count; \
+    CREATE INDEX ssdp_devices_count ON ssdp_devices (message_count); \
+    DELETE FROM schema_migrations WHERE version = 3902;";
+
+#[tokio::test]
+async fn a_session_before_the_ssdp_device_order_reads_the_same() {
+    let env = Env::new(false);
+    let current = env.import_local_files();
+    let previous = env.import_local_files();
+    env.tamper(&previous, BEFORE_3902);
+    assert!(env.outdated(&previous));
+    env.same_answers(
+        &current,
+        &previous,
+        &["ssdp/stats", "ssdp/devices", "ssdp/devices?limit=2"],
+    )
+    .await;
+    assert!(!env.outdated(&previous));
+}
+
+/// What a build before P7.8 leaves for SIP: no migration 3903 (time of the reason phrase of a
+/// status), the step `sip` in version 2.
+const BEFORE_3903: &str = "DROP INDEX sip_bucket_statuses_bucket; \
+    ALTER TABLE sip_bucket_statuses DROP COLUMN reason_ts; \
+    CREATE INDEX sip_bucket_statuses_bucket \
+    ON sip_bucket_statuses (width, bucket, status, reason, messages); \
+    DELETE FROM schema_migrations WHERE version = 3903; \
+    UPDATE meta SET value = replace(value, 'sip:3', 'sip:2') WHERE key = 'finalizers';";
+
+#[tokio::test]
+async fn a_session_before_the_latest_sip_reason_reads_the_same() {
+    let env = Env::new(false);
+    let current = env.import_sip();
+    let previous = env.import_sip();
+    assert!(markers(&env, &current).contains(&"sip:3".to_owned()));
+    env.tamper(&previous, BEFORE_3903);
+    assert!(env.outdated(&previous));
+    // First opening: migration 3903, then the step `sip` (v3) fills the time of the phrases.
+    env.same_answers(
+        &current,
+        &previous,
+        &[
+            "sip/stats",
+            "sip/dialogs",
+            "sip/messages?limit=200",
+            "sip/scanners",
+        ],
+    )
+    .await;
+    assert!(!env.outdated(&previous));
+    assert!(markers(&env, &previous).contains(&"sip:3".to_owned()));
 }
 
 /// Undoes migrations 0003, 0101, 0202 and 0302 (time filter): the session looks imported by a

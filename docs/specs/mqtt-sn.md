@@ -555,7 +555,9 @@ Retenues par l'orchestrateur le 2026-12-02 (les recommandations de la propositio
    entre adresses différentes (pas de garantie de shard).
 8. **Clean Session à 0** : héritage de la table de topics de la session précédente du même client dans la
    fenêtre fixe de 1 h en temps paquet (« Table des topics par session »), sinon identifiants non résolus.
-9. **Libellé `mqtt-sn`** pour UDP 1883 et 1884 (nouvelle couleur de la palette), comme `mqtt` pour TCP 1883.
+9. **Libellé `mqtt_sn`** pour UDP 1883 et 1884 (nouvelle couleur de la palette), comme `mqtt` pour TCP 1883
+   (`mqtt-sn` dans la proposition ; un libellé stocké ne contient que `[a-z0-9_]`, P7.8 aligne la spec sur le
+   stockage).
 10. **PINGREQ et PINGRESP seulement comptés**, sauf le PINGREQ de réveil (avec ClientId), stocké parce qu'il
     structure la transcription d'un client endormi (comme la décision 3 de MQTT).
 11. **ADR-038** (phase 2) : état d'une session qui survit à l'expiration de son flux UDP, en s'appuyant sur

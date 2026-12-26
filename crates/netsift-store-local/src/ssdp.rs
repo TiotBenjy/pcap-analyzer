@@ -436,7 +436,7 @@ fn device_conditions(q: Option<&str>, range: Option<TimeRange>) -> Conditions {
     c
 }
 
-/// One page of devices, most messages first. `q`: text in the UUID, address, type, server or
+/// One page of devices, most messages first, then by UUID and address (descending). `q`: text in the UUID, address, type, server or
 /// location. Under a range, the devices whose span overlaps it (counters of the session).
 pub fn devices_page(
     conn: &Connection,
@@ -450,7 +450,9 @@ pub fn devices_page(
         from: DEVICE_FROM,
         select: DEVICE_SELECT,
         sort: "d.message_count",
-        tiebreak: "d.rowid",
+        // The key, not the rowid (order of the first upsert, shard-dependent): equal counts keep
+        // one order from one import to the next (index `ssdp_devices_count`, migration 3902).
+        tiebreak: "d.uuid || ' ' || d.ip",
         descending: true,
         filter: where_sql.as_deref(),
     };

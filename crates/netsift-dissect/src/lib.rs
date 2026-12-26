@@ -32,6 +32,7 @@
 mod bytes;
 mod decoded;
 pub mod dhcp;
+pub mod dhcpv6;
 pub mod dns;
 pub mod documents;
 mod error;

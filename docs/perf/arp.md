@@ -54,3 +54,22 @@ toutes les liaisons de la plage (linéaire, environ 0,5 s pour 750 000 liaisons 
 les émetteurs d'une plage large regroupent tous ses messages de liaison (`(binds, sender_ip, sender_mac, ts)`,
 environ 1 s pour 500 000 messages). Piste : compteurs par seau temporel comme SIP (ADR-050), si une capture
 réelle s'en approche ; une attaque de cette taille est rare sur un réseau local.
+
+## Signes des conflits (P7.8, 2026-12-20, `feat/protocol-followups`)
+
+Jeu forgé (`arp::tests::sign_timings`, ignoré, profil de test : dépendances optimisées, SQLite compris) :
+100 adresses revendiquées tour à tour par deux adresses MAC, un message toutes les 40 s (jamais assez proches),
+10 000 messages chacune, plus une adresse revendiquée de même par 400 000 messages. Machine chargée par deux
+autres agents ; médiane de 3 appels.
+
+| Requête | avant | après |
+|---|---|---|
+| signes d'une adresse, 10 000 messages | 5 ms | 4 ms |
+| signes d'une adresse, 400 000 messages (200 000 lus) | 250 ms | 250 ms |
+| `/arp/conflicts`, 100 conflits avec leurs signes (1 000 000 messages lus) | **480 ms** | 120 ms |
+
+Les signes lisent les messages de la période où deux liaisons se chevauchent, au plus `MAX_SIGN_MESSAGES`
+(200 000) par adresse : une liste de conflits les lisait pour chacune, soit jusqu'à 100 fois plus. Ce plafond
+vaut désormais pour toute la liste (`conflict_signs(..., budget)`) : une fois épuisé, les conflits suivants
+sont jugés par le chevauchement de leurs périodes, comme une adresse qui dépasse le plafond. Les signes
+dépendent de la plage temporelle : ils ne peuvent pas être calculés en fin d'import.

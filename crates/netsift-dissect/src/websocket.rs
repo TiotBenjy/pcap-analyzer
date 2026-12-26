@@ -14,6 +14,10 @@
 //!   continuation outside a message or a new message inside another stop the decoder for good
 //!   ([`Event::Error`]).
 //!
+//! [`aligned`] tells whether bytes read after a loss start on a frame boundary, and
+//! [`resync_offset`] finds the first such boundary in them, so that a reader can start a new
+//! decoder there (resynchronization).
+//!
 //! `permessage-deflate` (RFC 7692) is not decompressed: a message whose first frame sets RSV1 is
 //! reported with `compressed` set, its bytes as they are.
 
@@ -666,6 +670,125 @@ impl Decoder {
             }
         }
     }
+}
+
+/// True when `data`, bytes of one direction read after a loss, is a whole number of valid frames
+/// that starts a message: each frame masked when `masked` (client) and unmasked otherwise
+/// (section 5.1), with a known opcode, no reserved bit (RSV1 only on the first frame of a data
+/// message, when `allow_rsv1`), a length in its shortest encoding (section 5.2), control frames
+/// whole and short, continuations only inside a message started in `data`, the last frame
+/// ending exactly at the end of `data` and ending its message (FIN). Random bytes rarely pass all of it: a reader resynchronizes
+/// on such a segment and gives up on the others (a frame cut by the segment end is not
+/// recognized).
+pub fn aligned(data: &[u8], masked: bool, allow_rsv1: bool) -> bool {
+    let mut steps = usize::MAX;
+    walk(data, masked, allow_rsv1, &mut steps)
+}
+
+/// Frame headers read by one [`resync_offset`], over all the offsets tried, per byte of data
+/// (plus [`MAX_RESYNC_STEPS`]).
+pub const RESYNC_STEPS_PER_BYTE: usize = 4;
+/// Frame headers read by one [`resync_offset`] beyond [`RESYNC_STEPS_PER_BYTE`] per byte.
+pub const MAX_RESYNC_STEPS: usize = 1 << 16;
+
+/// First offset of `data` from which the bytes are [`aligned`]: the first frame boundary after a
+/// loss, when the bytes read end on one. An offset that cannot start a frame costs one or two
+/// frame headers read; at most [`RESYNC_STEPS_PER_BYTE`] per byte plus [`MAX_RESYNC_STEPS`] are
+/// read in all, so that hostile data (chains of tiny frames that fail at the end) costs linear
+/// time; `None` past it.
+pub fn resync_offset(data: &[u8], masked: bool, allow_rsv1: bool) -> Option<usize> {
+    let mut steps = data
+        .len()
+        .saturating_mul(RESYNC_STEPS_PER_BYTE)
+        .saturating_add(MAX_RESYNC_STEPS);
+    for at in 0..data.len() {
+        if steps == 0 {
+            return None;
+        }
+        if walk(data.get(at..)?, masked, allow_rsv1, &mut steps) {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// [`aligned`], reading at most `steps` frame headers (decremented).
+fn walk(data: &[u8], masked: bool, allow_rsv1: bool, steps: &mut usize) -> bool {
+    let mut pos = 0usize;
+    let mut frames = 0usize;
+    let mut in_message = false;
+    while pos < data.len() {
+        if *steps == 0 {
+            return false;
+        }
+        *steps = steps.saturating_sub(1);
+        let (Some(&b0), Some(&b1)) = (data.get(pos), data.get(pos.saturating_add(1))) else {
+            return false;
+        };
+        let fin = b0 & 0x80 != 0;
+        let rsv1 = b0 & 0x40 != 0;
+        let Some(opcode) = Opcode::of(b0 & 0x0F) else {
+            return false;
+        };
+        if b0 & 0x30 != 0 || (b1 & 0x80 != 0) != masked {
+            return false;
+        }
+        let size = header_size(b1);
+        let Some(head) = data.get(pos..pos.saturating_add(size)) else {
+            return false;
+        };
+        let len = match b1 & 0x7F {
+            126 => {
+                let v = u64::from(u16::from_be_bytes([
+                    head.get(2).copied().unwrap_or_default(),
+                    head.get(3).copied().unwrap_or_default(),
+                ]));
+                if v < 126 {
+                    return false;
+                }
+                v
+            }
+            127 => {
+                let mut bytes = [0u8; 8];
+                if let Some(b) = head.get(2..10) {
+                    bytes.copy_from_slice(b);
+                }
+                let v = u64::from_be_bytes(bytes);
+                if u16::try_from(v).is_ok() || v >> 63 != 0 {
+                    return false;
+                }
+                v
+            }
+            n => u64::from(n),
+        };
+        if opcode.is_control() {
+            if !fin || rsv1 || len > MAX_CONTROL as u64 {
+                return false;
+            }
+        } else if opcode == Opcode::Continuation {
+            if !in_message || rsv1 {
+                return false;
+            }
+            in_message = !fin;
+        } else {
+            if in_message || (rsv1 && !allow_rsv1) {
+                return false;
+            }
+            in_message = !fin;
+        }
+        let Some(end) = usize::try_from(len)
+            .ok()
+            .and_then(|l| pos.checked_add(size)?.checked_add(l))
+        else {
+            return false;
+        };
+        if end > data.len() {
+            return false;
+        }
+        pos = end;
+        frames = frames.saturating_add(1);
+    }
+    frames > 0 && !in_message
 }
 
 /// Byte `b` at payload position `k` unmasked with `key` (section 5.3).

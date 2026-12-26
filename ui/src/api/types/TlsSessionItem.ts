@@ -6,9 +6,17 @@ import type { TlsAlertInfo } from "./TlsAlertInfo";
  */
 export type TlsSessionItem = { 
 /**
- * Flow id (string: may exceed 2^53).
+ * Session id (string: may exceed 2^53): the flow id for the first session of a flow.
  */
-id: string, ts_us: number, client_ip: string, client_port: number, server_ip: string, server_port: number, sni: string | null, 
+id: string, 
+/**
+ * Flow of the session (string: may exceed 2^53).
+ */
+flow_id: string, 
+/**
+ * `tcp` (TLS) or `udp` (DTLS).
+ */
+transport: string, ts_us: number, client_ip: string, client_port: number, server_ip: string, server_port: number, sni: string | null, 
 /**
  * Highest version offered by the client (IANA value, 771 = TLS 1.2).
  */

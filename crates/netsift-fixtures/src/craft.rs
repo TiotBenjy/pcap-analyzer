@@ -155,6 +155,35 @@ pub fn icmp_echo_frame(
     out
 }
 
+/// Ethernet + IP + ICMP "port unreachable" (`ICMPv4` type 3 code 3, `ICMPv6` type 1 code 4)
+/// from `src` to `dst`, quoting the IP header and the first 8 transport bytes of `quoted`, an
+/// Ethernet frame built by this crate.
+pub fn icmp_unreachable_frame(src: &Host, dst: &Host, quoted: &[u8]) -> Vec<u8> {
+    use etherparse::{Icmpv4Type, Icmpv6Type, icmpv4, icmpv6};
+    let header = match ethertype(quoted) {
+        Some(ETHERTYPE_IPV4) => ipv4_header_len(quoted).expect("IPv4 header"),
+        _ => IPV6_HEADER_LEN,
+    };
+    let end = (ETH_LEN + header + 8).min(quoted.len());
+    let payload = &quoted[ETH_LEN..end];
+    let ip = ip_builder(src, dst);
+    let mut out = Vec::new();
+    match src.ip {
+        IpAddr::V4(_) => ip
+            .icmpv4(Icmpv4Type::DestinationUnreachable(
+                icmpv4::DestUnreachableHeader::Port,
+            ))
+            .write(&mut out, payload),
+        IpAddr::V6(_) => ip
+            .icmpv6(Icmpv6Type::DestinationUnreachable(
+                icmpv6::DestUnreachableCode::Port,
+            ))
+            .write(&mut out, payload),
+    }
+    .expect("valid ICMP frame");
+    out
+}
+
 /// Ethernet frame on interface 0 at `ts_ns`.
 pub fn packet(ts_ns: i64, data: Vec<u8>) -> Packet {
     Packet {

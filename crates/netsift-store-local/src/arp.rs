@@ -13,7 +13,9 @@ use rusqlite::{Connection, params};
 
 use crate::error::Result;
 use crate::query::EndpointInfo;
-use crate::query::{Conditions, Keyset, Page, PageRequest, keyset_page};
+use crate::query::{
+    Conditions, Keyset, Page, PageRequest, decode_cursor, encode_cursor, keyset_page,
+};
 use crate::range::{PointSql, TimeRange, and_overlap, query_ranged, query_row_ranged};
 use crate::records::{conversion, format_mac};
 
@@ -134,18 +136,24 @@ pub struct MessageFilters {
 impl MessageFilters {
     fn conditions(&self, range: Option<TimeRange>) -> Conditions {
         let mut c = Conditions::new();
-        if !self.kinds.is_empty() {
-            let marks = vec!["?"; self.kinds.len()].join(", ");
-            c.push_owned(
-                format!("m.kind IN ({marks})"),
-                self.kinds.iter().map(|k| Value::Text(k.clone())),
-            );
-        }
         if let Some(ip) = self.ip {
             let text = ip.to_string();
             c.push(
                 "m.sender_ip = ? OR m.target_ip = ?",
                 [Value::Text(text.clone()), Value::Text(text)],
+            );
+        }
+        self.push_others(&mut c, range);
+        c
+    }
+
+    /// The conditions but the address filter.
+    fn push_others(&self, c: &mut Conditions, range: Option<TimeRange>) {
+        if !self.kinds.is_empty() {
+            let marks = vec!["?"; self.kinds.len()].join(", ");
+            c.push_owned(
+                format!("m.kind IN ({marks})"),
+                self.kinds.iter().map(|k| Value::Text(k.clone())),
             );
         }
         if let Some(mac) = &self.mac {
@@ -155,9 +163,8 @@ impl MessageFilters {
             c.push("m.unsolicited = 1", []);
         }
         if let Some(r) = range {
-            r.push_point(&mut c, "m.ts");
+            r.push_point(c, "m.ts");
         }
-        c
     }
 }
 
@@ -206,6 +213,9 @@ pub fn messages_page(
     request: &PageRequest,
     range: Option<TimeRange>,
 ) -> Result<Page<ArpMessageEntry>> {
+    if let Some(ip) = filters.ip {
+        return messages_page_of(conn, ip, filters, request, range);
+    }
     let c = filters.conditions(range);
     let where_sql = c.sql();
     let query = Keyset {
@@ -217,6 +227,75 @@ pub fn messages_page(
         filter: where_sql.as_deref(),
     };
     keyset_page(conn, &query, &c.params(), request, message_entry)
+}
+
+/// [`messages_page`] with an address filter (sender or target). `sender_ip = ? OR target_ip = ?`
+/// is read by the union of both address indexes, then sorted: every message of the address before
+/// the first page, seconds for a gateway seen in millions of messages (P5.3). Each side is read
+/// here in the order of its index `(…_ip, ts)` (its rowid, the tie-breaker, follows `ts`) from the
+/// cursor, at most one page each, and the two pages are merged by id (a message whose sender and
+/// target are the address is in both).
+fn messages_page_of(
+    conn: &Connection,
+    ip: IpAddr,
+    filters: &MessageFilters,
+    request: &PageRequest,
+    range: Option<TimeRange>,
+) -> Result<Page<ArpMessageEntry>> {
+    let mut others = Conditions::new();
+    filters.push_others(&mut others, range);
+    let cursor = request.cursor.as_deref().map(decode_cursor).transpose()?;
+    let limit = request.effective_limit();
+    let fetch = i64::from(limit) + 1;
+    let mut conds = others
+        .sql()
+        .map(|w| format!(" AND {w}"))
+        .unwrap_or_default();
+    if cursor.is_some() {
+        // `ts >= ?` bounds the index range, the rest breaks the ties by id.
+        conds.push_str(" AND m.ts >= ? AND (m.ts > ? OR m.id > ?)");
+    }
+    let side = |col: &str| {
+        format!(
+            "SELECT * FROM (SELECT m.id FROM arp_messages m WHERE m.{col} = ?{conds} \
+             ORDER BY m.ts, m.id LIMIT ?)"
+        )
+    };
+    let sql = format!(
+        "SELECT {MESSAGE_SELECT}, m.ts, m.id FROM ({} UNION {}) k \
+         JOIN arp_messages m ON m.id = k.id \
+         LEFT JOIN hosts hs ON hs.ip = m.sender_ip LEFT JOIN hosts ht ON ht.ip = m.target_ip \
+         ORDER BY m.ts, m.id LIMIT ?",
+        side("sender_ip"),
+        side("target_ip"),
+    );
+    let text = ip.to_string();
+    let mut values: Vec<&dyn rusqlite::ToSql> = Vec::new();
+    for _ in 0..2 {
+        values.push(&text);
+        values.extend(others.params());
+        if let Some((ts, id)) = &cursor {
+            values.extend([ts as &dyn rusqlite::ToSql, ts, id]);
+        }
+        values.push(&fetch);
+    }
+    values.push(&fetch);
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query(values.as_slice())?;
+    let (mut items, mut last, mut more) = (Vec::new(), None, false);
+    while let Some(row) = rows.next()? {
+        if items.len() >= usize::try_from(limit).unwrap_or(usize::MAX) {
+            more = true;
+            break;
+        }
+        items.push(message_entry(row)?);
+        last = Some((row.get::<_, Value>(15)?, row.get::<_, Value>(16)?));
+    }
+    let next_cursor = match (more, last) {
+        (true, Some((ts, id))) => Some(encode_cursor(&ts, &id)?),
+        _ => None,
+    };
+    Ok(Page { items, next_cursor })
 }
 
 /// Number of messages matching `filters` (within `range` when set).
@@ -609,34 +688,144 @@ pub struct ConflictEntry {
     pub signs: Vec<&'static str>,
 }
 
-/// Signs of a conflict: whether two periods of activity overlap (else the address changed
-/// hands), and the gratuitous, unsolicited and multiple-address hints of its sides.
-pub fn signs(sides: &[ConflictSide]) -> Vec<&'static str> {
-    let mut sorted: Vec<(i64, i64)> = sides.iter().map(|s| (s.first_ts, s.last_ts)).collect();
-    sorted.sort_unstable();
-    let mut overlap = false;
-    let mut end = i64::MIN;
-    for (first, last) in sorted {
-        if first <= end {
-            overlap = true;
-        }
-        end = end.max(last);
-    }
-    let mut out = vec![if overlap {
+/// MAC addresses of a conflicting address whose bindings give its signs (by first activity): the
+/// list of a conflict shows fewer ([`conflicts`]`(max_sides)`), the signs read further.
+pub const MAX_SIGN_MACS: u32 = 4096;
+/// Messages of a conflicting address read to tell whether two MAC addresses claimed it at the same
+/// time; beyond, the overlap of their periods of activity decides. Also the messages read for all
+/// the conflicts of a list ([`conflicts`]): once spent, the next conflicts are decided by overlap.
+pub const MAX_SIGN_MESSAGES: usize = 200_000;
+/// Two MAC addresses claim an address "at the same time" when messages of both are at most this
+/// far apart (30 s): a card replaced, or an address leased again, leaves a longer silence.
+pub const SIMULTANEOUS_WINDOW_NS: i64 = 30_000_000_000;
+
+/// What the bindings of a conflicting address say ([`conflict_signs`]).
+#[allow(clippy::struct_excessive_bools)] // Independent facts, one per sign.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SignFacts {
+    /// Two periods of activity (first to last message) overlap.
+    pub spans_overlap: bool,
+    /// Messages of two MAC addresses at most [`SIMULTANEOUS_WINDOW_NS`] apart; `None` when the
+    /// messages were not read (periods apart, or too many messages).
+    pub close_messages: Option<bool>,
+    pub gratuitous: bool,
+    pub unsolicited: bool,
+    pub multiple_ips: bool,
+}
+
+/// Labels of [`SIGNS`] for `facts`, in that order: `simultaneous` when messages of two MAC
+/// addresses are close in time (or, without them, when two periods overlap), else `successive`.
+pub fn signs(facts: SignFacts) -> Vec<&'static str> {
+    let simultaneous = facts.close_messages.unwrap_or(facts.spans_overlap);
+    let mut out = vec![if simultaneous {
         "simultaneous"
     } else {
         "successive"
     }];
-    if sides.iter().any(|s| s.gratuitous > 0) {
+    if facts.gratuitous {
         out.push("gratuitous");
     }
-    if sides.iter().any(|s| s.unsolicited > 0) {
+    if facts.unsolicited {
         out.push("unsolicited");
     }
-    if sides.iter().any(|s| s.other_ips > 0) {
+    if facts.multiple_ips {
         out.push("multiple_ips");
     }
     out
+}
+
+/// True when two of the periods `(first, last)` overlap; also the instants covered by two of them
+/// at least lie within the returned bounds (the second smallest start, the second greatest end).
+fn overlap(mut spans: Vec<(i64, i64)>) -> Option<(i64, i64)> {
+    spans.sort_unstable();
+    let mut end = i64::MIN;
+    let mut any = false;
+    for &(first, last) in &spans {
+        any |= first <= end;
+        end = end.max(last);
+    }
+    if !any {
+        return None;
+    }
+    let lo = spans.get(1).map_or(i64::MIN, |s| s.0);
+    let mut ends: Vec<i64> = spans.iter().map(|s| s.1).collect();
+    ends.sort_unstable();
+    let hi = ends.iter().rev().nth(1).copied().unwrap_or(i64::MAX);
+    Some((lo, hi))
+}
+
+/// Facts of the signs of the conflicting address `ip` (canonical text) over its first
+/// [`MAX_SIGN_MACS`] MAC addresses: hints of their bindings, overlap of their periods, and, when
+/// periods overlap, whether two MAC addresses sent messages close in time (the messages of the
+/// overlap only, read in time order by the index `(sender_ip, ts)`, at most [`MAX_SIGN_MESSAGES`]
+/// and at most `budget`, which is decreased by the messages read).
+pub fn conflict_signs(
+    conn: &Connection,
+    ip: &str,
+    range: Option<TimeRange>,
+    budget: &mut usize,
+) -> Result<SignFacts> {
+    let sql = format!(
+        "SELECT b.first_ts, b.last_ts, b.gratuitous > 0, b.unsolicited > 0, \
+                EXISTS (SELECT 1 FROM arp_bindings o WHERE o.mac = b.mac AND o.ip <> b.ip{oa}) \
+         FROM arp_bindings b WHERE b.ip = ?1{ba} ORDER BY b.first_ts, b.mac LIMIT ?2",
+        oa = and_overlap(range, "o.first_ts", "o.last_ts"),
+        ba = and_overlap(range, "b.first_ts", "b.last_ts"),
+    );
+    let mut facts = SignFacts::default();
+    let mut spans = Vec::new();
+    query_ranged(conn, &sql, &[&ip, &MAX_SIGN_MACS], range, |r| {
+        spans.push((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?));
+        facts.gratuitous |= r.get::<_, bool>(2)?;
+        facts.unsolicited |= r.get::<_, bool>(3)?;
+        facts.multiple_ips |= r.get::<_, bool>(4)?;
+        Ok(())
+    })?;
+    let Some((lo, hi)) = overlap(spans) else {
+        facts.close_messages = Some(false);
+        return Ok(facts);
+    };
+    facts.spans_overlap = true;
+    let (mut lo, mut hi) = (
+        lo.saturating_sub(SIMULTANEOUS_WINDOW_NS),
+        hi.saturating_add(SIMULTANEOUS_WINDOW_NS),
+    );
+    if let Some(r) = range {
+        lo = lo.max(r.from_ns());
+        hi = hi.min(r.to_ns().saturating_sub(1));
+    }
+    // `+binds`: not by the index of the senders (`binds` first, then the MAC: every message of the
+    // address), but by `(sender_ip, ts)` over the overlap, in time order.
+    let mut stmt = conn.prepare_cached(
+        "SELECT sender_mac, ts FROM arp_messages \
+         WHERE sender_ip = ?1 AND ts >= ?2 AND ts <= ?3 AND +binds = 1 ORDER BY ts LIMIT ?4",
+    )?;
+    let limit = MAX_SIGN_MESSAGES.min(*budget);
+    let cap = i64::try_from(limit).unwrap_or(i64::MAX).saturating_add(1);
+    let mut rows = stmt.query(params![ip, lo, hi, cap])?;
+    let (mut seen, mut prev): (usize, Option<(Option<String>, i64)>) = (0, None);
+    let mut close = false;
+    while let Some(r) = rows.next()? {
+        seen += 1;
+        if seen > limit {
+            *budget = budget.saturating_sub(limit);
+            return Ok(facts);
+        }
+        let (mac, ts): (Option<String>, i64) = (r.get(0)?, r.get(1)?);
+        // Two MAC addresses within the window always leave two consecutive messages of
+        // different addresses within it.
+        if let Some((p_mac, p_ts)) = &prev
+            && *p_mac != mac
+            && ts.saturating_sub(*p_ts) <= SIMULTANEOUS_WINDOW_NS
+        {
+            close = true;
+            break;
+        }
+        prev = Some((mac, ts));
+    }
+    *budget = budget.saturating_sub(seen);
+    facts.close_messages = Some(close);
+    Ok(facts)
 }
 
 /// Up to `limit` conflicting addresses (most MAC addresses first, then by address), each with up
@@ -696,6 +885,7 @@ pub fn conflicts(
         ba = and_overlap(range, "b.first_ts", "b.last_ts"),
     );
     let mut out = Vec::with_capacity(heads.len());
+    let mut budget = MAX_SIGN_MESSAGES;
     for (address, mac_count, info) in heads {
         let text = address.to_string();
         let sides = query_ranged(conn, &sides_sql, &[&text, &max_sides], range, |r| {
@@ -713,7 +903,7 @@ pub fn conflicts(
             ip: address,
             info,
             mac_count,
-            signs: signs(&sides),
+            signs: signs(conflict_signs(conn, &text, range, &mut budget)?),
             sides,
         });
     }

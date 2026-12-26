@@ -1,11 +1,13 @@
 //! Infrastructure exchanges for the Servers view: DHCP (DISCOVER, OFFER, REQUEST, ACK), NTP,
 //! Kerberos over UDP and TCP, DNS SRV lookups of a domain controller and an LDAP connection, and
-//! a rogue DHCP server next to the legitimate one.
+//! a rogue DHCP server next to the legitimate one; DHCPv6 (direct and relayed) and NTP broadcasts
+//! in [`dhcpv6_and_ntp_broadcast`].
 
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 use crate::packet::Host;
 use crate::proto::dhcp::{DhcpMessage, DhcpType};
+use crate::proto::dhcpv6::{self, Dhcpv6Message};
 use crate::proto::dns::{DnsAnswer, DnsData, DnsType};
 use crate::proto::{kerberos, ntp};
 use crate::scenario::{DnsExchange, Scenario, TcpOptions};
@@ -271,4 +273,77 @@ pub fn rogue_dhcp(sc: &mut Scenario) {
         router_ip,
     );
     sc.udp(rogue, everyone, 67, 68, &ack);
+}
+
+/// Transactions of [`dhcpv6_and_ntp_broadcast`]: direct, then relayed.
+pub const DHCPV6_XID: u32 = 0x00_6a_01;
+pub const DHCPV6_RELAYED_XID: u32 = 0x00_6a_02;
+/// MAC address of the DHCPv6 clients of [`dhcpv6_and_ntp_broadcast`] (direct, relayed).
+pub const DHCPV6_CLIENT_MAC: [u8; 6] = [0x02, 0x00, 0x5e, 0x10, 0x00, 0x60];
+pub const DHCPV6_RELAYED_MAC: [u8; 6] = [0x02, 0x00, 0x5e, 0x10, 0x00, 0x61];
+
+fn v6(s: &str) -> Ipv6Addr {
+    s.parse().expect("IPv6 literal")
+}
+
+/// DHCPv6 and NTP broadcasts: the router (`fe80::1`) answers a SOLICIT / ADVERTISE / REQUEST /
+/// REPLY exchange of a client (DUID-LL) with `2001:db8:1::60` and the delegated prefix
+/// `2001:db8:ff00::/56`; a server (`2001:db8:ffff::547`) leases `2001:db8:2::61` to a client
+/// (DUID-LLT) behind a relay (link `2001:db8:2::1`); the router broadcasts the time (NTP mode 5)
+/// to 192.168.1.255 twice.
+pub fn dhcpv6_and_ntp_broadcast(sc: &mut Scenario) {
+    let router_mac = hosts::router().mac;
+    let router = Host::v6(router_mac, v6("fe80::1"));
+    let client = Host::v6(DHCPV6_CLIENT_MAC, v6("fe80::60"));
+    let servers = Host::v6([0x33, 0x33, 0, 1, 0, 2], v6("ff02::1:2"));
+    let server_duid = dhcpv6::duid_ll(router_mac);
+    let message = |kind, server: bool| {
+        let mut m = Dhcpv6Message::new(kind, DHCPV6_XID);
+        m.client_duid = Some(dhcpv6::duid_ll(DHCPV6_CLIENT_MAC));
+        m.fqdn = Some("desk-60.corp.example".to_owned());
+        if server || kind == dhcpv6::REQUEST {
+            m.server_duid = Some(server_duid.clone());
+        }
+        if server {
+            m.address = Some((v6("2001:db8:1::60"), 7200));
+            m.prefix = Some((v6("2001:db8:ff00::"), 56, 86_400));
+            m.dns_servers = vec![v6("2001:db8:1::53")];
+        }
+        m.encode()
+    };
+    sc.udp(client, servers, 546, 547, &message(dhcpv6::SOLICIT, false));
+    sc.udp(router, client, 547, 546, &message(dhcpv6::ADVERTISE, true));
+    sc.udp(client, servers, 546, 547, &message(dhcpv6::REQUEST, false));
+    sc.udp(router, client, 547, 546, &message(dhcpv6::REPLY, true));
+
+    // Relayed: client -> relay -> server and back.
+    let relay_link = v6("2001:db8:2::1");
+    let relay = Host::v6(router_mac, relay_link);
+    let relay_local = Host::v6(router_mac, v6("fe80::2"));
+    let server = Host::v6(router_mac, v6("2001:db8:ffff::547"));
+    let peer = Host::v6(DHCPV6_RELAYED_MAC, v6("fe80::61"));
+    let mut request = Dhcpv6Message::new(dhcpv6::REQUEST, DHCPV6_RELAYED_XID);
+    request.client_duid = Some(dhcpv6::duid_llt(DHCPV6_RELAYED_MAC, 0x2a2b_2c2d));
+    let mut reply = request.clone();
+    reply.kind = dhcpv6::REPLY;
+    reply.server_duid = Some(dhcpv6::duid_llt([0x02, 0, 0x5e, 0x10, 0x05, 0x47], 1));
+    reply.address = Some((v6("2001:db8:2::61"), 3600));
+    let (request, reply) = (request.encode(), reply.encode());
+    sc.udp(peer, servers, 546, 547, &request);
+    let forw = dhcpv6::relay(dhcpv6::RELAY_FORW, relay_link, v6("fe80::61"), &request);
+    sc.udp(relay, server, 547, 547, &forw);
+    let repl = dhcpv6::relay(dhcpv6::RELAY_REPL, relay_link, v6("fe80::61"), &reply);
+    sc.udp(server, relay, 547, 547, &repl);
+    sc.udp(relay_local, peer, 547, 546, &reply);
+
+    let everyone = Host::broadcast_v4([192, 168, 1, 255]);
+    for t in [10, 74] {
+        sc.udp(
+            hosts::router(),
+            everyone,
+            123,
+            123,
+            &ntp::broadcast(3, [203, 0, 113, 123], t),
+        );
+    }
 }

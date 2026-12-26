@@ -1,0 +1,8 @@
+---
+source: crates/netsift-engine/tests/tls.rs
+expression: "seen[0]"
+---
+0 | flow 0 | udp | sensor.example.test | fefd | complete | present | dd2d0207cp_d45d8db8fc79_bb157cc35868
+10 | flow 10 | udp | gw.example.test | fefc | complete | encrypted | dd3d0209cp_d45d8db8fc79_3a1aba1cf808
+14 | flow 14 | udp | lamp.example.test | fefd | complete | present | dd2d0207cp_d45d8db8fc79_bb157cc35868
+22 | flow 14 | udp | lamp.example.test | fefd | complete | present | dd2d0207cp_d45d8db8fc79_bb157cc35868

@@ -113,6 +113,11 @@ fn hex_list(values: &[u16]) -> String {
 
 /// JA4 of a `ClientHello` seen over TCP.
 pub fn ja4(ch: &ClientHello) -> String {
+    ja4_over(ch, 't')
+}
+
+/// JA4 of a `ClientHello` seen over a transport: `t` TCP, `d` DTLS (`q` would be QUIC).
+pub fn ja4_over(ch: &ClientHello, transport: char) -> String {
     let mut ciphers: Vec<u16> = ch
         .cipher_suites
         .iter()
@@ -131,7 +136,7 @@ pub fn ja4(ch: &ClientHello) -> String {
         'i'
     };
     let a = format!(
-        "t{}{sni}{:02}{:02}{}",
+        "{transport}{}{sni}{:02}{:02}{}",
         version_label(ch.offered_version()),
         ciphers.len().min(99),
         exts.len().min(99),

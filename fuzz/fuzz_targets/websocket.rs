@@ -1,7 +1,8 @@
 //! WebSocket (RFC 6455): a selector byte, then a conversation ([`netsift_fuzz::segments`]). Bit 7
 //! of the selector reads the conversation with the pure reader (`netsift_dissect::websocket`):
 //! the handshake heads on the first segment of each direction, then each direction's segments
-//! through a frame decoder (bit 0: `permessage-deflate` negotiated). Otherwise the conversation
+//! through a frame decoder (bit 0: `permessage-deflate` negotiated), and the search of a frame
+//! boundary after a loss (`aligned`, `resync_offset`, whose offset must be aligned). Otherwise the conversation
 //! goes to `on_stream` of the `mqtt` analyzer on port 80, where a first `GET ` starts the
 //! WebSocket path of MQTT (ADR-044).
 #![no_main]
@@ -28,6 +29,10 @@ fuzz_target!(|data: &[u8]| {
                 let _ = websocket::response_head(s.data);
             }
             decoders[d].feed(s.data, &mut |_| {});
+            let masked = s.to_server;
+            if let Some(at) = websocket::resync_offset(s.data, masked, sel & 1 != 0) {
+                assert!(websocket::aligned(&s.data[at..], masked, sel & 1 != 0));
+            }
         }
         return;
     }

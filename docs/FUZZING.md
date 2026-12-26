@@ -61,7 +61,7 @@ trié, dans `fuzz/Cargo.toml`).
 | `dns` | message | DNS / mDNS / LLMNR et NBNS (`netsift_dissect::dns`) |
 | `documents` | type détecté + nom + octets | classement des objets extraits (`netsift_analyze::dissect::documents`, ADR-039, ADR-049) : ZIP (répertoire central, en-têtes locaux), OLE, PE, texte, nom quelconque ; blob lu d'un bloc ou creux (tête, trou de zéros, queue : décalages loin dans un gros fichier) ; lectures bornées et dans le blob, résultat déterministe |
 | `flow_table` | linktype + trames horodatées | défragmentation IP, table de flux (expiration, LRU), réassemblage TCP, bornes réduites |
-| `ftp` | réglages + opérations sur plusieurs connexions | analyseur `ftp` derrière une table de flux : appariement contrôle / données (`PASV`, `EPSV`, `PORT`, `EPRT`, données avant la commande, hôte tiers, expiration des attentes), bornes réduites (rétention, taille d'objet, sessions, connexions de données) ; budget de rétention rendu en entier, enregistrements cohérents (une session par contrôle, ses transferts avant elle, objets des seuls transferts complets) |
+| `ftp` | réglages + opérations sur plusieurs connexions | analyseur `ftp` derrière une table de flux : appariement contrôle / données (`PASV`, `EPSV`, `LPSV`, `PORT`, `EPRT`, `LPRT`, données avant la commande, hôte tiers, expiration des attentes), bornes réduites (rétention, taille d'objet, sessions, connexions de données) ; budget de rétention rendu en entier, enregistrements cohérents (une session par contrôle, ses transferts avant elle, objets des seuls transferts complets) |
 | `gss` | jeton | jetons GSS-API (`netsift_analyze_core::gss` : SPNEGO, AP-REQ Kerberos, NTLMSSP) |
 | `http` | conversation, port 80 | analyseur HTTP : têtes, corps (longueur, chunked, fermeture), gzip / deflate / brotli, objets, identifiants |
 | `http_auth` | cible + en-têtes + corps | `http::auth` : Basic, Digest, NTLM / Negotiate, formulaires (urlencoded, JSON) et chaînes de requête (`url_decode`) en requête, réponses `200` (jetons OAuth), masquage de l'aperçu du corps |
@@ -77,9 +77,9 @@ trié, dans `fuzz/Cargo.toml`).
 | `snmp` | datagramme | communautés SNMP v1 / v2c (`snmp-parser`) |
 | `telnet` | sélecteur + conversation | décodeur `IAC` pur et sous-négociations (`netsift_dissect::telnet`), ou analyseur `telnet` (transcription, échos, identifiants), ports 23 / 2323 |
 | `thumbs` | fichier image | `netsift_engine::thumbs::render` (PNG, JPEG, GIF, WebP, BMP, ICO, limites de décodage) |
-| `tls` | mode + octets | pur : couche record, ClientHello / ServerHello, JA3 / JA4, X.509 ; ou analyseur TLS sur une conversation |
-| `websocket` | sélecteur + conversation | bit 7 : lecteur pur WebSocket (`netsift_dissect::websocket` : têtes d'Upgrade, décodeur de trames, démasquage par morceaux, trames de contrôle, bit 0 : `permessage-deflate`) ; sinon analyseur `mqtt` sur le port 80 (MQTT sur WebSocket, ADR-044) |
-| `udp_services` | message | DHCP, NTP, Kerberos (UDP et préfixe TCP), SSDP (`ssdp::parser`), SIP et SDP (`sip`, `sdp` : datagramme et découpage TCP) |
+| `tls` | mode + octets | pur : couche record, ClientHello / ServerHello, JA3 / JA4, X.509 ; ou analyseur TLS sur une conversation (plusieurs sessions par connexion) ; ou DTLS : parseurs purs puis analyseur sur des datagrammes UDP (P7.8) |
+| `websocket` | sélecteur + conversation | bit 7 : lecteur pur WebSocket (`netsift_dissect::websocket` : têtes d'Upgrade, décodeur de trames, démasquage par morceaux, trames de contrôle, recherche d'une frontière de trame après une perte, bit 0 : `permessage-deflate`) ; sinon analyseur `mqtt` sur le port 80 (MQTT sur WebSocket, ADR-044) |
+| `udp_services` | message | DHCP (dont surcharge et options longues), DHCPv6 (relais compris), NTP, Kerberos (UDP et préfixe TCP), SSDP (`ssdp::parser`), SIP et SDP (`sip`, `sdp` : datagramme et découpage TCP) |
 | `wifi` | sous-type + corps | corps des trames de gestion 802.11 (`netsift_dissect::wifi::mgmt` : beacon, probe response/request, association request ; Capabilities, IE TLV, SSID, canal, chiffrement RSN / WPA) |
 
 Formats d'entrée (`fuzz/src/lib.rs`, partagés avec le générateur de graines) :

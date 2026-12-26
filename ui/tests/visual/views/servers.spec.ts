@@ -36,8 +36,26 @@ async function categories({ page, D, view }: ShotContext): Promise<void> {
   await page.waitForLoadState('networkidle');
 }
 
+/** DHCPv6 servers (direct and relayed) and NTP broadcasts (P7.8): every DHCP and NTP server expanded. */
+async function dhcpv6({ page, D }: ShotContext): Promise<void> {
+  for (const role of ['DHCP', 'NTP']) {
+    const label = filled(D.views.servers.listLabel, { role });
+    const list = page.getByRole('table', { name: label }).or(page.getByRole('list', { name: label }));
+    await expect(list).toBeVisible();
+    const buttons = list.getByRole('button', { name: pattern(D.views.servers.showEvidence) });
+    const n = await buttons.count();
+    for (let i = 0; i < n; i++) await buttons.nth(i).click();
+  }
+  await expect(page.getByText(D.views.servers.kinds.dhcp_advertise).first()).toBeVisible();
+  await expect(page.getByText(D.views.servers.kinds.dhcp_reply).first()).toBeVisible();
+  await expect(page.getByText(D.views.servers.kinds.ntp_broadcast).first()).toBeVisible();
+  await expect(page.getByText('2001:db8:ffff::547').first()).toBeAttached();
+  await scrollMain(page);
+}
+
 defineShots({
   servers: { path: sessionView('servers'), check: serversData },
+  'servers-dhcpv6': { path: sessionView('servers'), check: dhcpv6 },
   'servers-empty': { path: sessionView('servers'), check: categories },
   'servers-filter': { path: sessionView('servers'), check: categories },
   'servers-range': { path: async (page) => rangedPath(page, 'servers'), check: serversData },

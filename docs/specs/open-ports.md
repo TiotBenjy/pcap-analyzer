@@ -13,7 +13,8 @@ dont le début est hors capture) ; port UDP « répondant » = réponse depuis c
 `open_ports` : hôte, proto, port, service IANA (table embarquée générée depuis le registre IANA, CSV dans
 `crates/netsift-analyze-core/data/`), service détecté par contenu (http, tls, ssh, smb, `ibm-mq` sur les données
 initiales du gestionnaire, `mqtt` sur un CONNACK répondant au CONNECT du client, P6.9, `ftp`, `smtp`, `pop3`, `imap`, `ldap`, `sip`
-(TCP et UDP) et `snmp` (UDP) sur un port non connu, reconnus par contenu, ADR-056...), nb de clients, premier/dernier ts,
+(TCP et UDP) et `snmp` (UDP) sur un port non connu, reconnus par contenu, ADR-056, ainsi que `http` pour HTTP/2 en clair
+avec connaissance préalable, préface du client et `SETTINGS` des deux côtés, P7.8...), nb de clients, premier/dernier ts,
 bannière éventuelle (SSH, FTP, SMTP, ≤ 256 octets).
 API : `/open-ports/stats` (top ports par nb d'hôtes), `/open-ports` (groupé par hôte, filtres catégorie/port/service/texte).
 

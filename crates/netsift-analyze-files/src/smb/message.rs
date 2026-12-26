@@ -1,7 +1,8 @@
 //! SMB1 and SMB2/3 message recognition over TCP (NetBIOS session service framing on 139/445).
 //!
 //! Only what the SMB view needs is decoded: the SMB2 `NEGOTIATE` response (dialect, signing
-//! posture, server GUID) and the NTLMSSP token carried by the security buffer of a `SESSION_SETUP`
+//! posture, server GUID), the SMB1 `SMB_COM_NEGOTIATE` request (dialects offered) and response
+//! (index of the dialect chosen, signing posture, server GUID with extended security) and the NTLMSSP token carried by the security buffer of a `SESSION_SETUP`
 //! (SMB2 command `0x0001`, SMB1 `SMB_COM_SESSION_SETUP_ANDX` `0x73`). NTLMSSP is searched **only**
 //! inside that security buffer, never in arbitrary payload, so a `READ`/`WRITE` carrying the bytes
 //! `NTLMSSP\0` cannot fabricate a credential. Parsing only, fully bounds-checked.
@@ -24,6 +25,12 @@ const SMB1_COM_NEGOTIATE: u8 = 0x72;
 const SMB1_COM_SESSION_SETUP_ANDX: u8 = 0x73;
 /// SMB1 `flags` bit 7: the message is a response.
 const SMB1_FLAGS_RESPONSE: u8 = 0x80;
+/// Dialects of an SMB1 `NEGOTIATE` request kept (a client offers about ten).
+pub const MAX_SMB1_DIALECTS: usize = 16;
+/// Longest SMB1 dialect name kept, in bytes (`NT LM 0.12`, `SMB 2.???`).
+pub const MAX_SMB1_DIALECT: usize = 32;
+/// SMB1 `Capabilities` bit: extended security (MS-SMB 2.2.4.5.2.1).
+const SMB1_CAP_EXTENDED_SECURITY: u32 = 0x8000_0000;
 
 /// NetBIOS session service message types (RFC 1002 4.3.1) we recognize.
 pub const NBSS_SESSION_MESSAGE: u8 = 0x00;
@@ -35,13 +42,18 @@ pub const NBSS_SESSION_KEEPALIVE: u8 = 0x85;
 pub enum SmbEvent {
     /// SMB dialect family recognized from the PDU magic (no negotiation details).
     Magic(SmbProtocol),
-    /// Parsed SMB2 `NEGOTIATE` response.
+    /// Parsed SMB2 or SMB1 `NEGOTIATE` response.
     Negotiate {
         protocol: SmbProtocol,
         dialect: Option<String>,
         signing: Signing,
         server_guid: Option<[u8; 16]>,
+        /// SMB1: index of the chosen dialect in the request's list (`dialect` is `None`).
+        dialect_index: Option<u16>,
     },
+    /// SMB1 `NEGOTIATE` request: the dialects offered, in order (at most [`MAX_SMB1_DIALECTS`],
+    /// each cut to [`MAX_SMB1_DIALECT`] bytes).
+    Smb1Dialects(Vec<String>),
     /// A `SESSION_SETUP` and the NTLMSSP message found in its security buffer, if any.
     SessionSetup {
         protocol: SmbProtocol,
@@ -120,18 +132,18 @@ fn parse_smb2_negotiate_response(pdu: &[u8]) -> Option<SmbEvent> {
         dialect: Some(dialect_label(dialect)),
         signing: signing_of(security_mode),
         server_guid,
+        dialect_index: None,
     })
 }
 
 fn parse_smb1(pdu: &[u8]) -> SmbEvent {
     let command = u8_at(pdu, 4).unwrap_or(0xff);
     if command == SMB1_COM_NEGOTIATE {
-        return SmbEvent::Negotiate {
-            protocol: SmbProtocol::Smb1,
-            dialect: None,
-            signing: Signing::Unknown,
-            server_guid: None,
-        };
+        let response = u8_at(pdu, 9).is_some_and(|f| f & SMB1_FLAGS_RESPONSE != 0);
+        if !response {
+            return SmbEvent::Smb1Dialects(smb1_dialects(pdu));
+        }
+        return smb1_negotiate_response(pdu);
     }
     if command == SMB1_COM_SESSION_SETUP_ANDX {
         return SmbEvent::SessionSetup {
@@ -141,6 +153,84 @@ fn parse_smb1(pdu: &[u8]) -> SmbEvent {
         };
     }
     SmbEvent::Magic(SmbProtocol::Smb1)
+}
+
+/// Dialect names of an SMB1 `NEGOTIATE` request (MS-CIFS 2.2.4.52.1): after `WordCount` 0 and
+/// `ByteCount`, each dialect is a buffer format byte `0x02` and a null-terminated string. A
+/// malformed list keeps the names read before the fault: a wrong name would shift every index,
+/// so a list that does not end exactly on its `ByteCount` gives nothing.
+fn smb1_dialects(pdu: &[u8]) -> Vec<String> {
+    let mut names = Vec::new();
+    let Some(0) = u8_at(pdu, 32) else {
+        return names;
+    };
+    let Some(count) = le16(pdu, 33) else {
+        return names;
+    };
+    let Some(mut bytes) = slice(pdu, 35, usize::from(count)) else {
+        return names;
+    };
+    while let Some((&format, rest)) = bytes.split_first() {
+        let Some(end) = rest.iter().position(|&b| b == 0) else {
+            return Vec::new();
+        };
+        if format != 0x02 || names.len() >= MAX_SMB1_DIALECTS {
+            return Vec::new();
+        }
+        let name = rest.get(..end).unwrap_or_default();
+        let name: String = name
+            .iter()
+            .take(MAX_SMB1_DIALECT)
+            .map(|&b| {
+                if (0x20..0x7f).contains(&b) {
+                    char::from(b)
+                } else {
+                    '?'
+                }
+            })
+            .collect();
+        names.push(name);
+        bytes = rest.get(end.saturating_add(1)..).unwrap_or_default();
+    }
+    names
+}
+
+/// SMB1 `NEGOTIATE` response (MS-CIFS 2.2.4.52.2, MS-SMB 2.2.4.5.2): `DialectIndex` (`0xFFFF`: no
+/// dialect accepted), and for the NT LM 0.12 form (`WordCount` 17) the signing bits of
+/// `SecurityMode` and the server GUID that starts the data with extended security.
+fn smb1_negotiate_response(pdu: &[u8]) -> SmbEvent {
+    const ENABLED: u8 = 0x04;
+    const REQUIRED: u8 = 0x08;
+    let word_count = u8_at(pdu, 32);
+    let index = le16(pdu, 33).filter(|&i| i != 0xFFFF);
+    let (signing, server_guid) = match word_count {
+        Some(17) => {
+            let mode = u8_at(pdu, 35).unwrap_or_default();
+            let signing = if mode & REQUIRED != 0 {
+                Signing::Required
+            } else if mode & ENABLED != 0 {
+                Signing::Enabled
+            } else {
+                Signing::Disabled
+            };
+            let extended = le32(pdu, 52).is_some_and(|caps| caps & SMB1_CAP_EXTENDED_SECURITY != 0);
+            // `ByteCount` (67), then the server GUID with extended security.
+            let guid = if extended && le16(pdu, 67).is_some_and(|n| n >= 16) {
+                array::<16>(pdu, 69)
+            } else {
+                None
+            };
+            (signing, guid)
+        }
+        _ => (Signing::Unknown, None),
+    };
+    SmbEvent::Negotiate {
+        protocol: SmbProtocol::Smb1,
+        dialect: None,
+        signing,
+        server_guid,
+        dialect_index: index.filter(|_| word_count.is_some_and(|w| w > 0)),
+    }
 }
 
 /// Security blob of an SMB1 `SESSION_SETUP_ANDX` with extended security (`WordCount` 12 request /
@@ -199,6 +289,7 @@ mod tests {
             dialect,
             signing,
             server_guid,
+            ..
         } = parse_pdu(&pdu).unwrap()
         else {
             panic!("not a negotiate");
@@ -253,6 +344,83 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn reads_smb1_dialects_and_negotiate_response() {
+        let offered = [
+            "PC NETWORK PROGRAM 1.0",
+            "LANMAN1.0",
+            "NT LM 0.12",
+            "SMB 2.002",
+        ];
+        let names: Vec<String> = offered.iter().map(|s| (*s).to_owned()).collect();
+        assert_eq!(
+            parse_pdu(&smb::smb1_negotiate_request(&offered)),
+            Some(SmbEvent::Smb1Dialects(names))
+        );
+        // Non-extended security (challenge in the response), signing required.
+        assert_eq!(
+            parse_pdu(&smb::smb1_negotiate_response_nt(2, 0x0f, None)),
+            Some(SmbEvent::Negotiate {
+                protocol: SmbProtocol::Smb1,
+                dialect: None,
+                signing: Signing::Required,
+                server_guid: None,
+                dialect_index: Some(2),
+            })
+        );
+        // Extended security: the server GUID; signing enabled, then disabled.
+        let guid = [5u8; 16];
+        assert_eq!(
+            parse_pdu(&smb::smb1_negotiate_response_nt(2, 0x07, Some(guid))),
+            Some(SmbEvent::Negotiate {
+                protocol: SmbProtocol::Smb1,
+                dialect: None,
+                signing: Signing::Enabled,
+                server_guid: Some(guid),
+                dialect_index: Some(2),
+            })
+        );
+        let Some(SmbEvent::Negotiate { signing, .. }) =
+            parse_pdu(&smb::smb1_negotiate_response_nt(2, 0x03, Some(guid)))
+        else {
+            panic!("not a negotiate");
+        };
+        assert_eq!(signing, Signing::Disabled);
+        // No dialect accepted.
+        let Some(SmbEvent::Negotiate { dialect_index, .. }) =
+            parse_pdu(&smb::smb1_negotiate_response_nt(0xFFFF, 0x03, None))
+        else {
+            panic!("not a negotiate");
+        };
+        assert_eq!(dialect_index, None);
+    }
+
+    #[test]
+    fn malformed_smb1_dialect_lists_give_nothing() {
+        let mut pdu = smb::smb1_negotiate_request(&["NT LM 0.12", "SMB 2.002"]);
+        // Unterminated last name.
+        pdu.pop();
+        let n = pdu.len() - 35;
+        pdu[33..35].copy_from_slice(&u16::try_from(n).unwrap().to_le_bytes());
+        assert_eq!(parse_pdu(&pdu), Some(SmbEvent::Smb1Dialects(Vec::new())));
+        // A wrong buffer format, too many names, a long and binary name.
+        let mut pdu = smb::smb1_negotiate_request(&["NT LM 0.12"]);
+        pdu[35] = 0x04;
+        assert_eq!(parse_pdu(&pdu), Some(SmbEvent::Smb1Dialects(Vec::new())));
+        let many = vec!["X"; MAX_SMB1_DIALECTS + 1];
+        assert_eq!(
+            parse_pdu(&smb::smb1_negotiate_request(&many)),
+            Some(SmbEvent::Smb1Dialects(Vec::new()))
+        );
+        let long = "\u{1}".repeat(100);
+        let Some(SmbEvent::Smb1Dialects(names)) =
+            parse_pdu(&smb::smb1_negotiate_request(&[long.as_str()]))
+        else {
+            panic!("not a request");
+        };
+        assert_eq!(names, ["?".repeat(MAX_SMB1_DIALECT)]);
     }
 
     #[test]

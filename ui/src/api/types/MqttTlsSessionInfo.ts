@@ -9,9 +9,13 @@ import type { MqttTlsReason } from "./MqttTlsReason";
  */
 export type MqttTlsSessionInfo = { 
 /**
- * Flow id (string: may exceed 2^53; detail: `/tls/sessions/{id}`).
+ * Session id (string: may exceed 2^53; detail: `/tls/sessions/{id}`), ADR-064.
  */
-id: string, ts_us: number, client: Endpoint, client_ip: string, client_port: number, server: Endpoint, server_ip: string, server_port: number, sni: string | null, reason: MqttTlsReason, offered_version: number | null, version: number | null, cipher_suite: number | null, cipher_name: string | null, cipher_weak: string | null, alpn_offered: Array<string>, alpn: string | null, ja3: string | null, ja3_hash: string | null, ja4: string | null, resumed: boolean, 
+id: string, 
+/**
+ * Flow of the session (string: may exceed 2^53).
+ */
+flow_id: string, ts_us: number, client: Endpoint, client_ip: string, client_port: number, server: Endpoint, server_ip: string, server_port: number, sni: string | null, reason: MqttTlsReason, offered_version: number | null, version: number | null, cipher_suite: number | null, cipher_name: string | null, cipher_weak: string | null, alpn_offered: Array<string>, alpn: string | null, ja3: string | null, ja3_hash: string | null, ja4: string | null, resumed: boolean, 
 /**
  * `complete` or `partial`.
  */

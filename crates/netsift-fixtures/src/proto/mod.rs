@@ -3,6 +3,7 @@
 
 pub mod der;
 pub mod dhcp;
+pub mod dhcpv6;
 pub mod dns;
 pub mod kerberos;
 pub mod netbios;

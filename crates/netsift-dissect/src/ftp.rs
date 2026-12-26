@@ -192,9 +192,97 @@ pub fn parse_epsv_reply(text: &str) -> Option<u16> {
     Some(p)
 }
 
+/// Address of the long form `af,hal,h1,...,hN,pal,p1,p2` (RFC 1639): `af` 4 with 4 address bytes
+/// (IPv4) or 6 with 16 (IPv6), and a 2-byte port.
+fn long_host_port(text: &str) -> Option<(IpAddr, u16)> {
+    let mut fields = text.split(',').map(|f| f.trim().parse::<u8>().ok());
+    let af = fields.next()??;
+    let hal = fields.next()??;
+    let ip = match (af, hal) {
+        (4, 4) => {
+            let mut b = [0u8; 4];
+            for x in &mut b {
+                *x = fields.next()??;
+            }
+            IpAddr::V4(Ipv4Addr::from(b))
+        }
+        (6, 16) => {
+            let mut b = [0u8; 16];
+            for x in &mut b {
+                *x = fields.next()??;
+            }
+            IpAddr::V6(Ipv6Addr::from(b))
+        }
+        _ => return None,
+    };
+    if fields.next()?? != 2 {
+        return None;
+    }
+    let (hi, lo) = (fields.next()??, fields.next()??);
+    if fields.next().is_some() {
+        return None;
+    }
+    let port = u16::from_be_bytes([hi, lo]);
+    (port != 0).then_some((ip, port))
+}
+
+/// Address of an `LPRT` argument (RFC 1639 2).
+pub fn parse_lprt_arg(arg: &str) -> Option<(IpAddr, u16)> {
+    long_host_port(arg.trim())
+}
+
+/// Address of a `228 Entering Long Passive Mode (af,hal,...,pal,p1,p2)` reply (RFC 1639 2): the
+/// text in parentheses, else the first run of comma-separated numbers.
+pub fn parse_lpsv_reply(text: &str) -> Option<(IpAddr, u16)> {
+    if let Some(open) = text.find('(') {
+        let inner = text.get(open.checked_add(1)?..)?;
+        let inner = inner.get(..inner.find(')')?)?;
+        return long_host_port(inner);
+    }
+    let start = text.find(|c: char| c.is_ascii_digit())?;
+    let run = text.get(start..)?;
+    let end = run
+        .find(|c: char| !(c.is_ascii_digit() || c == ',' || c == ' '))
+        .unwrap_or(run.len());
+    long_host_port(run.get(..end)?.trim_end_matches([',', ' ']))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_addresses() {
+        assert_eq!(
+            parse_lprt_arg("4,4,192,168,1,10,2,19,137"),
+            Some(("192.168.1.10".parse().unwrap(), 5001))
+        );
+        assert_eq!(
+            parse_lprt_arg("6,16,32,1,13,184,0,0,0,0,0,0,0,0,0,0,0,1,2,4,1"),
+            Some(("2001:db8::1".parse().unwrap(), 1025))
+        );
+        assert_eq!(
+            parse_lpsv_reply("Entering Long Passive Mode (4,4,10,0,0,1,2,7,208)"),
+            Some(("10.0.0.1".parse().unwrap(), 2000))
+        );
+        assert_eq!(
+            parse_lpsv_reply("Entering Long Passive Mode 4,4,10,0,0,1,2,7,208"),
+            Some(("10.0.0.1".parse().unwrap(), 2000))
+        );
+        for bad in [
+            "",
+            "4,4,1,2,3",
+            "4,16,1,2,3,4,2,0,1",
+            "4,4,1,2,3,4,3,0,1,0",
+            "4,4,1,2,3,4,2,0,1,9",
+            "5,4,1,2,3,4,2,0,1",
+            "4,4,1,2,3,300,2,0,1",
+            "4,4,1,2,3,4,2,0,0",
+        ] {
+            assert_eq!(parse_lprt_arg(bad), None, "{bad}");
+        }
+        assert_eq!(parse_lpsv_reply("(4,4,1,2"), None);
+    }
 
     #[test]
     fn commands() {

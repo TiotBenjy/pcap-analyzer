@@ -7,7 +7,7 @@ use std::path::Path;
 
 use netsift_engine::{CancelToken, IngestOptions, IngestReport, ingest};
 use netsift_fixtures::scenarios::{Kind, generate};
-use netsift_fixtures::servers::servers_showcase;
+use netsift_fixtures::servers::{dhcpv6_and_ntp_broadcast, servers_showcase};
 use netsift_fixtures::{Encoding, Naming, Packet, Scenario, SplitBy, SplitOptions};
 use netsift_fixtures::{split_to_dir, write_file};
 use netsift_store::{Catalog, OpenMode, SessionState};
@@ -20,6 +20,7 @@ fn traffic() -> Vec<Packet> {
         let start = packets.last().map_or(0, |p| p.ts_ns) + 1_000_000;
         let mut sc = Scenario::starting_at(start).with_seed(round);
         servers_showcase(&mut sc);
+        dhcpv6_and_ntp_broadcast(&mut sc);
         packets.extend(sc.into_packets());
     }
     packets
@@ -48,13 +49,15 @@ fn tables(catalog: &Catalog, report: &IngestReport) -> String {
              ' yiaddr=' || coalesce(yiaddr, '-') || ' server=' || server_ip || ' requested=' || \
              coalesce(requested_ip, '-') || ' mask=' || coalesce(subnet_mask, '-') || ' routers=' \
              || routers || ' dns=' || dns_servers || ' lease=' || coalesce(lease_s, '-') || \
-             ' hostname=' || coalesce(hostname, '-') FROM dhcp_messages ORDER BY ts, src_ip",
+             ' hostname=' || coalesce(hostname, '-') || coalesce(' client_duid=' || client_duid, '') \
+             || coalesce(' server_duid=' || server_duid, '') || coalesce(' prefix=' || prefix, '') \
+             || coalesce(' giaddr=' || giaddr, '') FROM dhcp_messages ORDER BY ts, src_ip",
         ),
         (
             "ntp_responses",
             "SELECT server_ip || ' -> ' || client_ip || ' n=' || responses || ' v' || version || \
-             ' stratum=' || stratum || ' ref=' || reference || ' ' || first_ts || '..' || last_ts \
-             FROM ntp_responses ORDER BY server_ip, client_ip",
+             ' stratum=' || stratum || ' ref=' || reference || ' ' || first_ts || '..' || last_ts || \
+             iif(broadcast, ' broadcast', '') FROM ntp_responses ORDER BY server_ip, client_ip",
         ),
         (
             "kerberos_replies",

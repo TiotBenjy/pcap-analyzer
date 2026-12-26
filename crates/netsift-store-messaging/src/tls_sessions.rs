@@ -25,6 +25,8 @@ pub struct TlsView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TlsEntry {
     pub id: i64,
+    /// Flow of the session (ADR-064): its id for the first session of a flow.
+    pub flow_id: i64,
     pub ts: i64,
     pub client_ip: IpAddr,
     pub client_port: u16,
@@ -118,7 +120,8 @@ fn keyset(filter: Option<&str>) -> Keyset<'_> {
                  t.alpn_offered, t.alpn, t.ja3, t.ja3_hash, t.resumed, t.alert_level, \
                  t.alert_desc, t.alert_from, t.cert_count, t.leaf_sha256, hc.names AS hc_names, \
                  hc.category AS hc_category, hc.country AS hc_country, hs.names AS hs_names, \
-                 hs.category AS hs_category, hs.country AS hs_country",
+                 hs.category AS hs_category, hs.country AS hs_country, \
+                 coalesce(t.flow_id, t.id) AS flow",
         sort: "t.ts",
         tiebreak: "t.id",
         descending: false,
@@ -166,6 +169,7 @@ pub fn page(
         };
         Ok(TlsEntry {
             id: r.get(0)?,
+            flow_id: r.get("flow")?,
             ts: r.get(1)?,
             client_ip: ip(&client, 2)?,
             client_port: r.get(3)?,

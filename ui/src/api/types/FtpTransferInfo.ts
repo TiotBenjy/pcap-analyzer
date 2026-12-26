@@ -31,11 +31,11 @@ command: string,
  */
 path: string | null, direction: FtpDirection, 
 /**
- * `active` (`PORT` / `EPRT`) or `passive` (`PASV` / `EPSV`).
+ * `active` (`PORT` / `EPRT` / `LPRT`) or `passive` (`PASV` / `EPSV` / `LPSV`).
  */
 mode: string | null, 
 /**
- * Command that set the data connection up: `PASV`, `EPSV`, `PORT` or `EPRT`.
+ * Command that set the data connection up: `PASV`, `EPSV`, `LPSV`, `PORT`, `EPRT` or `LPRT`.
  */
 mode_command: string | null, 
 /**

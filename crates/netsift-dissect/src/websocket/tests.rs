@@ -347,3 +347,68 @@ proptest! {
         let _ = response_head(&data);
     }
 }
+
+#[test]
+fn aligned_segments_are_whole_frames_starting_a_message() {
+    let mut s = ws::binary(KEY, b"\x30\x05\x00\x01ab");
+    s.extend(ws::frame(true, false, ws::PING, KEY, b"x"));
+    s.extend(ws::frame(false, false, ws::BINARY, KEY, b"cd"));
+    s.extend(ws::frame(true, false, ws::CONTINUATION, KEY, b"ef"));
+    assert!(aligned(&s, true, false));
+    // The other direction's masking, a cut frame, trailing bytes, nothing at all.
+    assert!(!aligned(&s, false, false));
+    assert!(!aligned(s.get(..s.len() - 1).unwrap(), true, false));
+    let mut longer = s.clone();
+    longer.push(0x82);
+    assert!(!aligned(&longer, true, false));
+    assert!(!aligned(&[], true, false));
+    // Server frames are unmasked; a large one in its 16-bit and 64-bit lengths.
+    let big = ws::binary(None, &vec![1u8; 70_000]);
+    assert!(aligned(&big, false, false));
+    let mid = ws::binary(None, &[1u8; 300]);
+    assert!(aligned(&mid, false, false));
+    // Starting inside a message (a continuation) is not a boundary.
+    let cont = ws::frame(true, false, ws::CONTINUATION, None, b"ab");
+    assert!(!aligned(&cont, false, false));
+    // A compressed message needs the extension.
+    let deflated = ws::frame(true, true, ws::BINARY, None, b"ab");
+    assert!(!aligned(&deflated, false, false));
+    assert!(aligned(&deflated, false, true));
+    // A length not in its shortest form, a reserved opcode, a long control frame.
+    assert!(!aligned(
+        &[0x82, 0x7e, 0x00, 0x02, b'a', b'b'],
+        false,
+        false
+    ));
+    assert!(!aligned(&[0x83, 0x00], false, false));
+    let ping = ws::frame(true, false, ws::PING, None, &[0u8; 126]);
+    assert!(!aligned(&ping, false, false));
+    // A hole in the middle of a frame: its tail does not align, the next frame does.
+    assert!(!aligned(big.get(1000..).unwrap(), false, false));
+    let mut tail = big.get(1000..).unwrap().to_vec();
+    let next = tail.len();
+    tail.extend(ws::binary(None, b"\x30\x03\x00\x01x"));
+    assert_eq!(resync_offset(&tail, false, false), Some(next));
+    assert_eq!(resync_offset(&s, true, false), Some(0));
+    assert_eq!(resync_offset(big.get(1000..).unwrap(), false, false), None);
+}
+
+#[test]
+fn resync_work_is_bounded() {
+    // Tiny valid frames then a bad end: every offset walks to the end until the step budget.
+    let mut data: Vec<u8> = std::iter::repeat_n([0x8a, 0x00], 100_000)
+        .flatten()
+        .collect();
+    data.push(0x83);
+    assert_eq!(resync_offset(&data, false, false), None);
+}
+
+proptest! {
+    #[test]
+    fn aligned_never_panics(data in proptest::collection::vec(any::<u8>(), 0..64), masked: bool) {
+        let _ = aligned(&data, masked, masked);
+        if let Some(at) = resync_offset(&data, masked, masked) {
+            prop_assert!(aligned(data.get(at..).unwrap(), masked, masked));
+        }
+    }
+}

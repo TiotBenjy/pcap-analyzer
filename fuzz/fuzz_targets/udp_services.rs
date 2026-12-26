@@ -1,16 +1,29 @@
-//! Protocols of the Servers view: DHCP, NTP and Kerberos (`netsift_dissect::{dhcp, ntp,
-//! kerberos}`), SSDP (`netsift_analyze::ssdp::parser`) and SIP with its SDP body
+//! Protocols of the Servers view: DHCP, DHCPv6, NTP and Kerberos (`netsift_dissect::{dhcp,
+//! dhcpv6, ntp, kerberos}`), SSDP (`netsift_analyze::ssdp::parser`) and SIP with its SDP body
 //! (`netsift_dissect::{sip, sdp}`, datagram and TCP framing), each parser run on the whole input.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use netsift_analyze::dissect::{dhcp, kerberos, ntp, sdp, sip};
+use netsift_analyze::dissect::{dhcp, dhcpv6, kerberos, ntp, sdp, sip};
 use netsift_analyze::ssdp::parser as ssdp;
 
 fuzz_target!(|data: &[u8]| {
     if let Some(m) = dhcp::parse(data) {
         let _ = m.client_mac();
         let _ = format!("{m:?}");
+    }
+    // DHCPv6: every list and DUID stays bounded.
+    if let Some(m) = dhcpv6::parse(data) {
+        assert!(m.addresses.len() <= dhcpv6::MAX_ADDRESSES);
+        assert!(m.prefixes.len() <= dhcpv6::MAX_ADDRESSES);
+        assert!(m.dns_servers.len() <= dhcpv6::MAX_ADDRESSES);
+        assert!(
+            m.client_duid
+                .as_ref()
+                .is_none_or(|d| d.len() <= dhcpv6::MAX_DUID_LEN)
+        );
+        assert!(usize::from(m.relay_depth) <= dhcpv6::MAX_RELAY_DEPTH);
+        let _ = m.client_mac();
     }
     if let Some(h) = ntp::parse(data) {
         let _ = h.reference(false);

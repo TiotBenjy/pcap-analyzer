@@ -316,6 +316,12 @@ impl CredentialFilter {
     }
 }
 
+/// Order of the entries seen at the same time: deterministic (the public id is random, drawn at
+/// import), from non-secret columns only (the value ends up in the page cursor), the id last so
+/// that it is unique. Two tokens of one OAuth response come in the order of their field names.
+const TIEBREAK: &str = "printf('%020d|', coalesce(c.flow_id, 0)) || c.protocol || '|' || c.kind \
+                        || '|' || c.details || '|' || c.id";
+
 /// One page of credentials, first seen first. No secret is read.
 pub fn page(
     conn: &Connection,
@@ -327,7 +333,7 @@ pub fn page(
         from: FROM,
         select: SELECT,
         sort: "c.first_ts",
-        tiebreak: "c.id",
+        tiebreak: TIEBREAK,
         descending: false,
         filter: clause.as_deref(),
     };
@@ -367,7 +373,7 @@ pub fn export(
         let where_clause = clause.map(|c| format!(" WHERE {c}")).unwrap_or_default();
         let sql = format!(
             "SELECT {SELECT}, {SELECT_SECRET} FROM {FROM}{where_clause} \
-             ORDER BY c.first_ts, c.id LIMIT {MAX_EXPORT}"
+             ORDER BY c.first_ts, {TIEBREAK} LIMIT {MAX_EXPORT}"
         );
         let params: Vec<&dyn ToSql> = values.iter().map(AsRef::as_ref).collect();
         let mut stmt = conn.prepare(&sql)?;

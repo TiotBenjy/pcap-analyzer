@@ -81,6 +81,9 @@ pub struct RawPacket {
     pub linktype: u32,
     /// Original length on the wire (may exceed `data.len()` when truncated by the snaplen).
     pub orig_len: u32,
+    /// Snapshot length of the packet's interface (pcap: of the file; pcapng: of its interface
+    /// description block), 0 when unknown or unlimited.
+    pub snaplen: u32,
     /// Captured bytes.
     pub data: Bytes,
 }

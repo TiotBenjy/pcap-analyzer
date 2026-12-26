@@ -181,6 +181,65 @@ pub fn smb1_negotiate_response() -> Vec<u8> {
     m
 }
 
+/// SMB1 `SMB_COM_NEGOTIATE` request offering `dialects` (MS-CIFS 2.2.4.52.1).
+pub fn smb1_negotiate_request(dialects: &[&str]) -> Vec<u8> {
+    let mut m = smb1_header(0x72, false);
+    m.push(0); // word count
+    let mut bytes = Vec::new();
+    for d in dialects {
+        bytes.push(0x02);
+        bytes.extend_from_slice(d.as_bytes());
+        bytes.push(0);
+    }
+    m.extend_from_slice(
+        &u16::try_from(bytes.len())
+            .expect("byte count fits")
+            .to_le_bytes(),
+    );
+    m.extend(bytes);
+    m
+}
+
+/// SMB1 `SMB_COM_NEGOTIATE` response in the NT LM 0.12 form (`WordCount` 17, MS-SMB 2.2.4.5.2):
+/// dialect index, `SecurityMode` (0x04 signing enabled, 0x08 required); with `guid`, extended
+/// security (capability bit and server GUID, no blob), else an 8-byte challenge followed by the
+/// domain name.
+pub fn smb1_negotiate_response_nt(
+    index: u16,
+    security_mode: u8,
+    guid: Option<[u8; 16]>,
+) -> Vec<u8> {
+    let mut m = smb1_header(0x72, true);
+    m.push(17); // word count
+    m.extend_from_slice(&index.to_le_bytes());
+    m.push(security_mode);
+    m.extend_from_slice(&50u16.to_le_bytes()); // MaxMpxCount
+    m.extend_from_slice(&1u16.to_le_bytes()); // MaxNumberVcs
+    m.extend_from_slice(&16_644u32.to_le_bytes()); // MaxBufferSize
+    m.extend_from_slice(&65_536u32.to_le_bytes()); // MaxRawSize
+    m.extend_from_slice(&0u32.to_le_bytes()); // SessionKey
+    let caps: u32 = 0x0000_f3fd | if guid.is_some() { 0x8000_0000 } else { 0 };
+    m.extend_from_slice(&caps.to_le_bytes());
+    m.extend_from_slice(&0u64.to_le_bytes()); // SystemTime
+    m.extend_from_slice(&0u16.to_le_bytes()); // ServerTimeZone
+    let data = if let Some(g) = guid {
+        m.push(0); // ChallengeLength
+        g.to_vec()
+    } else {
+        m.push(8); // ChallengeLength
+        let mut d = vec![0x11; 8];
+        d.extend_from_slice(b"WORKGROUP\0");
+        d
+    };
+    m.extend_from_slice(
+        &u16::try_from(data.len())
+            .expect("byte count fits")
+            .to_le_bytes(),
+    );
+    m.extend(data);
+    m
+}
+
 /// SMB1 `SMB_COM_SESSION_SETUP_ANDX` request with extended security carrying `blob` (`WordCount` 12).
 pub fn smb1_session_setup_andx_request(blob: &[u8]) -> Vec<u8> {
     let mut m = smb1_header(0x73, false);

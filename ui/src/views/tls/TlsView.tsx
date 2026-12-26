@@ -609,9 +609,9 @@ function useSessionColumns(oneDay: boolean, wide: boolean): ColumnDef<TlsSession
  */
 const NARROW_SIZES: Readonly<Record<string, number>> = {
   server: 150,
-  sni: 140,
-  // Room for a whole "TLS 1.2" badge.
-  version: 80,
+  sni: 132,
+  // Room for a whole "DTLS 1.2" badge.
+  version: 88,
   suite: 150,
   // A hash is truncated with a copy button anyway.
   ja4: 112,

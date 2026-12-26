@@ -15,11 +15,21 @@
 //! upgrade to TLS (`STARTTLS`, `STLS`, `AUTH TLS`, [`starttls`]); the handshake that follows is
 //! analyzed like any other and its session carries the protocol it upgraded ([`TlsSession::starttls`]).
 //!
-//! One [`TlsSession`] record is emitted per flow, as soon as both sides send application data
-//! (the flow is then forgotten) or when the flow ends. Every buffer is bounded per flow and per
-//! shard ([`TlsConfig`]); hostile input never panics.
+//! DTLS (1.0, 1.2, and 1.3 as far as its hellos go) is recognized by content on UDP flows
+//! ([`dtls`]): a datagram that starts a plaintext handshake of epoch 0 starts a session, decoded
+//! like a TLS one ([`TlsSession::dtls`]).
+//!
+//! A [`TlsSession`] record is emitted as soon as both sides send application data or when the
+//! flow ends. A flow may carry several sessions ([`TlsSession::id`]): a new `ClientHello` in clear
+//! after a handshake that did not reach encryption (a retry on the same connection), a new
+//! plaintext `ClientHello` on a TCP connection whose session completed (the record layer of the
+//! client keeps being followed, without buffering), and a new DTLS handshake (another client
+//! random) on the same UDP flow. A TLS renegotiation is encrypted: it is not seen. Every buffer
+//! is bounded per flow and per shard ([`TlsConfig`], shares of global bounds, ADR-023); hostile
+//! input never panics. Nothing here reads key material or helps decrypt.
 
 pub mod cert;
+pub mod dtls;
 pub mod fingerprint;
 pub mod hello;
 pub mod stream;
@@ -27,16 +37,19 @@ pub mod suites;
 
 use std::collections::{HashMap, HashSet};
 
+use netsift_analyze_core::bounds::shard_share;
 use netsift_analyze_core::classify::AppProto;
 use netsift_analyze_core::detect::starttls::{Starttls, Step};
 use netsift_analyze_core::detect::{self, SniffTable, Sniffed, Verdict};
-use netsift_flow::{Direction, Endpoint, FlowCtx, FlowId, FlowKey, StreamCtx};
+use netsift_dissect::Decoded;
+use netsift_flow::{Direction, Endpoint, FlowCtx, FlowId, PacketCtx, PacketFlow, StreamCtx};
 use tls_parser::{TlsMessage, TlsMessageHandshake, parse_tls_message_handshake};
 
 use crate::WebConfig;
 use crate::analyzer::{Analyzer, AnalyzerId, RecordSink};
 use crate::record::WebRecord;
 use cert::Certificate;
+use dtls::DtlsDir;
 use fingerprint::Ja3;
 use hello::{ClientHello, ServerHello};
 use stream::{DirParser, Event};
@@ -44,7 +57,9 @@ use stream::{DirParser, Event};
 /// Settings of the `tls` analyzer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TlsConfig {
-    /// Handshakes followed at the same time per shard; more flows are ignored.
+    /// Handshakes followed at the same time per shard; more flows are ignored (and counted).
+    /// Bounds apart, to the same value, the completed TCP sessions whose client keeps being
+    /// watched for a new handshake (past it, the connection is no longer watched).
     pub max_flows: usize,
     /// Longest handshake message reassembled (certificate chains), in bytes.
     pub max_handshake_message: usize,
@@ -59,12 +74,26 @@ pub struct TlsConfig {
 impl Default for TlsConfig {
     fn default() -> Self {
         Self {
-            max_flows: 65_536,
+            max_flows: 262_144,
             max_handshake_message: 128 * 1024,
-            max_buffered: 64 * 1024 * 1024,
+            max_buffered: 256 * 1024 * 1024,
             max_chain: 10,
             max_certificate: 64 * 1024,
         }
+    }
+}
+
+/// Smallest per-shard share of [`TlsConfig::max_flows`] and of [`TlsConfig::max_buffered`].
+const MIN_FLOWS: usize = 4096;
+const MIN_BUFFERED: usize = 8 * 1024 * 1024;
+
+impl TlsConfig {
+    /// Prepares one import by `shards` shards (see `AnalyzerConfig::for_import`): the flows
+    /// followed and the bytes buffered are global bounds (ADR-023), each shard gets its share.
+    /// Before P7.8 they were per shard; the defaults are the totals for the whole import.
+    pub fn for_import(&mut self, shards: usize) {
+        self.max_flows = shard_share(self.max_flows, shards, MIN_FLOWS);
+        self.max_buffered = shard_share(self.max_buffered, shards, MIN_BUFFERED);
     }
 }
 
@@ -121,10 +150,15 @@ pub struct CipherInfo {
     pub weak: Option<&'static str>,
 }
 
-/// One TLS session (the first handshake of a TCP flow).
+/// One TLS session (a handshake of a TCP flow) or DTLS session (a handshake of a UDP flow).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TlsSession {
+    /// Session id: the flow id for the first session of a flow, else the index of the frame that
+    /// carried the start of its handshake (unique: a frame belongs to one flow, ADR-022).
+    pub id: FlowId,
     pub flow: FlowId,
+    /// DTLS over UDP (else TLS over TCP).
+    pub dtls: bool,
     pub client: Endpoint,
     pub server: Endpoint,
     /// Packet time of the first TLS message.
@@ -176,13 +210,77 @@ impl TlsSession {
     }
 }
 
+/// Record parsers of both sides of a handshake.
+#[derive(Debug)]
+enum Parsers {
+    Tls {
+        client: DirParser,
+        server: DirParser,
+    },
+    Dtls {
+        client: DtlsDir,
+        server: DtlsDir,
+    },
+}
+
+impl Parsers {
+    fn buffered(&self) -> usize {
+        match self {
+            Self::Tls { client, server } => client.buffered() + server.buffered(),
+            Self::Dtls { client, server } => client.buffered() + server.buffered(),
+        }
+    }
+
+    /// The side switched to encryption with `ChangeCipherSpec` (TLS 1.2 and earlier).
+    fn encrypted(&self, from_server: bool) -> bool {
+        match (self, from_server) {
+            (Self::Tls { server, .. }, true) => server.encrypted,
+            (Self::Tls { client, .. }, false) => client.encrypted,
+            (Self::Dtls { server, .. }, true) => server.encrypted,
+            (Self::Dtls { client, .. }, false) => client.encrypted,
+        }
+    }
+
+    fn set_tls13(&mut self) {
+        match self {
+            Self::Tls { client, server } => {
+                client.set_tls13();
+                server.set_tls13();
+            }
+            Self::Dtls { client, server } => {
+                for d in [client, server] {
+                    d.tls13 = true;
+                    d.encrypted = false;
+                }
+            }
+        }
+    }
+
+    fn tls13(&self) -> bool {
+        match self {
+            Self::Tls { client, .. } => client.tls13,
+            Self::Dtls { client, .. } => client.tls13,
+        }
+    }
+
+    fn is_dtls(&self) -> bool {
+        matches!(self, Self::Dtls { .. })
+    }
+}
+
 /// Handshake being followed.
 #[derive(Debug)]
 struct Tracked {
-    key: FlowKey,
+    /// Session id ([`TlsSession::id`]).
+    id: FlowId,
+    /// Frame of the data that started this session (one new session per frame at most).
+    frame: u64,
+    client_ep: Endpoint,
+    server_ep: Endpoint,
+    /// Direction of the client's data within the flow (DTLS: the flow may start with the server).
+    client_dir: Direction,
     ts_ns: i64,
-    client: DirParser,
-    server: DirParser,
+    parsers: Parsers,
     client_hello: Option<ClientHello>,
     server_hello: Option<ServerHello>,
     certificates: Vec<Certificate>,
@@ -194,6 +292,19 @@ struct Tracked {
     decoded: usize,
     /// Text protocol upgraded to TLS before this handshake.
     starttls: Option<AppProto>,
+    /// Index of the event that starts a new session (a second `ClientHello`), set by `apply`.
+    restart: Option<usize>,
+}
+
+/// A completed TCP session whose client keeps being followed for a new plaintext handshake.
+#[derive(Debug)]
+struct Watch {
+    client: DirParser,
+    client_ep: Endpoint,
+    server_ep: Endpoint,
+    starttls: Option<AppProto>,
+    /// Frame of the data that started the last session.
+    frame: u64,
 }
 
 /// Most connections followed in clear until their upgrade (STARTTLS) per shard, about 1 KiB
@@ -209,8 +320,15 @@ enum FlowState {
     /// Upgraded to TLS: the handshake starts with the next data (and its time).
     Upgraded(AppProto),
     Tracked(Box<Tracked>),
-    /// Session emitted: the rest of the flow is ignored.
+    /// TCP session emitted: the client is watched for a new handshake.
+    Watch(Box<Watch>),
+    /// Session emitted: the rest of the flow is ignored (UDP: until a new DTLS handshake).
     Done,
+}
+
+/// TLS 1.3 or DTLS 1.3 (drafts included): certificates encrypted, `ChangeCipherSpec` a dummy.
+fn is_tls13(v: u16) -> bool {
+    (0x0304..0x7f00).contains(&v) || v == dtls::DTLS_1_3
 }
 
 /// First bytes of a stream that start a TLS handshake record carrying `hs_type`.
@@ -233,7 +351,12 @@ fn looks_like_tls(data: &[u8], hs_type: u8) -> bool {
 pub struct TlsAnalyzer {
     config: TlsConfig,
     flows: HashMap<FlowId, FlowState>,
+    /// Flows in [`FlowState::Tracked`].
     tracked: usize,
+    /// Flows in [`FlowState::Watch`], bounded apart: they never take the room of a handshake.
+    watched: usize,
+    /// Handshakes not followed for lack of room (the bounds), emitted by [`Analyzer::finish`].
+    unfollowed: u64,
     /// Flows in [`FlowState::Clear`].
     clear: usize,
     /// Connections whose ports identify nothing: text protocols recognized by content.
@@ -241,6 +364,16 @@ pub struct TlsAnalyzer {
     buffered: usize,
     /// Suites whose name was already emitted by this shard.
     named: HashSet<u16>,
+}
+
+/// Session id of a new handshake of flow `flow` started by frame `frame`: the flow id for the
+/// first session of the flow, else the frame.
+fn session_id(flow: FlowId, frame: u64, first: bool) -> FlowId {
+    if first {
+        flow
+    } else {
+        FlowId::from_first_frame(frame)
+    }
 }
 
 impl TlsAnalyzer {
@@ -251,6 +384,8 @@ impl TlsAnalyzer {
             config: config.tls.clone(),
             flows: HashMap::new(),
             tracked: 0,
+            watched: 0,
+            unfollowed: 0,
             clear: 0,
             sniffers: SniffTable::replaying(),
             buffered: 0,
@@ -265,7 +400,7 @@ impl TlsAnalyzer {
             return FlowState::Ignored;
         }
         if looks_like_tls(data, hs_type) {
-            return self.track(ctx, None);
+            return self.track_tcp(ctx, ctx.id, None);
         }
         match detect::text_proto_by_port(&ctx.key) {
             Some(v) => self.clear(v),
@@ -288,27 +423,37 @@ impl TlsAnalyzer {
         }
     }
 
-    /// Starts following a handshake, if the bounds allow it.
-    fn track(&mut self, ctx: &StreamCtx, starttls: Option<AppProto>) -> FlowState {
-        if self.tracked >= self.config.max_flows || self.buffered >= self.config.max_buffered {
+    /// Room for one more followed flow.
+    fn has_room(&self) -> bool {
+        self.tracked < self.config.max_flows && self.buffered < self.config.max_buffered
+    }
+
+    /// [`Self::has_room`], counting the handshake refused when there is none.
+    fn take_room(&mut self) -> bool {
+        let room = self.has_room();
+        if !room {
+            self.unfollowed = self.unfollowed.saturating_add(1);
+        }
+        room
+    }
+
+    /// Starts following a TCP handshake of session `id`, if the bounds allow it.
+    fn track_tcp(&mut self, ctx: &StreamCtx, id: FlowId, starttls: Option<AppProto>) -> FlowState {
+        if !self.take_room() {
             return FlowState::Ignored;
         }
         self.tracked += 1;
-        FlowState::Tracked(Box::new(Tracked {
-            key: ctx.key,
-            ts_ns: ctx.ts_ns,
-            client: DirParser::default(),
-            server: DirParser::default(),
-            client_hello: None,
-            server_hello: None,
-            certificates: Vec::new(),
-            certificate_seen: false,
-            alert: None,
-            client_app: false,
-            server_app: false,
-            decoded: 0,
+        FlowState::Tracked(Box::new(Tracked::new(
+            id,
+            ctx.frame,
+            (ctx.key.client, ctx.key.server, Direction::ToServer),
+            ctx.ts_ns,
+            Parsers::Tls {
+                client: DirParser::default(),
+                server: DirParser::default(),
+            },
             starttls,
-        }))
+        )))
     }
 
     /// Feeds a text protocol: once it upgrades, the bytes that follow go to a new handshake.
@@ -334,7 +479,7 @@ impl TlsAnalyzer {
                 if rest.is_empty() {
                     self.flows.insert(ctx.id, FlowState::Upgraded(proto));
                 } else {
-                    let state = self.track(ctx, Some(proto));
+                    let state = self.track_tcp(ctx, ctx.id, Some(proto));
                     self.flows.insert(ctx.id, state);
                     let mut handshake = *ctx;
                     handshake.gap_before = 0;
@@ -344,19 +489,35 @@ impl TlsAnalyzer {
         }
     }
 
-    /// Handles the decoded events of one direction.
+    /// Handles the decoded events of one direction, from `events[from..]`. A second
+    /// `ClientHello` (not the one that answers a `HelloRetryRequest`) stops there: its index is
+    /// left in [`Tracked::restart`].
     fn apply(
         config: &TlsConfig,
         t: &mut Tracked,
         from_server: bool,
-        events: Vec<Event>,
+        events: &[Event],
+        from: usize,
         out: &mut dyn RecordSink<WebRecord>,
     ) {
-        for event in events {
+        for (i, event) in events.iter().enumerate().skip(from) {
             match event {
-                Event::Handshake(msg) => Self::message(config, t, from_server, &msg, out),
+                Event::Handshake(msg) => {
+                    // DTLS: a new handshake is told by its client random (`datagram`), a
+                    // second `ClientHello` answers a `HelloVerifyRequest`.
+                    let again = !from_server
+                        && !t.parsers.is_dtls()
+                        && msg.first() == Some(&1)
+                        && t.client_hello.is_some()
+                        && t.server_hello.as_ref().is_none_or(|sh| !sh.retry);
+                    if again {
+                        t.restart = Some(i);
+                        return;
+                    }
+                    Self::message(config, t, from_server, msg, out);
+                }
                 Event::ChangeCipherSpec => {}
-                Event::Alert(level, description) => {
+                &Event::Alert(level, description) => {
                     if t.alert.is_none() {
                         t.alert = Some(Alert {
                             level,
@@ -386,13 +547,23 @@ impl TlsAnalyzer {
         let (Some(&kind), Some(body)) = (msg.first(), msg.get(4..)) else {
             return;
         };
+        let is_dtls = t.parsers.is_dtls();
         match (from_server, kind) {
             (false, 1) if t.client_hello.is_none() => {
-                t.client_hello = hello::parse_client_hello(body);
+                t.client_hello = if is_dtls {
+                    dtls::client_hello_as_tls(body).and_then(|b| hello::parse_client_hello(&b))
+                } else {
+                    hello::parse_client_hello(body)
+                };
                 t.decoded += t.client_hello.as_ref().map_or(0, ClientHello::approx_size);
             }
             (true, 2) if t.server_hello.as_ref().is_none_or(|sh| sh.retry) => {
-                if let Some(sh) = hello::parse_server_hello(body) {
+                let parsed = if is_dtls {
+                    dtls::parse_server_hello(body)
+                } else {
+                    hello::parse_server_hello(body)
+                };
+                if let Some(sh) = parsed {
                     t.decoded += sh.approx_size();
                     t.server_hello = Some(sh);
                 }
@@ -427,13 +598,14 @@ impl TlsAnalyzer {
             return None;
         }
         let version = t.server_hello.as_ref().map(ServerHello::version);
-        let tls13 = version.is_some_and(|v| (0x0304..0x7f00).contains(&v));
-        let side_done = |app: bool, p: &DirParser| app || (!tls13 && p.encrypted);
+        let tls13 = version.is_some_and(is_tls13);
+        let side_done =
+            |app: bool, from_server: bool| app || (!tls13 && t.parsers.encrypted(from_server));
         let fatal = t.alert.is_some_and(|a| a.is_fatal());
         let outcome = if t.server_hello.as_ref().is_some_and(|sh| !sh.retry)
             && !fatal
-            && side_done(t.client_app, &t.client)
-            && side_done(t.server_app, &t.server)
+            && side_done(t.client_app, false)
+            && side_done(t.server_app, true)
         {
             Outcome::Complete
         } else {
@@ -443,7 +615,7 @@ impl TlsAnalyzer {
             (_, Some(sh)) if tls13 => sh.psk,
             (Some(ch), Some(sh)) => {
                 (!sh.session_id.is_empty() && sh.session_id == ch.session_id)
-                    || (!t.certificate_seen && t.server.encrypted && ch.session_ticket)
+                    || (!t.certificate_seen && t.parsers.encrypted(true) && ch.session_ticket)
             }
             _ => false,
         };
@@ -492,13 +664,20 @@ impl TlsAnalyzer {
                 cipher_names.push(CipherInfo { id, name, weak });
             }
         }
+        let dtls = t.parsers.is_dtls();
+        let ja4 = t
+            .client_hello
+            .as_ref()
+            .map(|ch| fingerprint::ja4_over(ch, if dtls { 'd' } else { 't' }));
         Some(TlsSession {
+            id: t.id,
             flow,
-            client: t.key.client,
-            server: t.key.server,
+            dtls,
+            client: t.client_ep,
+            server: t.server_ep,
             ts_ns: t.ts_ns,
             ja3: t.client_hello.as_ref().map(fingerprint::ja3),
-            ja4: t.client_hello.as_ref().map(fingerprint::ja4),
+            ja4,
             client_hello: t.client_hello,
             server_hello: t.server_hello,
             cipher,
@@ -518,13 +697,13 @@ impl TlsAnalyzer {
         self.tracked = self.tracked.saturating_sub(1);
         self.buffered = self
             .buffered
-            .saturating_sub(t.client.buffered() + t.server.buffered() + t.decoded);
+            .saturating_sub(t.parsers.buffered() + t.decoded);
         if let Some(session) = self.session(flow, t) {
             out.emit(WebRecord::Tls(Box::new(session)));
         }
     }
 
-    /// Feeds a followed handshake.
+    /// Feeds a followed handshake (TCP stream data or a DTLS datagram).
     fn handshake(
         &mut self,
         ctx: &StreamCtx,
@@ -541,44 +720,346 @@ impl TlsAnalyzer {
         let Some(FlowState::Tracked(t)) = flows.get_mut(&ctx.id) else {
             return;
         };
-        let from_server = dir == Direction::ToClient;
+        let from_server = dir != t.client_dir;
         let mut events = Vec::new();
         {
-            let parser = if from_server {
-                &mut t.server
-            } else {
-                &mut t.client
-            };
-            let before = parser.buffered();
-            if ctx.gap_before > 0 {
-                parser.abandon();
+            let before = t.parsers.buffered();
+            match &mut t.parsers {
+                Parsers::Tls { client, server } => {
+                    let parser = if from_server { server } else { client };
+                    if ctx.gap_before > 0 {
+                        parser.abandon();
+                    }
+                    parser.feed(data, config.max_handshake_message, &mut events);
+                }
+                Parsers::Dtls { client, server } => {
+                    let parser = if from_server { server } else { client };
+                    parser.feed(data, config.max_handshake_message, &mut events);
+                }
             }
-            parser.feed(data, config.max_handshake_message, &mut events);
-            let after = parser.buffered();
+            let after = t.parsers.buffered();
             *buffered = buffered.saturating_sub(before).saturating_add(after);
             if *buffered > config.max_buffered {
-                parser.abandon();
-                *buffered = buffered.saturating_sub(after);
+                // Over the bound: the direction just fed gives up what it was rebuilding.
+                let held = match &mut t.parsers {
+                    Parsers::Tls { client, server } => {
+                        let parser = if from_server { server } else { client };
+                        let held = parser.buffered();
+                        parser.abandon();
+                        held
+                    }
+                    Parsers::Dtls { client, server } => {
+                        let parser = if from_server { server } else { client };
+                        let held = parser.buffered();
+                        parser.abandon();
+                        held
+                    }
+                };
+                *buffered = buffered.saturating_sub(held);
             }
         }
         let decoded = t.decoded;
-        Self::apply(config, t, from_server, events, out);
+        Self::apply(config, t, from_server, &events, 0, out);
         *buffered = buffered.saturating_add(t.decoded.saturating_sub(decoded));
+        if let Some(at) = t.restart.take() {
+            self.restart(ctx, from_server, &events, at, out);
+        }
+        self.after_events(ctx, out);
+    }
+
+    /// A second `ClientHello` at `events[at]`: the current session is emitted and a new one,
+    /// with the same record parsers, takes the rest of the events. One new session per frame:
+    /// a further `ClientHello` of the same frame is ignored.
+    fn restart(
+        &mut self,
+        ctx: &StreamCtx,
+        from_server: bool,
+        events: &[Event],
+        at: usize,
+        out: &mut dyn RecordSink<WebRecord>,
+    ) {
+        let Some(FlowState::Tracked(old)) = self.flows.remove(&ctx.id) else {
+            return;
+        };
+        let mut old = *old;
+        if old.frame == ctx.frame {
+            // Same frame: the rest of the events go to the current session.
+            let decoded = old.decoded;
+            Self::apply_skipping(&self.config, &mut old, from_server, events, at, out);
+            self.buffered = self
+                .buffered
+                .saturating_add(old.decoded.saturating_sub(decoded));
+            self.flows.insert(ctx.id, FlowState::Tracked(Box::new(old)));
+            return;
+        }
+        let parsers = std::mem::replace(
+            &mut old.parsers,
+            Parsers::Tls {
+                client: DirParser::default(),
+                server: DirParser::default(),
+            },
+        );
+        let mut new = Tracked::new(
+            FlowId::from_first_frame(ctx.frame),
+            ctx.frame,
+            (old.client_ep, old.server_ep, old.client_dir),
+            ctx.ts_ns,
+            parsers,
+            old.starttls,
+        );
+        self.tracked += 1;
+        // The buffers now belong to the new session: `old` holds empty parsers.
+        self.close(ctx.id, old, out);
+        let decoded = new.decoded;
+        Self::apply_skipping(&self.config, &mut new, from_server, events, at, out);
+        self.buffered = self
+            .buffered
+            .saturating_add(new.decoded.saturating_sub(decoded));
+        self.flows.insert(ctx.id, FlowState::Tracked(Box::new(new)));
+    }
+
+    /// [`Self::apply`] from `events[at]`, where a `ClientHello` that may not restart is taken
+    /// as the hello of `t` if it has none, else ignored, and so are later ones.
+    fn apply_skipping(
+        config: &TlsConfig,
+        t: &mut Tracked,
+        from_server: bool,
+        events: &[Event],
+        at: usize,
+        out: &mut dyn RecordSink<WebRecord>,
+    ) {
+        let mut from = at;
+        loop {
+            if let Some(Event::Handshake(msg)) = events.get(from)
+                && !from_server
+                && msg.first() == Some(&1)
+            {
+                if t.client_hello.is_none() {
+                    Self::message(config, t, from_server, msg, out);
+                }
+                from += 1;
+            }
+            Self::apply(config, t, from_server, events, from, out);
+            match t.restart.take() {
+                Some(next) => from = next,
+                None => return,
+            }
+        }
+    }
+
+    /// Once both sides of a followed session sent application data, the session is emitted;
+    /// the client of a TCP connection keeps being watched for a new handshake.
+    fn after_events(&mut self, ctx: &StreamCtx, out: &mut dyn RecordSink<WebRecord>) {
+        let Some(FlowState::Tracked(t)) = self.flows.get_mut(&ctx.id) else {
+            return;
+        };
         // TLS 1.3 (or a HelloRetryRequest): `ChangeCipherSpec` is a compatibility dummy on both
         // sides, so that the plaintext hellos that follow it are still parsed.
-        if !t.client.tls13
+        if !t.parsers.tls13()
             && t.server_hello
                 .as_ref()
-                .is_some_and(|sh| sh.retry || sh.version() == 0x0304)
+                .is_some_and(|sh| sh.retry || is_tls13(sh.version()))
         {
-            t.client.set_tls13();
-            t.server.set_tls13();
+            t.parsers.set_tls13();
         }
-        if t.client_app
-            && t.server_app
-            && let Some(FlowState::Tracked(t)) = self.flows.insert(ctx.id, FlowState::Done)
-        {
-            self.close(ctx.id, *t, out);
+        if !(t.client_app && t.server_app) {
+            return;
+        }
+        let Some(FlowState::Tracked(mut t)) = self.flows.remove(&ctx.id) else {
+            return;
+        };
+        let watch = match &mut t.parsers {
+            Parsers::Tls { client, .. } if !client.broken => Some(Watch {
+                client: std::mem::take(client).into_watch(),
+                client_ep: t.client_ep,
+                server_ep: t.server_ep,
+                starttls: t.starttls,
+                frame: t.frame,
+            }),
+            _ => None,
+        };
+        self.close(ctx.id, *t, out);
+        let state = match watch {
+            Some(w) if self.watched < self.config.max_flows => {
+                self.watched += 1;
+                FlowState::Watch(Box::new(w))
+            }
+            _ => FlowState::Done,
+        };
+        self.flows.insert(ctx.id, state);
+    }
+
+    /// Client data of a watched TCP connection: a new plaintext `ClientHello` starts a session.
+    fn watch(
+        &mut self,
+        ctx: &StreamCtx,
+        dir: Direction,
+        data: &[u8],
+        out: &mut dyn RecordSink<WebRecord>,
+    ) {
+        if dir != Direction::ToServer {
+            return;
+        }
+        let Some(FlowState::Watch(w)) = self.flows.get_mut(&ctx.id) else {
+            return;
+        };
+        if ctx.gap_before > 0 {
+            w.client.abandon();
+        }
+        let found = w.client.watch(data);
+        if w.client.broken {
+            self.watched = self.watched.saturating_sub(1);
+            self.flows.insert(ctx.id, FlowState::Done);
+            return;
+        }
+        let Some(at) = found else { return };
+        if w.frame == ctx.frame {
+            return;
+        }
+        let (client_ep, server_ep, starttls) = (w.client_ep, w.server_ep, w.starttls);
+        self.watched = self.watched.saturating_sub(1);
+        if !self.take_room() {
+            self.flows.insert(ctx.id, FlowState::Done);
+            return;
+        }
+        self.tracked += 1;
+        let t = Tracked::new(
+            FlowId::from_first_frame(ctx.frame),
+            ctx.frame,
+            (client_ep, server_ep, Direction::ToServer),
+            ctx.ts_ns,
+            Parsers::Tls {
+                client: DirParser::default(),
+                server: DirParser::default(),
+            },
+            starttls,
+        );
+        self.flows.insert(ctx.id, FlowState::Tracked(Box::new(t)));
+        let mut handshake = *ctx;
+        handshake.gap_before = 0;
+        self.handshake(&handshake, dir, data.get(at..).unwrap_or_default(), out);
+    }
+
+    /// One UDP datagram: DTLS handshakes recognized by content.
+    fn datagram(
+        &mut self,
+        ctx: &PacketCtx,
+        pf: PacketFlow,
+        data: &[u8],
+        out: &mut dyn RecordSink<WebRecord>,
+    ) {
+        let stream = StreamCtx {
+            ts_ns: ctx.ts_ns,
+            chunk_id: ctx.chunk_id,
+            frame: ctx.frame,
+            id: pf.id,
+            key: pf.key,
+            gap_before: 0,
+        };
+        let first = match self.flows.get(&pf.id) {
+            Some(FlowState::Tracked(t)) => {
+                let from_server = pf.dir != t.client_dir;
+                let new_random = !from_server
+                    && dtls::hello_type(data) == Some(1)
+                    && t.client_hello.as_ref().is_some_and(|ch| {
+                        dtls::client_random(data).is_some_and(|r| r != ch.random)
+                    });
+                if !new_random || t.frame == ctx.frame {
+                    self.handshake(&stream, pf.dir, data, out);
+                    return;
+                }
+                // A new handshake (another client random) on the same flow.
+                if let Some(FlowState::Tracked(t)) = self.flows.remove(&pf.id) {
+                    self.close(pf.id, *t, out);
+                }
+                false
+            }
+            Some(FlowState::Done) => false,
+            None => true,
+            Some(_) => return,
+        };
+        let Some(kind) = dtls::hello_type(data) else {
+            if !first {
+                self.flows.insert(pf.id, FlowState::Done);
+            }
+            return;
+        };
+        if !self.take_room() {
+            if !first {
+                self.flows.insert(pf.id, FlowState::Done);
+            }
+            return;
+        }
+        // The sender of a `ClientHello` is the client, of a `ServerHello` the server.
+        let sender_is_client = kind == 1;
+        let (from, to) = if pf.dir == Direction::ToServer {
+            (pf.key.client, pf.key.server)
+        } else {
+            (pf.key.server, pf.key.client)
+        };
+        let (client_ep, server_ep, client_dir) = if sender_is_client {
+            (from, to, pf.dir)
+        } else {
+            let reverse = match pf.dir {
+                Direction::ToServer => Direction::ToClient,
+                Direction::ToClient => Direction::ToServer,
+            };
+            (to, from, reverse)
+        };
+        self.tracked += 1;
+        let t = Tracked::new(
+            session_id(pf.id, ctx.frame, first),
+            ctx.frame,
+            (client_ep, server_ep, client_dir),
+            ctx.ts_ns,
+            Parsers::Dtls {
+                client: DtlsDir::default(),
+                server: DtlsDir::default(),
+            },
+            None,
+        );
+        self.flows.insert(pf.id, FlowState::Tracked(Box::new(t)));
+        self.handshake(&stream, pf.dir, data, out);
+    }
+
+    /// Forgets the state of a flow, emitting its session if one is followed.
+    fn forget(&mut self, id: FlowId, state: FlowState, out: &mut dyn RecordSink<WebRecord>) {
+        match state {
+            FlowState::Tracked(t) => self.close(id, *t, out),
+            FlowState::Watch(_) => self.watched = self.watched.saturating_sub(1),
+            FlowState::Clear(_) => self.clear = self.clear.saturating_sub(1),
+            _ => {}
+        }
+    }
+}
+
+impl Tracked {
+    fn new(
+        id: FlowId,
+        frame: u64,
+        (client_ep, server_ep, client_dir): (Endpoint, Endpoint, Direction),
+        ts_ns: i64,
+        parsers: Parsers,
+        starttls: Option<AppProto>,
+    ) -> Self {
+        Self {
+            id,
+            frame,
+            client_ep,
+            server_ep,
+            client_dir,
+            ts_ns,
+            parsers,
+            client_hello: None,
+            server_hello: None,
+            certificates: Vec::new(),
+            certificate_seen: false,
+            alert: None,
+            client_app: false,
+            server_app: false,
+            decoded: 0,
+            starttls,
+            restart: None,
         }
     }
 }
@@ -586,6 +1067,20 @@ impl TlsAnalyzer {
 impl Analyzer<WebRecord> for TlsAnalyzer {
     fn id(&self) -> AnalyzerId {
         Self::ID
+    }
+
+    fn on_packet(
+        &mut self,
+        ctx: &PacketCtx,
+        pkt: &Decoded<'_>,
+        out: &mut dyn RecordSink<WebRecord>,
+    ) {
+        let (Some(_), Some(pf)) = (pkt.udp(), ctx.flow) else {
+            return;
+        };
+        if !pkt.payload.is_empty() {
+            self.datagram(ctx, pf, pkt.payload, out);
+        }
     }
 
     fn on_stream(
@@ -629,34 +1124,38 @@ impl Analyzer<WebRecord> for TlsAnalyzer {
         match self.flows.get(&ctx.id) {
             Some(FlowState::Clear(_)) => self.clear_data(ctx, dir, data, out),
             Some(&FlowState::Upgraded(proto)) => {
-                let state = self.track(ctx, Some(proto));
+                let state = self.track_tcp(ctx, ctx.id, Some(proto));
                 self.flows.insert(ctx.id, state);
                 self.handshake(ctx, dir, data, out);
             }
             Some(FlowState::Tracked(_)) => self.handshake(ctx, dir, data, out),
+            Some(FlowState::Watch(_)) => self.watch(ctx, dir, data, out),
             _ => {}
         }
     }
 
     fn on_flow_end(&mut self, ctx: &FlowCtx, out: &mut dyn RecordSink<WebRecord>) {
         self.sniffers.remove(ctx.id);
-        match self.flows.remove(&ctx.id) {
-            Some(FlowState::Tracked(t)) => self.close(ctx.id, *t, out),
-            Some(FlowState::Clear(_)) => self.clear = self.clear.saturating_sub(1),
-            _ => {}
+        if let Some(state) = self.flows.remove(&ctx.id) {
+            self.forget(ctx.id, state, out);
         }
     }
 
     fn finish(&mut self, out: &mut dyn RecordSink<WebRecord>) {
         self.sniffers.clear();
-        self.clear = 0;
         // Every flow has ended before `finish`; flush defensively in a deterministic order.
         let mut left: Vec<(FlowId, FlowState)> = self.flows.drain().collect();
         left.sort_unstable_by_key(|(id, _)| *id);
         for (id, state) in left {
-            if let FlowState::Tracked(t) = state {
-                self.close(id, *t, out);
-            }
+            self.forget(id, state, out);
+        }
+        self.clear = 0;
+        self.tracked = 0;
+        self.watched = 0;
+        if self.unfollowed > 0 {
+            out.emit(WebRecord::TlsUnfollowed(std::mem::take(
+                &mut self.unfollowed,
+            )));
         }
     }
 }

@@ -12,8 +12,11 @@
 //! ignored. With `permessage-deflate` negotiated, the connection is marked `ws_compressed` and the
 //! binary payloads of a direction stop going to MQTT at its first compressed message (its bytes
 //! are not inflated; its control frames, close included, are still read).
-//! An invalid frame, or a reassembly hole inside the frames, stops the decoding of the direction
-//! (both for an invalid frame): WebSocket framing cannot be resynchronized.
+//! An invalid frame stops the decoding of both directions. After a reassembly hole, the direction
+//! is resynchronized at the first frame boundary of its next [`MAX_RESYNC`] segments: the first
+//! offset from which the segment is a whole number of valid frames starting a message
+//! ([`wsw::resync_offset`]). A new decoder starts there, and the MQTT engine resynchronizes its
+//! own packets from that payload; past [`MAX_RESYNC`] segments, the direction stops.
 
 use netsift_dissect::mqtt::starts_connect;
 use netsift_dissect::websocket::{
@@ -36,6 +39,8 @@ const PROBE_SERVER_FRAMES: u64 = 16;
 /// Share of the probe budget that the heads of WebSocket openings may take (one quarter): HTTP
 /// requests cut between segments never starve the MQTT probes of other ports.
 pub(super) const HEAD_SHARE: usize = 4;
+/// Segments of a direction tried for a frame boundary after a hole, before it stops.
+const MAX_RESYNC: u8 = 64;
 /// State of a WebSocket connection followed, beyond the engine's own: the flow state, its two
 /// decoders and the scratch buffer where client payloads are unmasked.
 pub(super) const WS_COST: usize = std::mem::size_of::<WsFlow>() + CHUNK;
@@ -86,8 +91,13 @@ pub(super) struct WsFlow {
     compressed: bool,
     /// Client (`Dir::Client`), then server.
     decoders: [Decoder; 2],
-    /// Direction no longer decoded (invalid frame, hole).
+    /// Direction no longer decoded (invalid frame, hole not resynchronized).
     stopped: [bool; 2],
+    /// Direction looking for a frame boundary after a hole: segments tried so far.
+    resync: [Option<u8>; 2],
+    /// Direction resynchronized and not yet confirmed by a whole binary message: an invalid frame
+    /// means a wrong boundary, and resumes the search instead of stopping the connection.
+    resynced: [bool; 2],
     /// Direction whose binary payloads are no longer given to MQTT (a compressed message was
     /// seen: the byte stream has a hole); its control frames are still read.
     deflated: [bool; 2],
@@ -120,6 +130,8 @@ impl WsFlow {
             compressed: false,
             decoders: [Decoder::default(), Decoder::default()],
             stopped: [false, false],
+            resync: [None, None],
+            resynced: [false, false],
             deflated: [false, false],
             data: [Vec::new(), Vec::new()],
             runs: Vec::new(),
@@ -128,6 +140,20 @@ impl WsFlow {
             text_messages: 0,
             charged: 0,
             head_charged: 0,
+        }
+    }
+
+    /// An invalid frame of direction `d` before a whole binary message since its resynchronization:
+    /// the boundary found was wrong, the search goes on.
+    fn wrong_boundary(&mut self, d: usize) {
+        if let Some(decoder) = self.decoders.get_mut(d) {
+            *decoder = Decoder::new(self.compressed);
+        }
+        if let Some(r) = self.resync.get_mut(d) {
+            *r = Some(1);
+        }
+        if let Some(r) = self.resynced.get_mut(d) {
+            *r = false;
         }
     }
 
@@ -233,18 +259,17 @@ impl MqttAnalyzer {
             Dir::Broker
         };
         if ctx.gap_before > 0 {
-            return match &mut w.stage {
-                Stage::Mqtt(conn) => {
-                    if let Some(s) = w.stopped.get_mut(role.index())
-                        && !*s
-                    {
-                        *s = true;
-                        conn.transport_gap();
-                    }
-                    Keep::Yes
-                }
-                _ => Keep::No,
+            let Stage::Mqtt(conn) = &mut w.stage else {
+                return Keep::No;
             };
+            let d = role.index();
+            if w.stopped.get(d).copied().unwrap_or(true) {
+                return Keep::Yes;
+            }
+            conn.transport_gap();
+            if let Some(r) = w.resync.get_mut(d) {
+                r.get_or_insert(0);
+            }
         }
         match &w.stage {
             Stage::Request => {
@@ -282,7 +307,20 @@ impl MqttAnalyzer {
                 Read::Wait => Keep::Yes,
                 Read::Complete(resp, rest) => self.ws_answer(w, ctx, &resp, rest.bytes(), out),
             },
-            Stage::Detect | Stage::Mqtt(_) => self.ws_frames(w, ctx, role, data, ctx.ts_ns, out),
+            Stage::Detect => self.ws_frames(w, ctx, role, data, ctx.ts_ns, out),
+            Stage::Mqtt(_) => {
+                let resyncing = w.resync.get(role.index()).copied().flatten().is_some();
+                if !resyncing || w.stopped.get(role.index()).copied().unwrap_or(true) {
+                    return self.ws_frames(w, ctx, role, data, ctx.ts_ns, out);
+                }
+                match self.ws_resync(w, role, data) {
+                    Some(at) => {
+                        let rest = data.get(at..).unwrap_or_default();
+                        self.ws_frames(w, ctx, role, rest, ctx.ts_ns, out)
+                    }
+                    None => Keep::Yes,
+                }
+            }
         }
     }
 
@@ -377,6 +415,38 @@ impl MqttAnalyzer {
         Keep::Yes
     }
 
+    /// Looks for a frame boundary in `data`, the next bytes of `role` after a hole: its offset,
+    /// the decoder of the direction and its MQTT packets started again there; `None` while there
+    /// is none (the direction stops after [`MAX_RESYNC`] segments).
+    fn ws_resync(&mut self, w: &mut WsFlow, role: Dir, data: &[u8]) -> Option<usize> {
+        let d = role.index();
+        let tries = w.resync.get(d).copied().flatten()?;
+        let Stage::Mqtt(conn) = &mut w.stage else {
+            return None;
+        };
+        let Some(at) = wsw::resync_offset(data, role == Dir::Client, w.compressed) else {
+            let tries = tries.saturating_add(1);
+            if tries >= MAX_RESYNC {
+                if let Some(s) = w.stopped.get_mut(d) {
+                    *s = true;
+                }
+                w.resync.get_mut(d).map(Option::take);
+            } else if let Some(r) = w.resync.get_mut(d) {
+                *r = Some(tries);
+            }
+            return None;
+        };
+        conn.restart(role, &mut self.shared);
+        if let Some(decoder) = w.decoders.get_mut(d) {
+            *decoder = Decoder::new(w.compressed);
+        }
+        w.resync.get_mut(d).map(Option::take);
+        if let Some(r) = w.resynced.get_mut(d) {
+            *r = true;
+        }
+        Some(at)
+    }
+
     /// Decodes frames of `role`; in detection, decides once the client's binary payload holds a
     /// CONNECT (or cannot).
     fn ws_frames(
@@ -393,6 +463,7 @@ impl MqttAnalyzer {
             return Keep::Yes;
         }
         let mut deflated = w.deflated.get(d).copied().unwrap_or(true);
+        let mut resynced = w.resynced.get(d).copied().unwrap_or(false);
         let mut fatal = false;
         let shared = &mut self.shared;
         let WsFlow {
@@ -425,6 +496,10 @@ impl MqttAnalyzer {
                     compressed: true, ..
                 } => deflated = true,
                 Event::MessageEnd {
+                    kind: Opcode::Binary,
+                    ..
+                } => resynced = false,
+                Event::MessageEnd {
                     kind: Opcode::Text, ..
                 } => match stage {
                     Stage::Mqtt(conn) => conn.protocol_error(),
@@ -439,7 +514,9 @@ impl MqttAnalyzer {
                     }
                 },
                 Event::Error(_) => {
-                    if let Stage::Mqtt(conn) = stage {
+                    if let Stage::Mqtt(conn) = stage
+                        && !resynced
+                    {
                         conn.protocol_error();
                     }
                     fatal = true;
@@ -450,6 +527,13 @@ impl MqttAnalyzer {
         });
         let client_frames = w.decoders.first().map_or(0, Decoder::frames);
         let server_frames = w.decoders.get(1).map_or(0, Decoder::frames);
+        if fatal && resynced {
+            w.wrong_boundary(d);
+            return Keep::Yes;
+        }
+        if let Some(r) = w.resynced.get_mut(d) {
+            *r = resynced;
+        }
         if fatal {
             w.stopped = [true, true];
         } else if let Some(s) = w.deflated.get_mut(d) {

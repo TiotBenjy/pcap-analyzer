@@ -9,7 +9,7 @@
 //! `server_evidence` in `meta.schema.tables_added_after_import` (ADR-013): [`analyzed`] is then
 //! false and the view is shown as not run, not as empty.
 
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -49,6 +49,8 @@ pub fn signal_relation(conn: &Connection) -> Result<&'static str> {
 pub enum ServerRow {
     /// New DHCP message (boxed: much larger than the others).
     Dhcp(Box<DhcpRow>),
+    /// New DHCPv6 message, in `dhcp_messages` too (migration 3901).
+    Dhcpv6(Box<Dhcpv6Row>),
     /// Commutative merging upsert of an NTP response.
     Ntp(NtpRow),
     /// Commutative merging upsert of a KDC reply.
@@ -61,7 +63,7 @@ impl ServerRow {
     /// Table written, key of the writer statistics.
     pub fn kind(&self) -> &'static str {
         match self {
-            Self::Dhcp(_) => "dhcp_messages",
+            Self::Dhcp(_) | Self::Dhcpv6(_) => "dhcp_messages",
             Self::Ntp(_) => "ntp_responses",
             Self::Kerberos(_) => "kerberos_replies",
         }
@@ -70,6 +72,7 @@ impl ServerRow {
     pub(crate) fn insert(&self, conn: &Connection) -> Result<()> {
         match self {
             Self::Dhcp(r) => r.insert(conn),
+            Self::Dhcpv6(r) => r.insert(conn),
             Self::Ntp(r) => r.insert(conn),
             Self::Kerberos(r) => r.insert(conn),
         }
@@ -81,6 +84,12 @@ impl ServerRow {
             Self::Dhcp(d) => {
                 256 + d.hostname.as_ref().map_or(0, String::len)
                     + 16 * (d.routers.len() + d.dns_servers.len())
+            }
+            Self::Dhcpv6(d) => {
+                256 + d.fqdn.as_ref().map_or(0, String::len)
+                    + d.client_duid.as_ref().map_or(0, Vec::len) * 2
+                    + d.server_duid.as_ref().map_or(0, Vec::len) * 2
+                    + 40 * d.dns_servers.len()
             }
             Self::Ntp(n) => n.reference.len(),
             Self::Kerberos(k) => k.realm.as_ref().map_or(0, String::len),
@@ -152,12 +161,77 @@ impl DhcpRow {
     }
 }
 
-/// One NTP server response (folded into `ntp_responses`).
+/// One DHCPv6 message (`dhcp_messages`): `op` 2 for a server message, `yiaddr` the first
+/// leased address, `giaddr` the link address of the outermost relay, `lease_s` the valid
+/// lifetime of the address, `hostname` the client FQDN; DUIDs in hexadecimal and the first
+/// delegated prefix (`2001:db8::/56`) in the columns of migration 3901.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dhcpv6Row {
+    pub ts: i64,
+    pub src_ip: IpAddr,
+    pub dst_ip: IpAddr,
+    pub from_server: bool,
+    pub msg_type: String,
+    pub xid: u32,
+    pub client_mac: Option<[u8; 6]>,
+    pub client_duid: Option<Vec<u8>>,
+    pub server_duid: Option<Vec<u8>>,
+    pub address: Option<Ipv6Addr>,
+    pub valid_s: Option<u32>,
+    pub prefix: Option<(Ipv6Addr, u8)>,
+    pub dns_servers: Vec<Ipv6Addr>,
+    pub fqdn: Option<String>,
+    pub relay_link: Option<Ipv6Addr>,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes
+        .iter()
+        .fold(String::with_capacity(2 * bytes.len()), |mut s, b| {
+            let _ = write!(s, "{b:02x}");
+            s
+        })
+}
+
+impl Dhcpv6Row {
+    fn insert(&self, conn: &Connection) -> Result<()> {
+        let dns: Vec<String> = self.dns_servers.iter().map(Ipv6Addr::to_string).collect();
+        conn.prepare_cached(
+            "INSERT INTO dhcp_messages (ts, src_ip, dst_ip, op, msg_type, xid, client_mac, \
+             yiaddr, giaddr, dns_servers, lease_s, hostname, client_duid, server_duid, prefix) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        )?
+        .execute(params![
+            self.ts,
+            self.src_ip.to_string(),
+            self.dst_ip.to_string(),
+            if self.from_server { 2 } else { 1 },
+            self.msg_type,
+            self.xid,
+            self.client_mac.map(format_mac),
+            self.address.map(|a| a.to_string()),
+            self.relay_link.map(|a| a.to_string()),
+            serde_json::to_string(&dns)?,
+            self.valid_s,
+            self.fqdn,
+            self.client_duid.as_deref().map(hex),
+            self.server_duid.as_deref().map(hex),
+            self.prefix.map(|(p, len)| format!("{p}/{len}")),
+        ])?;
+        Ok(())
+    }
+}
+
+/// One NTP server response or broadcast (folded into `ntp_responses`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NtpRow {
     pub ts: i64,
     pub server_ip: IpAddr,
+    /// The client, or the destination of a broadcast.
     pub client_ip: IpAddr,
+    /// Mode 5 broadcast (`ntp_responses.broadcast`, migration 3901).
+    pub broadcast: bool,
     pub version: u8,
     pub stratum: u8,
     pub reference: String,
@@ -173,8 +247,9 @@ impl NtpRow {
         let n = NTP_NEWER;
         conn.prepare_cached(&format!(
             "INSERT INTO ntp_responses (server_ip, client_ip, responses, version, stratum, \
-             reference, first_ts, last_ts) VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6, ?6) \
+             reference, first_ts, last_ts, broadcast) VALUES (?1, ?2, 1, ?3, ?4, ?5, ?6, ?6, ?7) \
              ON CONFLICT (server_ip, client_ip) DO UPDATE SET \
+             broadcast = max(ntp_responses.broadcast, excluded.broadcast), \
              responses = ntp_responses.responses + 1, \
              version = iif({n}, excluded.version, ntp_responses.version), \
              stratum = iif({n}, excluded.stratum, ntp_responses.stratum), \
@@ -189,6 +264,7 @@ impl NtpRow {
             self.stratum,
             self.reference,
             self.ts,
+            self.broadcast,
         ])?;
         Ok(())
     }
@@ -243,8 +319,8 @@ impl KerberosRow {
 pub const FINALIZER: crate::finalize::Finalizer = crate::finalize::Finalizer {
     id: "servers",
     // 2: materializes the roles (0801). 3: ranks the servers of each role (0802). 4: MQTT and
-    // IBM MQ roles, DHCP signals (2800).
-    version: 4,
+    // IBM MQ roles, DHCP signals (2800). 5: DHCPv6 servers and NTP broadcasts (3901).
+    version: 5,
     // After `dns`: when a host reaches MAX_HOST_NAMES, DNS names are kept first, always.
     after: &["indexes", "dns"],
     fills: &[
@@ -276,7 +352,7 @@ pub fn finalize(conn: &Connection) -> Result<()> {
                      WHERE c.xid = a.xid AND c.client_mac IS a.client_mac AND c.op = 1
                        AND c.hostname IS NOT NULL)) AS name
                  FROM dhcp_messages a
-                 WHERE a.op = 2 AND a.msg_type = 'ack' AND a.yiaddr IS NOT NULL)
+                 WHERE a.op = 2 AND a.msg_type IN ('ack', 'reply') AND a.yiaddr IS NOT NULL)
              SELECT l.ip, h.names, json_group_array(l.name ORDER BY l.name)
              FROM leased l JOIN hosts h ON h.ip = l.ip
              WHERE l.name IS NOT NULL AND length(CAST(l.name AS BLOB)) <= 255

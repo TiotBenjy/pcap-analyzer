@@ -563,3 +563,61 @@ async fn brokers_and_signals_follow_a_partial_range() {
     assert_eq!(json["signals"][0]["kind"], "dhcp_id_mismatch", "{json}");
     assert_eq!(role(&json, "mqtt")["total"], 0, "{json}");
 }
+
+#[tokio::test]
+async fn dhcpv6_servers_and_ntp_broadcasts() {
+    let env = Env::new();
+    let mut sc = Scenario::new();
+    netsift_fixtures::servers::dhcpv6_and_ntp_broadcast(&mut sc);
+    let id = env.import(&sc);
+    let base = format!("/api/v1/sessions/{id}/servers");
+    let (status, json) = env.get(&base).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+
+    let dhcp = role(&json, "dhcp");
+    let router = dhcp["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["endpoint"]["ip"] == "fe80::1")
+        .unwrap_or_else(|| panic!("fe80::1 missing in {json}"));
+    let mut k = kinds(router);
+    k.sort_unstable();
+    assert_eq!(k, ["dhcp_advertise", "dhcp_reply"]);
+    assert_eq!(evidence(router, "dhcp_reply")["example"], "2001:db8:1::60");
+    // The relayed server (its RELAY-REPL), and the relay that sent the reply to the client.
+    let ips: Vec<&str> = dhcp["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["endpoint"]["ip"].as_str().unwrap())
+        .collect();
+    assert!(ips.contains(&"2001:db8:ffff::547"), "{json}");
+
+    let ntp = &role(&json, "ntp")["servers"][0];
+    assert_eq!(ntp["endpoint"]["ip"], "192.168.1.1");
+    let broadcast = evidence(ntp, "ntp_broadcast");
+    assert_eq!(broadcast["count"], 2);
+    assert_eq!(broadcast["clients"], Value::Null);
+    assert_eq!(broadcast["example"], "stratum 3, 203.0.113.123");
+
+    // Same evidence over a time range (tables of the range database).
+    let (first, last) = period(&json, "ntp", "192.168.1.1", "ntp_broadcast");
+    let (reply_first, _) = period(&json, "dhcp", "fe80::1", "dhcp_reply");
+    let (_, ranged) = env
+        .get(&format!("{base}?from_us={reply_first}&to_us={last}"))
+        .await;
+    let router = &role(&ranged, "dhcp")["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["endpoint"]["ip"] == "fe80::1")
+        .cloned()
+        .unwrap_or_else(|| panic!("fe80::1 missing in {ranged}"));
+    assert_eq!(kinds(router), ["dhcp_reply"], "{ranged}");
+    assert_eq!(
+        evidence(&role(&ranged, "ntp")["servers"][0], "ntp_broadcast")["count"],
+        2
+    );
+    assert!(first <= last);
+}

@@ -484,6 +484,38 @@ fn pcapng_simple_and_obsolete_packet_blocks() {
     assert_eq!(s.warnings(), []);
 }
 
+/// Capacity of the buffer a packet keeps alive, from its data on (unique once read).
+fn kept(p: RawPacket) -> usize {
+    p.data.try_into_mut().map_or(usize::MAX, |m| m.capacity())
+}
+
+/// An EPB of a few bytes with a megabyte of options, an SPB truncated by its snaplen from a
+/// large block, a PB at its exact size: the packets never keep a large block alive.
+#[test]
+fn pcapng_packets_do_not_keep_large_blocks_alive() {
+    let e = E::Le;
+    let mut bytes = shb(e);
+    bytes.extend(idb(e, 1, 60, None, None));
+    let mut body = Vec::new();
+    for v in [0, 0, 1, 60, 60] {
+        body.extend(e.u32(v));
+    }
+    body.extend([3u8; 60]);
+    for _ in 0..16 {
+        body.extend(option(e, 1, &vec![0; 65_532]));
+    }
+    body.extend(option(e, 0, &[]));
+    bytes.extend(block(e, 6, &body));
+    bytes.extend(spb(e, 70_000, &vec![4u8; 70_000]));
+    bytes.extend(pb(e, 0, 2, &[5u8; 60]));
+    let packets = read_all(src(bytes).as_mut());
+    let sizes: Vec<(usize, u8)> = packets.iter().map(|p| (p.data.len(), p.data[0])).collect();
+    assert_eq!(sizes, vec![(60, 3), (60, 4), (60, 5)]);
+    let kept: Vec<usize> = packets.into_iter().map(kept).collect();
+    assert_eq!(kept[..2], [60, 60]);
+    assert!(kept[2] <= 120, "{kept:?}");
+}
+
 #[test]
 fn pcapng_spb_at_file_start_is_skipped() {
     let e = E::Le;

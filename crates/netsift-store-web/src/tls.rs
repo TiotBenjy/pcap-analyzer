@@ -155,8 +155,13 @@ pub struct CipherNameRow {
 /// One TLS session with everything decoded from its handshake.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TlsSessionRow {
-    /// Flow id (`flows.id`).
+    /// Session id: the flow id for the first session of a flow, else the frame that started its
+    /// handshake (unique within the session, ADR-022).
     pub id: u64,
+    /// Flow of the session (`flows.id`), `tls_sessions.flow_id` (migration 3900).
+    pub flow_id: u64,
+    /// DTLS over UDP (`tls_sessions.transport` = `udp`), else TLS over TCP.
+    pub dtls: bool,
     pub ts: i64,
     pub client_ip: IpAddr,
     pub client_port: u16,
@@ -203,6 +208,38 @@ macro_rules! json {
 
 netsift_store_core::write_record!(TlsSessionRow, "tls_sessions");
 
+/// `meta` key: handshakes not followed for lack of room (analyzer bounds), summed over shards.
+pub const META_UNFOLLOWED: &str = "tls.sessions_unfollowed";
+
+/// Handshakes a shard did not follow, added to [`META_UNFOLLOWED`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TlsUnfollowedRow(pub u64);
+
+netsift_store_core::write_record!(TlsUnfollowedRow, "tls_unfollowed");
+
+impl TlsUnfollowedRow {
+    fn insert(&self, conn: &Connection) -> Result<()> {
+        conn.prepare_cached(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE \
+             SET value = CAST(CAST(value AS INTEGER) + CAST(excluded.value AS INTEGER) AS TEXT)",
+        )?
+        .execute(params![META_UNFOLLOWED, self.0.to_string()])?;
+        Ok(())
+    }
+
+    /// Handshakes not followed in the session (0 when the key is absent).
+    pub fn read(conn: &Connection) -> Result<u64> {
+        let value: Option<String> = conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                [META_UNFOLLOWED],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(value.and_then(|v| v.parse().ok()).unwrap_or(0))
+    }
+}
+
 impl TlsSessionRow {
     /// Approximate heap footprint (writer batch bounds).
     pub fn approx_size(&self) -> usize {
@@ -246,9 +283,9 @@ impl TlsSessionRow {
                  sni, offered_version, version, cipher_suite, cipher_name, cipher_weak, \
                  alpn_offered, alpn, ja3, ja3_hash, ja4, compression, resumed, outcome, \
                  alert_level, alert_desc, alert_from, cert_status, cert_count, leaf_sha256, \
-                 cert_issues, mq_channel, starttls) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, \
-                 ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, \
-                 ?26, ?27, ?28, ?29) \
+                 cert_issues, mq_channel, starttls, flow_id, transport) VALUES (?1, ?2, ?3, ?4, \
+                 ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, \
+                 ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31) \
                  ON CONFLICT (id) DO NOTHING",
             )?
             .execute(params![
@@ -282,6 +319,8 @@ impl TlsSessionRow {
                 self.cert_issues,
                 self.mq_channel,
                 self.starttls,
+                id_i64(self.flow_id, "tls_sessions.flow_id")?,
+                if self.dtls { "udp" } else { "tcp" },
             ])?;
         if inserted == 0 {
             return Ok(()); // replayed session: everything below is already there
@@ -437,6 +476,10 @@ const CERT_COLUMNS: &str = "c.sha256, c.sha1, c.size, c.stored, c.parsed, c.subj
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TlsSessionEntry {
     pub id: i64,
+    /// Flow of the session (the session id for sessions imported before migration 3900).
+    pub flow_id: i64,
+    /// `tcp` (TLS) or `udp` (DTLS).
+    pub transport: String,
     pub ts: i64,
     pub client_ip: String,
     pub client_port: u16,
@@ -470,7 +513,8 @@ const SESSION_COLUMNS: &str = "s.id, s.ts, s.client_ip, s.client_port, s.server_
     s.server_port, s.sni, s.offered_version, s.version, s.cipher_suite, s.cipher_name, \
     s.cipher_weak, s.alpn_offered, s.alpn, s.ja3, s.ja3_hash, s.ja4, s.compression, s.resumed, \
     s.outcome, s.alert_level, s.alert_desc, s.alert_from, s.cert_status, s.cert_count, \
-    s.leaf_sha256, c.subject_cn, s.cert_issues, s.starttls";
+    s.leaf_sha256, c.subject_cn, s.cert_issues, s.starttls, coalesce(s.flow_id, s.id), \
+    s.transport";
 
 const SESSION_FROM: &str =
     "tls_sessions AS s LEFT JOIN tls_certificates AS c ON c.sha256 = s.leaf_sha256";
@@ -513,6 +557,8 @@ impl TlsSessionEntry {
             leaf_subject_cn: r.get(26)?,
             cert_issues: r.get(27)?,
             starttls: r.get(28)?,
+            flow_id: r.get(29)?,
+            transport: r.get(30)?,
         })
     }
 }

@@ -231,3 +231,41 @@ fn the_host_filter_keeps_the_entries_of_either_side() {
     };
     assert_eq!(fps(&ftp), vec!["a"]);
 }
+
+/// Entries seen at the same time come in the same order whatever the order of their inserts (the
+/// public ids are random), pages included.
+#[test]
+fn ties_on_the_first_time_are_ordered_deterministically() {
+    let token = |fp: &str, field: &str| {
+        let mut r = row(fp, "http", "plaintext", 50, 7);
+        r.kind = "oauth-token".to_owned();
+        r.details = vec![("token_field".to_owned(), field.to_owned())];
+        r
+    };
+    let rows = [
+        token("r", "refresh_token"),
+        token("a", "access_token"),
+        token("i", "id_token"),
+        row("s", "snmp", "plaintext", 50, 3),
+    ];
+    for order in [[0, 1, 2, 3], [3, 2, 1, 0], [2, 0, 3, 1]] {
+        let conn = db();
+        for i in order {
+            rows[i].insert(&conn).unwrap();
+        }
+        let mut fps = Vec::new();
+        let mut request = PageRequest::first(1);
+        loop {
+            let p = page(&conn, &CredentialFilter::default(), &request).unwrap();
+            fps.extend(p.items.iter().map(|e| fp_of(&conn, &e.id)));
+            match p.next_cursor {
+                Some(c) => request.cursor = Some(c),
+                None => break,
+            }
+        }
+        assert_eq!(fps, ["s", "a", "i", "r"]);
+        let all = export(&conn, &CredentialFilter::default(), &[]).unwrap();
+        let exported: Vec<String> = all.iter().map(|e| fp_of(&conn, &e.entry.id)).collect();
+        assert_eq!(exported, fps);
+    }
+}

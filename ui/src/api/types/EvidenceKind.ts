@@ -3,4 +3,4 @@
 /**
  * What was observed.
  */
-export type EvidenceKind = "dns_response" | "open_port" | "dns_srv" | "dhcp_offer" | "dhcp_ack" | "dhcp_nak" | "ntp_response" | "kdc_as_rep" | "kdc_tgs_rep" | "kdc_error" | "smb_session" | "browser_server" | "browser_dc" | "http_response" | "mqtt_connection" | "mq_connection";
+export type EvidenceKind = "dns_response" | "open_port" | "dns_srv" | "dhcp_offer" | "dhcp_ack" | "dhcp_nak" | "dhcp_advertise" | "dhcp_reply" | "ntp_response" | "ntp_broadcast" | "kdc_as_rep" | "kdc_tgs_rep" | "kdc_error" | "smb_session" | "browser_server" | "browser_dc" | "http_response" | "mqtt_connection" | "mq_connection";

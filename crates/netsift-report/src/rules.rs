@@ -312,6 +312,9 @@ fn cleartext_remote_access(conn: &Connection, w: Window) -> Result<(u64, Vec<Evi
 // ---------------------------------------------------------------------------------------------
 // TLS
 
+/// Sessions of an obsolete version (`tls_sessions`): below TLS 1.2, or DTLS 1.0 (`0xfeff`).
+pub const OBSOLETE_TLS: &str = "version IS NOT NULL AND (version < 771 OR version = 65279)";
+
 /// Label of a TLS protocol version number.
 pub fn tls_version(v: i64) -> String {
     match v {
@@ -321,6 +324,9 @@ pub fn tls_version(v: i64) -> String {
         0x0301 => "TLS 1.0".to_owned(),
         0x0300 => "SSL 3.0".to_owned(),
         0x0002 => "SSL 2.0".to_owned(),
+        0xfefc => "DTLS 1.3".to_owned(),
+        0xfefd => "DTLS 1.2".to_owned(),
+        0xfeff => "DTLS 1.0".to_owned(),
         other => format!("0x{other:04x}"),
     }
 }
@@ -358,8 +364,9 @@ fn tls_rule(
     let ev = evidence(
         conn,
         &format!(
-            "SELECT id, ts, client_ip, client_port, server_ip, server_port, sni, version, \
-             cipher_name, cipher_weak, cert_issues FROM tls_sessions WHERE {filter} ORDER BY ts, id"
+            "SELECT coalesce(flow_id, id), ts, client_ip, client_port, server_ip, server_port, sni, \
+             version, cipher_name, cipher_weak, cert_issues FROM tls_sessions WHERE {filter} \
+             ORDER BY ts, id"
         ),
         w,
         |r| {
@@ -376,9 +383,9 @@ fn tls_rule(
     Ok((total, ev))
 }
 
-/// Negotiated version below TLS 1.2 (TLS 1.0, 1.1, SSL 3.0, SSL 2.0).
+/// Negotiated version below TLS 1.2 (TLS 1.0, 1.1, SSL 3.0, SSL 2.0) or DTLS 1.0 (RFC 8996).
 fn obsolete_tls(conn: &Connection, w: Window) -> Result<(u64, Vec<Evidence>)> {
-    tls_rule(conn, w, "version IS NOT NULL AND version < 771", |r| {
+    tls_rule(conn, w, OBSOLETE_TLS, |r| {
         Ok(fact(
             FactKey::Version,
             r.get::<_, Option<i64>>(7)?.map(tls_version),

@@ -828,6 +828,21 @@ impl Conn {
         self.row.gaps = self.row.gaps.saturating_add(1);
     }
 
+    /// Direction `dir` starts again after bytes lost in its transport (WebSocket resynchronized
+    /// on a frame boundary, already counted by [`Self::transport_gap`]): the packet in progress
+    /// is dropped and packets are resynchronized from the next bytes.
+    pub(crate) fn restart(&mut self, dir: Dir, shared: &mut Shared) {
+        let Some(framer) = self.framers.get_mut(dir.index()) else {
+            return;
+        };
+        if framer.state == FramerState::Dead {
+            return;
+        }
+        let mut budget = std::mem::take(&mut shared.buffer_budget);
+        framer.gap(u64::MAX, &mut budget, &mut |_| true);
+        shared.buffer_budget = budget;
+    }
+
     /// Bytes of direction `dir`, in order; `gap`: bytes lost just before.
     pub(crate) fn feed(
         &mut self,

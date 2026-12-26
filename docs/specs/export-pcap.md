@@ -26,7 +26,7 @@ de l'import (chunks fusionnés, doublons écartés).
 |---|---|---|
 | Session | tous | tous les chunks lus par l'import (`ok`, `truncated`) |
 | Plage `[from, to]` | `from <= ts <= to`, bornes incluses | ceux dont `[first_ts, last_ts]` coupe la plage |
-| Flux | les deux sens du 5-tuple, entre premier et dernier horodatage du flux (sans borne basse si la session est lue hors ordre) | ceux qui coupent `[first_ts - 30 s, last_ts]` (`[-inf, last_ts]` hors ordre) |
+| Flux | les deux sens du 5-tuple, entre premier et dernier horodatage du flux (sans borne basse si la session est lue hors ordre), et les erreurs ICMP qui le concernent jusqu'à 5 s après | ceux qui coupent `[first_ts - 30 s, last_ts + 5 s]` (`[-inf, last_ts + 5 s]` hors ordre) |
 
 - Ordre et doublons : lecteur `ChunkSetSource` de l'import (fusion k-voies par horodatage, égalités
   départagées par chunk puis position), chunks doublons et ignorés jamais lus. La lecture s'arrête
@@ -47,13 +47,33 @@ de l'import (chunks fusionnés, doublons écartés).
   paquet entier ; les fragments suivants du même datagramme (source, destination, identification)
   sont inclus si le premier l'a été. La table de flux datant un datagramme réassemblé par son dernier
   fragment, les fragments sont acceptés jusqu'à 30 s (délai de défragmentation) avant le début du
-  flux.
-- Limites connues (flux) : un fragment arrivé avant son premier fragment n'est pas inclus ; les
-  erreurs ICMP qui concernent le flux appartiennent à un flux ICMP ; deux flux successifs de même
-  5-tuple dont les fenêtres se recouvrent (port réutilisé aussitôt, horodatages identiques) ne se
-  distinguent pas : exporter l'un donne les paquets des deux.
-- Snaplen d'un IDB : celui du chunk pour les paquets de sa première interface (seul snaplen que
-  l'import enregistre), 0 (inconnu) sinon. Horodatage négatif écrit 0.
+  flux. Un fragment entre les deux hôtes du flux arrivé avant son premier fragment (P7.8) est retenu,
+  avec les paquets du flux lus après lui, jusqu'à ce premier fragment : inclus à sa place dans l'ordre
+  de lecture s'il est du flux, écarté sinon ; retenu 30 s au plus, 4 096 fragments et 16 Mio à la fois
+  au plus (au-delà, un tel fragment n'est pas inclus). La file d'attente entière (fragments retenus et
+  paquets lus derrière eux) est bornée à 16 Mio : au-delà, les datagrammes retenus les plus anciens sont
+  écartés jusqu'à ce que ce qui a été lu depuis le plus ancien encore retenu tienne dans la borne, et les
+  paquets qui les suivent sont écrits. Après chaque paquet lu, une fois écrit ce qui peut l'être, la file
+  tient donc dans 16 Mio, et dans 16 Mio plus ce paquet avant. Régler un datagramme (gardé ou écarté) ne
+  parcourt pas la file : ses fragments sont gardés ou écartés en arrivant en tête. Ces bornes comptent les données des paquets (plus 64 octets par paquet
+  pour la file) ; le lecteur pcapng copie les données d'un paquet hors d'un bloc nettement plus grand
+  qu'elles (options longues), si bien qu'un paquet ne garde jamais plus du double de ses données, et
+  4 Kio au plus en sus, en mémoire.
+- Erreurs ICMP (P7.8) : une erreur `ICMPv4` (destination injoignable, source quench, redirection, délai
+  dépassé, problème de paramètre) ou `ICMPv6` (types 1 à 4) dont le datagramme cité a le protocole et
+  les extrémités du flux, dans un sens ou l'autre, est incluse jusqu'à 5 s après le dernier paquet du
+  flux (un « port injoignable » répond au dernier datagramme). La table de flux la compte dans un flux
+  ICMP : elle figure dans l'export des deux.
+- Limites connues (flux) : deux flux successifs de même 5-tuple dont les fenêtres se recouvrent (port
+  réutilisé aussitôt, horodatages identiques) ne se distinguent pas : exporter l'un donne les paquets
+  des deux. Il faudrait l'index de trame de chaque paquet lu, que l'export ne peut pas recalculer quand
+  il saute les chunks hors fenêtre (la fusion de l'import numérote les paquets de tous les chunks) ;
+  piste : enregistrer à l'import le premier index de trame de chaque chunk et, pour un flux, relire
+  depuis un chunk dont tous les précédents finissent avant lui. Un fichier unique est relu depuis son
+  début jusqu'à la fenêtre (pas d'index de positions : un fichier compressé ne se parcourt pas en
+  arrière, et un index par fichier demanderait une table et un lecteur qui reprend à une position).
+- Snaplen d'un IDB : celui de l'interface de chaque paquet (en-tête pcap, ou IDB de son interface pcapng,
+  P7.8), 0 (inconnu) si le paquet dépasse ce snaplen (source mal formée). Horodatage négatif écrit 0.
 
 ### Contrôle des sources
 
@@ -114,7 +134,8 @@ lecture, avant de publier le fichier. Aucun fichier partiel ne reste.
   k-voies) avec un doublon (`crates/netsift-engine/tests/export.rs`).
 - Fichier aux horodatages non monotones : export de flux (autant de paquets que `packets_total`)
   et de plage sans perte ; erreur de lecture comptée.
-- Flux : les deux sens, aucun paquet d'un autre flux des mêmes hôtes, fragments inclus ; plage aux
+- Flux : les deux sens, aucun paquet d'un autre flux des mêmes hôtes, fragments inclus, y compris
+  arrivés avant leur premier fragment, erreurs ICMP du flux incluses ; snaplen de chaque interface ; plage aux
   bornes incluses ; linktypes mixtes dans un fichier valide ; chunk absent ou modifié refusé sans
   fichier restant, y compris modifié pendant l'export ; annulation sans fichier restant.
 - Routes : statuts, nom non contrôlable par le client, téléchargement en pièce jointe.

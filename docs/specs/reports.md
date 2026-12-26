@@ -72,7 +72,7 @@ quand aucune de ses tables n'a été analysée (`cleartext-remote-access` lit Te
 | `cleartext-credentials` | élevée | identifiant `plaintext` | flux, client, serveur, protocole, utilisateur |
 | `crackable-hashes` | moyenne | identifiant `recoverable` (NTLM...) | flux, utilisateur, type |
 | `cleartext-remote-access` | moyenne | session Telnet, FTP jamais passée en TLS, ou connexion IBM MQ lue en clair (hors TLS, quelle que soit son issue) | flux, protocole, utilisateur, résultat, canal (IBM MQ) |
-| `obsolete-tls` | moyenne | version négociée < TLS 1.2 | flux, nom du serveur, version |
+| `obsolete-tls` | moyenne | version négociée < TLS 1.2, ou DTLS 1.0 | flux, nom du serveur, version |
 | `weak-cipher` | moyenne | suite négociée marquée faible | flux, suite |
 | `certificate-issues` | faible | certificat expiré, pas encore valide, auto-signé ou clé courte | flux, problèmes |
 | `port-scan` | élevée | source d'au moins 25 tentatives TCP échouées vers des couples hôte-port distincts ; tentative échouée : flux TCP resté `syn_sent` ou `reset`, au plus 3 paquets de la source et 1 de la cible (SYN sans réponse, refusé, ou sonde semi-ouverte), sans données | premier flux, tentatives, hôtes, ports |

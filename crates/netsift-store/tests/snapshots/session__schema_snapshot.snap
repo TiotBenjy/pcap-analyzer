@@ -223,7 +223,7 @@ CREATE TABLE dhcp_messages (
     hostname     TEXT,                                    -- option 12
     -- The DHCP server: its identifier when announced, else the sender.
     server_ip    TEXT GENERATED ALWAYS AS (coalesce(server_id, src_ip)) VIRTUAL
-);
+, client_duid TEXT, server_duid TEXT, prefix TEXT);
 
 -- index dhcp_messages_server
 CREATE INDEX dhcp_messages_server ON dhcp_messages (op, msg_type, server_ip, ts);
@@ -1570,7 +1570,7 @@ CREATE TABLE ntp_responses (
     stratum   INTEGER NOT NULL,
     reference TEXT NOT NULL DEFAULT '',
     first_ts  INTEGER NOT NULL,
-    last_ts   INTEGER NOT NULL,
+    last_ts   INTEGER NOT NULL, broadcast INTEGER NOT NULL DEFAULT 0 CHECK (broadcast IN (0, 1)),
     PRIMARY KEY (server_ip, client_ip)
 ) WITHOUT ROWID;
 
@@ -1743,20 +1743,28 @@ LEFT JOIN (
 WHERE o.port IN (53, 67, 88, 123, 139, 389, 445, 636, 3268, 3269)
    OR (o.port IN (1414, 1883, 8883) AND o.transport = 6)
 UNION ALL
--- DHCP: OFFER, ACK and NAK sent; the example is the address of the latest one. A relayed reply
--- seen on both legs (server -> relay, then relay -> client, sent from giaddr) counts once: the
--- relay leg is dropped when the server leg of the same transaction was captured.
+-- DHCP: OFFER, ACK and NAK sent, DHCPv6 ADVERTISE and REPLY (3901); the example is the address of
+-- the latest one. A relayed reply seen on both legs (server -> relay, then relay -> client, sent
+-- from giaddr) counts once: the relay leg is dropped when the server leg of the same transaction
+-- was captured.
 SELECT 'dhcp', d.server_ip, 'dhcp_' || d.msg_type, count(*), count(DISTINCT d.client_mac),
        min(d.ts), max(d.ts),
        (SELECT x.yiaddr FROM dhcp_messages x
         WHERE x.op = 2 AND x.msg_type = d.msg_type AND x.server_ip = d.server_ip
         ORDER BY x.ts DESC, x.yiaddr DESC LIMIT 1)
 FROM dhcp_messages d
-WHERE d.op = 2 AND d.msg_type IN ('offer', 'ack', 'nak')
+WHERE d.op = 2 AND d.msg_type IN ('offer', 'ack', 'nak', 'advertise', 'reply')
   AND NOT (d.src_ip IS d.giaddr AND EXISTS (
       SELECT 1 FROM dhcp_messages s
       WHERE s.xid = d.xid AND s.client_mac IS d.client_mac AND s.op = 2
         AND s.msg_type = d.msg_type AND s.src_ip IS NOT d.giaddr))
+  -- DHCPv6: the relay leg (relay -> client, no relay link) of a reply whose relayed leg (server ->
+  -- relay, in a RELAY-REPL) was captured.
+  AND NOT (d.giaddr IS NULL AND d.client_duid IS NOT NULL AND EXISTS (
+      SELECT 1 FROM dhcp_messages s
+      WHERE s.xid = d.xid AND s.client_mac IS d.client_mac AND s.op = 2
+        AND s.msg_type = d.msg_type AND s.client_duid = d.client_duid
+        AND s.giaddr IS NOT NULL))
 GROUP BY d.server_ip, d.msg_type
 UNION ALL
 -- LDAP and Kerberos located by DNS SRV records (target name learned by a host).
@@ -1765,14 +1773,16 @@ SELECT CASE WHEN s.owner LIKE '\_kerberos.%' ESCAPE '\' THEN 'kerberos' ELSE 'ld
 FROM srv s JOIN named n ON n.name = s.target
 GROUP BY 1, n.ip
 UNION ALL
--- NTP: server responses; the example is the reference of the latest one.
-SELECT 'ntp', t.server_ip, 'ntp_response', sum(t.responses), count(*), min(t.first_ts),
+-- NTP: server responses (mode 4), and broadcasts (mode 5, 3901: no client counted); the example is
+-- the reference of the latest one.
+SELECT 'ntp', t.server_ip, CASE t.broadcast WHEN 1 THEN 'ntp_broadcast' ELSE 'ntp_response' END,
+       sum(t.responses), CASE t.broadcast WHEN 1 THEN NULL ELSE count(*) END, min(t.first_ts),
        max(t.last_ts),
        (SELECT 'stratum ' || x.stratum || coalesce(nullif(', ' || x.reference, ', '), '')
-        FROM ntp_responses x WHERE x.server_ip = t.server_ip
+        FROM ntp_responses x WHERE x.server_ip = t.server_ip AND x.broadcast = t.broadcast
         ORDER BY x.last_ts DESC, x.stratum DESC, x.reference DESC LIMIT 1)
 FROM ntp_responses t
-GROUP BY t.server_ip
+GROUP BY t.server_ip, t.broadcast
 UNION ALL
 -- Kerberos: KDC replies; the example is the realm of the latest one.
 SELECT 'kerberos', k.server_ip, 'kdc_' || k.kind, sum(k.replies), count(*), min(k.first_ts),
@@ -1881,7 +1891,7 @@ WHERE port IN (53, 67, 88, 123, 139, 389, 445, 636, 3268, 3269)
    OR (port IN (1414, 1883, 8883) AND transport = 6)
 UNION
 SELECT 'dhcp', server_ip FROM dhcp_messages
-WHERE op = 2 AND msg_type IN ('offer', 'ack', 'nak')
+WHERE op = 2 AND msg_type IN ('offer', 'ack', 'nak', 'advertise', 'reply')
 UNION
 SELECT CASE WHEN s.owner LIKE '\_kerberos.%' ESCAPE '\' THEN 'kerberos' ELSE 'ldap' END, n.ip
 FROM srv s JOIN named n ON n.name = s.target
@@ -1978,10 +1988,11 @@ CREATE TABLE sip_bucket_statuses (
     status   INTEGER NOT NULL,
     reason   TEXT,
     messages INTEGER NOT NULL
-);
+, reason_ts INTEGER);
 
 -- index sip_bucket_statuses_bucket
-CREATE INDEX sip_bucket_statuses_bucket ON sip_bucket_statuses (width, bucket, status, reason, messages);
+CREATE INDEX sip_bucket_statuses_bucket
+    ON sip_bucket_statuses (width, bucket, status, reason, messages, reason_ts);
 
 -- table sip_dialogs
 CREATE TABLE sip_dialogs (
@@ -2224,7 +2235,7 @@ CREATE TABLE ssdp_devices (
 );
 
 -- index ssdp_devices_count
-CREATE INDEX ssdp_devices_count ON ssdp_devices (message_count);
+CREATE INDEX ssdp_devices_count ON ssdp_devices (message_count, (uuid || ' ' || ip));
 
 -- index ssdp_devices_span
 CREATE INDEX ssdp_devices_span ON ssdp_devices (first_ts, last_ts);
@@ -2450,7 +2461,8 @@ CREATE TABLE tls_sessions (
     cert_count      INTEGER NOT NULL DEFAULT 0,
     leaf_sha256     TEXT,                           -- tls_certificates.sha256 of the leaf
     cert_issues     INTEGER NOT NULL DEFAULT 0      -- bit set over the chain, see netsift-store tls.rs
-, mq_channel TEXT, starttls TEXT CHECK (starttls IN ('ftp', 'imap', 'pop3', 'smtp')));
+, mq_channel TEXT, starttls TEXT CHECK (starttls IN ('ftp', 'imap', 'pop3', 'smtp')), flow_id INTEGER, transport TEXT NOT NULL DEFAULT 'tcp'
+    CHECK (transport IN ('tcp', 'udp')));
 
 -- index tls_sessions_cert_issues
 CREATE INDEX tls_sessions_cert_issues ON tls_sessions (ts, id) WHERE cert_issues != 0;

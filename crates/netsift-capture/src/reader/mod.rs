@@ -338,7 +338,8 @@ impl Input {
     /// Reads up to `len` bytes into a new buffer; shorter only at end of file.
     ///
     /// The initial allocation is capped: the buffer grows with the data actually present, so a
-    /// lying length on a short file never triggers a large allocation.
+    /// lying length on a short file never triggers a large allocation. The spare capacity left
+    /// by that growth is given back, so that a packet made of the buffer costs its length.
     fn read_vec(&mut self, len: usize) -> Result<Vec<u8>, CaptureError> {
         let mut buf = Vec::with_capacity(len.min(INITIAL_ALLOC_CAP));
         let limit = u64::try_from(len).unwrap_or(u64::MAX);
@@ -355,6 +356,7 @@ impl Input {
             }
         }
         self.advance(buf.len());
+        buf.shrink_to_fit();
         Ok(buf)
     }
 

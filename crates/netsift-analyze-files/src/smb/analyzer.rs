@@ -505,6 +505,8 @@ struct FlowState {
     account: Option<String>,
     workstation: Option<String>,
     ntlm_phase: Option<NtlmPhase>,
+    /// SMB1 dialects offered by the client's `NEGOTIATE` (the response names one by index).
+    smb1_dialects: Vec<String>,
     /// Server challenges awaiting their response, keyed by SMB2 `SessionId` (0 for SMB1).
     pending: HashMap<u64, [u8; 8]>,
     /// SMB3 encrypted messages.
@@ -537,6 +539,7 @@ impl SmbFlow {
                 account: None,
                 workstation: None,
                 ntlm_phase: None,
+                smb1_dialects: Vec::new(),
                 pending: HashMap::new(),
                 encrypted: 0,
                 files: Files::default(),
@@ -733,13 +736,22 @@ fn handle_event(
         SmbEvent::Magic(proto) => {
             flow.protocol.get_or_insert(proto);
         }
+        SmbEvent::Smb1Dialects(dialects) => {
+            flow.protocol.get_or_insert(SmbProtocol::Smb1);
+            flow.smb1_dialects = dialects;
+        }
         SmbEvent::Negotiate {
             protocol,
             dialect,
             signing,
             server_guid,
+            dialect_index,
         } => {
             flow.protocol = Some(protocol);
+            let dialect = dialect.or_else(|| {
+                let i = usize::from(dialect_index?);
+                flow.smb1_dialects.get(i).cloned()
+            });
             if dialect.is_some() {
                 flow.dialect = dialect;
             }

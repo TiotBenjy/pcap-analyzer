@@ -130,6 +130,66 @@ impl DirParser {
         }
     }
 
+    /// The parser of a client whose session completed: only the record boundaries are kept
+    /// (see [`DirParser::watch`]).
+    #[must_use]
+    pub fn into_watch(self) -> Self {
+        let mut buf = self.buf;
+        buf.shrink_to(HEADER);
+        Self {
+            buf,
+            skip: self.skip,
+            broken: self.broken,
+            ..Self::default()
+        }
+    }
+
+    /// Follows the records of a client whose session completed, without buffering any body:
+    /// returns the offset in `data` of a handshake record that starts a new plaintext
+    /// `ClientHello` (type 1, a plausible length and a TLS legacy version in its first six
+    /// bytes, all in `data`). An encrypted record (renegotiation, TLS 1.3 post-handshake
+    /// messages) matches that prefix with a probability of about 2^-30.
+    pub fn watch(&mut self, data: &[u8]) -> Option<usize> {
+        let mut pos = 0usize;
+        while pos < data.len() && !self.broken {
+            if self.skip > 0 {
+                let n = self.skip.min(data.len() - pos);
+                self.skip -= n;
+                pos += n;
+                continue;
+            }
+            let start = pos;
+            let whole_header = self.buf.is_empty();
+            let n = (HEADER - self.buf.len()).min(data.len() - pos);
+            self.buf.extend_from_slice(data.get(pos..pos + n)?);
+            pos += n;
+            let &[kind, major, minor, hi, lo] = self.buf.first_chunk::<HEADER>()?;
+            self.buf.clear();
+            let len = usize::from(u16::from_be_bytes([hi, lo]));
+            if !(CHANGE_CIPHER_SPEC..=HEARTBEAT).contains(&kind)
+                || major != 3
+                || minor > 4
+                || len > MAX_RECORD_BODY
+            {
+                self.abandon();
+                return None;
+            }
+            if kind == HANDSHAKE
+                && whole_header
+                && let Some(&[1, a, b, c, 3, v]) =
+                    data.get(pos..).and_then(|d| d.first_chunk::<6>())
+            {
+                let msg_len = u32::from_be_bytes([0, a, b, c]);
+                if v <= 4 && (38..=0x00ff_ffff).contains(&msg_len) {
+                    // The record is consumed by the new session's parser, from its header.
+                    return Some(start);
+                }
+            }
+            self.skip = len;
+        }
+        None
+    }
+
     fn record(&mut self, kind: u8, body: &[u8], max_message: usize, events: &mut Vec<Event>) {
         match kind {
             CHANGE_CIPHER_SPEC => {

@@ -604,6 +604,7 @@ mod tests {
                 offset,
                 linktype: self.script.linktype,
                 orig_len: 4,
+                snaplen: 0,
                 data: Bytes::from_static(b"data"),
             }))
         }

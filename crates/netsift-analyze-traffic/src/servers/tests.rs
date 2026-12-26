@@ -58,10 +58,34 @@ fn render(records: &[ServerRecord]) -> String {
                 d.lease_s,
                 d.hostname
             ),
+            ServerRecord::Dhcpv6(d) => writeln!(
+                out,
+                "dhcpv6 {} -> {} server={} type={} xid={:06x} mac={:?} address={:?} valid={:?} \
+                 prefix={:?} dns={:?} fqdn={:?} relay={:?} client_duid={} server_duid={}",
+                d.src_ip,
+                d.dst_ip,
+                d.from_server,
+                d.message_type,
+                d.xid,
+                d.client_mac,
+                d.address,
+                d.valid_s,
+                d.prefix,
+                d.dns_servers,
+                d.fqdn,
+                d.relay_link,
+                d.client_duid.as_ref().map_or(0, Vec::len),
+                d.server_duid.as_ref().map_or(0, Vec::len),
+            ),
             ServerRecord::Ntp(n) => writeln!(
                 out,
-                "ntp {} -> {} v{} stratum={} ref={:?}",
-                n.server, n.client, n.version, n.stratum, n.reference
+                "ntp {} -> {} v{} stratum={} ref={:?}{}",
+                n.server,
+                n.client,
+                n.version,
+                n.stratum,
+                n.reference,
+                if n.broadcast { " broadcast" } else { "" }
             ),
             ServerRecord::Kerberos(k) => writeln!(
                 out,
@@ -227,4 +251,19 @@ fn udp_noise_on_server_ports_is_ignored() {
     // Client-mode NTP from port 123 (symmetric clients) is not a server response.
     sc.udp(a, b, 123, 123, &netsift_fixtures::proto::ntp::request(1));
     assert_eq!(run(&sc), Vec::new());
+}
+
+#[test]
+fn dhcpv6_and_ntp_broadcast_records() {
+    let mut sc = Scenario::new();
+    netsift_fixtures::servers::dhcpv6_and_ntp_broadcast(&mut sc);
+    // A mode 5 packet to a unicast address is not a broadcast: ignored.
+    sc.udp(
+        hosts::router(),
+        hosts::workstation(),
+        123,
+        123,
+        &netsift_fixtures::proto::ntp::broadcast(3, [0; 4], 1),
+    );
+    insta::assert_snapshot!(render(&run(&sc)));
 }

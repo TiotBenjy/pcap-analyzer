@@ -722,6 +722,7 @@ mod tests {
                     offset: 0,
                     linktype: 1,
                     orig_len: 10,
+                    snaplen: 0,
                     data: vec![0u8; 10].into(),
                 },
             });

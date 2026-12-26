@@ -91,6 +91,8 @@ describe('HTTP and TLS colors', () => {
   it('gives each TLS version its own color, TLS 1.3 the TLS hue', () => {
     const versions = [0x0304, 0x0303, 0x0302, 0x0301, 0x0300].map(tlsVersionColor);
     expect(new Set(versions).size).toBe(5);
+    const all = [0x0304, 0x0303, 0x0302, 0x0301, 0x0300, 0xfefc, 0xfefd].map(tlsVersionColor);
+    expect(new Set(all).size).toBe(7);
     expect(tlsVersionColor(0x0304)).toBe(colorFor('tls'));
     expect(tlsVersionColor(null)).toBe(OTHER_COLOR);
     expect(HTTP_METHOD_COLORS['GET']).toBe(colorFor('http'));

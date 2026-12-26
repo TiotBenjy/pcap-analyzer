@@ -250,8 +250,14 @@ texte nettoyé). Indice déclaratif, comme les user-agents SIP.
   ne vont plus au moteur dès son premier message compressé (RSV1, non décompressé), ses trames de contrôle
   (dont `close`) restent lues. Ce qui précède (souvent CONNECT et CONNACK, non compressés) est décodé.
 - Trame invalide : les deux sens s'arrêtent (`protocol_errors` + 1), la connexion garde ce qu'elle avait. Trou
-  de réassemblage dans les trames : le sens s'arrête (`gaps` + 1), le découpage WebSocket ne se resynchronise
-  pas.
+  de réassemblage dans les trames (`gaps` + 1, P7.8) : le sens cherche une frontière de trame dans ses 64 segments
+  suivants, le premier décalage à partir duquel le segment est fait de trames valides entières qui commencent un
+  message et finissent le dernier (`websocket::resync_offset` : masquage du sens, opcode connu, bits réservés,
+  longueur sous sa forme la plus courte, contrôle court et entier ; travail borné à 4 en-têtes par octet plus
+  65 536). Un nouveau décodeur repart de là et le moteur MQTT resynchronise ses paquets sur cette charge ; une
+  trame invalide avant le premier message binaire complet signale une fausse frontière : la recherche reprend,
+  sans compter d'erreur de protocole. Sans frontière dans les 64 segments, le sens s'arrête. Un segment coupé
+  au milieu d'une trame n'est pas une frontière.
 - Bornes : têtes et charges en attente de décision imputées au budget de sonde (32 Mio partagés ; têtes
   coupées entre segments et octets du client avant la réponse : un quart au plus) ; plus de 64 Kio du client
   avant la réponse, ou 16 trames du serveur sans CONNECT du client (détection sans sous-protocole) : connexion
@@ -259,7 +265,11 @@ texte nettoyé). Indice déclaratif, comme les user-agents SIP.
   connexion suivie prend, en plus de sa part fixe, l'état WebSocket (environ 4,5 Kio : décodeurs et tampon de
   démasquage) ; au-delà, ou à la borne de connexions, elle est comptée non suivie.
 - Limites : le premier segment du client doit contenir `GET ` en entier ; WebSocket sur HTTP/2 (RFC 8441) et
-  `wss` non reconnus.
+  `wss` non suivis. HTTP/2 en clair avec connaissance préalable (`h2c`) est reconnu par contenu hors des ports
+  connus (préface du client, `SETTINGS` des deux côtés, P7.8) et étiqueté `http` dans les flux et les ports, mais
+  ses trames ne sont pas décodées : l'ouverture d'un WebSocket y passe par un `CONNECT` étendu dont le
+  pseudo-en-tête `:protocol` est compressé en HPACK, hors périmètre. `wss` reste indiscernable d'un autre TLS
+  sans déchiffrement (exclu) : ni ALPN ni port IANA propres (8084 n'est qu'un usage de certains brokers).
 
 ### MQTT sur TLS (P5.15b)
 

@@ -10,11 +10,11 @@ monter de version ensuite délibérément, en revérifiant `./x.sh check`.
 |---|---|---|
 | Rust | 1.99.1 | `rust-toolchain.toml` + `docker/Dockerfile` |
 | Node | 22.14.0 | npm **fourni** 10.9.x conservé (ne pas faire `npm i -g npm@latest` : npm 12 exige Node ≥ 22.22.2) |
-| Playwright | 1.65.0 | navigateur Chromium installé dans l'image |
+| Playwright | 1.66.1 | navigateur Chromium installé dans l'image |
 | cargo-nextest | 0.9.151 | via cargo-binstall |
 | sccache | 0.19.0 | |
 | cargo-deny | 0.20.2 | |
-| tauri-cli | 2.12.4 | |
+| tauri-cli | 2.13.1 | même version mineure que la crate `tauri` et `@tauri-apps/api` (vérifié par Tauri au build) |
 | cargo-xwin | dernière (best-effort) | build Windows local expérimental uniquement |
 
 ## Publication des versions (P4.6, relevé le 2026-11-08)
@@ -41,47 +41,47 @@ release : un binaire publié ne dépend jamais d'un cache. Les bundles sont cons
 ## UI — combinaison validée (install + tsc --noEmit + vite build OK)
 
 ```
-react            19.2.0
-react-dom        19.2.0
+react            19.3.1
+react-dom        19.3.1
 vite              7.3.8         # 2026-12-19 : GHSA-p4f5-76q4-ffq7 (RCE du serveur de dev exposé) ; reste en 7.x
-@vitejs/plugin-react 5.1.0
+@vitejs/plugin-react 5.2.0
 typescript        5.9.3
-tailwindcss       4.1.16        # Tailwind 4 : config via @tailwindcss/vite + @theme dans le CSS
-@tailwindcss/vite 4.1.16
+tailwindcss       4.3.5         # Tailwind 4 : config via @tailwindcss/vite + @theme dans le CSS
+@tailwindcss/vite 4.3.5
 echarts           6.1.0         # import modulaire + SVGRenderer ; 6.1.0 : XSS GHSA-fgmj-fm8m-jvvx
                                 # (zrender 6.1.0) ; patch Vite frozenPrototype toujours requis
-sigma             3.0.2
+sigma             3.0.3
 graphology        0.26.0
-@tanstack/react-query   5.90.5
+@tanstack/react-query   5.108.10
 @tanstack/react-table   8.21.3
-@tanstack/react-virtual 3.13.12
+@tanstack/react-virtual 3.15.4
 lucide-react      0.544.0
-@types/react      19.2.0
-@types/react-dom  19.2.0
+@types/react      19.3.4
+@types/react-dom  19.3.0
 ```
 
 Ajoutées en P0.3 (shell UI), épinglées exactement (`ui/.npmrc` : `save-exact=true`) et validées
 par `./x.sh check` (lint + typecheck strict + tests) et `vite build` :
 
 ```
-@tanstack/react-router       1.170.46   # routes code-based, historique hash (Vite, statique, Tauri)
-i18next                      27.0.1
-react-i18next                18.0.0
-@fontsource-variable/inter   5.3.0
-@fontsource/jetbrains-mono   5.3.0
-vitest                       5.1.0      # pairs : vite ^6.4 || ^7 || ^8
+@tanstack/react-router       1.172.1    # routes code-based, historique hash (Vite, statique, Tauri)
+i18next                      27.2.17
+react-i18next                18.0.5
+@fontsource-variable/inter   5.3.2
+@fontsource/jetbrains-mono   5.3.1
+vitest                       5.1.2      # pairs : vite ^6.4 || ^7 || ^8
 jsdom                        29.1.1
 @testing-library/react       16.3.3
-@testing-library/user-event  14.6.8
+@testing-library/user-event  14.6.15
 @testing-library/jest-dom    7.0.1
-@playwright/test             1.65.0     # = PLAYWRIGHT_VERSION du Dockerfile
+@playwright/test             1.66.1     # = PLAYWRIGHT_VERSION du Dockerfile
 eslint                       10.17.0    # config plate (eslint/config defineConfig)
 @eslint/js                   10.0.1
-typescript-eslint            8.76.0     # strict + stylistic, sans type-checking (rapide)
+typescript-eslint            8.77.0     # strict + stylistic, sans type-checking (rapide)
 eslint-plugin-react-hooks    7.1.1      # configs.flat['recommended-latest']
-eslint-plugin-react-refresh  0.5.7
-globals                      17.14.0
-@types/node                  22.20.5    # aligné sur Node 22
+eslint-plugin-react-refresh  0.5.8
+globals                      17.15.1
+@types/node                  22.20.8    # aligné sur Node 22
 ```
 
 Plus d'`overrides` dans `ui/package.json` : celui de `minimatch` (11.0.10, avis GHSA jusqu'à 11.0.7) a été
@@ -110,3 +110,17 @@ dernière compatible, puis figer dans les `Cargo.toml`) :
 `axum` 0.8, `maxminddb` 0.32, `httparse` 1.10, `simple-dns` 0.13, `hickory-proto` 0.26, `ts-rs` 12.0,
 `tokio` 1.54, `flate2` 1.1, `snmp-parser` 0.11, `ldap-parser` 0.5, `nom` 8.0, `thiserror` 2.0,
 `anyhow` 1.0, `tracing` 0.1, `clap` 4.6, `notify` 8.2, `rayon` 1.12, `crossbeam-channel` 0.5, `image`.
+
+## Mise à jour du 2026-12-26 (avant la 1.0.0)
+
+Mises à jour compatibles seulement (aucune montée de majeure) : `cargo update` du workspace et de
+`fuzz/`, dépendances UI dans leur majeure. Tauri passe en 2.13 : crates `tauri` 2.13, `tauri-build` 2.8,
+`tauri-plugin-dialog` 2.9, avec `@tauri-apps/api` 2.13.0, `@tauri-apps/plugin-dialog` 2.9.0 et
+`tauri-cli` 2.13.1 (même version mineure côté crate et côté npm, sinon `cargo tauri build` échoue).
+rustls 0.23.48 déprécie le fournisseur `ring` (pas d'échange de clés post-quantique) : il reste celui
+d'ADR-015 (`#[expect(deprecated)]` dans `netsift-api-online/src/outbound.rs`).
+
+Majeures disponibles, laissées de côté : Rust `pcap-file` 3, `rusqlite` 0.44, `maxminddb` 0.34,
+`lz4_flex` 1, `tower-http` 0.7, `getrandom` 0.4 (desktop) ; UI `vite` 8, `typescript` 7,
+`@vitejs/plugin-react` 6, `@tanstack/react-table` 9, `@testing-library/jest-dom` 8, `sigma` 4,
+`lucide-react` 1, `@fontsource*` 6, `@types/node` 26 (Node 22 dans l'image).

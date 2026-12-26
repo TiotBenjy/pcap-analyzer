@@ -18,7 +18,7 @@ Crate `netsift-report` (lecture seule du store, aucune autre dépendance interne
 1. `build` lit le **modèle** (`model::Report`) dans la base de la session : volume, trafic dans le temps
    et par protocole, constats des règles, et selon les sections sources, hôtes, flux, serveurs, ports,
    sections par protocole, indicateurs, identifiants. Tout est borné : top 10, 10 preuves par constat,
-   25 fichiers sources, 20 anomalies, 50 identifiants, 120 points de série, textes coupés à 160
+   25 fichiers sources, 20 anomalies, 50 identifiants, 120 points de série (5 protocoles et « autres »), textes coupés à 160
    caractères. La taille du modèle ne dépend pas de celle de la session.
 2. `compose` en fait un **document neutre** (`doc::Document` : titres, paragraphes, tableaux, paires,
    chiffres, graphiques en données, constats) dans la langue demandée (`i18n`), chiffres et dates formatés.
@@ -38,18 +38,18 @@ la session (le rapport le dit). Une plage qui couvre la session est abandonnée 
 
 | Section | Contenu | Rapport |
 |---|---|---|
-| (toujours) | en-tête (nom de la session, identifiant, période, date de génération UTC, générateur, noms des sources), « En bref » (durée, paquets, volume, hôtes, flux, risques), trafic dans le temps | les deux |
-| (synthèse) | « Ce qui a été observé » (phrases : volume, machines dont publiques, protocoles dominants, noms recherchés et joints, documents, identifiants, protocoles analysés, anomalies), risques (gravité, titre, nombre, explication), recommandations dédoublonnées dans l'ordre des risques | synthèse, environ deux pages |
+| (toujours) | en-tête (nom de la session, identifiant, période, date de génération UTC, générateur, noms des sources), « En bref » (durée, paquets, volume, hôtes, flux, risques), trafic dans le temps par protocole | les deux |
+| (synthèse) | « Ce qui a été observé » (phrases : volume, machines dont publiques, protocoles dominants, noms recherchés et joints, documents, identifiants, protocoles analysés, anomalies), risques (répartition par gravité, puis gravité, titre, nombre, explication), recommandations dédoublonnées dans l'ordre des risques | synthèse, environ deux pages |
 | (technique) | sommaire, trafic par protocole | technique |
-| `findings` | constats, du plus grave au moins grave, avec explication, recommandation et preuves (trame, flux, heure à la µs, source, cible, détails) | technique |
+| `findings` | éléments par constat, preuves dans le temps, puis constats, du plus grave au moins grave, avec explication, recommandation et preuves (trame, flux, heure à la µs, source, cible, détails) | technique |
 | `sources` | fichiers (n°, nom seul, format, état, paquets, taille, début, fin, empreinte des 64 premiers Kio), états, types de liaison, ordre de lecture, anomalies par type et premières anomalies | technique |
-| `traffic` | hôtes principaux (nom, pays, catégorie, envoyé, reçu), catégories, pays, conversations, flux les plus volumineux, protocoles applicatifs, serveurs d'infrastructure par rôle, ports ouverts | technique |
+| `traffic` | hôtes principaux (graphique envoyé / reçu, puis tableau : nom, pays, catégorie, envoyé, reçu), catégories, pays, conversations (graphique puis tableau), flux les plus volumineux, protocoles applicatifs, ports serveur (flux par port de destination, top 10), serveurs d'infrastructure par rôle, ports ouverts | technique |
 | `web` | DNS, HTTP, TLS | technique |
 | `files` | SMB, fichiers SMB (lus, écrits, extraits, incomplets, partages, chemins, sessions chiffrées), FTP, documents (dont leur origine HTTP, FTP ou SMB) | technique |
 | `messaging` | MQTT (dont WebSocket et sessions TLS : port 8883 ou ALPN `mqtt`, brokers joints en TLS), MQTT-SN (sessions, passerelles, clients, messages, refus, sans connexion, topics), IBM MQ (connexions en clair, refus, messages, sessions TLS : port 1414 ou canal annoncé par SNI, canaux, gestionnaires, files), SIP, Telnet | technique |
 | `local` | ARP, Ethernet, SSDP | technique |
 | `indicators` | adresses publiques, noms DNS, noms TLS, hôtes HTTP, JA3, JA4, certificats (SHA-256, sujet, émetteur, expiration), fichiers extraits (SHA-256, nom, format, taille) | technique |
-| `credentials` | totaux (en clair, récupérables), par protocole, 50 identifiants (protocole, type, état, client, serveur, utilisateur, domaine, secret, flux) | technique |
+| `credentials` | totaux (en clair, récupérables), par protocole (nombres seulement, jamais un secret), 50 identifiants (protocole, type, état, client, serveur, utilisateur, domaine, secret, flux) | technique |
 | `appendix` | règles appliquées (identifiant, nom, gravité, condition exacte), méthode, limites, numérotation des trames | technique |
 
 Une section par protocole est déclarée comme des données (`collect/modules.rs` : table principale,
@@ -60,6 +60,41 @@ importée avant P5.25 les dit « non analysés » au lieu de « rien observé »
 lues par les index partiels de leurs vues (`tls_sessions_mqtt`, `tls_sessions_ibm_mq`, même expression, vérifié par
 un test de plan). La synthèse lit en plus quelques chiffres transverses
 (`Observed` : noms DNS distincts, noms de serveurs joints, documents, identifiants, modules vus).
+
+### Graphiques (P7.10, ADR-066)
+
+Un graphique est une donnée du document (`doc::Chart`), dessiné depuis une seule géométrie (`chart.rs`) en SVG
+pour le HTML et en tracés krilla pour le PDF. Cinq formes, aucune en camembert ni en double axe :
+
+| Forme | Usage |
+|---|---|
+| `TimeSeries` | trafic dans le temps par protocole : barres empilées, 5 protocoles et « autres », axe des octets arrondi |
+| `Bars` | une barre par ligne avec sa valeur écrite (protocoles, pays, conversations, ports serveur, codes DNS, versions TLS, statuts HTTP, dialectes SMB, méthodes SIP, formats et origines des documents, noms DNS, identifiants par protocole, éléments par constat) |
+| `StackedBars` | hôtes principaux : envoyé et reçu, total écrit |
+| `Share` | barre à 100 % avec légende et parts (risques par gravité, catégories d'adresses) |
+| `Events` | preuves dans le temps : un repère par preuve (au plus 10 par constat), une ligne par constat |
+
+Répartition : la synthèse en a deux (trafic dans le temps, risques par gravité) et tient en deux pages sur la
+démo ; le rapport technique a le trafic dans le temps et par protocole dans « En bref », puis ses graphiques
+dans les sections. Un graphique de comptes n'est dessiné qu'à partir de deux valeurs non nulles ; il remplace
+le tableau quand il dit tout (codes DNS, statuts HTTP, versions TLS, dialectes SMB, méthodes SIP, formats et
+origines des documents), il le précède quand le tableau ajoute des colonnes (hôtes, conversations, noms DNS).
+
+Lisibilité :
+
+- axes arrondis avec unités : comptes par pas de 1, 2, 5 × 10ⁿ ; octets par pas de 1, 2, 5 × 10ⁿ × 1024ᵏ
+  (jamais 1 000 Kio, et 512 Mio quand l'axe passe 1 Gio : 1 Gio, 1,5 Gio, 2 Gio) ; heures par pas ronds
+  alignés sur UTC (`HH:MM:SS`, `HH:MM`, `MM-JJ HH:MM`, `AAAA-MM-JJ` selon l'étendue), date et « UTC » en
+  légende ; grille claire, valeurs écrites au bout des barres ;
+- palette sûre pour les daltoniens et lisible en noir et blanc (luminances alternées), la même en HTML et PDF :
+  séries `#257de0`, `#f2a600`, `#6a4ce2`, `#ee7fac`, `#008a17`, « autres » `#c4c4cc` ; gravités (élevée
+  `#dc2626`, moyenne `#d97706`, faible `#52525b`) avec un repère de forme propre (rond, losange, carré) ;
+  un protocole garde sa couleur d'un graphique à l'autre ; le texte reste dans les encres du texte ;
+- libellés coupés à leur place (`…`) et jamais superposés : largeurs estimées de façon prudente (une police
+  de repli à chasse fixe tient), recoupées en PDF avec les métriques réelles des polices ; libellés à côté
+  des barres quand ils sont courts (ou quand les lignes sont nombreuses sur un graphique large, coupés à 40 %
+  de la largeur), au-dessus sinon ;
+- bornes : 24 lignes, 8 séries, 240 points, 50 repères par ligne, 200 caractères par libellé, hauteur bornée.
 
 ### Règles de risque
 
@@ -100,7 +135,10 @@ commence à 1) ; un flux porte le numéro de la trame de son premier paquet (ADR
 - Tout texte échappé (`& < > " '`) ; caractères invisibles (contrôles, marques et remplacements
   bidirectionnels, largeur nulle, trait d'union conditionnel, caractères de balise, sélecteurs de variante,
   remplissages hangul) écrits `[U+XXXX]` : un nom `facture‮fdp.exe` ne s'affiche pas `facture exe.pdf`.
-- Graphiques en SVG intégré, générés en Rust (attributs de présentation, libellés échappés et coupés).
+- Graphiques en SVG intégré, générés en Rust (attributs de présentation, libellés échappés et coupés), chacun
+  en deux largeurs dans sa `figure` (640 et 360 unités, `viewBox`, la CSS montre l'étroite sous 600 px) : le texte
+  reste lisible de 375 px au plein écran (au plus 800 px de large), aucun débordement ; à l'impression, la large,
+  à la largeur de la page, jamais coupée.
 - Tableaux : adresses sur une ligne (coupure permise seulement avant `:port`), numéros de trame et de flux
   sur une ligne, seule la colonne des détails passe à la ligne ; en-têtes explicites (« Type / Anomalies »,
   « Nom / Requêtes »...) ; codes traduits (anomalies, états des fichiers, types d'identifiants, problèmes de
@@ -126,7 +164,8 @@ commence à 1) ; un flux porte le numéro de la trame de son premier paquet (ADR
   qu'une page (secret de 4 096 caractères).
 - Constats : badge de gravité, barre de couleur sur toute la hauteur (un segment par page) ; dans la synthèse,
   un constat n'est jamais coupé. Un titre n'est jamais seul en bas de page.
-- Graphiques en tracés vectoriels, à la largeur du texte, libellés coupés à la place disponible.
+- Graphiques en tracés vectoriels, à la largeur du texte (géométrie de 640 unités mise à l'échelle), texte
+  à 7 pt au moins, jamais coupés par un saut de page ; un titre reste sur la page du graphique qui le suit.
 - Sommaire du rapport technique : liens internes et numéros de page ; signets (une entrée par section).
 - Métadonnées : dictionnaire d'information réduit à `/Title` (titre du rapport) et `/Creator` (`NetSift`), sans
   `/Producer`, auteur, sujet, mots-clés ni dates ; `/Lang` dans le catalogue ; flux XMP avec les mêmes titre,
@@ -243,4 +282,17 @@ système (un navigateur), le web le télécharge en pièce jointe.
 - Vue : tests Vitest (requêtes envoyées, format, plage, sections, identifiants, états, ouverture desktop,
   téléchargement web, lecture seule) ; `./x.sh shots` verts en `en` et `fr` pour `reports`,
   `reports-technical`, `reports-pdf`, `reports-range` et `reports-jobs`.
+- Graphiques (`crates/netsift-report/src/chart/tests.rs`, `svg.rs`, `pdf/blocks.rs`) : graduations arrondies
+  (comptes, octets, heures) et traduites, empilements à leur total, libellés coupés à leur place, sans
+  chevauchement ni sortie du cadre, taille minimale, entrées hostiles (valeurs extrêmes, largeur nulle ou
+  maximale, libellés très longs) bornées ; instantanés SVG ; en PDF, texte ≥ 7 pt, graphiques dans la page,
+  jamais coupés, titre gardé avec son graphique ; document de stress (noms longs, cyrillique, grec, CJK, hangul,
+  IPv6) rendu dans les deux formats (`src/tests.rs`) ; la synthèse de la démo tient en deux pages
+  (`crates/netsift-cli/src/report.rs`).
+- Relecture visuelle : `./x.sh report-shots` (`scripts/ct/report-shots.sh`) crée la session de démonstration,
+  rend synthèse et rapport technique en `en` et `fr`, HTML et PDF, plus le document de stress, dans
+  `.artifacts/reports/` ; Playwright (projet `reports`, `ui/tests/reports/`) photographie chaque HTML à 375, 768,
+  1280 et 1920 px et vérifie qu'il n'y a ni débordement, ni graphique plus large que sa figure, ni libellé hors
+  de son SVG ou superposé, puis l'imprime en A4 ; `pdftoppm` (poppler-utils, image de dev) met les pages des PDF
+  en PNG dans `.artifacts/reports/png/`. À relire à chaque changement des rapports.
 - Mesures sur une grosse session : `docs/perf/reports.md`.

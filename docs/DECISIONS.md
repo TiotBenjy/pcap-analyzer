@@ -2871,3 +2871,39 @@ acceptée : la remplacer par une nouvelle qui la référence.
   - **hachage** (flux, aléa client) : collisions provocables par une capture hostile (même raison qu'ADR-022).
 - Conséquences : un lien vers le flux d'une session utilise `flow_id`, jamais `id`. Les sessions importées avant
   P7.8 restent à une par flux jusqu'à un réimport.
+
+## ADR-066 — Graphiques des rapports HTML et PDF
+
+- Contexte : P7.10. Les rapports (ADR-045, ADR-046) n'avaient qu'un graphique de trafic et des barres simples ;
+  l'utilisateur veut des graphiques lisibles dans les deux formats, sans script, sans réseau ni ressource externe.
+- Décision :
+  - **une géométrie, deux rendus** : `doc::Chart` porte les données (`TimeSeries`, `Bars`, `StackedBars`,
+    `Share`, `Events`, tons et unités), `chart::geometry` calcule les formes (texte, rectangles, lignes,
+    repères) pour une largeur en unités ; `svg.rs` les écrit, le PDF les trace avec krilla. Pas de camembert
+    (parts mal comparées), pas de double axe ;
+  - **jeu de graphiques** : synthèse limitée à deux (trafic dans le temps par protocole, risques par gravité),
+    pour tenir en deux pages ; le reste dans les sections du rapport technique (protocoles, hôtes envoyé / reçu,
+    catégories, pays, conversations, ports serveur, éléments par constat et preuves dans le temps, listes des
+    sections de protocoles, identifiants par protocole en nombres). Un graphique remplace un tableau quand il
+    dit tout, sinon il le précède ; pas de graphique sous deux valeurs non nulles ;
+  - **palette** : 5 couleurs de séries plus « autres », vérifiées avec l'outil de validation de palette
+    (séparation pour les daltonismes, écart en vision normale) et ordonnées pour alterner clair et foncé en noir
+    et blanc ; gravités avec un repère de forme (rond, losange, carré) pour ne pas dépendre de la couleur ; la
+    couleur suit le protocole, pas son rang ;
+  - **largeurs** : géométrie à 640 unités (PDF : 510 pt, taille 9 = 7,2 pt) ; en HTML, chaque graphique est émis
+    deux fois (640 et 360 unités) et la CSS montre l'étroit sous 600 px, sans script ; largeur au plus 800 px ;
+  - **texte** : largeurs estimées par caractère de façon prudente (une police de repli à chasse fixe tient dans
+    la place calculée, cas du Chromium du conteneur), chaque libellé porte sa largeur maximale et le PDF le
+    recoupe avec les métriques réelles d'IBM Plex ;
+  - **PDF** : un graphique n'est jamais coupé par un saut de page et un titre reste avec le graphique qui le suit ;
+  - **relecture visuelle reproductible** : `./x.sh report-shots` (démo, `en` et `fr`, HTML et PDF, document de
+    stress), vérifications Playwright du HTML à 4 largeurs, pages PDF en PNG par `pdftoppm` (`poppler-utils`
+    ajouté à l'image de dev : outil GPL du conteneur, jamais lié ni distribué).
+- Options écartées :
+  - **ECharts ou une bibliothèque JS dans le HTML** : script interdit par la CSP du rapport, et rien pour le PDF ;
+  - **rendre le SVG dans le PDF** (svg2pdf, usvg) : dépendances lourdes et deux mises en page différentes à
+    maintenir ; la géométrie commune garde les deux formats identiques ;
+  - **un seul SVG mis à l'échelle** : à 375 px un graphique de 640 unités tombe à 5 px de texte.
+- Conséquences : un nouveau graphique est une variante de données dans `compose.rs` ; une nouvelle forme se
+  dessine une fois dans `chart.rs`. Le modèle gagne `TrafficData.series` (5 protocoles et « autres ») et
+  `HostsData.server_ports`, sans migration. L'image de dev doit être reconstruite pour `pdftoppm`.

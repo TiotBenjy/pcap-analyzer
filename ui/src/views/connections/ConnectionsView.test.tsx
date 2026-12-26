@@ -134,7 +134,9 @@ describe('Connections view', () => {
     expect(legends).toHaveLength(1);
     const legend = within(legends[0] as HTMLElement);
     expect(legend.getByText('Bytes per country')).toBeInTheDocument();
-    expect(legend.getByText('From 1 B')).toBeInTheDocument();
+    // From the smallest country (1 000 bytes), not from 1 byte.
+    expect(legend.getByText(/^From 1[,.\u00a0\u202f]?000 B$/)).toBeInTheDocument();
+    expect(legend.queryByText('From 1 B')).toBeNull();
     expect(legend.getByText('No traffic')).toBeInTheDocument();
     await user.click(screen.getByText('Table of the 2 countries'));
     const table = screen.getByRole('table', { name: 'Bytes per country: Download sources' });

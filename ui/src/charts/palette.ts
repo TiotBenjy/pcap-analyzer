@@ -170,6 +170,18 @@ export const SEQUENTIAL = ['#dbeafe', '#93c5fd', '#3b82f6', '#1d4ed8', '#1e3a8a'
 export const SEQUENTIAL_DARK = ['#172554', '#1e3a8a', '#1d4ed8', '#3b82f6', '#93c5fd'] as const;
 
 /**
+ * Choropleth read by its colors with a legend (countries of Connections): the four strongest
+ * blues, so that the first step stands out from the countries without data (`NO_DATA`), at about
+ * 2.2:1 in both themes, and from the background.
+ */
+export const CHOROPLETH = ['#60a5fa', '#3b82f6', '#1d4ed8', '#1e3a8a'] as const;
+export const CHOROPLETH_DARK = ['#1d4ed8', '#3b82f6', '#60a5fa', '#93c5fd'] as const;
+
+/** Countries without data on such a choropleth: neutral gray, outlined, never a blue step. */
+export const NO_DATA = { fill: '#f4f4f5', border: '#a1a1aa' } as const;
+export const NO_DATA_DARK = { fill: '#27272a', border: '#52525b' } as const;
+
+/**
  * Address categories (`AddressCategory`, backend labels) for network legends: the color is defined
  * once (nodes are discs, docs/specs/network.md). Labels come from the dictionaries (`addressCategories.<label>`; `private` is
  * shown as "LAN"). CGNAT shares a hue with nothing else; unspecified and reserved addresses

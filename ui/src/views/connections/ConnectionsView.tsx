@@ -1,6 +1,6 @@
 import { getRouteApi } from '@tanstack/react-router';
 import type { ColumnDef } from '@tanstack/react-table';
-import { Cable, Globe2, ListTree } from 'lucide-react';
+import { Cable, Globe2, ListTree, MapPinOff } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useConnectionStats, useConnectionTop, useConversations } from '../../api/connectionQueries';
@@ -123,7 +123,7 @@ function CountryCards({ sessionId, enabled }: { sessionId: string; enabled: bool
     },
   ] as const;
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+    <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
       {sides.map((s) => (
         <Card key={s.key} title={s.title}>
           <p className="-mt-1 mb-3 text-meta text-muted">{s.hint}</p>
@@ -161,7 +161,11 @@ function CountryList({ side, title }: { side: CountrySide; title: string }) {
     <div className="flex flex-col gap-3">
       {top.length > 0 && <CountryMap side={side} title={title} />}
       {top.length === 0 ? (
-        <p className="text-muted">{t('views.connections.countries.noCountry')}</p>
+        <EmptyState
+          icon={MapPinOff}
+          title={t('views.connections.countries.noCountry')}
+          description={t('views.connections.countries.noCountryHint')}
+        />
       ) : (
         <BarList
           ariaLabel={label}

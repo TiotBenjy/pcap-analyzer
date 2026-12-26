@@ -1,9 +1,6 @@
-import { fullScale, stepBounds, stepOf } from '../../charts/worldMapOption';
+import { fullScale, fullStepBounds, fullStepOf } from '../../charts/worldMapOption';
 
 // Legend of the country choropleth of Connections (CountryMap.tsx).
-
-/** Steps of the scale (`fullScale`). */
-const STEPS = 5;
 
 export interface LegendStep {
   color: string;
@@ -11,15 +8,16 @@ export interface LegendStep {
   from: number;
 }
 
-/** Legend of the scale for a largest value of `max` bytes (no step above `max`, none repeated). */
-export function legendSteps(max: number, dark: boolean): LegendStep[] {
+/**
+ * Legend of the scale for the byte counts of the map, from the smallest to the largest (no step
+ * above the largest, none repeated), each in the color the map gives its lower bound.
+ */
+export function legendSteps(min: number, max: number, dark: boolean): LegendStep[] {
   const colors = fullScale(dark);
-  const bounds = stepBounds(max, STEPS);
   const out: LegendStep[] = [];
-  for (const from of bounds) {
-    // Small maxima give equal bounds: one entry each, with the color the map gives that value.
+  for (const from of fullStepBounds(min, max)) {
     if (from > max || out.at(-1)?.from === from) continue;
-    const color = colors[stepOf(from, max, STEPS)];
+    const color = colors[fullStepOf(from, min, max)];
     if (color !== undefined) out.push({ color, from });
   }
   return out;

@@ -69,6 +69,25 @@ defineShots(
         await scrollMain(page);
       },
     },
+    'sip-bearer-error': {
+      // P7.11: an opaque token refused (`invalid_token` and its description), the TLS session with
+      // the provider (server name only), then the REGISTER that carried the token: its raw text
+      // says `Bearer <masked>`.
+      path: sessionView('sip'),
+      check: async (ctx) => {
+        const { page, D } = ctx;
+        await expandDialog(ctx, 'register', 'ws-reg-opaque');
+        await expect(page.getByText('invalid_token', { exact: true })).toBeVisible();
+        await expect(page.getByTestId('sip-provider-links')).toBeVisible();
+        await page.getByRole('button', { name: D.views.sip.dialogs.showMessages, exact: true }).click();
+        const messages = page.getByRole('list', { name: D.views.sip.messages.label });
+        await expect(messages.getByRole('button', { expanded: false })).toHaveCount(4);
+        await messages.getByRole('button', { expanded: false }).nth(2).click();
+        await expect(page.getByTestId('sip-raw')).toContainText('Bearer <masked>');
+        await page.waitForLoadState('networkidle');
+        await scrollMain(page);
+      },
+    },
     'sip-rtp-shared': {
       // P7.11: two calls on one RTP flow, each with its exact packets.
       path: sessionView('sip'),

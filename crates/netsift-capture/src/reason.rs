@@ -259,6 +259,49 @@ mod tests {
 
     use super::*;
 
+    /// Position of each variant: the match is exhaustive, so a new variant does not compile
+    /// until it has a position here, and `examples_cover_every_variant` then wants it in
+    /// `EXAMPLES` (the contract test of the API walks `EXAMPLES`).
+    fn variant(reason: &ReadReason) -> usize {
+        match reason {
+            ReadReason::PcapHeaderTruncated => 0,
+            ReadReason::PcapBadMagic => 1,
+            ReadReason::RecordTooLong { .. } => 2,
+            ReadReason::TimestampOutOfRange => 3,
+            ReadReason::SectionHeaderTruncated => 4,
+            ReadReason::PcapngBadMagic => 5,
+            ReadReason::SectionHeaderBadLength { .. } => 6,
+            ReadReason::PcapngVersionUnsupported { .. } => 7,
+            ReadReason::SectionTrailerMismatch => 8,
+            ReadReason::BlockBadLength { .. } => 9,
+            ReadReason::BlockTooLarge { .. } => 10,
+            ReadReason::BlockTrailerMismatch => 11,
+            ReadReason::TooManyInterfaces { .. } => 12,
+            ReadReason::InterfaceBlockTooShort => 13,
+            ReadReason::PacketBlockTooShort => 14,
+            ReadReason::CapturedLengthExceedsBlock => 15,
+            ReadReason::SimplePacketBlockTooShort => 16,
+            ReadReason::SimplePacketWithoutTimestamp => 17,
+            ReadReason::InterfaceUndescribed { .. } => 18,
+            ReadReason::StreamCorrupt { .. } => 19,
+            ReadReason::StreamUnsupported { .. } => 20,
+            ReadReason::StreamCutShort { .. } => 21,
+            ReadReason::WarningLimit => 22,
+            ReadReason::Io { .. } => 23,
+            ReadReason::NotACapture => 24,
+            ReadReason::EmptyFile => 25,
+            ReadReason::FileTooShort => 26,
+        }
+    }
+    const VARIANTS: usize = 27;
+
+    #[test]
+    fn examples_cover_every_variant() {
+        let mut seen: Vec<usize> = ReadReason::EXAMPLES.iter().map(variant).collect();
+        seen.sort_unstable();
+        assert_eq!(seen, (0..VARIANTS).collect::<Vec<_>>());
+    }
+
     #[test]
     fn codes_are_unique_snake_case_and_cover_every_example() {
         let codes: HashSet<_> = ReadReason::EXAMPLES.iter().map(ReadReason::code).collect();

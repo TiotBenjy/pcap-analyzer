@@ -1,5 +1,5 @@
 import type { EChartsCoreOption } from 'echarts/core';
-import { CATEGORICAL, SEQUENTIAL } from './palette';
+import { CATEGORICAL, SEQUENTIAL, SEQUENTIAL_DARK } from './palette';
 import type { LonLat } from './geo';
 
 // Option of the world map (components/WorldMap.tsx): light choropleth of values per country
@@ -11,6 +11,10 @@ export const WORLD_MAP_NAME = 'netsift-world';
 
 /** Light choropleth: the three lightest steps of the sequential scale. */
 const STEPS = SEQUENTIAL.slice(0, 3);
+
+/** Fill of the countries without data, distinct from every step of both scales. */
+export const NO_DATA_FILL = 'rgba(115, 115, 115, 0.16)';
+const NO_DATA_BORDER = 'rgba(115, 115, 115, 0.45)';
 
 /**
  * Width / height of the map without Antarctica (360 by about 140 degrees, with the 0.75 aspect
@@ -24,11 +28,24 @@ export function worldMapHeight(width: number): number {
   return Math.round(Math.min(MAP_HEIGHT_MAX, Math.max(MAP_HEIGHT_MIN, width / MAP_RATIO)));
 }
 
-/** Step of the light choropleth (logarithmic, 0..2). */
-export function stepOf(value: number, max: number): number {
+/** Step of a logarithmic choropleth of `steps` classes (0..steps-1; 3 for the light one). */
+export function stepOf(value: number, max: number, steps: number = STEPS.length): number {
   if (max <= 0 || value <= 0) return 0;
   const ratio = Math.log1p(value) / Math.log1p(max);
-  return Math.min(STEPS.length - 1, Math.floor(ratio * STEPS.length));
+  return Math.min(steps - 1, Math.floor(ratio * steps));
+}
+
+/**
+ * Lower bound of each class of `stepOf` (class 0 starts at the smallest positive value): the
+ * value whose logarithmic ratio to `max` is `k / steps`, rounded up to an integer.
+ */
+export function stepBounds(max: number, steps: number): number[] {
+  return Array.from({ length: steps }, (_, k) => (k === 0 ? 1 : Math.ceil(Math.expm1((k / steps) * Math.log1p(max)))));
+}
+
+/** Colors of the full sequential scale (light to strong in both themes: strong = more). */
+export function fullScale(dark: boolean): readonly string[] {
+  return dark ? SEQUENTIAL_DARK : SEQUENTIAL;
 }
 
 export interface WorldMapData {
@@ -38,11 +55,19 @@ export interface WorldMapData {
   points: boolean;
   /** Tooltip HTML of a country (escape what comes from the data). */
   tooltip: (code: string, value: number | undefined) => string;
+  /**
+   * `light` (default): three pale steps under points. `full`: the five steps of the sequential
+   * scale (`fullScale`), for a map that is read by its colors with a legend.
+   */
+  scale?: 'light' | 'full';
+  /** Dark theme (full scale only). */
+  dark?: boolean;
 }
 
 export function worldMapOption(data: WorldMapData, anchors: ReadonlyMap<string, LonLat>): EChartsCoreOption {
   const entries = [...data.values].filter(([, v]) => v > 0);
   const max = Math.max(1, ...entries.map(([, v]) => v));
+  const steps = data.scale === 'full' ? fullScale(data.dark === true) : STEPS;
   return {
     tooltip: {
       trigger: 'item',
@@ -57,10 +82,10 @@ export function worldMapOption(data: WorldMapData, anchors: ReadonlyMap<string, 
       top: 8,
       bottom: 8,
       label: { show: false },
-      itemStyle: { areaColor: 'rgba(115, 115, 115, 0.16)', borderColor: 'rgba(115, 115, 115, 0.45)', borderWidth: 0.5 },
+      itemStyle: { areaColor: NO_DATA_FILL, borderColor: NO_DATA_BORDER, borderWidth: 0.5 },
       emphasis: { disabled: true },
       select: { disabled: true },
-      regions: entries.map(([code, v]) => ({ name: code, itemStyle: { areaColor: STEPS[stepOf(v, max)] } })),
+      regions: entries.map(([code, v]) => ({ name: code, itemStyle: { areaColor: steps[stepOf(v, max, steps.length)] } })),
     },
     series: data.points
       ? [

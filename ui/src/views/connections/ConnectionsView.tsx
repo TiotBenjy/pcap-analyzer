@@ -38,6 +38,7 @@ import { Toggle } from '../../components/Toggle';
 import { formatBytes, formatCount, formatDuration, formatPercent, labelled } from '../../lib/format';
 import { MD_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
 import { ChordDiagram, type ChordNodeView } from './ChordDiagram';
+import { CountryMap, CountryTable } from './CountryMap';
 import { FlowsDialog } from './FlowsDialog';
 import { countryName } from '../../lib/countries';
 import { MAX_LABEL_CHARS, rankedPairs } from './chordLayout';
@@ -137,7 +138,7 @@ function CountryCards({ sessionId, enabled }: { sessionId: string; enabled: bool
           ) : stats.data === undefined ? (
             <Skeleton height={200} />
           ) : (
-            <CountryList side={stats.data[s.key]} label={t('views.connections.countries.listLabel', { title: s.title })} />
+            <CountryList side={stats.data[s.key]} title={s.title} />
           )}
         </Card>
       ))}
@@ -145,8 +146,9 @@ function CountryCards({ sessionId, enabled }: { sessionId: string; enabled: bool
   );
 }
 
-function CountryList({ side, label }: { side: CountrySide; label: string }) {
+function CountryList({ side, title }: { side: CountrySide; title: string }) {
   const { t, i18n } = useTranslation();
+  const label = t('views.connections.countries.listLabel', { title });
   if (side.total_bytes === 0) return <EmptyState icon={Globe2} title={t('views.connections.countries.empty')} />;
   const top = side.countries.slice(0, TOP_COUNTRIES);
   const share = (bytes: number) => (side.total_bytes > 0 ? bytes / side.total_bytes : 0);
@@ -157,6 +159,7 @@ function CountryList({ side, label }: { side: CountrySide; label: string }) {
   ].filter((g) => g.group.bytes > 0);
   return (
     <div className="flex flex-col gap-3">
+      {top.length > 0 && <CountryMap side={side} title={title} />}
       {top.length === 0 ? (
         <p className="text-muted">{t('views.connections.countries.noCountry')}</p>
       ) : (
@@ -191,6 +194,7 @@ function CountryList({ side, label }: { side: CountrySide; label: string }) {
           ))}
         </dl>
       )}
+      {top.length > 0 && <CountryTable side={side} title={title} />}
     </div>
   );
 }

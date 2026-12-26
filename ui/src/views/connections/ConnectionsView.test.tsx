@@ -125,6 +125,24 @@ describe('Connections view', () => {
     expect(screen.getByText('No geolocated host')).toBeInTheDocument();
   });
 
+  it('draws a choropleth of the countries with a legend and a table as its text equivalent', async () => {
+    const user = setupUser();
+    renderApp(`/sessions/${ID}/connections`);
+    await screen.findByRole('list', { name: 'Country list: Download sources' });
+    // Only the side with geolocated hosts has a map: legend steps up to its largest country.
+    const legends = screen.getAllByTestId('country-legend');
+    expect(legends).toHaveLength(1);
+    const legend = within(legends[0] as HTMLElement);
+    expect(legend.getByText('Bytes per country')).toBeInTheDocument();
+    expect(legend.getByText('From 1 B')).toBeInTheDocument();
+    expect(legend.getByText('No traffic')).toBeInTheDocument();
+    await user.click(screen.getByText('Table of the 2 countries'));
+    const table = screen.getByRole('table', { name: 'Bytes per country: Download sources' });
+    const rows = within(table).getAllByRole('row');
+    expect(rows).toHaveLength(3);
+    expect(rows[1]).toHaveTextContent(/France\s*5\.9\sKiB\s*60(\.0)?\s?%\s*2/);
+  });
+
   it('shows the ranked pairs below 768 px and reloads the matrix with the controls', async () => {
     const user = setupUser();
     renderApp(`/sessions/${ID}/connections`);

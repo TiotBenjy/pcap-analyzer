@@ -84,13 +84,13 @@ export function CountryTable({ side, title }: { side: CountrySide; title: string
               <th scope="col" className="py-1 pr-2 text-left font-medium">
                 {t('views.connections.countries.col.country')}
               </th>
-              <th scope="col" className="px-2 py-1 text-right font-medium">
+              <th scope="col" className="w-px px-2 py-1 text-right font-medium whitespace-nowrap">
                 {t('views.connections.countries.col.bytes')}
               </th>
-              <th scope="col" className="px-2 py-1 text-right font-medium">
+              <th scope="col" className="w-px px-2 py-1 text-right font-medium whitespace-nowrap">
                 {t('views.connections.countries.col.share')}
               </th>
-              <th scope="col" className="py-1 pl-2 text-right font-medium">
+              <th scope="col" className="w-px py-1 pl-2 text-right font-medium whitespace-nowrap">
                 {t('views.connections.countries.col.hosts')}
               </th>
             </tr>

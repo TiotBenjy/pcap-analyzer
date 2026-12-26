@@ -760,50 +760,27 @@ Performance hors vague 6.B :
   requêtes entre 150 et 300 ms à remesurer au repos, repliage de l'étape réseau, aperçus HTTP hors de
   `http_transactions`, écritures pendant la lecture).
 
-Compléments d'analyse :
+Compléments d'analyse (laissés par P7.8, 2026-12-26, pistes dans les specs) :
 
-- TLS : DTLS non traité, une session TLS par flux (P3.3, 2026-11-08). MQTT : pas de resynchronisation des trames
-  WebSocket après une perte, HTTP/2 et WebSocket chiffré non reconnus (P5.15b, 2026-12-06).
-- SMB1 sans extended security (défi dans la réponse NEGOTIATE), dialecte et signature SMB1 non extraits (P3.5,
-  2026-11-08).
-- Servers : DHCPv6, option overload, options longues et NTP broadcast non décodés (P3.8, 2026-11-09).
-- FTP : `LPRT`/`LPSV` (P5.8, 2026-11-23). SSDP : réponses depuis un port autre que 1900, ordre des appareils à égalité
-  selon `rowid` (P5.5, 2026-11-22). SIP : raison d'un statut = `min(reason)`, SIP sur WebSocket, octets RTP en compte
-  exact (P5.6, 2026-11-23). ARP : signes limités aux 16 premières MAC, « simultané » jugé sur l'étendue
-  premier-dernier message, filtre `ip` sur une IP très présente (P5.3, 2026-11-22). IBM MQ : segments de continuation
-  inutilement en tampon, validation sur une capture réelle (P5.17, 2026-12-06). Libellés stockés `mqtt_sn` et
-  `ibm_mq` au lieu du tiret des specs (P5.16, 2026-12-06).
-- Save PCAP, limites écrites dans `netsift-engine/src/export.rs` : flux de même 5-tuple aux fenêtres qui se
-  recouvrent exportés ensemble, fichier unique relu depuis le début (pas d'index d'offsets), fragments arrivés avant
-  le premier et erreurs ICMP non inclus, snaplen 0 hors première interface d'un chunk pcapng (P4.3, 2026-11-15).
+- SIP sur WebSocket, octets RTP au compte exact (P5.6). Save PCAP : flux de même 5-tuple aux fenêtres qui se
+  recouvrent exportés ensemble, fichier unique relu depuis le début (pas d'index d'offsets) (P4.3). IBM MQ :
+  validation sur une capture réelle (P5.17). `expire` de la file de Save PCAP suit l'ordre de création des
+  datagrammes retenus, pas leurs horodatages (rétention seulement, la borne mémoire n'en dépend pas).
 
-UI et vues :
+UI et vues (laissés par P7.7, 2026-12-26, pistes dans les specs) :
 
-- Connections : cartes choroplèthes absentes (top 5 pays), pas de sélecteur de tri ni de filtre protocole/catégorie
-  (l'API les propose), étiquettes du chord masquées par collision, conversations orientées par l'initiateur, routes
-  `/open-ports*` contre `/ports*` de `specs/open-ports.md` ; badges de la barre latérale jamais alimentés (P3.4,
-  2026-11-08).
-- Network : formes de nœud par catégorie et forme « serveur » (encore dans la spec), export PNG/SVG, captures du mode
-  Countries, du nœud cluster et de la couleur Public, rôles affichés quand Servers est « non analysé » (P3.9,
-  2026-11-14) ; les captures acceptent la liste sans WebGL même à 1280 px (P5.1, 2026-11-22).
-- DNS : Sankey optionnel, carte du monde hors du test de fumée desktop (P3.1, 2026-11-08). SSDP : graphe facultatif
-  (P5.5, 2026-11-22). SMB : ni filtre ni recherche dans l'en-tête de carte (P3.5, 2026-11-08).
-- Credentials : `SecretValue` affiche la longueur du secret alors que la spec parle de points (à trancher) ; captures
-  du badge « Metadata only », de l'état vide et de « non analysé » (P3.7, 2026-11-14).
-- Pictures : objet FTP affiché « Hôte / Type déclaré : Inconnu », aide de recherche « URL or host » (P5.8,
-  2026-11-23). SIP : vue vide si l'étape `sip` n'a pas tourné, indicateur « en attente » à prévoir (P5.6,
-  2026-11-23). Telnet : option « déplié au départ » d'`ExpandableList`, session tronquée longue à parcourir dans la
-  liste de 640 px, écrans plein écran non rejoués (P5.9, 2026-11-23).
-- Composants : `DataTable` virtualisé sans `scrollMargin` pour l'en-tête collant, redimensionnement des colonnes au
-  clavier (phase 0, 2026-11-07) ; navigateur de fichiers de `GeoipSection` dupliqué de celui de l'import (G1,
-  2026-11-08) ; libellé accessible des lignes `BarList` sans valeur ni raison de faiblesse (P5.1, 2026-11-22).
-- i18n (P4.4, 2026-11-15) : raisons `read_error`/`skipped_record` envoyées en anglais par le moteur (codes stables à
-  traduire par l'UI) ; `limit` des anomalies non groupé ; `Intl.DisplayNames` recréé à chaque appel
-  (`lib/countries.ts`) ; dépendance circulaire `i18n/index.ts` <-> `lib/format.ts` ; faux négatifs connus de
-  `hardcoded.test.ts` ; espaces insécables littérales dans `OverviewView.tsx` et `ProgressStep.tsx`.
+- Raisons `read_error`/`skipped_record` envoyées en anglais par le moteur (codes stables à traduire par l'UI) (P4.4).
+- `DataTable` virtualisé sans `scrollMargin` pour l'en-tête collant, redimensionnement des colonnes au clavier,
+  refonte des listes virtualisées (phase 0).
+- Connections : cartes choroplèthes (top 5 pays) (P3.4). Network : export PNG/SVG du graphe (P3.9).
 
 Outillage, release et dépendances :
 
+- Passe de dépendances avant 1.0.0 (2026-12-26, `chore/deps-update`) : versions compatibles seulement ; majeures
+  laissées dans `docs/STACK_VERSIONS.md` (Rust : pcap-file 3, rusqlite 0.44, maxminddb 0.34, lz4_flex 1, tower-http
+  0.7 ; UI : vite 8, TypeScript 7, react-table 9, sigma 4, lucide-react 1.x, jest-dom 8...). rustls 0.23.48 déprécie
+  le fournisseur `ring` (sans échange de clés post-quantique) : `#[expect(deprecated)]` dans `outbound.rs` ; passage
+  à aws-lc-rs à trancher par un ADR (licence, toolchain C sous Windows).
 - Campagnes de fuzz longues (plusieurs heures par cible) : P7.9 n'a fait qu'une campagne bornée de 20 min par cible,
   sans crash (`docs/FUZZING.md`, 2026-12-20).
 - Hook `.claude/hooks/guard-toolchain.sh` qui découpe la commande sans tenir compte des guillemets (commandes passées
@@ -889,14 +866,31 @@ P7.6 3700).
       `server_evidence_source` 0,6 s, WAL de fin d'import 596 -> 167 Mo, recherche courte non ASCII par `GLOB` plié,
       `ROLLBACK` sur échec de `COMMIT`, `netsift bench steps`. Suivis dans `docs/PERFORMANCE.md`.
 
-### Vague 7.C — Interface et protocoles (parallèle, après 7.B) — en cours
+### Vague 7.C — Interface et protocoles (parallèle, après 7.B) — terminée le 2026-12-26
 
-- [~] **P7.7** `feat/views-followups` — Points « UI et vues » du reliquat (Connections, Network, DNS, SSDP, SMB,
+- [x] **P7.7** `feat/views-followups` — Points « UI et vues » du reliquat (Connections, Network, DNS, SSDP, SMB,
       Credentials, Pictures, SIP, Telnet, composants) et i18n, plus les suivis de P6.12 et P6.13. Après P7.5 (vue
       Credentials).
-- [~] **P7.8** `feat/protocol-followups` — Points « Compléments d'analyse » restants : DTLS et plusieurs sessions TLS par
+      Fusionnée le 2026-12-26 : badges de la barre latérale alimentés (session entière, vues à 0 estompées), filtres
+      protocole et catégorie et tri des conversations de Connections, SIP « en attente », recherche des noms au-delà de
+      l'ASCII, rôles « non analysés » de Network (formes de nœud retirées de la spec), recherche et liste tronquée
+      signalée de SMB, Telnet (session unique ouverte, transcription tronquée signalée), libellé accessible de
+      `BarList`, suivis i18n, captures des états de Credentials et du mode Countries. Laissés, avec une piste dans les
+      specs : codes de raison stables du moteur, refonte de `DataTable` et des listes virtualisées, cartes
+      choroplèthes, export d'image du graphe.
+- [x] **P7.8** `feat/protocol-followups` — Points « Compléments d'analyse » restants : DTLS et plusieurs sessions TLS par
       flux, MQTT sur WebSocket, SMB1, DHCPv6 et options, FTP `LPRT`/`LPSV`, SSDP, SIP, ARP, IBM MQ, libellés stockés,
       limites de Save PCAP.
+      Fusionnée le 2026-12-26 (ADR-064) : DTLS 1.0, 1.2 et 1.3 et plusieurs sessions TLS par flux, resynchronisation des
+      trames WebSocket de MQTT, HTTP/2 en clair reconnu par son contenu, dialecte, signature et GUID SMB1, DHCPv6,
+      options DHCP longues et NTP broadcast, FTP `LPRT`/`LPSV`, réponses SSDP hors port 1900, raison SIP de la dernière
+      réponse, conflits ARP jugés sur des messages proches, segments IBM MQ de continuation sans tampon, Save PCAP avec
+      fragments précoces, erreurs ICMP et snaplen par interface. Contre-relectures des bornes : réassemblage DTLS
+      compté au coût réel, données des blocs pcapng copiées quand le bloc les dépasse nettement (import et export),
+      file de Save PCAP bornée par un invariant (test d'entrelacements à graines fixes). Laissés, avec une piste
+      dans les specs : SIP sur WebSocket, octets RTP au compte exact, flux de même 5-tuple aux fenêtres qui se
+      recouvrent, relecture d'un fichier unique depuis le début ; exclus : WebSocket chiffré (pas de déchiffrement),
+      NTLM de SMB1 sans sécurité étendue.
 - [x] **P7.9** `chore/tooling-followups` — Points « Outillage, release et dépendances » du reliquat (sauf le hook, réservé
       à l'utilisateur) et campagnes de fuzz longues. Tests instables vus pendant la vague 7.A : capture
       `overview-import-range` (dialogue de progression encore ouvert après Échap, 1920 px), `netsift-engine::watch

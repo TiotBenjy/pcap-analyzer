@@ -984,7 +984,7 @@ async fn a_session_before_the_latest_sip_reason_reads_the_same() {
 
 /// What a build before P7.11 leaves for SIP: no migration 4200 (authentication schemes, bearer
 /// tokens, RTP runs), the step `sip` in version 3.
-const BEFORE_4200: &str = "DROP TABLE sip_rtp_runs; \
+const BEFORE_4200: &str = "DROP INDEX tls_sessions_sip; DROP TABLE sip_rtp_runs; \
     ALTER TABLE sip_messages DROP COLUMN auth_scheme; \
     ALTER TABLE sip_messages DROP COLUMN challenge_schemes; \
     ALTER TABLE sip_messages DROP COLUMN bearer; \

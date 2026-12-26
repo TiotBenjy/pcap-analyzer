@@ -2505,6 +2505,9 @@ CREATE INDEX tls_sessions_mqtt ON tls_sessions (ts, id)
 -- index tls_sessions_server_ip
 CREATE INDEX tls_sessions_server_ip ON tls_sessions (server_ip, sni, client_ip, ts);
 
+-- index tls_sessions_sip
+CREATE INDEX tls_sessions_sip ON tls_sessions (ts, id) WHERE server_port IN (5061, 7443);
+
 -- index tls_sessions_sni
 CREATE INDEX tls_sessions_sni ON tls_sessions (sni, ts);
 

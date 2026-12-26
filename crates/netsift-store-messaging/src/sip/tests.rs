@@ -1242,3 +1242,29 @@ fn oidc_endpoints_of_paths() {
         assert_eq!(oidc_endpoint(path), want, "{path}");
     }
 }
+
+#[test]
+fn encrypted_sessions_are_counted_through_their_partial_index() {
+    let conn = db();
+    for sql in [
+        format!("SELECT count(*) FROM tls_sessions WHERE {ENCRYPTED_FILTER}"),
+        format!(
+            "SELECT count(*) FROM tls_sessions WHERE {ENCRYPTED_FILTER} AND ts >= ?1 AND ts <= ?2"
+        ),
+    ] {
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let n = stmt.parameter_count();
+        let plan: Vec<String> = stmt
+            .query_map(
+                rusqlite::params_from_iter(std::iter::repeat_n(1_i64, n)),
+                |r| r.get::<_, String>(3),
+            )
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert!(
+            plan.iter().any(|p| p.contains("tls_sessions_sip")),
+            "{sql}: {plan:?}"
+        );
+    }
+}

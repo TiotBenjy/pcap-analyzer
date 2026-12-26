@@ -40,3 +40,7 @@ CREATE INDEX sip_rtp_runs_flow ON sip_rtp_runs (flow_id, first_ts);
 ALTER TABLE sip_media ADD COLUMN rtp_streams INTEGER;
 ALTER TABLE sip_media ADD COLUMN rtp_packets INTEGER;
 ALTER TABLE sip_media ADD COLUMN rtp_bytes INTEGER;
+
+-- TLS sessions to the SIP ports of TLS and secure WebSocket (`encrypted_sessions` of
+-- `/sip/stats`): its query repeats this expression word for word, so that SQLite uses the index.
+CREATE INDEX tls_sessions_sip ON tls_sessions (ts, id) WHERE server_port IN (5061, 7443);

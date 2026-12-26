@@ -1932,12 +1932,16 @@ pub const ENCRYPTED_PORTS: [u16; 2] = [5061, 7443];
 
 /// TLS sessions to [`ENCRYPTED_PORTS`] whose `ts` is in `range` (`tls_sessions`, web group, read
 /// in SQL like the provider links).
+/// Expression of the partial index `tls_sessions_sip` (`4200_sip_oauth.sql`), repeated word for
+/// word so that SQLite uses it.
+pub(crate) const ENCRYPTED_FILTER: &str = "server_port IN (5061, 7443)";
+
 fn encrypted_sessions(conn: &Connection, range: Option<TimeRange>) -> Result<u64> {
     let plan = PointSql::new(conn, "tls_sessions", "ts", range)?;
     let n: i64 = query_row_ranged(
         conn,
         &format!(
-            "SELECT count(*) FROM tls_sessions WHERE server_port IN (5061, 7443){}",
+            "SELECT count(*) FROM tls_sessions WHERE {ENCRYPTED_FILTER}{}",
             plan.and()
         ),
         &[],

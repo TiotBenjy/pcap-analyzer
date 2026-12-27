@@ -28,6 +28,7 @@ pub use netsift_store_core::host;
 pub use netsift_store_core::migrate;
 pub use netsift_store_core::query;
 pub use netsift_store_core::range;
+pub use netsift_store_core::reanalysis;
 pub use netsift_store_core::schema;
 pub use netsift_store_core::session;
 pub use netsift_store_files::documents;
@@ -71,7 +72,7 @@ pub use records::{
     StoreRecord, TimeseriesRow,
 };
 pub use smb::{SmbAnnounceEntry, SmbAnnounceRow, SmbFileRow, SmbSessionEntry, SmbSessionRow};
-pub use writer::{FinalizeWatch, StoreSender, StoreWriter, WriterConfig, WriterStats};
+pub use writer::{Abandon, FinalizeWatch, StoreSender, StoreWriter, WriterConfig, WriterStats};
 
 /// The end-of-import steps and the build of range databases of this build, for the code that
 /// depends on the core only (`netsift_api_core::AppState`).

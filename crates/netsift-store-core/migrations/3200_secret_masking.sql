@@ -6,6 +6,7 @@
 -- `username_token` is set, and the value goes to `mqtt_username_tokens`, served only by the
 -- detail route of a connection (like `mqtt_connect_secrets`), masked by default in the UI. Sessions
 -- imported before this migration keep their user names as they were (ADR-013).
+-- reanalyze: secret_masking
 ALTER TABLE mqtt_connections ADD COLUMN username_token INTEGER NOT NULL DEFAULT 0
     CHECK (username_token IN (0, 1));
 

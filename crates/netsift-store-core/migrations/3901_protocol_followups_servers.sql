@@ -7,6 +7,7 @@
 -- `giaddr` the link address of the outermost relay, `lease_s` its valid lifetime, `hostname` the
 -- client FQDN (option 39), `dns_servers` option 23. A DHCPv6 server has no identifier option 54:
 -- `server_ip` is the sender. The columns below are NULL for DHCPv4.
+-- reanalyze: dhcpv6_ntp
 ALTER TABLE dhcp_messages ADD COLUMN client_duid TEXT;  -- hexadecimal
 ALTER TABLE dhcp_messages ADD COLUMN server_duid TEXT;  -- hexadecimal
 ALTER TABLE dhcp_messages ADD COLUMN prefix TEXT;       -- first delegated prefix (`IA_PD`), 2001:db8::/56

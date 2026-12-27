@@ -1,0 +1,247 @@
+//! What an older session lacks, and the swap of a re-analyzed database (P7.13, ADR-069).
+
+use super::*;
+use crate::session::{OpenMode, Session, TABLES_ADDED_AFTER_IMPORT};
+
+fn meta(conn: &Connection, key: &str) -> Option<String> {
+    get_meta(conn, key).unwrap()
+}
+
+fn set_meta(conn: &Connection, key: &str, value: &str) {
+    conn.execute(
+        "INSERT INTO meta (key, value) VALUES (?1, ?2) \
+         ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )
+    .unwrap();
+}
+
+/// A session imported by this build, with `value` under the meta key `marker`.
+fn imported(dir: &Path, file: &str, value: &str) {
+    let session = Session::open_at(dir, file, OpenMode::Import).unwrap();
+    set_meta(session.conn(), "marker", value);
+    session
+        .conn()
+        .execute_batch("INSERT INTO chunks (id, path, linktypes) VALUES (0, 'a.pcap', '[1]')")
+        .unwrap();
+}
+
+fn marker(dir: &Path) -> Option<String> {
+    let session = Session::open(dir, OpenMode::ReadOnly).unwrap();
+    meta(session.conn(), "marker")
+}
+
+#[test]
+fn notes_are_read_from_the_sql_of_a_migration() {
+    let m = |sql: &'static str| Migration {
+        version: 1,
+        name: "x",
+        sql,
+    };
+    assert_eq!(
+        note(&m("-- a\n-- reanalyze: starttls\nCREATE TABLE t (x);")),
+        Some("starttls")
+    );
+    assert_eq!(
+        note(&m("  -- reanalyze:   tls_sessions  \n")),
+        Some("tls_sessions")
+    );
+    assert_eq!(note(&m("-- reanalyze:\n")), None);
+    assert_eq!(note(&m("-- reanalyze: Bad Code\n")), None);
+    assert_eq!(note(&m("CREATE TABLE t (x);")), None);
+    // The migrations marked in the registry have valid codes, each one once.
+    let codes: Vec<_> = SESSION_SCHEMA.migrations.iter().filter_map(note).collect();
+    assert!(codes.contains(&"starttls") && codes.contains(&"tls_sessions"));
+    let unique: BTreeSet<_> = codes.iter().collect();
+    assert_eq!(unique.len(), codes.len());
+}
+
+#[test]
+fn temporary_database_names_are_exact() {
+    assert_eq!(temp_db_name(42), "reanalyze-42.db");
+    assert_eq!(temp_file_pid("reanalyze-42.db"), Some(42));
+    for companion in ["-wal", "-shm", "-journal"] {
+        assert_eq!(
+            temp_file_pid(&format!("reanalyze-42.db{companion}")),
+            Some(42)
+        );
+    }
+    for other in [
+        "session.db",
+        "reanalyze-.db",
+        "reanalyze-4a.db",
+        "reanalyze-42.db-wal-shm",
+        "reanalyze-42.db.tmp",
+        "xreanalyze-42.db",
+        "reanalyze-42",
+    ] {
+        assert_eq!(temp_file_pid(other), None, "{other}");
+    }
+}
+
+#[test]
+fn a_session_imported_by_this_build_lacks_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    imported(dir.path(), SESSION_DB, "x");
+    let session = Session::open(dir.path(), OpenMode::ReadOnly).unwrap();
+    let conn = session.conn();
+    let status = status(conn).unwrap();
+    assert!(!status.is_outdated(), "{status:?}");
+    assert_eq!(status.version, None);
+    assert_eq!(
+        meta(conn, GENERATION_KEY),
+        Some(ANALYSIS_GENERATION.to_string())
+    );
+    let latest = SESSION_SCHEMA.migrations.last().unwrap().version;
+    assert_eq!(meta(conn, SCHEMA_VERSION_KEY), Some(latest.to_string()));
+    assert!(meta(conn, RUN_ID_KEY).is_some_and(|id| id.len() == 26));
+}
+
+#[test]
+fn an_older_session_lists_what_it_lacks() {
+    let dir = tempfile::tempdir().unwrap();
+    imported(dir.path(), SESSION_DB, "x");
+    let session = Session::open(dir.path(), OpenMode::ReadWrite).unwrap();
+    let conn = session.conn();
+    set_meta(conn, APP_VERSION_KEY, "0.4.0");
+    let starttls = SESSION_SCHEMA
+        .migrations
+        .iter()
+        .find(|m| note(m) == Some("starttls"))
+        .unwrap()
+        .version;
+    // Recorded time of the import: the migrations applied after it.
+    let ns: i64 = meta(conn, SCHEMA_NS_KEY).unwrap().parse().unwrap();
+    conn.execute(
+        "UPDATE schema_migrations SET applied_ns = ?1 WHERE version = ?2",
+        params![ns + 1, starttls],
+    )
+    .unwrap();
+    set_meta(
+        conn,
+        TABLES_ADDED_AFTER_IMPORT,
+        "ftp_sessions,mqtt_connections",
+    );
+    let status = status(conn).unwrap();
+    assert!(status.is_outdated());
+    assert_eq!(status.version.as_deref(), Some("0.4.0"));
+    assert_eq!(status.features, ["starttls"]);
+    assert_eq!(
+        status
+            .not_run
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["ftp_sessions", "mqtt_connections"]
+    );
+
+    // A session imported before P7.13: the import time is inferred from the first migration.
+    conn.execute(
+        "DELETE FROM meta WHERE key IN (?1, ?2, ?3)",
+        params![SCHEMA_NS_KEY, GENERATION_KEY, TABLES_ADDED_AFTER_IMPORT],
+    )
+    .unwrap();
+    let window = i64::try_from(INFERRED_IMPORT_WINDOW.as_nanos()).unwrap();
+    conn.execute(
+        "UPDATE schema_migrations SET applied_ns = 1000 WHERE version <> ?1",
+        [starttls],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE schema_migrations SET applied_ns = ?1 WHERE version = ?2",
+        params![1000 + window, starttls],
+    )
+    .unwrap();
+    // Within the window: applied with the import.
+    assert!(!super::status(conn).unwrap().is_outdated());
+    conn.execute(
+        "UPDATE schema_migrations SET applied_ns = ?1 WHERE version = ?2",
+        params![1001 + window, starttls],
+    )
+    .unwrap();
+    assert_eq!(super::status(conn).unwrap().features, ["starttls"]);
+
+    // An older generation of the analyzers.
+    set_meta(conn, GENERATION_KEY, "0");
+    assert_eq!(
+        super::status(conn).unwrap().features,
+        ["starttls", GENERATION_FEATURE]
+    );
+}
+
+#[test]
+fn the_swap_replaces_the_database_under_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    imported(dir, SESSION_DB, "old");
+    let temp = temp_db_name(7);
+    imported(dir, &temp, "new");
+    let old_run = Session::open(dir, OpenMode::ReadOnly)
+        .unwrap()
+        .conn()
+        .query_row("SELECT value FROM meta WHERE key = ?1", [RUN_ID_KEY], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap();
+    replace_database(dir, &temp, Duration::from_secs(5), &|| false).unwrap();
+    assert_eq!(marker(dir).as_deref(), Some("new"));
+    for path in temp_files(dir, &temp) {
+        assert!(!path.exists(), "{}", path.display());
+    }
+    let session = Session::open(dir, OpenMode::ReadOnly).unwrap();
+    assert_ne!(meta(session.conn(), RUN_ID_KEY), Some(old_run));
+    let mode: String = session
+        .conn()
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(mode, "wal");
+}
+
+#[test]
+fn an_open_connection_keeps_the_old_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    imported(dir, SESSION_DB, "old");
+    let temp = temp_db_name(8);
+    imported(dir, &temp, "new");
+    // A reader that stays open (a long request, a range build attached to the session).
+    let reader = Session::open(dir, OpenMode::ReadOnly).unwrap();
+    let err = replace_database(dir, &temp, Duration::from_millis(300), &|| false).unwrap_err();
+    assert!(matches!(err, StoreError::SessionBusy), "{err}");
+    assert_eq!(meta(reader.conn(), "marker").as_deref(), Some("old"));
+    drop(reader);
+    assert_eq!(marker(dir).as_deref(), Some("old"));
+    assert!(dir.join(&temp).is_file());
+    // Cancelled while it waits: unchanged too; then the caller removes the temporary database.
+    let reader = Session::open(dir, OpenMode::ReadOnly).unwrap();
+    let err = replace_database(dir, &temp, Duration::from_secs(5), &|| true).unwrap_err();
+    assert!(matches!(err, StoreError::Cancelled), "{err}");
+    drop(reader);
+    assert_eq!(marker(dir).as_deref(), Some("old"));
+    assert!(remove_temp(dir, &temp));
+    for path in temp_files(dir, &temp) {
+        assert!(!path.exists());
+    }
+}
+
+#[test]
+fn openings_wait_for_the_swap() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join(SESSION_DB);
+    imported(dir.path(), SESSION_DB, "old");
+    let gate = SwapGate::new(db.clone()).unwrap();
+    // A second swap of the same database is refused.
+    assert!(SwapGate::new(db.clone()).is_none());
+    let opener = std::thread::spawn({
+        let dir = dir.path().to_path_buf();
+        move || {
+            let started = Instant::now();
+            Session::open(&dir, OpenMode::ReadOnly).unwrap();
+            started.elapsed()
+        }
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    drop(gate);
+    assert!(opener.join().unwrap() >= Duration::from_millis(150));
+    assert!(SwapGate::new(db).is_some());
+}

@@ -753,6 +753,9 @@ fn fingerprint(conn: &Connection, build_version: u32) -> Result<u64> {
         "stats.last_ts",
         "stats.packets",
         "stats.flows",
+        // Different for every import and re-analysis (ADR-069): a database replaced under the
+        // same name with the same figures never reads the range databases of the previous one.
+        crate::reanalysis::RUN_ID_KEY,
     ] {
         text.push('|');
         text.push_str(&get_meta(conn, key)?.unwrap_or_default());

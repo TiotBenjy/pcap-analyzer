@@ -14,6 +14,8 @@
 //! - [`query`]: base read queries (chunks, anomalies, flows, `meta`) and keyset pagination;
 //! - [`range`]: time ranges of the filtered routes (ADR-030); [`ranges`]: cache of the range
 //!   databases of the aggregated views;
+//! - [`reanalysis`]: sessions analyzed by an older version, the temporary database of their
+//!   re-analysis and its swap (ADR-069);
 //! - [`records`]: rows of the core tables (`meta`, `chunks`, `anomalies`, `timeseries`, `hosts`,
 //!   `flows`).
 //!
@@ -34,6 +36,7 @@ pub mod migrate;
 pub mod query;
 pub mod range;
 pub mod ranges;
+pub mod reanalysis;
 pub mod records;
 pub mod schema;
 pub mod session;
@@ -54,7 +57,7 @@ pub use records::{
 /// Connection type of the read queries (for callers that hold one without naming `rusqlite`).
 pub use rusqlite::Connection;
 pub use session::{OpenMode, Session, Upgrade};
-pub use writer::{FinalizeWatch, StoreSender, StoreWriter, WriterConfig, WriterStats};
+pub use writer::{Abandon, FinalizeWatch, StoreSender, StoreWriter, WriterConfig, WriterStats};
 
 /// What the crates of groups bring to the core at run time, assembled once by `netsift-store`
 /// (`netsift_store::ASSEMBLY`, ADR-036) and handed to the code that only depends on the core

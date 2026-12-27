@@ -256,3 +256,50 @@ fn begin_append_refuses_an_entry_changed_since_it_was_read() {
         SessionState::Ready
     );
 }
+
+/// The write lock of a re-analysis swap (ADR-069): an append of another process that starts
+/// meanwhile waits, then sees the entry the swap recorded and is refused; a lock dropped without
+/// commit changes nothing.
+#[test]
+fn an_append_waits_for_the_write_lock_then_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let swap = Catalog::open(tmp.path()).unwrap();
+    let first = PathBuf::from("/captures/a");
+    let s = swap.create("s", std::slice::from_ref(&first), 10).unwrap();
+    swap.set_state(&s.id, SessionState::Ready, None).unwrap();
+    let before = swap.get(&s.id).unwrap().unwrap();
+
+    // Rolled back when dropped: the entry is unchanged and the lock released.
+    {
+        let lock = swap.write_lock().unwrap();
+        swap.set_state(&s.id, SessionState::Incomplete, None)
+            .unwrap();
+        drop(lock);
+    }
+    assert_eq!(swap.get(&s.id).unwrap().unwrap(), before);
+
+    // Another process, its catalog open before the lock is taken.
+    let other = Catalog::open(tmp.path()).unwrap();
+    let lock = swap.write_lock().unwrap();
+    let appender = std::thread::spawn({
+        let before = before.clone();
+        move || {
+            let started = std::time::Instant::now();
+            let begun = other.begin_append(&before, &PathBuf::from("/captures/b"));
+            (begun.unwrap(), started.elapsed())
+        }
+    });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    swap.set_state(&s.id, SessionState::Ready, None).unwrap();
+    lock.commit().unwrap();
+    let (begun, waited) = appender.join().unwrap();
+    assert!(!begun, "the append saw the entry the swap recorded");
+    assert!(
+        waited >= std::time::Duration::from_millis(250),
+        "{waited:?}"
+    );
+    let after = swap.get(&s.id).unwrap().unwrap();
+    assert_eq!(after.state, SessionState::Ready);
+    assert_eq!(after.sources, vec![first]);
+}

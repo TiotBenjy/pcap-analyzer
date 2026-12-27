@@ -43,7 +43,7 @@ pub mod session;
 mod time;
 pub mod writer;
 
-pub use catalog::{Catalog, SessionInfo, SessionState};
+pub use catalog::{Catalog, CatalogLock, SessionInfo, SessionState};
 pub use error::{Result, StoreError};
 pub use finalize::{FinalizeReport, Finalizer, StepProgress};
 pub use id::SessionId;

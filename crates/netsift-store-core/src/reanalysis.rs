@@ -438,18 +438,23 @@ impl<E: std::fmt::Display> std::fmt::Display for SwapError<E> {
 /// re-analysis, ADR-069), under the same name: the session keeps its identifier and catalog entry.
 ///
 /// 1. The temporary database leaves WAL mode (its log folded into it): it is one file.
-/// 2. In short attempts until [`Swap::limit`] (or [`Swap::cancelled`]): the openings of the
-///    session in this process wait (none may be in progress), and `session.db` leaves WAL mode
-///    too, which SQLite only does once no other connection has it open; between two attempts the
-///    openings go on. A connection that stays open (a long range build) makes the swap fail with
-///    [`StoreError::SessionBusy`]. Once out of WAL mode, `session.db` has no log a new database
-///    could inherit.
-/// 3. [`Swap::verify`], then the files SQLite may have left next to `session.db` (`-wal`, `-shm`,
-///    `-journal`) are removed.
-/// 4. `temp_name` is renamed over `session.db` (atomic) and switched back to WAL mode, then
-///    [`Swap::swapped`] runs; the openings resume.
+/// 2. Then cycles, in short attempts until [`Swap::limit`] (or [`Swap::cancelled`]):
+///    - the openings of the session in this process wait (none may be in progress), and
+///      `session.db` leaves WAL mode too, which SQLite only does once no other connection has it
+///      open; otherwise the openings go on until the next attempt. A connection that stays open
+///      (a long range build) makes the swap fail with [`StoreError::SessionBusy`]. Out of WAL
+///      mode, `session.db` has no log a new database could inherit;
+///    - [`Swap::verify`] (which may take the write lock of the catalog, so that another process
+///      cannot start an append until the end), then the files SQLite may have left next to
+///      `session.db` (`-wal`, `-shm`, `-journal`) are removed;
+///    - `temp_name` is renamed over `session.db` (atomic). A rename refused (a reader of another
+///      process holding the old file under Windows) puts `session.db` back in WAL mode and starts
+///      the whole cycle again: another process may have written it meanwhile, which only a new
+///      verification sees.
+/// 3. The new `session.db` is switched back to WAL mode, then [`Swap::swapped`] runs; the
+///    openings resume.
 ///
-/// Until the rename, `session.db` is intact: a failure after step 2 switches it back to WAL mode
+/// Until the rename, `session.db` is intact: a failure after it left WAL mode switches it back
 /// (best effort; leaving WAL mode changes nothing to its data). A crash leaves at worst the
 /// temporary database, removed at the next start. On an error the caller removes it
 /// ([`remove_temp`]).
@@ -476,13 +481,56 @@ pub fn replace_database<E>(
     }
     sync_file(&temp);
     let deadline = Instant::now() + limit;
-    let _gate = loop {
+    loop {
         if cancelled() {
             return Err(StoreError::Cancelled.into());
         }
         if let Some(gate) = SwapGate::try_new(&db) {
             if leave_wal(&db)? {
-                break gate;
+                // Declared after the gate: dropped before it, openings still waiting.
+                let mut back = BackToWal {
+                    db: &db,
+                    armed: true,
+                };
+                verify().map_err(SwapError::Refused)?;
+                // Out of WAL mode, `session.db` needs neither its log nor its shared memory, and
+                // a journal left by an interrupted transaction belongs to it: none must be read
+                // with the new database.
+                for companion in COMPANIONS {
+                    let path = dir.join(format!("{SESSION_DB}{companion}"));
+                    if let Err(e) = std::fs::remove_file(&path)
+                        && e.kind() != std::io::ErrorKind::NotFound
+                    {
+                        return Err(StoreError::io(path, e).into());
+                    }
+                }
+                match std::fs::rename(&temp, &db) {
+                    Ok(()) => {
+                        back.armed = false;
+                        sync_file(dir);
+                        // Back to the mode of every session (best effort: a read-only connection
+                        // reads either).
+                        let wal = open_rw(&db).and_then(|conn| {
+                            crate::session::configure_writable(&conn, crate::session::PAGE_SIZE)?;
+                            Ok(())
+                        });
+                        if let Err(e) = wal {
+                            tracing::warn!(
+                                "cannot switch a re-analyzed session back to WAL mode: {e}"
+                            );
+                        }
+                        crate::session::forget_failed_steps(&db);
+                        swapped();
+                        drop(gate);
+                        return Ok(());
+                    }
+                    Err(e) if Instant::now() >= deadline || cancelled() => {
+                        return Err(StoreError::io(&db, e).into());
+                    }
+                    Err(e) => {
+                        tracing::debug!("cannot rename a re-analyzed database yet: {e}");
+                    }
+                }
             }
             drop(gate);
         }
@@ -490,47 +538,51 @@ pub fn replace_database<E>(
             return Err(StoreError::SessionBusy.into());
         }
         std::thread::sleep(SWAP_RETRY);
-    };
-    // Declared after the gate: dropped before it, openings still waiting.
-    let mut back = BackToWal {
-        db: &db,
-        armed: true,
-    };
-    verify().map_err(SwapError::Refused)?;
-    // Out of WAL mode, `session.db` needs neither its log nor its shared memory, and a journal
-    // left by an interrupted transaction belongs to it: none must be read with the new database.
-    for companion in COMPANIONS {
-        let path = dir.join(format!("{SESSION_DB}{companion}"));
-        if let Err(e) = std::fs::remove_file(&path)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            return Err(StoreError::io(path, e).into());
-        }
     }
-    // A reader of another process may hold the old file open (Windows refuses the rename then):
-    // tried again.
-    loop {
-        match std::fs::rename(&temp, &db) {
-            Ok(()) => break,
-            Err(_) if Instant::now() < deadline && !cancelled() => {
-                std::thread::sleep(SWAP_RETRY);
-            }
-            Err(e) => return Err(StoreError::io(&db, e).into()),
-        }
-    }
-    back.armed = false;
-    sync_file(dir);
-    // Back to the mode of every session (best effort: a read-only connection reads either).
-    let wal = open_rw(&db).and_then(|conn| {
-        crate::session::configure_writable(&conn, crate::session::PAGE_SIZE)?;
-        Ok(())
-    });
-    if let Err(e) = wal {
-        tracing::warn!("cannot switch a re-analyzed session back to WAL mode: {e}");
-    }
-    crate::session::forget_failed_steps(&db);
-    swapped();
-    Ok(())
+}
+
+/// What the end of a session database says (ADR-069): the plan of a re-analysis reads it, and the
+/// swap reads it again from the old database just before the rename. An append (of any process)
+/// changes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionEnd {
+    /// Chunk rows.
+    pub chunks: i64,
+    /// Greatest chunk id.
+    pub last_chunk: Option<i64>,
+    /// `import.appends`.
+    pub appends: Option<String>,
+    /// `import.next_frame` (absent while an append runs).
+    pub next_frame: Option<String>,
+    /// An append marked as running.
+    pub append_running: bool,
+}
+
+/// [`SessionEnd`] of the session open on `conn`.
+pub fn session_end(conn: &Connection) -> Result<SessionEnd> {
+    let (chunks, last_chunk) = conn.query_row("SELECT count(*), max(id) FROM chunks", [], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })?;
+    Ok(SessionEnd {
+        chunks,
+        last_chunk,
+        appends: get_meta(conn, crate::append::APPENDS_KEY)?,
+        next_frame: get_meta(conn, crate::append::NEXT_FRAME_KEY)?,
+        append_running: crate::append::is_running(conn)?,
+    })
+}
+
+/// [`session_end`] of `session.db` of `dir`, read by a connection of its own that never waits for
+/// a swap (it is called during one, from [`Swap::verify`]) and is closed before returning.
+pub fn session_end_of(dir: &Path) -> Result<SessionEnd> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX
+        | OpenFlags::SQLITE_OPEN_URI;
+    let conn = Connection::open_with_flags(dir.join(SESSION_DB), flags)?;
+    conn.busy_timeout(SWAP_RETRY)?;
+    let end = session_end(&conn)?;
+    drop(conn);
+    Ok(end)
 }
 
 #[cfg(test)]

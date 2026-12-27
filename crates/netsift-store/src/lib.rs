@@ -63,8 +63,9 @@ pub use netsift_store_web::tls;
 pub use connections::{ConversationRow, HostTrafficRow};
 pub use finalize::{FinalizeReport, StepProgress, run_finalizers};
 pub use netsift_store_core::{
-    Assembly, Catalog, Connection, EndpointInfo, Keyset, OpenMode, Page, PageRequest, Result,
-    Session, SessionId, SessionInfo, SessionState, StoreError, TimeRange, Upgrade, keyset_page,
+    Assembly, Catalog, CatalogLock, Connection, EndpointInfo, Keyset, OpenMode, Page, PageRequest,
+    Result, Session, SessionId, SessionInfo, SessionState, StoreError, TimeRange, Upgrade,
+    keyset_page,
 };
 pub use ports::OpenPortRow;
 pub use records::{

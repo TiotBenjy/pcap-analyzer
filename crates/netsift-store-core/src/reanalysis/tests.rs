@@ -340,7 +340,8 @@ fn a_failed_rename_leaves_the_session_in_wal_mode() {
     imported(dir, SESSION_DB, "old");
     let temp = temp_db_name(10);
     imported(dir, &temp, "new");
-    // The temporary database disappears once checked: the rename fails.
+    // The temporary database disappears once checked: every rename fails until the limit.
+    let held = dir.join("held.db");
     let err = replace_database::<String>(
         dir,
         &temp,
@@ -348,7 +349,7 @@ fn a_failed_rename_leaves_the_session_in_wal_mode() {
             limit: Duration::from_millis(300),
             cancelled: &|| false,
             verify: &mut || {
-                std::fs::remove_file(dir.join(&temp)).unwrap();
+                let _ = std::fs::rename(dir.join(&temp), &held);
                 Ok(())
             },
             swapped: &mut || {},
@@ -361,6 +362,59 @@ fn a_failed_rename_leaves_the_session_in_wal_mode() {
     );
     assert_eq!(marker(dir).as_deref(), Some("old"));
     assert_eq!(journal_mode(dir), "wal");
+}
+
+#[test]
+fn a_refused_rename_starts_the_whole_cycle_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    imported(dir, SESSION_DB, "old");
+    let temp = temp_db_name(11);
+    imported(dir, &temp, "new");
+    let held = dir.join("held.db");
+    let chunks = |dir: &Path| -> i64 {
+        Connection::open(dir.join(SESSION_DB))
+            .unwrap()
+            .query_row("SELECT count(*) FROM chunks", [], |r| r.get(0))
+            .unwrap()
+    };
+    // First cycle: verified, then another process appends to the session (its database out of
+    // WAL mode, nothing locked) and the rename fails (the file held elsewhere). The second cycle
+    // verifies again and sees the append: nothing is replaced, the append is kept.
+    let mut verified = 0;
+    let err = replace_database(
+        dir,
+        &temp,
+        Swap {
+            limit: Duration::from_secs(5),
+            cancelled: &|| false,
+            verify: &mut || {
+                verified += 1;
+                if verified > 1 {
+                    std::fs::rename(&held, dir.join(&temp)).unwrap();
+                }
+                if chunks(dir) != 1 {
+                    return Err("appended");
+                }
+                Connection::open(dir.join(SESSION_DB))
+                    .unwrap()
+                    .execute_batch(
+                        "INSERT INTO chunks (id, path, linktypes) VALUES (1, 'b.pcap', '[1]')",
+                    )
+                    .unwrap();
+                std::fs::rename(dir.join(&temp), &held).unwrap();
+                Ok(())
+            },
+            swapped: &mut || {},
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(err, SwapError::Refused("appended")), "{err}");
+    assert_eq!(verified, 2);
+    assert_eq!(marker(dir).as_deref(), Some("old"));
+    assert_eq!(chunks(dir), 2);
+    assert_eq!(journal_mode(dir), "wal");
+    assert!(dir.join(&temp).is_file());
 }
 
 #[test]

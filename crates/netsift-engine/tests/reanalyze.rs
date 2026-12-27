@@ -275,6 +275,74 @@ fn an_append_during_the_reanalysis_fails_it_and_keeps_the_append() {
 }
 
 #[test]
+fn an_append_from_the_same_root_whose_sizes_are_not_recorded_fails_the_reanalysis() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("data");
+    let catalog = Catalog::open(&data).unwrap();
+    let a = generate(Kind::Demo, 3, 7);
+    let span = a.last().unwrap().ts_ns - a[0].ts_ns;
+    let staging = tmp.path().join("staging");
+    let root = tmp.path().join("ring");
+    let all = [a.clone(), shifted(&a, span + GAP)].concat();
+    let opts = SplitOptions::new(SplitBy::Packets(a.len()), Naming::Dumpcap);
+    let files = split_to_dir(&staging, &all, &opts).unwrap().1;
+    std::fs::create_dir_all(&root).unwrap();
+    let name = |f: &PathBuf| f.file_name().unwrap().to_owned();
+    std::fs::rename(&files[0], root.join(name(&files[0]))).unwrap();
+    let id = import(&catalog, &root).session;
+    let entry = catalog.get(&id).unwrap().unwrap();
+
+    // Once the plan is made, the capture tool writes the next chunk of the same folder and another
+    // process (`netsift watch`) appends it; its catalog entry ends as the plan read it (ready, same
+    // sources), its sizes not recorded yet: only the database tells.
+    let appended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let opener: Arc<Opener> = {
+        let (appended, data, id, root) = (appended.clone(), data.clone(), id.clone(), root.clone());
+        let next = files[1].clone();
+        let entry = entry.clone();
+        Arc::new(move |path: &Path| {
+            if !appended.swap(true, Ordering::SeqCst) {
+                std::fs::rename(&next, root.join(next.file_name().unwrap())).unwrap();
+                let other = Catalog::open(&data).unwrap();
+                append(
+                    &other,
+                    &id,
+                    &root,
+                    &options(),
+                    &CancelToken::new(),
+                    &mut |_| {},
+                )
+                .unwrap();
+                other
+                    .set_sizes(&id, entry.source_bytes, entry.session_bytes)
+                    .unwrap();
+                let now = other.get(&id).unwrap().unwrap();
+                assert_eq!(
+                    (now.state, &now.sources, now.source_bytes),
+                    (entry.state, &entry.sources, entry.source_bytes)
+                );
+            }
+            reader::open(path)
+        })
+    };
+    let result = run(
+        &catalog,
+        &id,
+        &IngestOptions {
+            opener: Some(opener),
+            ..options()
+        },
+    );
+    assert!(
+        matches!(result, Err(EngineError::ReanalyzeFailed { .. })),
+        "{result:?}"
+    );
+    assert!(appended.load(Ordering::SeqCst));
+    assert_eq!(tables(&catalog, &id)["chunks"].len(), 2);
+    assert_eq!(temporaries(&catalog, &id), Vec::<String>::new());
+}
+
+#[test]
 fn missing_or_modified_chunks_are_refused_without_change() {
     let tmp = TempDir::new().unwrap();
     let catalog = Catalog::open(tmp.path().join("data")).unwrap();

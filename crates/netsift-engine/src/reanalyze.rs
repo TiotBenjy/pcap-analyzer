@@ -21,6 +21,7 @@
 //! The objects already extracted (`blobs/`, `thumbs/`, addressed by their SHA-256) are reused by
 //! the new database and never removed: an object only the old database referenced stays on disk.
 
+use std::cell::RefCell;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -33,10 +34,12 @@ use netsift_store::append::{Tail, read_tail};
 use netsift_store::finalize::SESSION_FINALIZERS;
 use netsift_store::query::get_meta;
 use netsift_store::reanalysis::{
-    Swap, remove_temp, replace_database, restore_appended, temp_db_name,
+    SessionEnd, Swap, remove_temp, replace_database, restore_appended, session_end, session_end_of,
+    temp_db_name,
 };
 use netsift_store::{
-    Catalog, ChunkRow, ChunkStatus, Session, SessionId, SessionInfo, SessionState, Upgrade,
+    Catalog, CatalogLock, ChunkRow, ChunkStatus, Session, SessionId, SessionInfo, SessionState,
+    Upgrade,
 };
 
 use crate::error::EngineError;
@@ -147,6 +150,8 @@ pub struct ReanalysisPlan {
     numbers: Vec<(u32, i64)>,
     /// Appends counted by the session (`import.appends`), written back to the new database.
     appends: u64,
+    /// End of the database read by the plan, compared again under the swap.
+    end: SessionEnd,
 }
 
 impl ReanalysisPlan {
@@ -353,6 +358,7 @@ pub fn plan_reanalysis(
         return refused(ReanalyzeRefusal::Appending);
     }
     let tail = read_tail(conn)?;
+    let end = session_end(conn)?;
     let root = get_meta(conn, "import.source")?
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
@@ -376,6 +382,7 @@ pub fn plan_reanalysis(
         read,
         numbers,
         appends,
+        end,
     })
 }
 
@@ -457,46 +464,7 @@ pub(crate) fn run_plan(
     }
     restore_appended(&dir, &temp, &plan.numbers, plan.appends)
         .map_err(|e| fail(format!("cannot write what the appends left: {e}")))?;
-    // Compared under the swap, once nothing of this process can open the session and no other
-    // connection has it open: an append (of another process, or of this one that started before
-    // the swap) or a deletion since the plan changed the old database or its entry.
-    let mut verify = || -> Result<(), String> {
-        let current = catalog
-            .get(session)
-            .map_err(|e| format!("cannot read the catalog: {e}"))?;
-        let unchanged = current.as_ref().is_some_and(|c| {
-            c.state == plan.info.state
-                && c.sources == plan.info.sources
-                && c.source_bytes == plan.info.source_bytes
-        });
-        if unchanged {
-            Ok(())
-        } else {
-            Err("the session changed during the re-analysis".to_owned())
-        }
-    };
-    // Range databases of the previous database (ADR-030): never read again (their fingerprint
-    // carries the run id); removed while openings still wait.
-    let ranges = dir.join(crate::append::RANGES_DIR);
-    let mut swapped = || {
-        let _ = std::fs::remove_dir_all(&ranges);
-    };
-    replace_database(
-        &dir,
-        &temp,
-        Swap {
-            limit: swap_limit,
-            cancelled: &|| cancel.is_cancelled(),
-            verify: &mut verify,
-            swapped: &mut swapped,
-        },
-    )
-    .map_err(|e| fail(format!("cannot replace the session database: {e}")))?;
-    // The session is re-analyzed from here: a failure to record its state (the catalog keeps the
-    // previous one, `ready` or `incomplete`) is not a failure of the re-analysis.
-    if let Err(e) = set_final_state(catalog, session, report.state, None) {
-        tracing::warn!(session = %session, "cannot record the state of a re-analyzed session: {e}");
-    }
+    substitute(catalog, plan, &dir, &temp, report.state, cancel, swap_limit).map_err(fail)?;
     if let Err(e) = catalog.set_sizes(session, plan.group.total_bytes(), dir_size(&dir)) {
         tracing::warn!(session = %session, "cannot record session sizes: {e}");
     }
@@ -512,6 +480,87 @@ pub(crate) fn run_plan(
     report.name.clone_from(&plan.info.name);
     report.duration = started.elapsed();
     Ok(ReanalyzeReport { report })
+}
+
+/// Substitutes the re-analyzed database `temp` for `session.db` of `dir` (see the module, step 4),
+/// recording the new `state`; the reason of a failure, the session unchanged.
+fn substitute(
+    catalog: &Catalog,
+    plan: &ReanalysisPlan,
+    dir: &Path,
+    temp: &str,
+    state: SessionState,
+    cancel: &CancelToken,
+    swap_limit: Duration,
+) -> Result<(), String> {
+    let session = &plan.info.id;
+    // The catalog entry as the plan read it: compared first (no wait for the swap when an append
+    // already started), then again under the swap.
+    let entry_unchanged = || -> Result<(), String> {
+        let current = catalog
+            .get(session)
+            .map_err(|e| format!("cannot read the catalog: {e}"))?;
+        let unchanged = current.as_ref().is_some_and(|c| {
+            c.state == plan.info.state
+                && c.sources == plan.info.sources
+                && c.source_bytes == plan.info.source_bytes
+        });
+        if unchanged {
+            Ok(())
+        } else {
+            Err("the session changed during the re-analysis".to_owned())
+        }
+    };
+    entry_unchanged()?;
+    // Under the swap, once nothing of this process can open the session and no other connection
+    // has it open: the write lock of the catalog is taken (another process starting an append
+    // waits, then sees the new entry and stops, `Catalog::begin_append`) and kept until the new
+    // state is recorded; the catalog entry and the end of the old database are compared with
+    // those the plan read. The database is what counts: an append of another process may have
+    // ended without its sizes recorded yet. Taken again at each cycle (a refused rename).
+    let lock: RefCell<Option<CatalogLock<'_>>> = RefCell::new(None);
+    let mut verify = || -> Result<(), String> {
+        lock.replace(None);
+        let held = catalog
+            .write_lock()
+            .map_err(|e| format!("cannot lock the catalog: {e}"))?;
+        entry_unchanged()?;
+        let end = session_end_of(dir).map_err(|e| format!("cannot read the session: {e}"))?;
+        if end != plan.end {
+            return Err("the session database changed during the re-analysis".to_owned());
+        }
+        lock.replace(Some(held));
+        Ok(())
+    };
+    // Openings still waiting: the range databases of the previous database (ADR-030, never read
+    // again: their fingerprint carries the run id) are removed, the new state recorded and the
+    // catalog released. A failure to record the state (the catalog keeps the previous one, `ready`
+    // or `incomplete`) is not a failure of the re-analysis: the database is replaced.
+    let ranges = dir.join(crate::append::RANGES_DIR);
+    let mut swapped = || {
+        let _ = std::fs::remove_dir_all(&ranges);
+        if let Err(e) = set_final_state(catalog, session, state, None) {
+            tracing::warn!(session = %session, "cannot record the state of a re-analyzed session: {e}");
+        }
+        if let Some(held) = lock.take()
+            && let Err(e) = held.commit()
+        {
+            tracing::warn!(session = %session, "cannot commit the catalog: {e}");
+        }
+    };
+    let swap = replace_database(
+        dir,
+        temp,
+        Swap {
+            limit: swap_limit,
+            cancelled: &|| cancel.is_cancelled(),
+            verify: &mut verify,
+            swapped: &mut swapped,
+        },
+    );
+    // Rolled back if the swap stopped after a verification.
+    lock.replace(None);
+    swap.map_err(|e| format!("cannot replace the session database: {e}"))
 }
 
 #[cfg(test)]

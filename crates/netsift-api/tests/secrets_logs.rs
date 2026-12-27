@@ -48,7 +48,9 @@ impl Write for Captured {
 
 /// Every fixture that carries a secret, one after the other.
 fn scenario() -> Scenario {
-    use netsift_fixtures::{credentials, ftp, http_mix, ibm_mq, mqtt, mqtt_ws, sip, telnet};
+    use netsift_fixtures::{
+        credentials, ftp, http_mix, ibm_mq, mqtt, mqtt_ws, sip, sip_oauth, telnet,
+    };
     let mut sc = Scenario::new();
     credentials::credentials_showcase(&mut sc);
     sc.advance(NS_PER_SEC);
@@ -75,6 +77,10 @@ fn scenario() -> Scenario {
     sc.advance(NS_PER_SEC);
     sip::sip_malformed_secrets(&mut sc, &sip::alice_phone(), &sip::pbx_party());
     sc.advance(NS_PER_SEC);
+    sip_oauth::sip_oauth_showcase(&mut sc);
+    sc.advance(NS_PER_SEC);
+    sip_oauth::bearer_secrets_elsewhere(&mut sc);
+    sc.advance(NS_PER_SEC);
     telnet::telnet_showcase(&mut sc);
     sc.advance(NS_PER_SEC);
     ftp::ftp_showcase(&mut sc);
@@ -85,7 +91,7 @@ fn scenario() -> Scenario {
 
 /// Secrets of the fixtures that must never be stored nor logged in clear.
 fn fixture_secrets() -> Vec<String> {
-    use netsift_fixtures::{credentials, http_mix, mqtt, mqtt_ws, sip};
+    use netsift_fixtures::{credentials, http_mix, mqtt, mqtt_ws, sip, sip_oauth};
     let mut out: Vec<String> = http_mix::QUERY_SECRETS
         .iter()
         .chain(http_mix::BODY_SECRETS)
@@ -97,6 +103,14 @@ fn fixture_secrets() -> Vec<String> {
     out.push(mqtt::USERNAME_JWT.to_owned());
     out.push(mqtt::USERNAME_TOKEN.to_owned());
     out.push("tk-pass-fixture".to_owned());
+    // SIP bearer tokens (RFC 8898): secrets of `sip-bearer` credentials only.
+    out.push(sip_oauth::dave_token());
+    out.push(sip_oauth::erin_token());
+    out.push(sip_oauth::OPAQUE_TOKEN.to_owned());
+    // Out of the authorization headers: quoted in an error description, percent-encoded in a URI.
+    out.push(sip_oauth::quoted_token());
+    out.push(sip_oauth::PLUS_TOKEN.to_owned());
+    out.push(sip_oauth::PLUS_TOKEN_ENCODED.to_owned());
     out
 }
 
@@ -343,6 +357,9 @@ fn assert_not_stored_in_clear(catalog: &Catalog, id: &str) {
         ("mqtt_connections", "username"),
         ("mqtt_connections", "ws_path"),
         ("sip_messages", "raw"),
+        ("sip_messages", "bearer"),
+        ("sip_messages", "bearer_challenge"),
+        ("sip_dialogs", "auth_info"),
         ("credentials", "username"),
         ("credentials", "details"),
     ] {

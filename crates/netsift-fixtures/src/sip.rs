@@ -172,6 +172,15 @@ impl Message {
         self
     }
 
+    /// A body of `content_type`.
+    #[must_use]
+    pub fn body(mut self, content_type: &str, body: &str) -> Self {
+        body.clone_into(&mut self.body);
+        self.headers
+            .push(("Content-Type".to_owned(), content_type.to_owned()));
+        self
+    }
+
     /// The message text with its `Content-Length`.
     pub fn bytes(&self) -> Vec<u8> {
         let mut s = String::new();
@@ -287,6 +296,24 @@ pub fn sip_call(
     callee: &Phone,
     rtp_packets: usize,
 ) {
+    sip_call_with(sc, call_id, caller, callee, |sc| {
+        rtp(
+            sc,
+            (caller.host, caller.rtp_port),
+            (callee.host, callee.rtp_port),
+            rtp_packets,
+        );
+    });
+}
+
+/// [`sip_call`] with the media sent by `media` between the ACK and the BYE.
+pub fn sip_call_with(
+    sc: &mut Scenario,
+    call_id: &str,
+    caller: &Phone,
+    callee: &Phone,
+    media: impl FnOnce(&mut Scenario),
+) {
     let mut d = Dialog::new(call_id, caller, &callee.uri(), "UDP");
     let invite = d
         .request("INVITE", &callee.uri(), 1, caller.agent)
@@ -319,12 +346,7 @@ pub fn sip_call(
         callee,
         &d.request("ACK", &callee.uri(), 1, caller.agent),
     );
-    rtp(
-        sc,
-        (caller.host, caller.rtp_port),
-        (callee.host, callee.rtp_port),
-        rtp_packets,
-    );
+    media(sc);
     // The callee hangs up: its BYE goes the other way, From and To swapped.
     let bye = Message::request("BYE", &caller.uri())
         .header(

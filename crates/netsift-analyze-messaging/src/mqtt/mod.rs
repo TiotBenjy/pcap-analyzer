@@ -18,7 +18,7 @@
 //! shard: nothing is shared between shards except the bounds of [`MqttConfig`].
 
 pub(crate) mod conn;
-mod ws;
+pub(crate) mod ws;
 
 use std::collections::HashMap;
 use std::fmt;

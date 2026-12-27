@@ -28,4 +28,8 @@ export const DEMO_SECRETS = [
   'a9f3c1e7b5d2f8a4c6e0b2d4f6a8c0e2',
   'rw-fixture',
   'd1e5f0a0b9c8d7e6f5a4b3c2d1e0f9a8',
+  // P7.11 (netsift_fixtures::sip_oauth): opaque token, JWT signature, Keycloak password grant.
+  'op4que-f1xture-t0ken-9d8c7b6a5f4e',
+  'Zml4dHVyZS1zaWduYXR1cmUtbm90LXZhbGlk',
+  'fixture-pass-1',
 ];

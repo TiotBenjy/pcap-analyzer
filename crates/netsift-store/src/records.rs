@@ -81,6 +81,8 @@ store_records! {
     Server(crate::servers::ServerRow),
     /// New SIP message (`sip_messages`; dialogs are built by the step `sip`).
     Sip(Box<crate::sip::SipRow>),
+    /// New run of RTP packets of a UDP flow (`sip_rtp_runs`, exact counts of each call).
+    SipRtp(crate::sip::SipRtpRunRow),
     // The SMB rows are boxed: they are wide (many optional text fields) and would otherwise
     // dominate the size of every `StoreRecord` (and of the writer's messages).
     /// New NetBIOS browser announcement (`smb_announces`).

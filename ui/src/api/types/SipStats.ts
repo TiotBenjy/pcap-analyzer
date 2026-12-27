@@ -49,4 +49,9 @@ statuses: Array<SipStatusCount>,
 /**
  * Most frequent user agents, at most 10.
  */
-top_user_agents: Array<SipAgentCount>, };
+top_user_agents: Array<SipAgentCount>, 
+/**
+ * TLS sessions to the SIP ports of TLS and secure WebSocket (5061, 7443): SIP not readable
+ * without decryption (seen in the TLS view).
+ */
+encrypted_sessions: number, };

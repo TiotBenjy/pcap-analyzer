@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '../../api/sessions';
 import * as sipApi from '../../api/sip';
 import type { Endpoint } from '../../api/types/Endpoint';
+import type { SipDialogAuth } from '../../api/types/SipDialogAuth';
 import type { SipDialogInfo } from '../../api/types/SipDialogInfo';
 import type { SipMessageInfo } from '../../api/types/SipMessageInfo';
 import type { SipScannerInfo } from '../../api/types/SipScannerInfo';
@@ -51,9 +52,68 @@ function stats(overrides: Partial<SipStats> = {}): SipStats {
       { name: 'Softphone/3.1', scanner: null, count: 9 },
       { name: 'friendly-scanner', scanner: 'SIPVicious', count: 4 },
     ],
+    encrypted_sessions: 0,
     ...overrides,
   };
 }
+
+const NO_AUTH: SipDialogAuth = { scheme: null, provider: null, token: null, challenge: null, challenge_schemes: [], provider_links: [] };
+
+/** A REGISTER over WebSocket authenticated by a Keycloak token (claims only, never the token). */
+const BEARER_AUTH: SipDialogAuth = {
+  scheme: 'bearer',
+  provider: 'kc.example.test',
+  token: {
+    header: 'Authorization',
+    jwt: true,
+    length: 812,
+    cut: false,
+    claims: {
+      alg: 'RS256',
+      typ: 'Bearer',
+      iss: 'http://kc.example.test:8080/realms/voip',
+      aud: ['pbx'],
+      azp: 'webphone',
+      sub: '5b1c9c1e',
+      preferred_username: 'dave',
+      scope: 'openid sip',
+      exp_us: T0 + 300_000_000,
+      iat_us: T0,
+    },
+  },
+  challenge: { realm: 'pbx', scope: 'openid sip', authz_server: 'http://kc.example.test:8080/realms/voip', error: null, error_description: null },
+  challenge_schemes: ['bearer'],
+  provider_links: [
+    {
+      kind: 'http',
+      ts_us: T0 - 2_000_000,
+      flow_id: 40,
+      client_ip: '10.20.0.40',
+      server_ip: '10.20.0.5',
+      server_port: 8080,
+      same_client: true,
+      method: 'POST',
+      path: '/realms/voip/protocol/openid-connect/token',
+      status: 200,
+      endpoint: 'token',
+      sni: null,
+    },
+    {
+      kind: 'tls',
+      ts_us: T0 - 1_000_000,
+      flow_id: 41,
+      client_ip: '10.20.0.41',
+      server_ip: '10.20.0.5',
+      server_port: 443,
+      same_client: false,
+      method: null,
+      path: null,
+      status: null,
+      endpoint: null,
+      sni: 'kc.example.test',
+    },
+  ],
+};
 
 function dialog(overrides: Partial<SipDialogInfo> = {}): SipDialogInfo {
   return {
@@ -103,6 +163,9 @@ function dialog(overrides: Partial<SipDialogInfo> = {}): SipDialogInfo {
         packets: 60,
         bytes: 12_000,
         first_flow_id: 12,
+        rtp_streams: null,
+        rtp_packets: null,
+        rtp_bytes: null,
       },
       {
         media: 'audio',
@@ -117,8 +180,12 @@ function dialog(overrides: Partial<SipDialogInfo> = {}): SipDialogInfo {
         packets: 0,
         bytes: 0,
         first_flow_id: null,
+        rtp_streams: null,
+        rtp_packets: null,
+        rtp_bytes: null,
       },
     ],
+    auth: NO_AUTH,
     ...overrides,
   };
 }
@@ -149,6 +216,11 @@ function message(overrides: Partial<SipMessageInfo> = {}): SipMessageInfo {
     size: RAW.length,
     raw: RAW,
     raw_truncated: false,
+    auth_scheme: null,
+    challenge_schemes: [],
+    bearer: null,
+    bearer_challenge: null,
+    provider: null,
     ...overrides,
   };
 }
@@ -311,5 +383,114 @@ describe('SIP view', () => {
     // The messages are still listed; the dialogs are never requested.
     expect(await screen.findByRole('list', { name: 'SIP messages' })).toBeInTheDocument();
     expect(sipApi.listSipDialogs).not.toHaveBeenCalled();
+  });
+
+  it('shows the bearer authentication of a registration, its unverified claims and the provider exchanges', async () => {
+    const user = setupUser();
+    vi.mocked(sipApi.listSipDialogs).mockResolvedValue(
+      page([
+        dialog({
+          dialog_type: 'register',
+          method: 'REGISTER',
+          transport: 'ws',
+          state: 'ok',
+          auth_user: 'dave',
+          challenged: true,
+          media: [],
+          auth: BEARER_AUTH,
+        }),
+      ]),
+    );
+    renderApp(`/sessions/${ID}/sip`);
+    const dialogs = await screen.findByRole('list', { name: 'SIP dialogs' });
+    await user.click(within(dialogs).getAllByRole('button', { expanded: false })[0] as HTMLElement);
+    expect(await screen.findByText('Bearer (OAuth 2.0)')).toBeInTheDocument();
+    // The login comes from the token: not verified. The requested scheme by its name.
+    expect(screen.getByText('(unverified)').parentElement).toHaveTextContent('dave (unverified)');
+    expect(screen.getByText('requested:').parentElement).toHaveTextContent('requested:Bearer');
+    expect(screen.getByText('JWT, 812 bytes', { exact: false })).toBeInTheDocument();
+    const claims = screen.getByTestId('sip-claims');
+    expect(within(claims).getByText('Claims as written in the token: the signature is not verified.')).toBeInTheDocument();
+    expect(within(claims).getByText('webphone')).toBeInTheDocument();
+    expect(within(claims).getByText('openid sip')).toBeInTheDocument();
+    expect(screen.getByText('Authorization server')).toBeInTheDocument();
+    const links = screen.getByRole('list', { name: 'HTTP and TLS exchanges with the provider around the dialog' });
+    expect(within(links).getByText('POST /realms/voip/protocol/openid-connect/token')).toBeInTheDocument();
+    // The status in its own element, never cut with the path.
+    expect(within(links).getByTestId('sip-provider-status')).toHaveTextContent('200');
+    expect(within(links).getByText('Token')).toBeInTheDocument();
+    expect(within(links).getByText('server name kc.example.test')).toBeInTheDocument();
+    expect(within(links).getByText('from')).toBeInTheDocument();
+    // No media for a registration, and never a token value.
+    expect(screen.queryByRole('list', { name: 'Media announced in SDP and their flows' })).toBeNull();
+    expect(document.body.textContent).not.toMatch(/eyJ/);
+  });
+
+  it('gives a call the exact RTP counts of a shared flow', async () => {
+    const user = setupUser();
+    const [first] = dialog().media;
+    if (first === undefined) throw new Error('no media');
+    const shared = { ...first, flow_count: 1, packets: 74, bytes: 14_800, rtp_streams: 2, rtp_packets: 50, rtp_bytes: 10_000 };
+    vi.mocked(sipApi.listSipDialogs).mockResolvedValue(page([dialog({ media: [shared] })]));
+    renderApp(`/sessions/${ID}/sip`);
+    const dialogs = await screen.findByRole('list', { name: 'SIP dialogs' });
+    await user.click(within(dialogs).getAllByRole('button', { expanded: false })[0] as HTMLElement);
+    const media = await screen.findByRole('list', { name: 'Media announced in SDP and their flows' });
+    expect(within(media).getByText('2 RTP streams')).toBeInTheDocument();
+    expect(within(media).getByText('50 packets')).toBeInTheDocument();
+    expect(within(media).getByTestId('sip-media-shared')).toHaveTextContent('flow shared with other calls: 74 packets in all');
+  });
+
+  it('shows the authentication of a message and the encrypted sessions', async () => {
+    const user = setupUser();
+    vi.mocked(sipApi.getSipStats).mockResolvedValue(stats({ encrypted_sessions: 2 }));
+    vi.mocked(sipApi.listSipMessages).mockResolvedValue(
+      page([
+        message({
+          transport: 'ws',
+          method: 'REGISTER',
+          scanner: null,
+          auth_scheme: 'bearer',
+          provider: 'kc.example.test',
+          bearer: BEARER_AUTH.token,
+          raw: 'REGISTER sip:pbx.example.test SIP/2.0\nAuthorization: Bearer <masked>\n',
+        }),
+        message({
+          id: 2,
+          ts_us: T0 + 1_000_000,
+          kind: 'response',
+          method: 'REGISTER',
+          status: 401,
+          scanner: null,
+          challenge_schemes: ['bearer', 'digest'],
+          bearer_challenge: {
+            realm: 'pbx',
+            scope: null,
+            authz_server: null,
+            error: 'invalid_token',
+            error_description: 'Token is not active',
+          },
+        }),
+      ]),
+    );
+    renderApp(`/sessions/${ID}/sip`);
+    expect(await screen.findByTestId('sip-encrypted')).toHaveTextContent(
+      '2 TLS sessions to a SIP port (5061, 7443): encrypted SIP, not analyzed',
+    );
+    const messages = await screen.findByRole('list', { name: 'SIP messages' });
+    await user.click(within(messages).getAllByRole('button', { expanded: false })[0] as HTMLElement);
+    const [auth] = await screen.findAllByTestId('sip-message-auth');
+    if (auth === undefined) throw new Error('no authentication block');
+    expect(within(auth).getByText('Bearer (OAuth 2.0)')).toBeInTheDocument();
+    expect(within(auth).getByText('kc.example.test')).toBeInTheDocument();
+    expect(screen.getByText(/^Raw message, WS,/)).toBeInTheDocument();
+    // A refused token: the schemes by name, the error and its description.
+    await user.click(within(messages).getAllByRole('button', { expanded: false })[0] as HTMLElement);
+    const refused = (await screen.findByText('invalid_token')).closest<HTMLElement>('[data-testid="sip-message-auth"]');
+    if (refused === null) throw new Error('no authentication block');
+    expect(within(refused).getByText('Bearer')).toBeInTheDocument();
+    expect(within(refused).getByText('Digest')).toBeInTheDocument();
+    expect(within(refused).getByText('invalid_token')).toBeInTheDocument();
+    expect(within(refused).getByText('Token is not active')).toBeInTheDocument();
   });
 });

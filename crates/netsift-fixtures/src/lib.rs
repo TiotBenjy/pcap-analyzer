@@ -22,6 +22,8 @@
 //! - [`servers`]: DHCP, NTP, Kerberos, DNS SRV and LDAP exchanges (Servers view).
 //! - [`sip`]: SIP calls (complete, rejected, cancelled, over TCP) with RTP, a Digest
 //!   registration and a `friendly-scanner` sweep (SIP view).
+//! - [`sip_oauth`]: SIP over WebSocket authenticated by OAuth bearer tokens from an OIDC
+//!   provider, and calls sharing one RTP flow.
 //! - [`smb_files`]: SMB2/3 file reads and writes (in order, out of order, compound, partial,
 //!   refused) and an encrypted SMB 3.1.1 session (SMB file extraction).
 //! - [`ssdp`]: SSDP announcements, searches, answers and malformed datagrams (SSDP view).
@@ -72,6 +74,7 @@ pub mod scenario;
 pub mod scenarios;
 pub mod servers;
 pub mod sip;
+pub mod sip_oauth;
 pub mod smb_files;
 pub mod split;
 pub mod spread;

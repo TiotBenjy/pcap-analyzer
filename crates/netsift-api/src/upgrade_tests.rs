@@ -956,17 +956,17 @@ const BEFORE_3903: &str = "DROP INDEX sip_bucket_statuses_bucket; \
     CREATE INDEX sip_bucket_statuses_bucket \
     ON sip_bucket_statuses (width, bucket, status, reason, messages); \
     DELETE FROM schema_migrations WHERE version = 3903; \
-    UPDATE meta SET value = replace(value, 'sip:3', 'sip:2') WHERE key = 'finalizers';";
+    UPDATE meta SET value = replace(value, 'sip:4', 'sip:2') WHERE key = 'finalizers';";
 
 #[tokio::test]
 async fn a_session_before_the_latest_sip_reason_reads_the_same() {
     let env = Env::new(false);
     let current = env.import_sip();
     let previous = env.import_sip();
-    assert!(markers(&env, &current).contains(&"sip:3".to_owned()));
+    assert!(markers(&env, &current).contains(&"sip:4".to_owned()));
     env.tamper(&previous, BEFORE_3903);
     assert!(env.outdated(&previous));
-    // First opening: migration 3903, then the step `sip` (v3) fills the time of the phrases.
+    // First opening: migration 3903, then the step `sip` fills the time of the phrases.
     env.same_answers(
         &current,
         &previous,
@@ -979,7 +979,79 @@ async fn a_session_before_the_latest_sip_reason_reads_the_same() {
     )
     .await;
     assert!(!env.outdated(&previous));
-    assert!(markers(&env, &previous).contains(&"sip:3".to_owned()));
+    assert!(markers(&env, &previous).contains(&"sip:4".to_owned()));
+}
+
+/// What a build before P7.11 leaves for SIP: no migration 4200 (authentication schemes, bearer
+/// tokens, RTP runs), the step `sip` in version 3.
+const BEFORE_4200: &str = "DROP INDEX tls_sessions_sip; DROP TABLE sip_rtp_runs; \
+    ALTER TABLE sip_messages DROP COLUMN auth_scheme; \
+    ALTER TABLE sip_messages DROP COLUMN challenge_schemes; \
+    ALTER TABLE sip_messages DROP COLUMN bearer; \
+    ALTER TABLE sip_messages DROP COLUMN bearer_challenge; \
+    ALTER TABLE sip_messages DROP COLUMN provider; \
+    ALTER TABLE sip_dialogs DROP COLUMN auth_scheme; \
+    ALTER TABLE sip_dialogs DROP COLUMN auth_provider; \
+    ALTER TABLE sip_dialogs DROP COLUMN auth_info; \
+    ALTER TABLE sip_media DROP COLUMN rtp_streams; \
+    ALTER TABLE sip_media DROP COLUMN rtp_packets; \
+    ALTER TABLE sip_media DROP COLUMN rtp_bytes; \
+    DELETE FROM schema_migrations WHERE version = 4200; \
+    UPDATE meta SET value = replace(value, 'sip:4', 'sip:3') WHERE key = 'finalizers';";
+
+#[tokio::test]
+async fn a_session_before_sip_bearer_and_rtp_runs_reads_the_same() {
+    let env = Env::new(false);
+    let current = env.import_sip();
+    let previous = env.import_sip();
+    env.tamper(&previous, BEFORE_4200);
+    assert!(env.outdated(&previous));
+    // First opening: migration 4200 (empty columns, no RTP run), then the step `sip` (v4). What
+    // the import had not recorded stays unknown: the schemes of the messages and challenges, the
+    // exact RTP counts; the rest answers the same, a Digest user name telling the scheme.
+    env.same_answers_except(
+        &current,
+        &previous,
+        &[
+            "sip/stats",
+            "sip/dialogs",
+            "sip/messages?limit=200",
+            "sip/scanners",
+        ],
+        &[
+            "id",
+            "auth_scheme",
+            "challenge_schemes",
+            "rtp_streams",
+            "rtp_packets",
+            "rtp_bytes",
+        ],
+    )
+    .await;
+    assert!(!env.outdated(&previous));
+    assert!(markers(&env, &previous).contains(&"sip:4".to_owned()));
+    let (_, _, dialogs) = env
+        .get(&format!(
+            "/api/v1/sessions/{previous}/sip/dialogs?type=register"
+        ))
+        .await;
+    let schemes: Vec<&Value> = dialogs["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| &d["auth"]["scheme"])
+        .collect();
+    assert!(schemes.iter().any(|s| *s == "digest"), "{dialogs}");
+    let (_, _, calls) = env
+        .get(&format!(
+            "/api/v1/sessions/{previous}/sip/dialogs?type=call"
+        ))
+        .await;
+    for d in calls["items"].as_array().unwrap() {
+        for m in d["media"].as_array().unwrap() {
+            assert!(m["rtp_packets"].is_null(), "{m}");
+        }
+    }
 }
 
 /// Undoes migrations 0003, 0101, 0202 and 0302 (time filter): the session looks imported by a

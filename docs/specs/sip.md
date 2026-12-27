@@ -77,6 +77,7 @@ ports des flux RTP de la voix, sans qu'il soit besoin de lire l'audio.
   par sens (un message de 64 Kio au plus et la suite) ; une livraison plus grande est lue par morceaux,
   les messages complets étant découpés après chaque morceau. Un sens est abandonné après un trou
   (`gap_before`), un contenu non SIP ou un message trop grand. SIP sur TLS (5061) n'est pas déchiffré : la session apparaît dans la vue TLS.
+- SIP sur WebSocket (RFC 7118, P7.11) : voir « SIP sur WebSocket » plus bas ; transport `ws`.
 - Un enregistrement par message (`MessagingRecord::Sip`), sans état partagé entre flux.
 - Scanners : un `User-Agent` (ou `Server`) contenant le nom d'un outil de balayage SIP connu marque le
   message (`scanner`, nom canonique de l'outil) : `friendly-scanner`, `sipvicious` et `sipvicious_*`
@@ -88,6 +89,88 @@ ports des flux RTP de la voix, sans qu'il soit besoin de lire l'audio.
   (`realm`), détails `method`, `uri`, `algorithm`, `qop`, `header`. Masqués par défaut comme tous les
   identifiants (vue Credentials). Au plus 128 par flux (`credentials::MAX_PER_FLOW`).
   La ligne de récupération hors ligne n'est **pas** produite par cette tâche (voir « Écarts »).
+  `Authorization` ou `Proxy-Authorization: Bearer` (P7.11) émet un identifiant `sip-bearer` : voir
+  « Authentification OAuth 2.0 » plus bas.
+
+### SIP sur WebSocket (P7.11, ADR-067)
+
+- L'analyseur `sip` reconnaît lui-même l'ouverture WebSocket, comme `mqtt` (ADR-044), **sur tout port** :
+  une connexion TCP dont les données du client commencent par `GET ` (sans trou avant) est lue comme une
+  requête HTTP/1.1 `Upgrade: websocket` (`netsift_dissect::websocket`). C'est du SIP quand la requête
+  propose le sous-protocole `sip` (`Sec-WebSocket-Protocol`) et que la réponse `101` le choisit, ou n'en
+  choisit aucun (certains serveurs l'omettent). Une autre application WebSocket (sous-protocole autre,
+  réponse non 101) est abandonnée sans rien produire.
+- Chaque message WebSocket, texte ou binaire, est un message SIP (RFC 7118 section 5.2), lu comme un
+  datagramme (`sip::parse`) et enregistré avec le transport `ws` : mêmes champs, mêmes masquages, mêmes
+  identifiants. Trames décodées au fil de l'eau : masquage des trames du client, messages fragmentés, trames
+  de contrôle entre deux fragments. Un message de plus de 64 Kio (`MAX_MESSAGE`) est sauté, de même qu'un
+  message compressé (`permessage-deflate` n'est pas décompressé). Une trame invalide arrête le sens.
+- Trou de réassemblage : le sens abandonne son message partiel et cherche la frontière de la trame suivante
+  dans ses 64 segments suivants (`websocket::resync_offset`) ; un nouveau décodeur repart de là.
+- Mémoire (ADR-023) : têtes, octets du client envoyés avant la réponse (64 Kio au plus) et messages partiels
+  des connexions d'un shard sont comptés sur `SipConfig::max_ws_bytes` (32 Mio pour l'import, partagés entre
+  shards, 1 Mio au moins par shard) ; au-delà, une nouvelle connexion n'est pas suivie et un message en cours
+  est sauté.
+- WSS (WebSocket sur TLS, habituellement 7443) et SIP sur TLS (5061) ne sont pas déchiffrés : `/sip/stats`
+  compte les sessions TLS vers ces deux ports (`encrypted_sessions`, lu dans `tls_sessions` par l'index
+  partiel `tls_sessions_sip` de la migration 4200, ADR-053) et la
+  vue le signale en une ligne ; rien n'est inventé sur leur contenu.
+
+### Authentification OAuth 2.0 / OIDC (RFC 8898, P7.11, ADR-067)
+
+- Défi : `WWW-Authenticate` / `Proxy-Authenticate: Bearer` lu dans chaque réponse (`realm`, `scope`,
+  `authz_server`, `error`) ; les schémas de tous les défis d'une réponse sont gardés (`challenge_schemes`,
+  minuscules, triés, 4 au plus). Ces paramètres ne sont pas secrets : ils restent lisibles dans le brut
+  (avec `error_description` et `error_uri`), tout autre paramètre d'un défi `Bearer` devient `<masked>`.
+- Jeton : `Authorization` / `Proxy-Authorization: Bearer <jeton>` (valeur d'en-tête lue jusqu'à 8 Kio,
+  `MAX_BEARER`, au lieu de 512 octets pour les autres en-têtes ; un jeton plus long est marqué coupé). Le
+  jeton est un **secret** : il devient `Bearer <masked>` dans le brut avant stockage, n'est jamais dans
+  `sip_messages` ni `sip_dialogs`, et n'est gardé que comme secret de l'identifiant `sip-bearer` (masqué par
+  défaut, ADR-057), coupé à 512 caractères comme les jetons OAuth de HTTP (P7.5).
+  Défense en profondeur (`jwt::mask_tokens`) : toute autre copie du jeton dans le brut (corps, URI avec
+  `access_token=`, en-tête maison comme `X-Auth-Token`, même coupée en fin de texte à partir de 16 octets) et
+  tout JWT compact (`eyJ` suivi d'au moins 8 caractères base64url, d'un point et de la suite) deviennent aussi
+  `<masked>`. Une requête qui porte à la fois `Digest` et `Bearer` donne les deux identifiants.
+- JWT (`netsift_analyze_core::credential::jwt`) : en-tête et charge utile décodés (base64url, 6 Kio au plus
+  par partie, profondeur JSON 1, `aud` lu aussi dans les éléments d'un tableau de premier niveau, jamais dans
+  un objet imbriqué) pour en garder les revendications non secrètes : `iss`, `aud` (8 au plus),
+  `azp`, `sub`, `preferred_username`, `scope` (ou `scp`), `exp`, `iat`, `typ` (charge utile, sinon en-tête),
+  `alg` ; chaque valeur coupée à 256 caractères, caractères de contrôle remplacés. La signature n'est ni
+  gardée à part ni vérifiée : l'UI dit que les revendications ne sont pas vérifiées. Jeton opaque : longueur
+  et forme seulement.
+- Fournisseur : hôte de `authz_server` d'un défi, sinon de l'`iss` du jeton (`url_host` : `http` ou `https`,
+  minuscules, sans port ni identifiant).
+- Identifiant `sip-bearer` (une requête qui porte un jeton) : état `plaintext`, identifiant
+  `preferred_username`, sinon `sub` (non vérifiés), domaine = fournisseur, détails `method`, `header`,
+  `token_format` (`jwt` / `opaque`), `token_length`, `token_cut`, `iss`, `azp`, `sub`, `scope`, `typ`, `alg`,
+  `aud`, `iat` et `exp` (UTC, `AAAA-MM-JJTHH:MM:SSZ`).
+- Digest inchangé (métadonnées seulement).
+- Échanges avec le fournisseur (lus à la demande par `/sip/dialogs`, requête SQL entre groupes, ADR-053) :
+  transactions HTTP en clair dont `Host` est le fournisseur (avec ou sans port) et sessions TLS dont le nom de
+  serveur (SNI) est le fournisseur, d'une heure avant le début du dialogue à une minute après sa fin, au plus
+  8 de chaque, celles du client du dialogue d'abord, puis par heure. Le chemin nomme le point d'entrée OIDC
+  quand il est reconnu : chemins Keycloak `/realms/<realm>/protocol/openid-connect/{token,auth,certs,userinfo,
+  logout,token/introspect}`, `/.well-known/openid-configuration`, chemins `/oauth2/.../token|authorize`. Seul
+  ce qui est observé est montré : rien n'est déduit pour un fournisseur dont aucun échange n'est capturé.
+- Rien d'offensif : pas d'export de cassage, pas de rejeu, pas de vérification de signature auprès d'un tiers.
+
+### RTP compté exactement (P7.11, ADR-067)
+
+- L'analyseur `sip` découpe les paquets RTP de chaque flux UDP en **séquences** (`sip_rtp_runs`) : une
+  source (SSRC) sans silence de plus de 5 s. Un datagramme est pris pour du RTP (RFC 3550 section 5.1)
+  quand ses deux ports sont 1024 ou plus et aucun n'est un port SIP, qu'il contient l'en-tête fixe et sa
+  liste CSRC, en version 2, et que son type de charge n'est pas celui de RTCP (72 à 76). Une séquence est
+  confirmée par un second paquet de la même SSRC dont le numéro suit le précédent de 1 à 100 (modulo
+  2^16) : seules les séquences confirmées sont écrites. L'audio n'est jamais lu (en-tête de 12 octets).
+- Bornes (ADR-023) : 131 072 flux suivis pour l'import, partagés entre shards (1 024 au moins par shard),
+  4 SSRC par flux (au-delà, la plus ancienne séquence est close). Une séquence ne dépend que des paquets de
+  son flux, vus dans l'ordre par un seul shard : même résultat quels que soient le nombre de shards et le
+  découpage en chunks.
+- Étape `sip` (version 4) : chaque séquence d'un flux joint à un média est donnée au média de ce même
+  flux dont la fenêtre `[annonce, fin du dialogue + 10 s]` la chevauche et dont l'annonce est la plus
+  récente avant son début (sinon la plus ancienne). `sip_media` reçoit `rtp_streams`, `rtp_packets` et
+  `rtp_bytes` (octets sur le fil) ; `NULL` quand ses flux n'ont aucune séquence (pas du RTP, flux non suivi,
+  session importée avant P7.11) : les compteurs du flux entier restent alors la référence.
 
 ### Tables (migration `1300_sip.sql`, plage réservée 1300-1399)
 
@@ -148,6 +231,20 @@ ports des flux RTP de la voix, sans qu'il soit besoin de lire l'audio.
   dit ce que la capture a montré en dernier ; la plus petite (avant P7.8) affichait `Busy` pour un serveur qui
   répond `Busy Here` dès qu'un autre répondait `Busy`.
 
+### Ajouts de la migration `4200_sip_oauth.sql` (P7.11, plage 4200-4299)
+
+- `sip_messages` : `auth_scheme` (schéma de l'autorisation, minuscules), `challenge_schemes` (schémas des
+  défis, séparés par des virgules), `bearer` (JSON : en-tête, `jwt`, longueur, coupe, revendications ; jamais
+  le jeton), `bearer_challenge` (JSON des paramètres du défi), `provider`.
+- `sip_dialogs` : `auth_scheme` (`bearer`, sinon `digest`, sinon un autre schéma de ses requêtes ; une
+  session antérieure, sans schéma, prend `digest` d'après son identifiant Digest), `auth_provider`,
+  `auth_info` (JSON : premier jeton, premier défi `Bearer` ou le dernier qui porte une erreur, schémas des
+  défis).
+- `sip_rtp_runs` (`flow_id`, `ssrc`, `payload_type`, `first_ts`, `last_ts`, `packets`, `bytes`, index
+  `(flow_id, first_ts)`) et `sip_media.rtp_streams`, `rtp_packets`, `rtp_bytes`.
+- Une session antérieure reçoit ces colonnes vides à sa première ouverture, puis l'étape `sip` (version 4)
+  rejouée : schéma `digest` des dialogues retrouvé, compteurs RTP exacts inconnus (`NULL`).
+
 ### API (`crates/netsift-api-messaging/src/sip.rs`)
 
 | Méthode | Route | Réponse |
@@ -156,6 +253,14 @@ ports des flux RTP de la voix, sans qu'il soit besoin de lire l'audio.
 | GET | `/sessions/{id}/sip/dialogs?type=call\|register\|other&state=&q=&limit=&cursor=` | `Page<SipDialogInfo>` : dialogues par début croissant (keyset `(first_ts, id)`), avec leurs médias (au plus 8, une requête pour la page) ; `q` cherche dans le Call-ID, From, To, user-agent, identifiant |
 | GET | `/sessions/{id}/sip/messages?kind=&method=&call_id=&src=&scanner=&q=&limit=&cursor=` | `Page<SipMessageInfo>` : messages par horodatage croissant (keyset `(ts, id)`), message brut compris ; `q` cherche dans le Call-ID, From, To, URI de requête et user-agent |
 | GET | `/sessions/{id}/sip/scanners` | `Vec<SipScannerInfo>` : émetteurs marqués scanner (outil, adresse, messages, méthodes distinctes, cibles distinctes, première et dernière activité), au plus 50 |
+
+P7.11 : `SipStats.encrypted_sessions` ; `SipMessageInfo` : `transport` `ws`, `auth_scheme`,
+`challenge_schemes`, `bearer` (`SipBearerTokenInfo` : en-tête, `jwt`, longueur, coupe, revendications
+`SipTokenClaimsInfo`, horodatages en µs), `bearer_challenge`, `provider` ; `SipDialogInfo.auth`
+(`SipDialogAuth` : `scheme`, `provider`, `token`, `challenge`, `challenge_schemes`, `provider_links`,
+`SipProviderLinkInfo` : `http` ou `tls`, heure, flux, client, serveur et port, même client, méthode, chemin,
+statut, point d'entrée OIDC, SNI) ; `SipMediaInfo.rtp_streams`, `rtp_packets`, `rtp_bytes`. Aucune route ne
+renvoie un jeton : seul le détail de l'identifiant (vue Credentials) sert le secret.
 
 Valeurs invalides (`type`, `state`, `kind`, `src`, `scanner`, curseur) : 400 problem+json.
 `total_estimate` est le compte exact des lignes filtrées.
@@ -204,12 +309,25 @@ Ordre des blocs (une colonne sous 768 px) :
    `Endpoint` adresse et port, codecs, direction, flux, paquets, octets ; « aucun flux observé » sinon),
    bouton « Voir les messages » (filtre la liste des messages sur le Call-ID et y fait défiler).
    Les enregistrements montrent l'AOR (To), le contact, le serveur, l'identifiant et le résultat.
+   P7.11 : authentification (aucune, Digest, Bearer ou le schéma envoyé, avec les schémas demandés par les
+   défis), fournisseur, jeton Bearer (en-tête, JWT ou opaque, longueur ; revendications sous la mention « non
+   vérifiées » : émetteur, audience, client, utilisateur, sujet, portée, algorithme, émission, expiration),
+   défi Bearer (domaine, portée, serveur d'autorisation, erreur et sa description), listes imbriquées marquées
+   d'un filet à gauche ; l'identifiant d'authentification d'un dialogue Bearer porte « (non vérifié) ». Puis
+   « Échanges avec le fournisseur » (HTTP ou TLS, point d'entrée OIDC, requête ou nom de serveur, statut HTTP
+   dans son propre élément jamais tronqué, `Endpoint` du serveur, client s'il n'est pas celui du dialogue,
+   flux, heure). Média d'un appel : compteurs exacts de ses séquences RTP (une par SSRC ; en français
+   « séquences », « flux » étant réservé aux flux réseau) quand ils sont connus (séquences, paquets, octets),
+   avec « flux partagé avec d'autres appels : N paquets en tout » quand le flux en porte davantage.
 6. Carte « Messages » : bande `filters` avec `SearchInput`, contrôle segmenté (Tous, Requêtes,
    Réponses), pastilles des filtres actifs (méthode, Call-ID, émetteur, user-agent, scanners). Liste
    paginée (`ExpandableList`, 200 lignes par page) : heure, badge (méthode, ou code et méthode du CSeq),
    source -> destination (`Endpoint`, port grisé), transport, Call-ID tronqué. Détail : message brut dans
    un bloc à chasse fixe défilable à l'intérieur, texte React échappé, bouton de copie, mention
-   « tronqué à 4 096 octets » le cas échéant.
+   « tronqué à 4 096 octets » le cas échéant ; P7.11 : schéma, schémas des défis, fournisseur, jeton (sans
+   sa valeur) et défi Bearer du message.
+   Sous le bandeau de chiffres (P7.11) : une ligne discrète quand des sessions TLS visent les ports 5061 ou
+   7443 (« 1 session TLS vers un port SIP (5061, 7443) : SIP chiffré, non analysé », pluriel géré).
 
 États : chargement (squelettes), erreur (réessayer), session en import ou en échec (`SessionGate`),
 aucune donnée SIP (« Aucun message SIP »), plage vide (« Rien dans la plage » avec « Effacer la plage »),
@@ -231,13 +349,17 @@ les messages restent listés.
 - Identifiants Digest en `metadata-only` : identifiant, domaine et URI, sans ligne de récupération hors
   ligne. À décider avec l'utilisateur dans une tâche à part (suivi).
 - Pas de graphe d'échanges (« ladder diagram ») : les étapes datées du dialogue en tiennent lieu.
-- SIP sur TLS (5061) et SIP sur WebSocket (RFC 7118) non analysés ; SIP sur un port autre que 5060
-  reconnu seulement si aucun port du flux n'est connu (ADR-056).
+- SIP sur TLS (5061) et WSS non déchiffrés (seulement comptés) ; SIP sur WebSocket en clair analysé sur tout
+  port (P7.11) ; SIP sur un port autre que 5060 reconnu seulement si aucun port du flux n'est connu
+  (ADR-056).
+- Revendications d'un JWT non vérifiées (signature ni gardée ni contrôlée) ; échanges avec le fournisseur
+  rapprochés par nom d'hôte et fenêtre de temps, sans preuve que le jeton vient de cet échange.
 - Pas de lecture ni d'export audio du RTP (hors périmètre, ROADMAP).
-- Les flux RTP joints sont comptés en entier : un flux UDP qui porte plusieurs appels (même adresse et
-  même port réutilisés en moins de 60 s, délai d'expiration des flux UDP) est rattaché à chacun avec
-  tous ses paquets. Deux appels qui réutilisent le même port à plus de 60 s d'intervalle ont chacun leur
-  flux (le flux du premier se termine avant l'offre du second).
+- Les flux RTP joints restent comptés en entier dans `packets` / `bytes` : un flux UDP qui porte plusieurs
+  appels (même adresse et même port réutilisés en moins de 60 s, délai d'expiration des flux UDP) est
+  rattaché à chacun avec tous ses paquets. Depuis P7.11, `rtp_packets` / `rtp_bytes` donnent à chaque appel
+  ses seules séquences RTP ; ils manquent pour un flux qui n'est pas du RTP, au-delà des bornes, ou dans une
+  session importée avant.
 - Mots de passe dans les URI SIP (`sip:user:password@host`, RFC 3261 section 19.1.1) : masqués
   (`<masked>`) dans la ligne de requête et les en-têtes du brut, et dans l'URI de requête, From, To,
   Contact et l'`uri` du Digest extraits, avant toute coupe à `MAX_FIELD`. Texte coupé (P7.1) : quand le
@@ -262,6 +384,14 @@ les messages restent listés.
   trou, snapshot `insta`.
 - UI (Vitest) : rendu des blocs, segmenté des dialogues, dépliage d'un appel avec ses flux RTP, message
   brut échappé, pastilles de filtre, mention « session entière » sous plage.
+- P7.11 : fixtures `netsift_fixtures::sip_oauth` (REGISTER sur WebSocket fragmentés et masqués avec défi
+  Bearer et faux JWT Keycloak, échanges Keycloak en clair, session TLS vers le fournisseur, jeton opaque
+  refusé par `invalid_token`, WebSocket d'une autre application, session TLS vers 7443, deux appels sur un
+  même flux RTP) ; tests du parseur (défis et en-têtes Bearer hostiles, jetons longs), du JWT (malformé,
+  bornes), de l'analyseur (WebSocket coupé, trou, trames hostiles, séquences RTP), du store (authentification
+  du dialogue, échanges du fournisseur, attribution RTP, rejeu), d'équivalence 1, 4 et 7 shards et chunks, de
+  l'API, de la mise à niveau d'une session antérieure (`upgrade_tests.rs`), d'absence de jeton dans les
+  journaux et le texte stocké (`secrets_logs.rs`), de l'UI (Vitest).
 - `./x.sh shots sip all`, `sip-range` (plage active) et `sip-call` (premier appel déplié) verts à 375,
   768, 1280 et 1920 px, en `en` et `fr`.
 - Moins de 300 ms par requête sur une session synthétique volumineuse (mesure notée ci-dessous).
@@ -271,8 +401,9 @@ les messages restent listés.
 - Parseur : `crates/netsift-dissect/src/sip.rs` (+ `sdp.rs`), fuzzé par la cible `udp_services` ;
   analyseur : `crates/netsift-analyze-messaging/src/sip/` ; store : `crates/netsift-store-messaging/src/sip.rs` (étape
   `sip`) ; API : `crates/netsift-api-messaging/src/sip.rs` ; UI : `ui/src/views/sip/`.
-- Démonstration : `crates/netsift-cli/src/demo/sip.rs` (vitrine puis un appel toutes les
-  `SIP_EVERY_SECONDS`, et un renouvellement d'enregistrement un tour sur deux).
+- Démonstration : `crates/netsift-cli/src/demo/sip.rs` (vitrine, vitrine OAuth de
+  `netsift_fixtures::sip_oauth`, puis un appel toutes les `SIP_EVERY_SECONDS`, et un renouvellement
+  d'enregistrement un tour sur deux).
 - Mesure (`sip::tests::timings`, ignoré, mode release, 1 M de messages et 325 000 flux UDP, machine de
   développement chargée) : `/sip/stats` 249 à 283 ms sur la session, 32 ms sur 1 h, 275 à 288 ms sur la
   moitié ; pages de messages 3 à 26 ms, d'appels 14 à 40 ms ; scanners 2 à 30 ms ; étape `sip` 8,3 à

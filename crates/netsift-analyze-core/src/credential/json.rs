@@ -44,6 +44,8 @@ pub struct Field {
     pub value: String,
     /// Nesting depth of the value (1 for a field of the top-level object).
     pub depth: usize,
+    /// The value is an element of an array (named by the array's key), not a field of an object.
+    pub in_array: bool,
 }
 
 impl std::fmt::Debug for Field {
@@ -89,6 +91,7 @@ pub fn fields(text: &str, max: usize) -> Vec<Field> {
                 key: s.key.to_owned(),
                 value: s.value(text),
                 depth: s.depth,
+                in_array: s.in_array,
             });
         }
     });
@@ -104,6 +107,7 @@ struct Scalar<'k> {
     string: bool,
     masked: bool,
     depth: usize,
+    in_array: bool,
 }
 
 impl Scalar<'_> {
@@ -264,6 +268,7 @@ fn report(
         string,
         masked: deep || top.masked || sensitive,
         depth: stack.len(),
+        in_array: !top.object,
     });
 }
 

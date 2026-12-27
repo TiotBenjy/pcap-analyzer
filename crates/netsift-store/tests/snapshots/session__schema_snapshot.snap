@@ -2028,7 +2028,7 @@ CREATE TABLE sip_dialogs (
     challenged    INTEGER NOT NULL DEFAULT 0,     -- a 401 / 407 was seen
     scanner       TEXT,
     media_count   INTEGER NOT NULL DEFAULT 0
-);
+, auth_scheme TEXT, auth_provider TEXT, auth_info TEXT);
 
 -- index sip_dialogs_method
 CREATE INDEX sip_dialogs_method ON sip_dialogs (method, first_ts);
@@ -2054,7 +2054,7 @@ CREATE TABLE sip_media (
     flow_count    INTEGER NOT NULL DEFAULT 0,
     packets       INTEGER NOT NULL DEFAULT 0,
     bytes         INTEGER NOT NULL DEFAULT 0,
-    first_flow_id INTEGER,
+    first_flow_id INTEGER, rtp_streams INTEGER, rtp_packets INTEGER, rtp_bytes INTEGER,
     UNIQUE (dialog_id, media, ip, port)
 );
 
@@ -2096,7 +2096,7 @@ CREATE TABLE sip_messages (
     size            INTEGER NOT NULL,
     raw             TEXT NOT NULL,                -- first 4096 bytes as sanitized text
     raw_truncated   INTEGER NOT NULL DEFAULT 0
-);
+, auth_scheme TEXT, challenge_schemes TEXT, bearer TEXT, bearer_challenge TEXT, provider TEXT);
 
 -- index sip_messages_call
 CREATE INDEX sip_messages_call ON sip_messages (call_id, ts);
@@ -2118,6 +2118,21 @@ CREATE INDEX sip_messages_status ON sip_messages (status, reason, ts);
 
 -- index sip_messages_ts
 CREATE INDEX sip_messages_ts ON sip_messages (ts);
+
+-- table sip_rtp_runs
+CREATE TABLE sip_rtp_runs (
+    id            INTEGER PRIMARY KEY,
+    flow_id       INTEGER NOT NULL,
+    ssrc          INTEGER NOT NULL,
+    payload_type  INTEGER NOT NULL,
+    first_ts      INTEGER NOT NULL,
+    last_ts       INTEGER NOT NULL,
+    packets       INTEGER NOT NULL,
+    bytes         INTEGER NOT NULL
+);
+
+-- index sip_rtp_runs_flow
+CREATE INDEX sip_rtp_runs_flow ON sip_rtp_runs (flow_id, first_ts);
 
 -- table smb_announces
 CREATE TABLE smb_announces (
@@ -2489,6 +2504,9 @@ CREATE INDEX tls_sessions_mqtt ON tls_sessions (ts, id)
 
 -- index tls_sessions_server_ip
 CREATE INDEX tls_sessions_server_ip ON tls_sessions (server_ip, sni, client_ip, ts);
+
+-- index tls_sessions_sip
+CREATE INDEX tls_sessions_sip ON tls_sessions (ts, id) WHERE server_port IN (5061, 7443);
 
 -- index tls_sessions_sni
 CREATE INDEX tls_sessions_sni ON tls_sessions (sni, ts);

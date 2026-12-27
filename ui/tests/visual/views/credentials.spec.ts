@@ -40,7 +40,7 @@ async function protocolCards(ctx: ShotContext, protocol: string, kinds: readonly
 }
 
 /** Protocol badges of the filtered captures (written as in the view, not translated). */
-const PROTOCOL_LABELS: Record<string, string> = { http: 'HTTP', ldap: 'LDAP', smtp: 'SMTP', snmp: 'SNMP' };
+const PROTOCOL_LABELS: Record<string, string> = { http: 'HTTP', ldap: 'LDAP', sip: 'SIP', smtp: 'SMTP', snmp: 'SNMP' };
 
 /** The routes of the view answer as for a session without any credential. */
 async function mockNoCredentials(page: Page): Promise<void> {
@@ -137,6 +137,8 @@ defineShots(
     },
     'credentials-ldap': { path: sessionView('credentials'), check: async (ctx) => protocolCards(ctx, 'ldap') },
     'credentials-snmp': { path: sessionView('credentials'), check: async (ctx) => protocolCards(ctx, 'snmp') },
+    // P7.11: SIP bearer tokens (masked) next to the Digest identities, all expanded.
+    'credentials-sip': { path: sessionView('credentials'), check: async (ctx) => protocolCards(ctx, 'sip') },
   },
   { secrets: DEMO_SECRETS },
 );

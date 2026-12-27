@@ -90,6 +90,8 @@ export const credentialsEn = {
     server: 'Destination',
     username: 'Login',
     domain: 'Domain',
+    claimedUsername: 'Login (unverified)',
+    claimedDomain: 'Domain (unverified)',
     workstation: 'Workstation',
     firstSeen: 'First seen',
     lastSeen: 'Last seen',
@@ -127,6 +129,10 @@ export const credentialsEn = {
     status: 'HTTP status',
     service: 'Service principal',
     dn: 'Bind DN',
+  },
+  tokenFormat: {
+    jwt: 'JWT',
+    opaque: 'opaque',
   },
   result: {
     accepted: 'Accepted',
@@ -237,6 +243,8 @@ export const credentialsFr: Widen<typeof credentialsEn> = {
     server: 'Destination',
     username: 'Identifiant',
     domain: 'Domaine',
+    claimedUsername: 'Identifiant (non vérifié)',
+    claimedDomain: 'Domaine (non vérifié)',
     workstation: 'Poste',
     firstSeen: 'Première activité',
     lastSeen: 'Dernière activité',
@@ -275,6 +283,10 @@ export const credentialsFr: Widen<typeof credentialsEn> = {
     dn: 'DN du bind',
     dialect: 'Dialecte',
   },
+  tokenFormat: {
+    jwt: 'JWT',
+    opaque: 'opaque',
+  },
   result: {
     accepted: 'Accepté',
     rejected: 'Refusé',
@@ -312,4 +324,4 @@ export const texts = defineTexts(
 );
 
 /** Words spelled the same in French (i18n.test.ts). */
-export const sameInFrench = ['notification', 'realm'];
+export const sameInFrench = ['notification', 'opaque', 'realm'];

@@ -1,9 +1,39 @@
 //! Translation of the `sip` analyzer's records into `sip_messages` rows (dialogs and media are
 //! built by the store's end-of-import step `sip`).
 
+use netsift_analyze::credential::jwt::JwtClaims;
 use netsift_analyze::dissect::sip::StartLine;
-use netsift_analyze::sip::SipRecord;
-use netsift_store::sip::{SipMediaDesc, SipRow};
+use netsift_analyze::sip::{SipRecord, SipRtpRun};
+use netsift_store::sip::{
+    SipBearerChallenge, SipBearerInfo, SipMediaDesc, SipRow, SipRtpRunRow, SipTokenClaims,
+};
+
+pub(super) fn rtp_run_row(r: &SipRtpRun) -> SipRtpRunRow {
+    SipRtpRunRow {
+        flow_id: r.flow_id.0,
+        ssrc: r.ssrc,
+        payload_type: r.payload_type,
+        first_ts: r.first_ts,
+        last_ts: r.last_ts,
+        packets: r.packets,
+        bytes: r.bytes,
+    }
+}
+
+fn claims(c: JwtClaims) -> SipTokenClaims {
+    SipTokenClaims {
+        alg: c.alg,
+        typ: c.typ,
+        iss: c.iss,
+        aud: c.aud,
+        azp: c.azp,
+        sub: c.sub,
+        preferred_username: c.preferred_username,
+        scope: c.scope,
+        exp: c.exp,
+        iat: c.iat,
+    }
+}
 
 pub(super) fn sip_row(r: SipRecord) -> SipRow {
     let m = r.message;
@@ -34,7 +64,28 @@ pub(super) fn sip_row(r: SipRecord) -> SipRow {
                 .collect()
         })
         .unwrap_or_default();
+    let bearer = r.bearer.map(|b| SipBearerInfo {
+        header: b.header.as_str().to_owned(),
+        jwt: b.jwt,
+        length: u64::try_from(b.length).unwrap_or(u64::MAX),
+        cut: b.cut,
+        claims: b.claims.map(claims),
+    });
     let (auth_user, auth_realm) = m.auth.map_or((None, None), |a| (a.username, a.realm));
+    // The user named by a bearer token stands in for a Digest user name (unverified claim).
+    let auth_user = auth_user.or_else(|| {
+        bearer
+            .as_ref()
+            .and_then(|b| b.claims.as_ref())
+            .and_then(|c| c.user().map(str::to_owned))
+    });
+    let bearer_challenge = m.bearer_challenge.map(|c| SipBearerChallenge {
+        realm: c.realm,
+        scope: c.scope,
+        authz_server: c.authz_server,
+        error: c.error,
+        error_description: c.error_description,
+    });
     SipRow {
         ts: r.ts,
         src_ip: r.src.ip,
@@ -67,6 +118,11 @@ pub(super) fn sip_row(r: SipRecord) -> SipRow {
         auth_user,
         auth_realm,
         challenge_realm: m.challenge_realm,
+        auth_scheme: m.auth_scheme,
+        challenge_schemes: m.challenge_schemes,
+        bearer,
+        bearer_challenge,
+        provider: r.provider,
         media,
         size: u64::try_from(m.size).unwrap_or(u64::MAX),
         raw: m.raw,

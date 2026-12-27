@@ -9,7 +9,8 @@
 //! | GET | `/sessions/{id}/sip/scanners` | `Vec<`[`SipScannerInfo`]`>` |
 //!
 //! Time range (ADR-030): messages, their statistics and scanners are point records (`ts`);
-//! dialogs are folded rows that overlap the range, with the counters of the whole session.
+//! dialogs are folded rows that overlap the range, with the counters of the whole session (and
+//! their exchanges with an OAuth 2.0 / OIDC provider, whatever the range).
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -25,8 +26,9 @@ use netsift_api_core::session::{open_ready, parse_id};
 use netsift_api_core::{ApiError, AppState, blocking, convert};
 use netsift_store_core::PageRequest;
 use netsift_store_messaging::sip::{
-    self, DialogType, SipDialogEntry, SipDialogFilter, SipMediaEntry, SipMessageEntry,
-    SipMessageFilter, SipScannerEntry,
+    self, DialogType, SipBearerChallenge, SipBearerInfo, SipDialogEntry, SipDialogFilter,
+    SipMediaEntry, SipMessageEntry, SipMessageFilter, SipProviderLink, SipScannerEntry,
+    SipTokenClaims,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -138,6 +140,163 @@ impl SipDialogState {
     }
 }
 
+/// Claims of a bearer token (JWT) that are not secrets. **Not verified**: the signature is
+/// neither kept nor checked, a forged token reads the same.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct SipTokenClaimsInfo {
+    pub alg: Option<String>,
+    pub typ: Option<String>,
+    /// Issuer (the provider's realm URL for Keycloak).
+    pub iss: Option<String>,
+    pub aud: Vec<String>,
+    /// Client the token was issued to.
+    pub azp: Option<String>,
+    pub sub: Option<String>,
+    pub preferred_username: Option<String>,
+    pub scope: Option<String>,
+    pub exp_us: Option<i64>,
+    pub iat_us: Option<i64>,
+}
+
+fn claims_info(c: SipTokenClaims) -> SipTokenClaimsInfo {
+    let us = |s: Option<i64>| s.map(|v| v.saturating_mul(1_000_000));
+    SipTokenClaimsInfo {
+        alg: c.alg,
+        typ: c.typ,
+        iss: c.iss,
+        aud: c.aud,
+        azp: c.azp,
+        sub: c.sub,
+        preferred_username: c.preferred_username,
+        scope: c.scope,
+        exp_us: us(c.exp),
+        iat_us: us(c.iat),
+    }
+}
+
+/// A bearer token sent by a request (RFC 8898), without the token: it is a secret, served only by
+/// the Credentials detail route.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct SipBearerTokenInfo {
+    /// `Authorization` or `Proxy-Authorization`.
+    pub header: String,
+    /// A JWT whose claims were read; otherwise an opaque token.
+    pub jwt: bool,
+    /// Length of the token, bytes.
+    pub length: u64,
+    /// The token was cut (longer than 8 KiB, or cut with its message).
+    pub cut: bool,
+    pub claims: Option<SipTokenClaimsInfo>,
+}
+
+fn bearer_info(b: SipBearerInfo) -> SipBearerTokenInfo {
+    SipBearerTokenInfo {
+        header: b.header,
+        jwt: b.jwt,
+        length: b.length,
+        cut: b.cut,
+        claims: b.claims.map(claims_info),
+    }
+}
+
+/// Parameters of a `Bearer` challenge (RFC 8898).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct SipBearerChallengeInfo {
+    pub realm: Option<String>,
+    pub scope: Option<String>,
+    /// Authorization server the client must get its token from.
+    pub authz_server: Option<String>,
+    /// `invalid_token`, `insufficient_scope`...
+    pub error: Option<String>,
+    /// Text of the error for a person, as the server wrote it.
+    pub error_description: Option<String>,
+}
+
+fn challenge_info(c: SipBearerChallenge) -> SipBearerChallengeInfo {
+    SipBearerChallengeInfo {
+        realm: c.realm,
+        scope: c.scope,
+        authz_server: c.authz_server,
+        error: c.error,
+        error_description: c.error_description,
+    }
+}
+
+/// Kind of an exchange with the OAuth 2.0 / OIDC provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum SipProviderLinkKind {
+    /// HTTP transaction in clear to the provider's host.
+    Http,
+    /// TLS session whose server name is the provider's host.
+    Tls,
+}
+
+/// One exchange of the session with the provider of a dialog, observed in the capture.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct SipProviderLinkInfo {
+    pub kind: SipProviderLinkKind,
+    pub ts_us: i64,
+    pub flow_id: u64,
+    pub client_ip: String,
+    pub server_ip: String,
+    pub server_port: u16,
+    /// The client of the exchange is the client of the dialog.
+    pub same_client: bool,
+    pub method: Option<String>,
+    pub path: Option<String>,
+    pub status: Option<u16>,
+    /// OIDC endpoint named by the path: `discovery`, `token`, `authorization`, `certs`,
+    /// `userinfo`, `logout`, `introspect`, `oidc`.
+    pub endpoint: Option<String>,
+    pub sni: Option<String>,
+}
+
+fn link_info(l: SipProviderLink) -> SipProviderLinkInfo {
+    SipProviderLinkInfo {
+        kind: if l.kind == "tls" {
+            SipProviderLinkKind::Tls
+        } else {
+            SipProviderLinkKind::Http
+        },
+        ts_us: convert::us(l.ts),
+        flow_id: u64::try_from(l.flow_id).unwrap_or(0),
+        client_ip: l.client_ip.to_string(),
+        server_ip: l.server_ip.to_string(),
+        server_port: l.server_port,
+        same_client: l.same_client,
+        method: l.method,
+        path: l.path,
+        status: l.status,
+        endpoint: l.endpoint,
+        sni: l.sni,
+    }
+}
+
+/// Authentication of a dialog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[ts(export)]
+pub struct SipDialogAuth {
+    /// `bearer`, `digest` or another scheme of its requests; `null` without authorization.
+    pub scheme: Option<String>,
+    /// Host of the OAuth 2.0 / OIDC provider (`authz_server` of a challenge, else issuer).
+    pub provider: Option<String>,
+    /// First bearer token of its requests (without the token).
+    pub token: Option<SipBearerTokenInfo>,
+    /// First `Bearer` challenge of its responses, or the latest one that tells an error.
+    pub challenge: Option<SipBearerChallengeInfo>,
+    /// Schemes of its challenges, lower case.
+    pub challenge_schemes: Vec<String>,
+    /// Exchanges with the provider around the dialog (an hour before to a minute after), at most
+    /// 8 HTTP and 8 TLS.
+    pub provider_links: Vec<SipProviderLinkInfo>,
+}
+
 /// One SIP message.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
@@ -149,7 +308,7 @@ pub struct SipMessageInfo {
     pub src_port: u16,
     pub destination: Endpoint,
     pub dst_port: u16,
-    /// `udp` or `tcp`.
+    /// `udp`, `tcp` or `ws` (WebSocket, RFC 7118).
     pub transport: String,
     pub kind: SipMessageKind,
     /// Method of the request, or of the `CSeq` of a response.
@@ -165,14 +324,23 @@ pub struct SipMessageInfo {
     pub user_agent: Option<String>,
     /// Scanning tool named by the user agent.
     pub scanner: Option<String>,
-    /// Digest user name of an `Authorization` header.
+    /// Digest user name of an `Authorization` header, else the user named by a bearer token.
     pub auth_user: Option<String>,
     /// Message size, bytes.
     pub size: u64,
-    /// First 4096 bytes as text (LF line ends, control characters replaced). Display as text only.
+    /// First 4096 bytes as text (LF line ends, control characters replaced, authentication
+    /// secrets masked). Display as text only.
     pub raw: String,
     /// The message is longer than `raw`.
     pub raw_truncated: bool,
+    /// Scheme of the request's authorization (`digest`, `bearer`...).
+    pub auth_scheme: Option<String>,
+    /// Schemes of the response's challenges.
+    pub challenge_schemes: Vec<String>,
+    pub bearer: Option<SipBearerTokenInfo>,
+    pub bearer_challenge: Option<SipBearerChallengeInfo>,
+    /// Host of the OAuth 2.0 / OIDC provider named by the message.
+    pub provider: Option<String>,
 }
 
 fn message_info(e: SipMessageEntry) -> SipMessageInfo {
@@ -203,6 +371,11 @@ fn message_info(e: SipMessageEntry) -> SipMessageInfo {
         size: e.size,
         raw: e.raw,
         raw_truncated: e.raw_truncated,
+        auth_scheme: e.auth_scheme,
+        challenge_schemes: e.challenge_schemes,
+        bearer: e.bearer.map(bearer_info),
+        bearer_challenge: e.bearer_challenge.map(challenge_info),
+        provider: e.provider,
     }
 }
 
@@ -224,10 +397,17 @@ pub struct SipMediaInfo {
     pub offer_ts_us: i64,
     /// UDP flows with this address and port during the dialog.
     pub flow_count: u64,
+    /// Packets and bytes of those flows, whole (a flow that carries several calls counts for each).
     pub packets: u64,
     pub bytes: u64,
     /// The joined flow that started first, for a link to the flow.
     pub first_flow_id: Option<u64>,
+    /// RTP streams (SSRC) of those flows that belong to this dialog, with their exact packets and
+    /// bytes; `null` when the flows had none (not RTP, not followed, or a session imported
+    /// before): `packets` and `bytes` then stand.
+    pub rtp_streams: Option<u64>,
+    pub rtp_packets: Option<u64>,
+    pub rtp_bytes: Option<u64>,
 }
 
 fn media_info(m: SipMediaEntry) -> SipMediaInfo {
@@ -244,6 +424,9 @@ fn media_info(m: SipMediaEntry) -> SipMediaInfo {
         packets: m.packets,
         bytes: m.bytes,
         first_flow_id: m.first_flow_id,
+        rtp_streams: m.rtp_streams,
+        rtp_packets: m.rtp_packets,
+        rtp_bytes: m.rtp_bytes,
     }
 }
 
@@ -290,6 +473,7 @@ pub struct SipDialogInfo {
     pub challenged: bool,
     pub scanner: Option<String>,
     pub media: Vec<SipMediaInfo>,
+    pub auth: SipDialogAuth,
 }
 
 fn dialog_info(e: SipDialogEntry) -> SipDialogInfo {
@@ -328,6 +512,14 @@ fn dialog_info(e: SipDialogEntry) -> SipDialogInfo {
         challenged: e.challenged,
         scanner: e.scanner,
         media: e.media.into_iter().map(media_info).collect(),
+        auth: SipDialogAuth {
+            scheme: e.auth_scheme,
+            provider: e.auth_provider,
+            token: e.auth.bearer.map(bearer_info),
+            challenge: e.auth.challenge.map(challenge_info),
+            challenge_schemes: e.auth.challenge_schemes,
+            provider_links: e.provider_links.into_iter().map(link_info).collect(),
+        },
     }
 }
 
@@ -397,6 +589,9 @@ pub struct SipStats {
     pub statuses: Vec<SipStatusCount>,
     /// Most frequent user agents, at most 10.
     pub top_user_agents: Vec<SipAgentCount>,
+    /// TLS sessions to the SIP ports of TLS and secure WebSocket (5061, 7443): SIP not readable
+    /// without decryption (seen in the TLS view).
+    pub encrypted_sessions: u64,
 }
 
 /// One scanning tool seen from one address.
@@ -516,6 +711,7 @@ async fn stats(
                     count,
                 })
                 .collect(),
+            encrypted_sessions: r.encrypted_sessions,
         })
     })
     .await

@@ -15,8 +15,10 @@ pub enum MessagingRecord {
     /// `mqtt_sn`: session, stored message, topic table entry, subscription, topic aggregate,
     /// discovery aggregate or counters of a shard.
     MqttSn(crate::mqtt_sn::MqttSnRecord),
-    /// One SIP message on UDP or TCP 5060 (`sip` analyzer), boxed: wide.
+    /// One SIP message on UDP, TCP or WebSocket (`sip` analyzer), boxed: wide.
     Sip(Box<crate::sip::SipRecord>),
+    /// One run of RTP packets of a UDP flow (`sip` analyzer), for the exact counts of each call.
+    SipRtp(crate::sip::SipRtpRun),
     /// One Telnet connection with its transcript (`telnet` analyzer), boxed: wide.
     Telnet(Box<crate::telnet::TelnetSession>),
 }

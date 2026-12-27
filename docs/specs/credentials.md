@@ -25,6 +25,7 @@ Chaque protocole concerné émet un `Credential` (variante `Credential` de l'enu
 | SNMP v1/v2c | `snmp` | community string, version, message, accès (`read`, `write` pour un SetRequest, `notify` pour traps et informs ; une réponse prend celui de la dernière requête du flux) |
 | LDAP simple bind | `ldap` | DN et secret |
 | SIP Digest (Authorization / Proxy-Authorization) | `sip-digest` | identifiant, domaine et URI, sans matériel de récupération (`docs/specs/sip.md`) |
+| SIP Bearer (Authorization / Proxy-Authorization, RFC 8898, UDP, TCP ou WebSocket) | `sip-bearer` | secret = jeton (en clair, masqué par défaut, coupé à 512 caractères), identifiant `preferred_username` sinon `sub` du JWT et domaine = fournisseur (hôte d'`authz_server` sinon d'`iss`), détails `method`, `header`, `token_format`, `token_length`, `token_cut` et revendications non vérifiées, dans l'ordre de la vue SIP, `iss`, `aud`, `azp`, `sub`, `token_scope`, `alg`, `typ`, `iat`, `exp` (UTC, affichées à l'heure locale comme les autres dates) ; identifiant et domaine marqués « non vérifié » ; signature ni gardée ni vérifiée (P7.11, `docs/specs/sip.md`) |
 | Telnet | `telnet` | reconstitution de la saisie (phase 5) |
 | MQTT (CONNECT) | `mqtt` | nom d'utilisateur et mot de passe en clair (`plaintext`), nom seul ou méthode d'authentification 5.0 en `metadata-only` ; jeton passé en nom d'utilisateur : secret, jamais nom (P7.1, ADR-057) ; résultat du CONNACK (`docs/specs/mqtt.md`) |
 | NTLM (depuis SMB/HTTP) | `ntlm` | métadonnées (domaine, compte, station) et matériel de défi/réponse |

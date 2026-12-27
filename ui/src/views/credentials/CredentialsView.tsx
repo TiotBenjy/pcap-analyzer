@@ -39,7 +39,7 @@ import { visibleText } from '../../lib/visibleText';
 const route = getRouteApi('/sessions/$sessionId');
 
 type Creds = (typeof en)['views']['credentials'];
-type Group = 'state' | 'kind' | 'detailKey' | 'result' | 'access';
+type Group = 'state' | 'kind' | 'detailKey' | 'result' | 'access' | 'tokenFormat';
 type TokenKey<G extends Group> = `views.credentials.${G}.${keyof Creds[G] & string}`;
 
 /** Key of a stable backend token (state, kind, detail key, result, access) under `views.credentials`. */
@@ -49,8 +49,28 @@ function tokenKey<G extends Group>(group: G, value: string): TokenKey<G> {
 
 /** Details shown in a monospace font (hexadecimal values). */
 const MONO_DETAILS = new Set(['server_challenge']);
-/** Details whose value is a backend token with a label. */
-const TRANSLATED_DETAILS = new Set(['result', 'access']);
+/** Details whose value is a backend token with a label, and the group of that label. */
+const TRANSLATED_DETAILS: Record<string, 'result' | 'access' | 'tokenFormat'> = {
+  result: 'result',
+  access: 'access',
+  token_format: 'tokenFormat',
+};
+/** Details that are UTC times (`2026-01-01T00:00:00Z`), shown as every other time. */
+const TIME_DETAILS = new Set(['iat', 'exp']);
+/**
+ * Kinds whose login and domain come from claims nobody checked (the payload of a bearer token,
+ * the challenge of a server): labelled as not verified.
+ */
+const CLAIMED_IDENTITY = new Set(['sip-bearer']);
+
+/** Value of a detail: its label, its time, or the text as sent. */
+function DetailValue({ t, name, value }: { t: TFunction; name: string; value: string }) {
+  const group = TRANSLATED_DETAILS[name];
+  if (group !== undefined) return t(tokenKey(group, value), { defaultValue: value });
+  const ms = TIME_DETAILS.has(name) ? Date.parse(value) : Number.NaN;
+  if (!Number.isNaN(ms)) return <Timestamp us={ms * 1000} />;
+  return <span className={cn(MONO_DETAILS.has(name) && 'font-mono')}>{value}</span>;
+}
 
 /**
  * Label of a credential type, with what tells apart two entries of one exchange: the access of an
@@ -707,6 +727,7 @@ function CredentialDetailPanel({
   const { t } = useTranslation();
   const detail = useCredential(sessionId, c.id, true);
   const ranged = useViewRange() !== null;
+  const claimed = CLAIMED_IDENTITY.has(c.kind);
   return (
     <div className="flex flex-col gap-3">
       <dl className="flex flex-col gap-1.5">
@@ -719,12 +740,12 @@ function CredentialDetailPanel({
           <End end={c.server} />
         </Row>
         {c.username !== null && (
-          <Row label={t('views.credentials.detail.username')}>
+          <Row label={claimed ? t('views.credentials.detail.claimedUsername') : t('views.credentials.detail.username')}>
             <span className="font-mono"><CaptureText value={c.username} /></span>
           </Row>
         )}
         {c.domain !== null && (
-          <Row label={t('views.credentials.detail.domain')}>
+          <Row label={claimed ? t('views.credentials.detail.claimedDomain') : t('views.credentials.detail.domain')}>
             <span className="font-mono"><CaptureText value={c.domain} /></span>
           </Row>
         )}
@@ -735,7 +756,7 @@ function CredentialDetailPanel({
         )}
         {c.details.map((d) => (
           <Row key={d.key} label={t(tokenKey('detailKey', d.key), { defaultValue: d.key })}>
-            <span className={cn(MONO_DETAILS.has(d.key) && 'font-mono')}>{TRANSLATED_DETAILS.has(d.key) ? t(tokenKey(d.key as 'result' | 'access', d.value), { defaultValue: d.value }) : d.value}</span>
+            <DetailValue t={t} name={d.key} value={d.value} />
           </Row>
         ))}
         <Row label={t('views.credentials.detail.firstSeen')}>

@@ -37,6 +37,7 @@ import { SessionGate } from '../connections/SessionGate';
 import { useViewableSession } from '../http/state';
 import { CaptureText } from '../../components/CaptureText';
 import { visibleText } from '../../lib/visibleText';
+import { ChallengeField, DialogAuthFields, ProviderSection, SchemeLabel, SchemeList, TokenField } from './SipAuth';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -117,6 +118,11 @@ export default function SipView() {
     content = (
       <>
         <StatBand stats={s} />
+        {s !== undefined && s.encrypted_sessions > 0 && (
+          <p data-testid="sip-encrypted" className="text-meta text-muted">
+            {t('views.sip.stat.encrypted', { count: s.encrypted_sessions })}
+          </p>
+        )}
         <Rankings
           stats={s}
           onMethod={(method) => {
@@ -694,8 +700,13 @@ function DialogDetail({ dialog: d, oneDay, onShowMessages }: { dialog: SipDialog
         )}
         {d.auth_user !== null && (
           <Field label={t('views.sip.dialogs.authUser')}>
-            <span className="font-mono text-meta break-all">
-              <CaptureText value={d.auth_user} />
+            <span className="text-meta break-all">
+              <span className="font-mono">
+                <CaptureText value={d.auth_user} />
+              </span>
+              {d.auth.scheme?.toLowerCase() === 'bearer' && (
+                <span className="text-muted"> {t('views.sip.auth.unverifiedShort')}</span>
+              )}
             </span>
           </Field>
         )}
@@ -704,6 +715,7 @@ function DialogDetail({ dialog: d, oneDay, onShowMessages }: { dialog: SipDialog
             <span className="text-meta text-muted">{t('views.sip.dialogs.challenged')}</span>
           </Field>
         )}
+        <DialogAuthFields auth={d.auth} challenged={d.challenged} />
         <Field label={t('views.sip.dialogs.transport')}>
           <span className="text-meta uppercase">{d.transport}</span>
         </Field>
@@ -713,6 +725,7 @@ function DialogDetail({ dialog: d, oneDay, onShowMessages }: { dialog: SipDialog
           </span>
         </Field>
       </dl>
+      <ProviderSection auth={d.auth} />
       {d.dialog_type === 'call' && <MediaList media={d.media} />}
       <div>
         <Button
@@ -759,6 +772,18 @@ function MediaList({ media }: { media: readonly SipMediaInfo[] }) {
                   <span>{t('views.sip.dialogs.refused')}</span>
                 ) : m.flow_count === 0 ? (
                   <span>{t('views.sip.dialogs.noFlow')}</span>
+                ) : m.rtp_packets !== null && m.rtp_bytes !== null ? (
+                  // Exact counts: the RTP streams of these flows that belong to this call.
+                  <>
+                    <span className="num">{t('views.sip.dialogs.rtpStreams', { count: m.rtp_streams ?? 0 })}</span>
+                    <span className="num">{t('views.sip.dialogs.packets', { count: m.rtp_packets })}</span>
+                    <span className="num">{formatByteCount(m.rtp_bytes)}</span>
+                    {m.rtp_packets < m.packets && (
+                      <span className="num" data-testid="sip-media-shared">
+                        {t('views.sip.dialogs.sharedFlows', { count: m.flow_count, packets: formatCount(m.packets) })}
+                      </span>
+                    )}
+                  </>
                 ) : (
                   <>
                     <span className="num">{t('views.sip.dialogs.flows', { count: m.flow_count })}</span>
@@ -909,6 +934,7 @@ function MessageDetail({ message: m }: { message: SipMessageInfo }) {
         </span>
         <CopyButton value={m.raw} name={t('views.sip.messages.rawName')} />
       </div>
+      <MessageAuth message={m} />
       {/* Text only: React escapes it, nothing in a capture is ever interpreted as markup. */}
       {/* Bounded to 4 KiB: no height limit, long lines wrap (no scrolling inside the list). */}
       <pre
@@ -918,5 +944,40 @@ function MessageDetail({ message: m }: { message: SipMessageInfo }) {
         <CaptureText multiline value={m.raw.replace(/\n+$/, '')} />
       </pre>
     </div>
+  );
+}
+
+/** Authentication carried by a message: its scheme and bearer token, or its Bearer challenge. */
+function MessageAuth({ message: m }: { message: SipMessageInfo }) {
+  const { t } = useTranslation();
+  if (m.auth_scheme === null && m.bearer === null && m.bearer_challenge === null && m.challenge_schemes.length === 0) return null;
+  return (
+    <dl data-testid="sip-message-auth" className="flex min-w-0 flex-col gap-2">
+      {m.auth_scheme !== null && (
+        <Field label={t('views.sip.auth.scheme')}>
+          <SchemeLabel scheme={m.auth_scheme} />
+        </Field>
+      )}
+      {m.challenge_schemes.length > 0 && (
+        <Field label={t('views.sip.auth.challengeSchemes')}>
+          <SchemeList schemes={m.challenge_schemes} />
+        </Field>
+      )}
+      {m.provider !== null && (
+        <Field label={t('views.sip.auth.provider')}>
+          <Clip value={m.provider} mono className="text-meta" />
+        </Field>
+      )}
+      {m.bearer !== null && (
+        <Field label={t('views.sip.auth.token')}>
+          <TokenField token={m.bearer} />
+        </Field>
+      )}
+      {m.bearer_challenge !== null && (
+        <Field label={t('views.sip.auth.challenge')}>
+          <ChallengeField challenge={m.bearer_challenge} />
+        </Field>
+      )}
+    </dl>
   );
 }

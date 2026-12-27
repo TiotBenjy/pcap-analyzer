@@ -82,6 +82,7 @@ fn messaging_row(record: MessagingRecord) -> StoreRecord {
         MessagingRecord::Mqtt(m) => StoreRecord::Mqtt(Box::new(mqtt::mqtt_row(m))),
         MessagingRecord::MqttSn(m) => StoreRecord::MqttSn(Box::new(mqtt_sn::mqtt_sn_row(m))),
         MessagingRecord::Sip(s) => StoreRecord::Sip(Box::new(sip::sip_row(*s))),
+        MessagingRecord::SipRtp(r) => StoreRecord::SipRtp(sip::rtp_run_row(&r)),
         MessagingRecord::Telnet(s) => StoreRecord::Telnet(Box::new(telnet::telnet_row(*s))),
     }
 }
@@ -261,6 +262,7 @@ pub fn approx_size(record: &StoreRecord) -> usize {
         StoreRecord::Mqtt(m) => m.approx_size(),
         StoreRecord::Server(s) => s.heap_size(),
         StoreRecord::Sip(s) => s.approx_size(),
+        StoreRecord::SipRtp(_) => std::mem::size_of::<netsift_store::sip::SipRtpRunRow>(),
         StoreRecord::Ssdp(s) => s.approx_size(),
         StoreRecord::Wifi(w) => match w.as_ref() {
             netsift_store::wifi::WifiRow::AccessPoint(a) => {

@@ -610,3 +610,144 @@ fn uri_passwords_holding_separators_are_masked_whole() {
     assert_eq!(m.to.tag.as_deref(), Some("2"));
     assert_eq!(m.contact.as_deref(), Some("sip:alice:<masked>@10.0.0.5"));
 }
+
+const JWT: &str =
+    "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJodHRwczovL2tjLmV4YW1wbGUifQ.c2lnbmF0dXJl";
+
+#[test]
+fn bearer_challenge_and_token_are_read_and_masked() {
+    let challenge = "SIP/2.0 401 Unauthorized\r\n\
+Via: SIP/2.0/WSS df7jal23ls0d.invalid;branch=z9hG4bK56sdasks\r\n\
+Call-ID: reg-oauth\r\n\
+CSeq: 1 REGISTER\r\n\
+WWW-Authenticate: Digest realm=\"pbx\", nonce=\"n0nce-value\"\r\n\
+WWW-Authenticate: Bearer realm=\"pbx.example\", scope=\"sip openid\",\r\n \
+authz_server=\"https://kc.example/realms/voip\", error=\"invalid_token\", private=\"x-secret\"\r\n\
+Content-Length: 0\r\n\r\n";
+    let m = parse(challenge.as_bytes()).unwrap();
+    assert_eq!(m.challenge_schemes, ["bearer", "digest"]);
+    let b = m.bearer_challenge.as_ref().unwrap();
+    assert_eq!(b.realm.as_deref(), Some("pbx.example"));
+    assert_eq!(b.scope.as_deref(), Some("sip openid"));
+    assert_eq!(
+        b.authz_server.as_deref(),
+        Some("https://kc.example/realms/voip")
+    );
+    assert_eq!(b.error.as_deref(), Some("invalid_token"));
+    assert_eq!(m.challenge_realm.as_deref(), Some("pbx"));
+    assert!(
+        m.raw.contains(
+            "WWW-Authenticate: Bearer realm=\"pbx.example\", scope=\"sip openid\", \
+             authz_server=\"https://kc.example/realms/voip\", error=\"invalid_token\", \
+             private=<masked>\n"
+        ),
+        "{}",
+        m.raw
+    );
+    assert!(!m.raw.contains("x-secret") && !m.raw.contains("n0nce-value"));
+
+    let register = format!(
+        "REGISTER sip:pbx.example SIP/2.0\r\n\
+Via: SIP/2.0/WSS df7jal23ls0d.invalid;branch=z9hG4bK56sdasks\r\n\
+Call-ID: reg-oauth\r\n\
+CSeq: 2 REGISTER\r\n\
+Authorization: Bearer {JWT}\r\n\
+Content-Length: 0\r\n\r\n"
+    );
+    let m = parse(register.as_bytes()).unwrap();
+    assert_eq!(m.auth_scheme.as_deref(), Some("bearer"));
+    assert!(m.auth.is_none(), "not Digest");
+    let bearer = m.bearer.as_ref().unwrap();
+    assert_eq!(bearer.token, JWT);
+    assert_eq!(bearer.header, AuthHeader::Authorization);
+    assert!(!bearer.cut);
+    assert!(!m.raw.contains(JWT), "{}", m.raw);
+    assert!(m.raw.contains("Authorization: Bearer <masked>\n"));
+    let debug = format!("{m:?}");
+    assert!(
+        !debug.contains("eyJ"),
+        "Debug never prints the token: {debug}"
+    );
+    assert!(debug.contains(&format!("<{} bytes>", JWT.len())));
+}
+
+#[test]
+fn long_bearer_tokens_are_kept_whole_or_flagged() {
+    // A token beyond the 516 bytes of an ordinary header value is read whole.
+    let long = "a".repeat(3000);
+    let msg = format!(
+        "REGISTER sip:pbx SIP/2.0\r\nProxy-Authorization: bearer {long}\r\nContent-Length: 0\r\n\r\n"
+    );
+    let m = parse(msg.as_bytes()).unwrap();
+    let b = m.bearer.as_ref().unwrap();
+    assert_eq!(b.token.len(), 3000);
+    assert_eq!(b.header, AuthHeader::ProxyAuthorization);
+    assert!(!b.cut);
+    assert!(!m.raw.contains(&long[..64]));
+    // Beyond MAX_BEARER: cut and flagged.
+    let huge = "b".repeat(MAX_BEARER + 100);
+    let msg = format!("REGISTER sip:pbx SIP/2.0\r\nAuthorization: Bearer {huge}\r\n\r\n");
+    let m = parse(msg.as_bytes()).unwrap();
+    let b = m.bearer.as_ref().unwrap();
+    assert!(b.cut);
+    assert!(b.token.len() <= MAX_BEARER);
+    // A datagram cut inside the token: flagged too.
+    let msg = format!(
+        "REGISTER sip:pbx SIP/2.0\r\nAuthorization: Bearer {}",
+        &JWT[..40]
+    );
+    let m = parse(msg.as_bytes()).unwrap();
+    assert!(m.bearer.as_ref().unwrap().cut);
+    assert!(!m.raw.contains(&JWT[..40]));
+}
+
+#[test]
+fn hostile_bearer_headers_never_panic_nor_leak() {
+    for value in [
+        "Bearer",
+        "Bearer ",
+        "Bearer ,",
+        "BEARER \u{e9}\u{e9}\u{e9}secret\u{200b}",
+        "Bearer tok\"en",
+        "Bearer realm=\"unclosed, authz_server=https://x",
+        "Bearer a b c",
+        "Bearer\ttab-token",
+        "Bear",
+    ] {
+        let msg = format!(
+            "REGISTER sip:p SIP/2.0\r\nAuthorization: {value}\r\nWWW-Authenticate: {value}\r\n\r\n"
+        );
+        let m = parse(msg.as_bytes()).unwrap();
+        for secret in ["secret", "tok\"en", "tab-token"] {
+            assert!(!m.raw.contains(secret), "{value}: {}", m.raw);
+        }
+        if let Some(b) = &m.bearer {
+            assert!(!b.token.is_empty() && b.token.len() <= MAX_BEARER);
+            assert!(!b.token.contains(char::is_whitespace));
+        }
+    }
+    // An unclosed quote never keeps the parameter.
+    let m = parse(
+        b"SIP/2.0 401 x\r\nWWW-Authenticate: Bearer authz_server=\"https://kc, realm=r\r\n\r\n",
+    )
+    .unwrap();
+    let b = m.bearer_challenge.unwrap();
+    assert_eq!(b.authz_server, None);
+    // A refused token: its error and the text for a person.
+    let m = parse(
+        b"SIP/2.0 401 x\r\nWWW-Authenticate: Bearer error=\"invalid_token\", \
+          error_description=\"Token is not active\"\r\n\r\n",
+    )
+    .unwrap();
+    let b = m.bearer_challenge.unwrap();
+    assert_eq!(b.error.as_deref(), Some("invalid_token"));
+    assert_eq!(b.error_description.as_deref(), Some("Token is not active"));
+    // Bounded scheme list.
+    let mut msg = String::from("SIP/2.0 401 x\r\n");
+    for i in 0..10 {
+        let _ = write!(msg, "WWW-Authenticate: S{i} a=b\r\n");
+    }
+    msg.push_str("\r\n");
+    let m = parse(msg.as_bytes()).unwrap();
+    assert_eq!(m.challenge_schemes.len(), MAX_CHALLENGE_SCHEMES);
+}

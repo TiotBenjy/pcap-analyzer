@@ -14,6 +14,7 @@ expression: "(stats, dialogs)"
     "calls": 1,
     "dialogs": 2,
     "dialogs_pending": false,
+    "encrypted_sessions": 0,
     "messages": 11,
     "methods": [
       {
@@ -88,6 +89,14 @@ expression: "(stats, dialogs)"
     "items": [
       {
         "answer_ts_us": 1700000622088500,
+        "auth": {
+          "challenge": null,
+          "challenge_schemes": [],
+          "provider": null,
+          "provider_links": [],
+          "scheme": null,
+          "token": null
+        },
         "auth_user": null,
         "bye_ts_us": 1700000623099500,
         "call_id": "round-0000@10.20.0.21",
@@ -133,7 +142,10 @@ expression: "(stats, dialogs)"
             "offered_by": "10.20.0.21",
             "packets": 20,
             "port": 40002,
-            "proto": "RTP/AVP"
+            "proto": "RTP/AVP",
+            "rtp_bytes": 4280,
+            "rtp_packets": 20,
+            "rtp_streams": 2
           },
           {
             "address": {
@@ -156,7 +168,10 @@ expression: "(stats, dialogs)"
             "offered_by": "10.20.0.22",
             "packets": 20,
             "port": 42002,
-            "proto": "RTP/AVP"
+            "proto": "RTP/AVP",
+            "rtp_bytes": 4280,
+            "rtp_packets": 20,
+            "rtp_streams": 2
           }
         ],
         "method": "INVITE",
@@ -180,6 +195,16 @@ expression: "(stats, dialogs)"
       },
       {
         "answer_ts_us": null,
+        "auth": {
+          "challenge": null,
+          "challenge_schemes": [
+            "digest"
+          ],
+          "provider": null,
+          "provider_links": [],
+          "scheme": "digest",
+          "token": null
+        },
         "auth_user": "203",
         "bye_ts_us": null,
         "call_id": "refresh-0000@10.20.0.23",

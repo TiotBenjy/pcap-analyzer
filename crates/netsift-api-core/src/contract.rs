@@ -89,6 +89,43 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub problem: Option<String>,
+    /// A finished session analyzed by an older version that lacks analyses of this one (P7.13,
+    /// ADR-069): what a re-analysis (`POST /sessions/{id}/reanalyze`) would fill. Absent for a
+    /// session up to date, being imported, failed or unreadable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub outdated: Option<AnalysisStatus>,
+    /// `true` while a re-analysis of the session runs in this server (ADR-069): its progress is
+    /// the event stream of the session, which stays readable meanwhile. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reanalyzing: Option<bool>,
+}
+
+/// What a session analyzed by an older version lacks (`SessionSummary::outdated`, ADR-069).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct AnalysisStatus {
+    /// Version of NetSift that analyzed the session, `null` when it did not record it.
+    pub version: Option<String>,
+    /// Modules never analyzed (ids of the overview modules: `ftp`, `mqtt`...), sorted.
+    pub modules: Vec<String>,
+    /// Analyses missing from the modules that ran (codes: `starttls`, `tls_sessions`,
+    /// `analyzers`, `other`...), in the order of the versions that added them.
+    pub features: Vec<String>,
+}
+
+/// A chunk of the session that a re-analysis cannot read again as it was (problem
+/// `urn:netsift:problem:reanalyze-sources`, member `chunks`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ReanalyzeSource {
+    /// Chunk id in the session.
+    pub chunk: u32,
+    /// File name (never the path).
+    pub name: String,
+    /// `missing` (missing or unreadable) or `modified` (size, modification time or first 64 KiB).
+    pub problem: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -378,6 +415,10 @@ pub enum ImportEvent {
     },
     Failed {
         message: String,
+        /// `true` for a re-analysis cancelled (ADR-069): the session is unchanged.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        cancelled: Option<bool>,
     },
 }
 
@@ -447,10 +488,19 @@ mod tests {
     fn events_are_tagged_snake_case() {
         let e = ImportEvent::Failed {
             message: "x".into(),
+            cancelled: None,
         };
         assert_eq!(
             serde_json::to_value(&e).unwrap(),
             serde_json::json!({"type": "failed", "message": "x"})
+        );
+        let e = ImportEvent::Failed {
+            message: "x".into(),
+            cancelled: Some(true),
+        };
+        assert_eq!(
+            serde_json::to_value(&e).unwrap(),
+            serde_json::json!({"type": "failed", "message": "x", "cancelled": true})
         );
         let s = serde_json::to_value(SessionState::Incomplete).unwrap();
         assert_eq!(s, "incomplete");

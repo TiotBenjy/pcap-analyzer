@@ -97,7 +97,11 @@ les vérifications de la CI (`ci.yml`), dans l'ordre, arrêt à la première err
   - `fuzz/examples/gen_corpus/<proto>.rs` (graines) et, pour une cible, `fuzz/fuzz_targets/<cible>.rs` ;
   - `crates/netsift-store-core/migrations/NN00_<proto>.sql` (aucune liste à éditer : `build.rs` les découvre) et
     `crates/netsift-store-<groupe>/src/<proto>.rs` (tables, requêtes, `WriteRecord` de ses lignes, `FINALIZER`
-    de son étape de fin d'import s'il en a une, ADR-036) ;
+    de son étape de fin d'import s'il en a une, ADR-036) ; une migration qui enrichit un module existant (nouvelle
+    analyse, colonnes remplies par l'analyseur) porte une ligne `-- reanalyze: <code>` et son libellé
+    `views.reanalyze.features.<code>` (`ui/src/i18n/reanalyze.ts`, en et fr) : les sessions importées avant elle le
+    signalent (ADR-069) ; un changement d'analyseur sans migration incrémente `ANALYSIS_GENERATION`
+    (`netsift_store::reanalysis`) ;
   - `docs/specs/<onglet>.md`, `docs/perf/<sujet>.md` pour ses mesures.
 - Points d'assemblage restants, une ligne triée chacun (sauf mention) :
   - `ui/src/views/registry.ts` : `export * as <id> from './<dossier>/<id>.view';` ;

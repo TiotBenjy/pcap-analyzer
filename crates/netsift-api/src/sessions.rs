@@ -9,7 +9,9 @@ use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use netsift_api_core::contract::{AnomalyInfo, ChunkInfo, Page, RenameRequest, SessionSummary};
+use netsift_api_core::contract::{
+    AnalysisStatus, AnomalyInfo, ChunkInfo, Page, RenameRequest, SessionSummary,
+};
 use netsift_api_core::extract::{ApiJson, ApiQuery};
 use netsift_api_core::session::{
     DEFAULT_LIMIT, MAX_LIMIT, Stats, count, info, open_db, parse_id, session_dir,
@@ -89,24 +91,76 @@ impl Fingerprint {
     }
 }
 
+/// What the sessions list reads from the database of a session: its figures and what it lacks
+/// when an older version analyzed it (ADR-069).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Figures {
+    stats: Stats,
+    outdated: Option<AnalysisStatus>,
+}
+
+impl Figures {
+    fn of(session: &Session, state: StoreState) -> netsift_store::Result<Self> {
+        let outdated = match state {
+            StoreState::Ready | StoreState::Incomplete => outdated(session)?,
+            StoreState::Importing | StoreState::Failed => None,
+        };
+        Ok(Self {
+            stats: Stats::of(session)?,
+            outdated,
+        })
+    }
+}
+
+/// What a finished session lacks compared with an import by this build, `None` when nothing
+/// (ADR-069): modules never analyzed (tables added after its import, ADR-013), analyses its
+/// modules lack (migrations marked `-- reanalyze:`, older generation of the analyzers), or
+/// `other` for a table added after its import that no module shows.
+pub(crate) fn outdated(session: &Session) -> netsift_store::Result<Option<AnalysisStatus>> {
+    let status = netsift_store::reanalysis::status(session.conn())?;
+    let (modules, unmapped) =
+        netsift_api_traffic::modules_of_tables(status.not_run.iter().map(String::as_str));
+    let mut features: Vec<String> = status.features.iter().map(|f| (*f).to_owned()).collect();
+    if unmapped && modules.is_empty() && features.is_empty() {
+        features.push(OTHER_FEATURE.to_owned());
+    }
+    if modules.is_empty() && features.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(AnalysisStatus {
+        version: status.version,
+        modules: modules.into_iter().map(str::to_owned).collect(),
+        features,
+    }))
+}
+
+/// Feature code of analyses a session lacks that no module nor marked migration names.
+pub(crate) const OTHER_FEATURE: &str = "other";
+
 /// Figures of the finished sessions read by the sessions list, kept while their database is
 /// unchanged (P7.6): reading them opens the database of every session (about 3.5 ms each,
 /// P7.2), and the list is read every few seconds during an import.
-#[derive(Debug, Default)]
-pub(crate) struct SummaryCache(Mutex<HashMap<SessionId, (Fingerprint, Stats)>>);
+#[derive(Debug)]
+pub(crate) struct SummaryCache<T = Figures>(Mutex<HashMap<SessionId, (Fingerprint, T)>>);
+
+impl<T> Default for SummaryCache<T> {
+    fn default() -> Self {
+        Self(Mutex::new(HashMap::new()))
+    }
+}
 
 /// Bound of [`SummaryCache`]: past it, the cache starts again.
 const SUMMARY_CACHE_MAX: usize = 10_000;
 
-impl SummaryCache {
+impl<T: Clone> SummaryCache<T> {
     /// The figures of `id` read with the same fingerprint, or those `read` returns, kept when it
     /// succeeds.
     fn get_or_read<E>(
         &self,
         id: &SessionId,
         fingerprint: Fingerprint,
-        read: impl FnOnce() -> Result<Stats, E>,
-    ) -> Result<Stats, E> {
+        read: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
         let lock = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((seen, stats)) = lock().get(id)
             && *seen == fingerprint
@@ -122,7 +176,7 @@ impl SummaryCache {
         Ok(stats)
     }
 
-    fn forget(&self, id: &SessionId) {
+    pub(crate) fn forget(&self, id: &SessionId) {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -135,9 +189,9 @@ impl SummaryCache {
 /// and a failed one may never have had it: zero figures, no problem. Those of a finished session
 /// come from [`SummaryCache`] while its files are unchanged (taken before the read, so that a
 /// change made meanwhile is read next time).
-fn summary_stats(state: &ServerState, info: &SessionInfo) -> (Stats, Option<String>) {
+fn summary_stats(state: &ServerState, info: &SessionInfo) -> (Figures, Option<String>) {
     let dir = session_dir(state, &info.id);
-    let read = || open_db(state, dir.clone(), info.state).and_then(|s| Stats::of(&s));
+    let read = || open_db(state, dir.clone(), info.state).and_then(|s| Figures::of(&s, info.state));
     let read = match info.state {
         StoreState::Ready | StoreState::Incomplete => {
             let fingerprint = Fingerprint::of(&dir, info.state);
@@ -153,11 +207,11 @@ fn summary_stats(state: &ServerState, info: &SessionInfo) -> (Stats, Option<Stri
                 if let Some(line) = log {
                     log_once(&info.id, &line);
                 }
-                (Stats::default(), Some(error.problem().0))
+                (Figures::default(), Some(error.problem().0))
             }
             StoreState::Importing | StoreState::Failed => {
                 tracing::debug!("figures of a session not readable in its state: {e}");
-                (Stats::default(), None)
+                (Figures::default(), None)
             }
         },
     }
@@ -192,8 +246,13 @@ fn log_once(id: &SessionId, line: &str) -> bool {
 }
 
 pub(crate) fn summary(state: &ServerState, info: &SessionInfo) -> SessionSummary {
-    let (stats, problem) = summary_stats(state, info);
-    let live = state.imports.live_progress(&info.id);
+    let (Figures { stats, outdated }, problem) = summary_stats(state, info);
+    let reanalyzing = state.reanalyses.is_running(&info.id);
+    // A re-analysis counts the packets of the new database, not of the session shown.
+    let live = state
+        .imports
+        .live_progress(&info.id)
+        .filter(|_| !reanalyzing);
     SessionSummary {
         id: info.id.to_string(),
         name: info.name.clone(),
@@ -213,6 +272,8 @@ pub(crate) fn summary(state: &ServerState, info: &SessionInfo) -> SessionSummary
         anomaly_count: stats.anomalies,
         watch: state.watches.info(&info.id),
         problem,
+        outdated,
+        reanalyzing: reanalyzing.then_some(true),
     }
 }
 
@@ -396,7 +457,7 @@ mod cache_tests {
 
     #[test]
     fn the_figures_of_a_session_are_read_again_once_its_files_change() {
-        let cache = SummaryCache::default();
+        let cache = SummaryCache::<Stats>::default();
         let dir = tempfile::tempdir().unwrap();
         let id = SessionId::generate();
         let db = dir.path().join(SESSION_DB);

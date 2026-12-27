@@ -147,6 +147,7 @@ fn ingest_plan(
         base: Base::default(),
         append: None,
         begun: std::cell::Cell::new(false),
+        target: None,
     };
     match ctx.run(progress) {
         Ok(mut report) => {
@@ -351,6 +352,10 @@ pub(crate) struct RunCtx<'a> {
     pub append: Option<&'a Extension>,
     /// Set once the session was first written (for an append: `append::begin` committed).
     pub begun: std::cell::Cell<bool>,
+    /// Set for a re-analysis (ADR-069): the run writes the temporary database of this name in
+    /// the session folder, skips the thumbnails (made after the swap) and, once cancelled, stops
+    /// its writer (the database is discarded).
+    pub target: Option<&'a str>,
 }
 
 /// What the threads produced.
@@ -431,7 +436,7 @@ impl RunCtx<'_> {
         let _ = sender.send_batch(tail);
         drop(sender);
         // A cancelled import skips the thumbnails: the API renders what is missing on demand.
-        let thumbnails = !cancelled && failure.is_none();
+        let thumbnails = !cancelled && failure.is_none() && self.target.is_none();
         let finalizing = self.finalizing_progress(&reader);
         let (writer_stats, steps) = self
             .finish_writer(writer, &finalizing, thumbnails, progress)
@@ -478,7 +483,7 @@ impl RunCtx<'_> {
         } else {
             OpenMode::Import
         };
-        let session = self.catalog.open_session(self.session, mode)?;
+        let session = self.open_session(mode)?;
         if self.append.is_some() {
             // Before the writer drops the indexes: steps to replay, next frame unknown (ADR-040).
             let readable = self.group.active().next().is_some();
@@ -490,6 +495,21 @@ impl RunCtx<'_> {
             config.defer_indexes &= ext.defer_indexes;
         }
         StoreWriter::spawn(session, config)
+    }
+
+    /// The database the run writes: the session's, or the temporary one of a re-analysis.
+    fn open_session(&self, mode: OpenMode) -> netsift_store::Result<netsift_store::Session> {
+        match self.target {
+            None => self.catalog.open_session(self.session, mode),
+            Some(file) => {
+                let dir = self.catalog.session_dir(self.session);
+                // Never recreate the folder of a session deleted meanwhile.
+                if self.catalog.get(self.session)?.is_none() || !dir.is_dir() {
+                    return Err(StoreError::SessionNotFound(self.session.to_string()));
+                }
+                netsift_store::Session::open_at(dir, file, mode)
+            }
+        }
     }
 
     /// Continuity findings between the chunks of the session and the new ones, in session ids
@@ -553,6 +573,8 @@ impl RunCtx<'_> {
     ) -> netsift_store::Result<(WriterStats, Option<StepProgress>)> {
         let extra = usize::from(thumbnails);
         let watch_steps = writer.finalize_watch();
+        // A cancelled re-analysis is discarded: its writer need not finish its steps.
+        let abandon = self.target.map(|_| writer.abandon_handle());
         let watch = move || {
             watch_steps.get().map(|s| StepProgress {
                 total: s.total + extra,
@@ -569,6 +591,12 @@ impl RunCtx<'_> {
             });
             let mut last = None;
             while let Err(RecvTimeoutError::Timeout) = done_rx.recv_timeout(interval) {
+                if let Some(abandon) = &abandon
+                    && self.cancel.is_cancelled()
+                    && !abandon.is_abandoned()
+                {
+                    abandon.abandon();
+                }
                 let step = watch();
                 if step.is_some() && step != last {
                     last = step;
@@ -649,9 +677,7 @@ impl RunCtx<'_> {
     }
 
     fn counts(&self) -> netsift_store::Result<(u64, u64)> {
-        let session = self
-            .catalog
-            .open_session(self.session, OpenMode::ReadOnly)?;
+        let session = self.open_session(OpenMode::ReadOnly)?;
         let conn = session.conn();
         let flows = netsift_store::query::count_flows(conn)?;
         let hosts: u64 = conn.query_row("SELECT count(*) FROM hosts", [], |r| r.get(0))?;

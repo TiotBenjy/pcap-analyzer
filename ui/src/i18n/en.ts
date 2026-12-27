@@ -8,6 +8,7 @@ import { exportsEn } from './exports';
 import { geoipPromptEn } from './geoipPrompt';
 import { macAddressEn } from './macAddress';
 import { onlineEn } from './online';
+import { reanalyzeEn } from './reanalyze';
 import { timeRangeEn } from './timeRange';
 import { updatesEn } from './updates';
 import type { Widen } from './types';
@@ -285,6 +286,7 @@ export const en = {
     exportPcap: exportsEn,
     geoipPrompt: geoipPromptEn,
     online: onlineEn,
+    reanalyze: reanalyzeEn,
     updates: updatesEn,
   }),
   captureText: captureTextEn,
@@ -340,6 +342,7 @@ export const en = {
     conflict: 'Conflict with an operation in progress',
     tooManyImports: 'Too many imports running; wait for one of them to finish.',
     tooManyExports: 'Too many exports running; wait for one of them to finish.',
+    reanalyzeRunning: 'The session is being re-analyzed; try again once it ends.',
     exportSourceMissing: 'A capture file of the session is missing or unreadable: put it back where it was imported from.',
     exportSourceModified: 'A capture file of the session changed since the import: the export would not match the analysis.',
     sessionTooNew: 'This session was created by a newer version of NetSift. Update the application to open it.',

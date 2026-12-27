@@ -19,10 +19,13 @@ interface WizardDialogProps {
 /** Frame shared by the wizard steps. Closing it never stops a running import. */
 export function WizardDialog({ step, kind, children, footer }: WizardDialogProps) {
   const { t } = useTranslation();
-  const { appendTo } = useImportState();
+  const { appendTo, current } = useImportState();
+  const reanalysis = step === 3 && current?.kind === 'reanalyze';
   const title =
     step === 3
-      ? t('views.import.titleProgress')
+      ? reanalysis
+        ? t('views.reanalyze.progressTitle')
+        : t('views.import.titleProgress')
       : appendTo !== null
         ? t('views.import.titleAppend', { name: appendTo.name })
         : kind === 'folder'
@@ -34,7 +37,9 @@ export function WizardDialog({ step, kind, children, footer }: WizardDialogProps
       size="lg"
       onClose={closeImportWizard}
       title={title}
-      description={t('views.import.step', { n: step, label: t(STEP_LABELS[step]) })}
+      description={
+        reanalysis ? t('views.reanalyze.progressDescription') : t('views.import.step', { n: step, label: t(STEP_LABELS[step]) })
+      }
       footer={footer}
     >
       {children}

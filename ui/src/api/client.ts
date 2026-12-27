@@ -16,13 +16,22 @@ export class ApiError extends Error {
   readonly kind: string;
   /** `detail` of the problem document, when the server sent one (fixed texts, never paths). */
   readonly detail: string | null;
+  /** Whole problem document, for the extension members of some problems (empty otherwise). */
+  readonly problem: Readonly<Record<string, unknown>>;
 
-  constructor(status: number, kind: string, message: string, detail: string | null = null) {
+  constructor(
+    status: number,
+    kind: string,
+    message: string,
+    detail: string | null = null,
+    problem: Readonly<Record<string, unknown>> = {},
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.kind = kind;
     this.detail = detail;
+    this.problem = problem;
   }
 }
 
@@ -56,6 +65,7 @@ interface Problem {
   type?: string;
   title?: string;
   detail?: string;
+  [member: string]: unknown;
 }
 
 export type ApiPath = `/${string}`;
@@ -73,7 +83,7 @@ export async function errorFromResponse(res: Response): Promise<ApiError> {
     /* not a problem document */
   }
   const detail = typeof problem.detail === 'string' && problem.detail.trim() !== '' ? problem.detail : null;
-  return new ApiError(res.status, problem.type ?? 'http', detail ?? problem.title ?? res.statusText, detail);
+  return new ApiError(res.status, problem.type ?? 'http', detail ?? problem.title ?? res.statusText, detail, problem);
 }
 
 /** Sends a request with the bearer token (desktop) and maps failures to `ApiError`. */

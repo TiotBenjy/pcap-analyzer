@@ -633,6 +633,7 @@ fn append_with(
         base,
         append: Some(&extension),
         begun: std::cell::Cell::new(false),
+        target: None,
     };
     let result = ctx.run(progress);
     finish(catalog, &before, &group, result, ctx.begun.get()).map(|mut report| {
@@ -649,7 +650,7 @@ fn append_with(
 }
 
 /// Directory of the range databases of a session (`netsift_api_core::range::RANGES_DIR`).
-const RANGES_DIR: &str = "ranges";
+pub(crate) const RANGES_DIR: &str = "ranges";
 
 fn finish(
     catalog: &Catalog,

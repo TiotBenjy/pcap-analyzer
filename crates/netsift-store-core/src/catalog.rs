@@ -288,6 +288,16 @@ impl Catalog {
         )
     }
 
+    /// Only changes `updated_ns` (later than the previous one): an entry read before is no longer
+    /// current, so a [`Catalog::begin_append`] that expects it is refused.
+    pub fn touch(&self, id: &SessionId) -> Result<()> {
+        self.update(
+            id,
+            "UPDATE sessions SET updated_ns = max(updated_ns + 1, ?2) WHERE id = ?1",
+            params![id.as_str(), now_ns()],
+        )
+    }
+
     /// Records the sizes of a session (sources, and the session directory on disk).
     pub fn set_sizes(&self, id: &SessionId, source_bytes: u64, session_bytes: u64) -> Result<()> {
         self.update(
@@ -359,10 +369,48 @@ impl Catalog {
         Ok(inserted == 1)
     }
 
+    /// Takes the write lock of the catalog (`BEGIN IMMEDIATE`) until [`CatalogLock::commit`], or
+    /// until the guard drops (rolled back). Every change made through this handle meanwhile is
+    /// part of the transaction; any other connection that writes the catalog (another process
+    /// starting an append, [`Catalog::begin_append`]) waits, then sees the committed entry. Used
+    /// by the swap of a re-analyzed database (ADR-069), from its last check to its new state.
+    pub fn write_lock(&self) -> Result<CatalogLock<'_>> {
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        Ok(CatalogLock {
+            catalog: self,
+            open: true,
+        })
+    }
+
     fn update(&self, id: &SessionId, sql: &str, params: &[&dyn rusqlite::ToSql]) -> Result<()> {
         match self.conn.execute(sql, params)? {
             0 => Err(StoreError::SessionNotFound(id.to_string())),
             _ => Ok(()),
+        }
+    }
+}
+
+/// The write lock of a catalog ([`Catalog::write_lock`]); rolled back when dropped uncommitted.
+#[derive(Debug)]
+#[must_use]
+pub struct CatalogLock<'a> {
+    catalog: &'a Catalog,
+    open: bool,
+}
+
+impl CatalogLock<'_> {
+    /// Commits what was changed under the lock and releases it.
+    pub fn commit(mut self) -> Result<()> {
+        self.open = false;
+        self.catalog.conn.execute_batch("COMMIT")?;
+        Ok(())
+    }
+}
+
+impl Drop for CatalogLock<'_> {
+    fn drop(&mut self) {
+        if self.open {
+            let _ = self.catalog.conn.execute_batch("ROLLBACK");
         }
     }
 }

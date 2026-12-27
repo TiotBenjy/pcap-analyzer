@@ -277,6 +277,7 @@ fn contract_routes() -> Vec<(&'static str, String)> {
         ("POST", format!("/api/v1/sessions/{id}/watch")),
         ("DELETE", format!("/api/v1/sessions/{id}/watch")),
         ("POST", format!("/api/v1/sessions/{id}/watch/finish")),
+        ("POST", format!("/api/v1/sessions/{id}/reanalyze")),
         ("GET", format!("/api/v1/sessions/{id}/events")),
         ("GET", format!("/api/v1/sessions/{id}/chunks")),
         ("GET", format!("/api/v1/sessions/{id}/anomalies")),
@@ -1725,4 +1726,73 @@ fn device_paths_are_refused_by_the_same_rule_as_the_capture_layer() {
             "{raw}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_running_reanalysis_blocks_its_session_and_a_cancellation_changes_nothing() {
+    let env = Env::new(false, false, slow_ingest());
+    let run = env.captures().join("run");
+    write_chunks(&run, "cap", 4);
+    let id = env.import(&run).await;
+    env.events(&id).await;
+    let uri = format!("/api/v1/sessions/{id}");
+    let (_, before) = env.call("GET", &uri, &Value::Null).await;
+
+    let (status, json) = env
+        .call("POST", &format!("{uri}/reanalyze"), &Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{json}");
+    // One at a time, and nothing else writes the session meanwhile.
+    let (status, json) = env
+        .call("POST", &format!("{uri}/reanalyze"), &Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    assert_eq!(json["type"], "urn:netsift:problem:reanalyze-busy");
+    let (status, json) = env.append(&id, &run).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    let (status, json) = env
+        .call(
+            "POST",
+            &format!("{uri}/watch"),
+            &json!({ "path": run.to_str().unwrap() }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    let (status, json) = env.call("DELETE", &uri, &Value::Null).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    // Nor a job that would keep its database open at the swap.
+    for (path, body) in [
+        ("exports/pcap", json!({ "scope": "session" })),
+        ("reports", json!({ "kind": "summary", "lang": "en" })),
+    ] {
+        let (status, json) = env.call("POST", &format!("{uri}/{path}"), &body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{path}: {json}");
+        assert_eq!(json["type"], "urn:netsift:problem:reanalyze-running");
+    }
+    // The session stays readable, with its own figures.
+    let (status, summary) = env.call("GET", &uri, &Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(summary["reanalyzing"], true, "{summary}");
+    assert_eq!(summary["state"], "ready");
+    assert_eq!(summary["packets"], before["packets"]);
+    assert!(ServerMonitor(Arc::downgrade(&env.state)).running_imports() >= 1);
+
+    env.call("POST", &format!("{uri}/cancel"), &Value::Null)
+        .await;
+    let events = env.events(&id).await;
+    let (name, last) = events.last().unwrap();
+    assert_eq!(name, "failed", "{events:?}");
+    assert_eq!(last["cancelled"], true);
+    let summary = wait_summary(&env, &id, |s| s.get("reanalyzing").is_none()).await;
+    assert_eq!(summary["state"], "ready");
+    assert_eq!(summary["packets"], before["packets"]);
+    assert_eq!(summary["chunk_count"], before["chunk_count"]);
+    let dir = env.tmp.path().join("data/sessions").join(&id);
+    let left: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("reanalyze-"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
 }

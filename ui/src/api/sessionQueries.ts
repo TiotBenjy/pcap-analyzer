@@ -52,9 +52,12 @@ export async function fetchAll<T>(
 /** Refresh period of the session data while an import is running. */
 const LIVE_REFRESH_MS = 3000;
 
-/** True while the session changes on its own: import running, or folder watch active (ADR-041). */
+/**
+ * True while the session changes on its own: import running, folder watch active (ADR-041), or
+ * re-analysis running (ADR-069).
+ */
 export function isLive(s: SessionSummary): boolean {
-  return s.state === 'importing' || s.watch?.active === true;
+  return s.state === 'importing' || s.watch?.active === true || s.reanalyzing === true;
 }
 
 /** Sessions listed by Captures at most, most recent first. */
@@ -80,7 +83,8 @@ export function useSession(id: string, enabled = true) {
     queryKey: sessionKeys.detail(id),
     queryFn: ({ signal }) => getSession(id, signal),
     enabled,
-    refetchInterval: (q) => (q.state.data?.state === 'importing' ? LIVE_REFRESH_MS : false),
+    refetchInterval: (q) =>
+      q.state.data?.state === 'importing' || q.state.data?.reanalyzing === true ? LIVE_REFRESH_MS : false,
   });
 }
 

@@ -44,6 +44,11 @@ fn steps_failed_recently(db: &Path) -> bool {
         .is_some_and(|at| at.elapsed() < STEP_RETRY_DELAY)
 }
 
+/// Forgets a failed run of the steps of `db` (its database was replaced, P7.13).
+pub(crate) fn forget_failed_steps(db: &Path) {
+    record_steps(db, true);
+}
+
 fn record_steps(db: &Path, complete: bool) {
     let mut failed = FAILED_STEPS.lock().unwrap_or_else(PoisonError::into_inner);
     if complete {
@@ -92,6 +97,8 @@ pub enum Upgrade {
 #[derive(Debug)]
 pub struct Session {
     dir: PathBuf,
+    /// Database file: [`SESSION_DB`] of `dir`, or the temporary database of a re-analysis.
+    db: PathBuf,
     conn: Connection,
     mode: OpenMode,
 }
@@ -99,8 +106,17 @@ pub struct Session {
 impl Session {
     /// Opens (and in write modes creates and migrates) the session stored in `dir`.
     pub fn open(dir: impl Into<PathBuf>, mode: OpenMode) -> Result<Self> {
+        Self::open_at(dir, SESSION_DB, mode)
+    }
+
+    /// [`Session::open`] on the database file `file` of `dir` instead of [`SESSION_DB`]: the
+    /// temporary database a re-analysis writes before it replaces `session.db` (P7.13,
+    /// [`crate::reanalysis`]). The objects and thumbnails stay those of `dir`.
+    pub fn open_at(dir: impl Into<PathBuf>, file: &str, mode: OpenMode) -> Result<Self> {
         let dir = dir.into();
-        let db_path = dir.join(SESSION_DB);
+        let db_path = dir.join(file);
+        // Held until the connection is open: no swap of the database starts meanwhile.
+        let _opening = crate::reanalysis::wait_swap(&db_path)?;
         let conn = match mode {
             OpenMode::Import | OpenMode::Append | OpenMode::ReadWrite => {
                 for sub in [dir.clone(), dir.join(BLOBS_DIR), dir.join(THUMBS_DIR)] {
@@ -134,6 +150,7 @@ impl Session {
                         "DELETE FROM meta WHERE key = ?1",
                         [TABLES_ADDED_AFTER_IMPORT],
                     )?;
+                    crate::reanalysis::record_import(&conn)?;
                 }
                 conn
             }
@@ -149,7 +166,12 @@ impl Session {
                 conn
             }
         };
-        Ok(Self { dir, conn, mode })
+        Ok(Self {
+            dir,
+            db: db_path,
+            conn,
+            mode,
+        })
     }
 
     /// Opens a finished session (`ready` or `incomplete`) read-only, first applying the
@@ -185,6 +207,8 @@ impl Session {
         steps: &[Finalizer],
     ) -> Result<Self> {
         let db_path = dir.join(SESSION_DB);
+        // Held until the connection is open: no swap of the database starts meanwhile.
+        let _opening = crate::reanalysis::wait_swap(&db_path)?;
         if !db_path.is_file() {
             return Err(StoreError::io(
                 &db_path,
@@ -202,6 +226,7 @@ impl Session {
         {
             return Ok(Self {
                 dir,
+                db: db_path,
                 conn,
                 mode: OpenMode::ReadOnly,
             });
@@ -219,6 +244,7 @@ impl Session {
         check_current(&conn, set)?;
         Ok(Self {
             dir,
+            db: db_path,
             conn,
             mode: OpenMode::ReadOnly,
         })
@@ -229,9 +255,9 @@ impl Session {
         &self.dir
     }
 
-    /// Path of `session.db`.
+    /// Path of the database file (`session.db`, unless opened by [`Session::open_at`]).
     pub fn db_path(&self) -> PathBuf {
-        self.dir.join(SESSION_DB)
+        self.db.clone()
     }
 
     /// Directory of extracted objects.

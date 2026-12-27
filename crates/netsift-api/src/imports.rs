@@ -488,6 +488,9 @@ struct Job {
     files: Option<Vec<PathBuf>>,
     /// Watch started on the new session once imported (ADR-041).
     watch: Option<WatchSettings>,
+    /// The append reserved against a re-analysis of its session (ADR-069), for the life of the
+    /// job.
+    _reserved: Option<crate::reanalyze::AppendSlot>,
 }
 
 async fn start(
@@ -532,6 +535,7 @@ async fn start(
             append_to: None,
             files,
             watch,
+            _reserved: None,
         })
     })
     .await?;
@@ -584,6 +588,13 @@ async fn start_append(
                 state: session.state,
             }));
         }
+        // Its database is about to be replaced (ADR-069): rows appended now would be lost.
+        // Reserved until the job ends: a re-analysis cannot start meanwhile either.
+        let Some(reserved) = s.reanalyses.reserve_append(&id) else {
+            return Err(ApiError::Conflict(
+                "the session is being re-analyzed".to_owned(),
+            ));
+        };
         let root = fs::resolve_input(s, &req.path)?;
         let plan = plan_input(&root, req.recursive).map_err(|e| input_error(&e))?;
         let selection = selection(&req.group_ids, plan.grouping.groups.len())?;
@@ -598,6 +609,7 @@ async fn start_append(
             append_to: Some(id),
             files: None,
             watch: None,
+            _reserved: Some(reserved),
         })
     })
     .await?;
@@ -733,6 +745,7 @@ fn run_import(state: &Arc<ServerState>, job: &Job, cancel: &CancelToken, reply: 
             let h = handle.unwrap_or_else(|| attach(state, &session, cancel, &mut reply));
             h.finish(ImportEvent::Failed {
                 message: FAILED_MESSAGE.to_owned(),
+                cancelled: None,
             });
         }
         Err(e) => match handle {
@@ -740,6 +753,7 @@ fn run_import(state: &Arc<ServerState>, job: &Job, cancel: &CancelToken, reply: 
                 tracing::warn!("import failed: {e}");
                 h.finish(ImportEvent::Failed {
                     message: FAILED_MESSAGE.to_owned(),
+                    cancelled: None,
                 });
             }
             None => {
@@ -778,6 +792,7 @@ fn stored_final(state: &ServerState, id: &SessionId) -> Result<Option<ImportEven
         StoreState::Importing => return Ok(None),
         StoreState::Failed => ImportEvent::Failed {
             message: FAILED_MESSAGE.to_owned(),
+            cancelled: None,
         },
         StoreState::Ready | StoreState::Incomplete => {
             let session = open_db(state, session_dir(state, id), info.state)?;
@@ -910,7 +925,10 @@ impl Feed {
                             ApiError::NotFound => "session not found".to_owned(),
                             other => other.title().to_owned(),
                         };
-                        self.pending.push_back(ImportEvent::Failed { message });
+                        self.pending.push_back(ImportEvent::Failed {
+                            message,
+                            cancelled: None,
+                        });
                         self.finished = true;
                     }
                 }

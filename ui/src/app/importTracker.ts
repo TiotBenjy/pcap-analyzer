@@ -19,9 +19,13 @@ export type ImportResult = Extract<ImportEvent, { type: 'done' }>;
 /** Warnings kept for the log; further ones are only counted. */
 export const MAX_WARNINGS = 500;
 
+/** What the tracked job does: an import or an append, or a re-analysis (ADR-069). */
+export type TrackedKind = 'import' | 'reanalyze';
+
 export interface TrackedImport {
   sessionId: string;
   name: string;
+  kind: TrackedKind;
   status: ImportStatus;
   progress: ImportProgress | null;
   warnings: AnomalyInfo[];
@@ -29,6 +33,8 @@ export interface TrackedImport {
   result: ImportResult | null;
   /** Backend message of a `failed` event. */
   error: string | null;
+  /** `failed` event of a cancelled re-analysis: the session is unchanged. */
+  cancelled: boolean;
   /** 404 that ended the stream (`failed` without a backend message). */
   streamError: Error | null;
   /** Last cancel request failed. */
@@ -183,16 +189,16 @@ function onEvent(sessionId: string, ev: ImportEvent): void {
       update(sessionId, () => ({ status: 'done', result: ev }));
       break;
     case 'failed':
-      update(sessionId, () => ({ status: 'failed', error: ev.message }));
+      update(sessionId, () => ({ status: 'failed', error: ev.message, cancelled: ev.cancelled === true }));
       break;
   }
 }
 
 /**
- * Follows the events of an import (just started, or found `importing` in the sessions list).
- * Replaces any previously tracked import.
+ * Follows the events of an import (just started, or found `importing` in the sessions list), or
+ * of a re-analysis (`kind`). Replaces any previously tracked import.
  */
-export function trackImport(sessionId: string, name: string): void {
+export function trackImport(sessionId: string, name: string, kind: TrackedKind = 'import'): void {
   controller?.abort();
   const ctrl = new AbortController();
   controller = ctrl;
@@ -200,12 +206,14 @@ export function trackImport(sessionId: string, name: string): void {
     current: {
       sessionId,
       name,
+      kind,
       status: 'running',
       progress: null,
       warnings: [],
       warningCount: 0,
       result: null,
       error: null,
+      cancelled: false,
       streamError: null,
       cancelError: null,
     },
@@ -238,7 +246,10 @@ export function trackImport(sessionId: string, name: string): void {
   );
 }
 
-/** Asks the backend to stop; the stream then ends with `done` (state `incomplete`). */
+/**
+ * Asks the backend to stop; the stream then ends with `done` (state `incomplete`), or `failed`
+ * with `cancelled` for a re-analysis (the session unchanged).
+ */
 export async function cancelTrackedImport(): Promise<void> {
   const cur = state.current;
   if (cur === null || cur.status !== 'running') return;

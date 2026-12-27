@@ -9,6 +9,7 @@
 //! steps of every group (`netsift_store::StoreWriter`, ADR-036).
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -156,12 +157,41 @@ impl FinalizeWatch {
     }
 }
 
+/// Stops a writer whose database is going to be discarded (a cancelled re-analysis, ADR-069):
+/// the statement running is interrupted (the writer then ends on an error) and no further
+/// end-of-import step starts. Cloneable, usable from any thread.
+#[derive(Clone)]
+pub struct Abandon {
+    flag: Arc<AtomicBool>,
+    interrupt: Arc<rusqlite::InterruptHandle>,
+}
+
+impl std::fmt::Debug for Abandon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Abandon")
+            .field("abandoned", &self.is_abandoned())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Abandon {
+    pub fn abandon(&self) {
+        self.flag.store(true, Ordering::Release);
+        self.interrupt.interrupt();
+    }
+
+    pub fn is_abandoned(&self) -> bool {
+        self.flag.load(Ordering::Acquire)
+    }
+}
+
 /// Owner of the writer thread.
 #[derive(Debug)]
 pub struct StoreWriter<R> {
     sender: StoreSender<R>,
     handle: JoinHandle<Result<WriterStats>>,
     watch: FinalizeWatch,
+    abandon: Abandon,
 }
 
 impl<R: WriteRecord> StoreWriter<R> {
@@ -179,18 +209,29 @@ impl<R: WriteRecord> StoreWriter<R> {
             crate::deferred::defer(session.conn(), steps)?;
         }
         let conn = session.into_conn();
+        let abandon = Abandon {
+            flag: Arc::new(AtomicBool::new(false)),
+            interrupt: Arc::new(conn.get_interrupt_handle()),
+        };
         let (tx, rx) = sync_channel(config.channel_capacity.max(1));
         let watch = FinalizeWatch::default();
         let published = watch.clone();
+        let flag = Arc::clone(&abandon.flag);
         let handle = std::thread::Builder::new()
             .name("netsift-store-writer".into())
-            .spawn(move || run(conn, &rx, config, steps, &published))
+            .spawn(move || run(conn, &rx, config, steps, &published, &flag))
             .map_err(|e| StoreError::io("<writer thread>", e))?;
         Ok(Self {
             sender: StoreSender { tx },
             handle,
             watch,
+            abandon,
         })
+    }
+
+    /// Handle that stops this writer when its database is to be discarded ([`Abandon`]).
+    pub fn abandon_handle(&self) -> Abandon {
+        self.abandon.clone()
     }
 
     /// Progress of the end-of-import steps, published by the writer thread while they run.
@@ -293,6 +334,7 @@ fn run<R: WriteRecord>(
     config: WriterConfig,
     steps: &[Finalizer],
     watch: &FinalizeWatch,
+    abandoned: &AtomicBool,
 ) -> Result<WriterStats> {
     conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
     let mut batch = Batch {
@@ -311,18 +353,20 @@ fn run<R: WriteRecord>(
         let _ = conn.execute_batch("ROLLBACK");
     }
     result?;
-    if config.run_steps {
+    let abandoned = || abandoned.load(Ordering::Acquire);
+    if config.run_steps && !abandoned() {
         // The steps sort large tables (index builds, ADR-023): temporary data goes to files
         // rather than memory, sorted by a few worker threads.
         conn.pragma_update(None, "temp_store", "FILE")?;
         conn.pragma_update(None, "threads", 4)?;
         // A failed end-of-import step does not fail the import (ADR-014): it is reported in the
         // statistics, its marker stays absent and the next opening of the session runs it again.
-        batch.stats.finalize = crate::finalize::run_steps(&conn, steps, &mut |p| watch.set(p))
-            .unwrap_or_else(|e| crate::finalize::FinalizeReport {
-                failed: vec![("finalizers", e.to_string())],
-                ..crate::finalize::FinalizeReport::default()
-            });
+        batch.stats.finalize =
+            crate::finalize::run_steps_until(&conn, steps, &mut |p| watch.set(p), &abandoned)
+                .unwrap_or_else(|e| crate::finalize::FinalizeReport {
+                    failed: vec![("finalizers", e.to_string())],
+                    ..crate::finalize::FinalizeReport::default()
+                });
         // Planner statistics for the read side.
         conn.execute_batch("PRAGMA optimize")?;
     }

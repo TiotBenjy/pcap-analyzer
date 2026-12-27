@@ -132,7 +132,8 @@ impl EmbeddedApi {
         self.monitor.running_imports()
     }
 
-    /// Imports, folder watches, Save PCAP exports and reports running: quitting stops them (a
+    /// Imports (re-analyses included, ADR-069), folder watches, Save PCAP exports and reports
+    /// running: quitting stops them (a
     /// watch at rest counts: it is not restarted, ADR-041; an export or a report is cancelled
     /// without a file, ADR-047).
     pub fn busy(&self) -> usize {

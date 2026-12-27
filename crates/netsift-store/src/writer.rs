@@ -1,7 +1,7 @@
 //! The batched writer of the core ([`netsift_store_core::writer`]), writing [`StoreRecord`]s and
 //! running [`SESSION_FINALIZERS`] after the last one.
 
-pub use netsift_store_core::writer::{FinalizeWatch, WriterConfig, WriterStats};
+pub use netsift_store_core::writer::{Abandon, FinalizeWatch, WriterConfig, WriterStats};
 
 use crate::finalize::SESSION_FINALIZERS;
 use crate::records::StoreRecord;
@@ -25,6 +25,11 @@ impl StoreWriter {
     /// Progress of the end-of-import steps, published by the writer thread while they run.
     pub fn finalize_watch(&self) -> FinalizeWatch {
         self.0.finalize_watch()
+    }
+
+    /// Handle that stops the writer when its database is to be discarded (ADR-069).
+    pub fn abandon_handle(&self) -> Abandon {
+        self.0.abandon_handle()
     }
 
     /// A new producer handle.

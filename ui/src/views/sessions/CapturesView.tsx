@@ -26,6 +26,7 @@ import { formatBytes, formatCount, formatPeriod, formatSpan, timeZoneLabel } fro
 import { LG_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
 import { DeleteDialog, RenameDialog } from './SessionDialogs';
 import { SessionStateBadge } from './SessionStateBadge';
+import { ReanalyzeMarker } from './ReanalyzeBanner';
 import { WatchMarker, WatchPanel } from './WatchPanel';
 import { CaptureText } from '../../components/CaptureText';
 import { visibleText } from '../../lib/visibleText';
@@ -201,6 +202,7 @@ function SessionTable({ sessions, readOnly, onRename, onDelete }: ListProps) {
         cell: ({ row }) => (
           <span className="flex min-w-0 items-center gap-1.5">
             <WatchMarker session={row.original} />
+            <ReanalyzeMarker session={row.original} />
             <span data-testid="truncatable" title={visibleText(row.original.name)} className="block min-w-0 truncate font-medium">
               <CaptureText value={row.original.name} />
             </span>
@@ -252,7 +254,12 @@ function SessionTable({ sessions, readOnly, onRename, onDelete }: ListProps) {
         header: t('views.captures.col.state'),
         size: 96,
         cell: ({ row }) => (
-          <SessionStateBadge state={row.original.state} detail={row.original.state_detail} problem={row.original.problem} />
+          <SessionStateBadge
+            state={row.original.state}
+            detail={row.original.state_detail}
+            problem={row.original.problem}
+            reanalyzing={row.original.reanalyzing}
+          />
         ),
       },
       {
@@ -306,6 +313,7 @@ function SessionCards({ sessions, readOnly, onRename, onDelete }: ListProps) {
         <li key={s.id} className="flex min-w-0 flex-col gap-2 p-3">
           <div className="flex min-w-0 items-center gap-2">
             <WatchMarker session={s} />
+            <ReanalyzeMarker session={s} />
             <button
               type="button"
               onClick={() => {
@@ -317,7 +325,7 @@ function SessionCards({ sessions, readOnly, onRename, onDelete }: ListProps) {
             >
               <CaptureText value={s.name} />
             </button>
-            <SessionStateBadge state={s.state} detail={s.state_detail} problem={s.problem} />
+            <SessionStateBadge state={s.state} detail={s.state_detail} problem={s.problem} reanalyzing={s.reanalyzing} />
           </div>
           <Period session={s} />
           <dl className="grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-x-4 gap-y-1 text-table">
@@ -384,6 +392,9 @@ function SessionActions({ session, readOnly, onOpen, onRename, onDelete }: Actio
   const appendable = (session.state === 'ready' || session.state === 'incomplete') && session.problem === undefined;
   const name = session.name;
   const icon = { 'aria-hidden': true, size: 16, strokeWidth: 1.75 } as const;
+  // Its database is replaced at the end (ADR-069): no chunk added, no deletion meanwhile.
+  const reanalyzing = session.reanalyzing === true;
+  const busyTitle = (label: string) => (reanalyzing ? `${label} (${t('views.reanalyze.busyAction')})` : label);
 
   const showProgress = () => {
     // (Re)connect unless this import is already followed live (a lost stream reconnects).
@@ -428,9 +439,9 @@ function SessionActions({ session, readOnly, onOpen, onRename, onDelete }: Actio
         <Button
           variant="ghost"
           icon
-          disabled={readOnly}
+          disabled={readOnly || reanalyzing}
           aria-label={t('views.captures.addChunks', { name })}
-          title={t('views.captures.addChunks', { name })}
+          title={busyTitle(t('views.captures.addChunks', { name }))}
           onClick={() => {
             openAppendWizard({ sessionId: session.id, name: session.name });
           }}
@@ -455,9 +466,9 @@ function SessionActions({ session, readOnly, onOpen, onRename, onDelete }: Actio
         <Button
           variant="ghost"
           icon
-          disabled={readOnly}
+          disabled={readOnly || reanalyzing}
           aria-label={t('views.captures.delete', { name })}
-          title={t('views.captures.delete', { name })}
+          title={busyTitle(t('views.captures.delete', { name }))}
           onClick={() => {
             onDelete(session);
           }}

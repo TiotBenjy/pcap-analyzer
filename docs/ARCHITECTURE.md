@@ -159,6 +159,7 @@ ou `.data/` en mode dev) :
 ```
 sessions/<session_id>/
   session.db          SQLite, WAL, page_size 8192, synchronous=NORMAL pendant l'import
+  reanalyze-<pid>.db  base d'une réanalyse en cours, substituée à `session.db` à la fin (ADR-069)
   blobs/ab/abcdef...  objets extraits (images, documents, certificats DER), SHA-256, dédupliqués ; écrits dans un
                       `.tmp`, `fsync`, puis renommés (dossiers synchronisés en fin de shard, P7.2)
   thumbs/ab/...       miniatures PNG générées côté Rust (crate `image`, décodeurs purs Rust)
@@ -176,9 +177,10 @@ update-download.json  destination et PID du téléchargement de mise à jour en 
 
 Fichiers temporaires laissés par un arrêt brutal (ADR-047), supprimés au démarrage d'un serveur non `--read-only` :
 `.part` des exports, des rapports et des images du graphe, `.tmp` de l'installation GeoIP et, sur des threads de fond, `.part` d'un
-téléchargement de mise à jour (d'après `update-download.json`, dans le dossier choisi) et `.tmp` des objets et
-miniatures des sessions. Seuls des fichiers réguliers aux noms exacts de ces temporaires, jamais un fichier de ce processus ;
-ceux des mises à jour, objets et miniatures seulement s'ils n'ont pas changé depuis 5 minutes.
+téléchargement de mise à jour (d'après `update-download.json`, dans le dossier choisi), `.tmp` des objets et
+miniatures des sessions et bases de réanalyse (`reanalyze-<pid>.db` et leurs `-wal`, `-shm`, `-journal`, ADR-069).
+Seuls des fichiers réguliers aux noms exacts de ces temporaires, jamais un fichier de ce processus ;
+ceux des mises à jour, objets, miniatures et réanalyses seulement s'ils n'ont pas changé depuis 5 minutes.
 
 Les captures sources ne sont **jamais copiées** : la session référence les chemins des chunks
 (+ taille, mtime, empreinte des 64 premiers Kio pour détecter une modification).
@@ -211,7 +213,9 @@ listée, dans l'ordre d'exécution, dans `netsift_store::finalize::SESSION_FINAL
 
 Une session terminée créée par une version antérieure reçoit les migrations manquantes à sa première
 ouverture par l'API (sauf serveur `--read-only`, qui répond 409) ; les tables ainsi créées sont vides et leurs modules apparaissent « non analysés »
-jusqu'à un réimport (ADR-013).
+(ADR-013). Ce qui lui manque (modules jamais analysés, analyses des migrations notées `-- reanalyze:`, génération
+des analyseurs) est exposé par `SessionSummary.outdated`, et une **réanalyse** relit tous ses chunks dans une
+nouvelle base substituée à l'ancienne sous le même identifiant et le même nom (ADR-069).
 
 ## API HTTP (axum)
 
@@ -236,6 +240,14 @@ jusqu'à un réimport (ADR-013).
   date et le dernier par nom) ni un fichier qui vient de changer, et ajoute
   les nouveaux chunks fermés ensemble, au plus une fois par intervalle ; état dans `SessionSummary.watch`,
   progression sur le même flux, arrêt avec le serveur, pas de reprise au lancement suivant (ADR-041).
+- Réanalyse d'une session analysée par une version antérieure : `POST /sessions/{id}/reanalyze` (ADR-069) ; refus
+  409 avant tout (`reanalyze-sources` avec les noms des chunks absents ou modifiés, `-busy`, `-watching`,
+  `-not-finished`, `-no-chunk`, `-chunk-ids`), sinon job du registre des imports (progression et fin sur le flux SSE de la
+  session, annulation par `/cancel`, la session reste consultable) ; tous les chunks notés relus dans
+  `reanalyze-<pid>.db`, puis base substituée quand plus aucune connexion n'est ouverte (essais courts : sortie du mode
+  WAL, verrou d'écriture du catalogue le temps du cycle, entrée du catalogue et fin de l'ancienne base comparées de nouveau, renommage,
+  tout le cycle repris si le renommage échoue), `ranges/` supprimé ; ajout, surveillance, suppression, rapport, Save
+  PCAP et image du graphe refusés pendant ce temps.
 - Save PCAP : `POST /sessions/{id}/exports/pcap` -> job (202), polling `GET /exports/{job}`,
   annulation `POST /exports/{job}/cancel`, fichier `GET /exports/{job}/file` (web) ; le fichier est
   écrit par un thread dédié dans `<données>/exports/` sous un nom choisi par le serveur (ADR-021).
@@ -267,11 +279,12 @@ jusqu'à un réimport (ADR-013).
   l'arrêt de l'instance précédente (`<données>/desktop-stopping`), il attend d'abord sa fin (ADR-012).
 - Catalogue endommagé : le dialogue natif de démarrage propose de le reconstruire à partir des dossiers `sessions/`,
   lus seulement, puis de mettre l'ancien de côté (`catalog.db.damaged-*`) (`netsift_api::rebuild_catalog`, ADR-012).
-- Fermeture (fenêtre ou Cmd+Q sous macOS) : si un import, une surveillance de dossier, un export PCAP ou un
-  rapport tourne, un dialogue natif demande confirmation (ADR-047).
-  À la sortie, l'API arrête les surveillances de dossiers, annule les imports, les exports et les rapports, et
-  attend leur fin pendant au plus `STOP_LIMIT` (16 s) ; les sessions annulées passent `incomplete`, les
-  exports et rapports annulés ne laissent aucun fichier.
+- Fermeture (fenêtre ou Cmd+Q sous macOS) : si un import, une réanalyse, une surveillance de dossier, un export
+  PCAP ou un rapport tourne, un dialogue natif demande confirmation (ADR-047, ADR-069).
+  À la sortie, l'API arrête les surveillances de dossiers, annule les imports, les réanalyses, les exports et les
+  rapports, et attend leur fin pendant au plus `STOP_LIMIT` (16 s) ; les sessions dont l'import est annulé
+  passent `incomplete`, celles dont la réanalyse est annulée restent inchangées, les exports et rapports annulés
+  ne laissent aucun fichier.
 - Plugins : `dialog` (choix de dossier ou de fichier, `nativePicker()` côté UI ; enregistrement d'un
   installateur de mise à jour, `nativeSavePicker()`), `opener` (limité au dossier `<données>/exports`).
   Capabilities minimales, sans `core:default` (plus `core:path:allow-resolve-directory` pour ouvrir le

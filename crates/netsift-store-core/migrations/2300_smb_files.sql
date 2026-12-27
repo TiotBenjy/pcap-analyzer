@@ -6,6 +6,7 @@
 -- as an object (sha256, mime) and listed by the `objects` step with source = 'smb'.
 -- Status: complete, partial (bytes missing), too_large (over 64 MiB), memory (shared budget spent
 -- or too many holes), failed (write refused by the server).
+-- reanalyze: smb_files
 CREATE TABLE smb_files (
     id          INTEGER PRIMARY KEY,                  -- tie-breaker only
     flow_id     INTEGER NOT NULL,                     -- flows.id of the SMB connection

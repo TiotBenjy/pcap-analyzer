@@ -239,7 +239,18 @@ pub fn run_steps(
     steps: &[Finalizer],
     progress: &mut dyn FnMut(StepProgress),
 ) -> Result<FinalizeReport> {
-    run_steps_with(conn, steps, progress, false)
+    run_steps_with(conn, steps, progress, false, &|| false)
+}
+
+/// [`run_steps`] that stops before the next step once `stop` returns true (`stopped` in the
+/// report): the writer of a run whose database is discarded (a cancelled re-analysis, ADR-069).
+pub fn run_steps_until(
+    conn: &Connection,
+    steps: &[Finalizer],
+    progress: &mut dyn FnMut(StepProgress),
+    stop: &dyn Fn() -> bool,
+) -> Result<FinalizeReport> {
+    run_steps_with(conn, steps, progress, false, stop)
 }
 
 /// [`run_steps`] for an opening of the session (ADR-014, ADR-040): stops before the next step as
@@ -251,7 +262,7 @@ pub fn run_steps_unless_appending(
     conn: &Connection,
     steps: &[Finalizer],
 ) -> Result<FinalizeReport> {
-    run_steps_with(conn, steps, &mut |_| {}, true)
+    run_steps_with(conn, steps, &mut |_| {}, true, &|| false)
 }
 
 fn run_steps_with(
@@ -259,6 +270,7 @@ fn run_steps_with(
     steps: &[Finalizer],
     progress: &mut dyn FnMut(StepProgress),
     unless_appending: bool,
+    stop: &dyn Fn() -> bool,
 ) -> Result<FinalizeReport> {
     let mut done = finalizers_done(conn)?;
     let mut report = FinalizeReport::default();
@@ -268,6 +280,10 @@ fn run_steps_with(
         let marker = step.marker();
         if done.contains(&marker) {
             continue;
+        }
+        if stop() {
+            report.stopped = true;
+            break;
         }
         let ready = step.after.iter().all(|dep| {
             steps

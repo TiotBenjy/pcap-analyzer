@@ -132,8 +132,13 @@ describe('re-analysis of an older session', () => {
       steps_total: 4,
       warnings_found: 0,
     });
-    await user.click(within(progress).getByRole('button', { name: 'Cancel import' }));
+    expect(within(progress).queryByRole('button', { name: 'Cancel import' })).not.toBeInTheDocument();
+    await user.click(within(progress).getByRole('button', { name: 'Cancel re-analysis' }));
     expect(m.cancelImport).toHaveBeenCalledWith(ID);
+    await waitFor(() => {
+      expect(screen.getByTestId('import-indicator')).toHaveTextContent('Cancelling the re-analysis');
+    });
+    expect(within(progress).getByRole('button', { name: 'Cancelling the re-analysis' })).toBeDisabled();
     stream.emit({ type: 'failed', message: 're-analysis cancelled', cancelled: true });
     expect(within(progress).getByRole('status')).toHaveTextContent('Re-analysis cancelled: the session is unchanged.');
     expect(screen.getByTestId('import-indicator')).toHaveTextContent('Re-analysis cancelled');

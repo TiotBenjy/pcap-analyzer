@@ -77,7 +77,9 @@ export function ProgressStep({ imp }: { imp: TrackedImport }) {
             void cancelTrackedImport();
           }}
         >
-          {imp.status === 'cancelling' ? t('views.import.cancelling') : t('views.import.cancel')}
+          {imp.status === 'cancelling'
+            ? t(reanalysis ? 'views.reanalyze.cancelling' : 'views.import.cancelling')
+            : t(reanalysis ? 'views.reanalyze.cancel' : 'views.import.cancel')}
         </Button>
       </>
     );
@@ -204,7 +206,7 @@ export function ProgressStep({ imp }: { imp: TrackedImport }) {
         </section>
 
         {imp.cancelError !== null && (
-          <ErrorNote error={imp.cancelError} format={(message) => t('views.import.cancelError', { message })} />
+          <ErrorNote error={imp.cancelError} format={(message) => t(imp.kind === 'reanalyze' ? 'views.reanalyze.cancelError' : 'views.import.cancelError', { message })} />
         )}
       </div>
     </WizardDialog>

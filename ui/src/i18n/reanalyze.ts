@@ -45,6 +45,9 @@ export const reanalyzeEn = {
   progressDescription: 'The session stays available; its analysis is replaced once it ends.',
   done: 'Re-analysis finished',
   doneIncomplete: 'Re-analysis finished with unreadable data',
+  cancel: 'Cancel re-analysis',
+  cancelling: 'Cancelling the re-analysis',
+  cancelError: 'The re-analysis could not be cancelled: {{message}}',
   cancelled: 'Re-analysis cancelled: the session is unchanged.',
   failed: 'Re-analysis failed: the session is unchanged.',
   indicator: {
@@ -52,6 +55,7 @@ export const reanalyzeEn = {
     done: 'Re-analysis finished',
     failed: 'Re-analysis failed',
     cancelled: 'Re-analysis cancelled',
+    cancelling: 'Cancelling the re-analysis',
     label: 'Show the re-analysis progress',
   },
   features: {
@@ -110,6 +114,9 @@ export const reanalyzeFr: typeof reanalyzeEn = {
   progressDescription: 'La session reste consultable\u00a0; son analyse sera remplacée à la fin.',
   done: 'Réanalyse terminée',
   doneIncomplete: 'Réanalyse terminée avec des données illisibles',
+  cancel: 'Annuler la réanalyse',
+  cancelling: 'Annulation de la réanalyse',
+  cancelError: "La réanalyse n'a pas pu être annulée\u00a0: {{message}}",
   cancelled: 'Réanalyse annulée\u00a0: la session est inchangée.',
   failed: 'Échec de la réanalyse\u00a0: la session est inchangée.',
   indicator: {
@@ -117,6 +124,7 @@ export const reanalyzeFr: typeof reanalyzeEn = {
     done: 'Réanalyse terminée',
     failed: 'Échec de la réanalyse',
     cancelled: 'Réanalyse annulée',
+    cancelling: 'Annulation de la réanalyse',
     label: 'Afficher la progression de la réanalyse',
   },
   features: {

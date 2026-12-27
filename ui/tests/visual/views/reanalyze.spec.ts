@@ -71,7 +71,7 @@ defineShots({
         .click();
       const dialog = page.getByRole('dialog', { name: D.views.reanalyze.progressTitle });
       await expect(dialog.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '45');
-      await expect(dialog.getByRole('button', { name: D.views.import.cancel, exact: true })).toBeEnabled();
+      await expect(dialog.getByRole('button', { name: D.views.reanalyze.cancel, exact: true })).toBeEnabled();
       await expect(dialog.getByText(D.views.import.noWarnings, { exact: true })).toBeVisible();
     },
   },

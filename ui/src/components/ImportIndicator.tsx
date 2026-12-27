@@ -27,7 +27,11 @@ export function ImportIndicator() {
   let short: string | null = null;
   let Icon = CircleCheck;
   const progress = current.progress;
-  if (active && progress !== null && isFinalizing(progress)) {
+  if (active && re && current.status === 'cancelling') {
+    text = t('views.reanalyze.indicator.cancelling');
+    short = percent;
+    Icon = LoaderCircle;
+  } else if (active && progress !== null && isFinalizing(progress)) {
     text = t('views.import.indicatorFinalizing', { n: stepNumber(progress), total: progress.steps_total });
     short = `${stepNumber(progress)}/${progress.steps_total}`;
     Icon = LoaderCircle;

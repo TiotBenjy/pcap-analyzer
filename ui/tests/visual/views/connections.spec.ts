@@ -71,6 +71,24 @@ defineShots({
       await expect(page.getByRole('table', { name: filled(D.views.connections.countries.tableCaption, { title: sources }) })).toBeVisible();
     },
   },
+  'connections-resize': {
+    // Keyboard focus on a resize handle (accent bar), moved by one step and announced.
+    path: sessionView('connections'),
+    check: async (ctx) => {
+      const { page, D, width } = ctx;
+      await connectionsData(ctx);
+      if (width < 768) return;
+      const handle = page.getByRole('separator', { name: filled(D.common.resizeColumn, { column: D.views.connections.table.bytes }) });
+      await handle.focus();
+      const before = Number(await handle.getAttribute('aria-valuenow'));
+      await page.keyboard.press('ArrowRight');
+      await expect(handle).toHaveAttribute('aria-valuenow', String(before + 16));
+      await expect(handle).toBeFocused();
+      await expect(page.getByTestId('datatable-announcement').first()).toHaveText(
+        filled(D.common.columnWidth, { column: D.views.connections.table.bytes, width: String(before + 16) }),
+      );
+    },
+  },
   'connections-flows': {
     path: sessionView('connections'),
     check: async ({ page, D }) => {

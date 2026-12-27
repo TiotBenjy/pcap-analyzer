@@ -1,4 +1,4 @@
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate, useRouterState } from '@tanstack/react-router';
 import { CircleAlert, CircleCheck, TriangleAlert, Unplug } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { TFunction } from 'i18next';
@@ -28,6 +28,7 @@ import { visibleText } from '../../../lib/visibleText';
 export function ProgressStep({ imp }: { imp: TrackedImport }) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
   const active = isActive(imp);
   const p = imp.progress;
   const fraction = imp.status === 'done' ? 1 : progressFraction(p);
@@ -94,7 +95,8 @@ export function ProgressStep({ imp }: { imp: TrackedImport }) {
             {t('views.import.reconnect')}
           </Button>
         )}
-        {imp.status === 'done' && (
+        {/* A re-analysis started from the session itself: already there. */}
+        {imp.status === 'done' && !(reanalysis && pathname.startsWith(`/sessions/${imp.sessionId}/`)) && (
           <Button variant="primary" data-autofocus onClick={openSession}>
             {t('views.import.open')}
           </Button>
@@ -153,7 +155,9 @@ export function ProgressStep({ imp }: { imp: TrackedImport }) {
             {t('views.import.warnings')} <span className="num">({formatCount(total)})</span>
           </h3>
           {groups.length === 0 ? (
-            <p className="text-meta text-muted">{t('views.import.noWarnings')}</p>
+            // Warnings counted but none listed yet (the first ones are not sent again to a window
+            // that follows a run already started): the line below counts them.
+            total === 0 && <p className="text-meta text-muted">{t('views.import.noWarnings')}</p>
           ) : (
             // Below 768 px the dialog is full screen and scrolls itself: the list flows in it instead
             // of a short box of its own (no nested scrolling).

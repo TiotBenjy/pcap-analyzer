@@ -9,7 +9,16 @@ import { getImportState, resetImportTracker } from '../../app/importTracker';
 import { renderApp, setViewportWide } from '../../test/renderApp';
 import { page, session } from '../../test/sessionFixtures';
 import { setupUser } from '../../test/user';
-import { bannerKey, hideBanner, isBannerHidden, MAX_HIDDEN, missingLabels, reanalyzeSources } from './reanalyze';
+import {
+  bannerKey,
+  hideBanner,
+  isBannerHidden,
+  MAX_HIDDEN,
+  MAX_LISTED_MISSING,
+  missingLabels,
+  missingSummary,
+  reanalyzeSources,
+} from './reanalyze';
 
 vi.mock('../../api/sessions');
 vi.mock('../../api/client', async (importOriginal) => ({
@@ -63,7 +72,7 @@ describe('re-analysis of an older session', () => {
     const { unmount } = openSession(session({ outdated: OUTDATED }));
     const banner = await screen.findByTestId('reanalyze-banner');
     expect(banner).toHaveTextContent('Analyzed by NetSift 0.4.0: some analyses are missing');
-    expect(banner).toHaveTextContent('Missing: Connections, Open Ports, STARTTLS, other analyses');
+    expect(banner).toHaveTextContent('Missing analyses: Connections, Open Ports, STARTTLS, Other analyses');
     expect(within(banner).getByRole('button', { name: 'Re-analyze' })).toBeEnabled();
     unmount();
 
@@ -103,8 +112,8 @@ describe('re-analysis of an older session', () => {
     await user.click(within(confirm).getByRole('button', { name: 'Re-analyze' }));
 
     expect(m.reanalyzeSession).toHaveBeenCalledWith(ID);
-    const progress = await screen.findByRole('dialog', { name: 'Re-analysis of office-uplink' });
-    expect(progress).toHaveTextContent('The session stays readable and is replaced once the re-analysis ends.');
+    const progress = await screen.findByRole('dialog', { name: 'Re-analysis of the session' });
+    expect(progress).toHaveTextContent('The session stays available; its analysis is replaced once it ends.');
     expect(getImportState().current?.kind).toBe('reanalyze');
     // Cancellable during the end-of-import steps too.
     stream.emit({
@@ -165,7 +174,7 @@ describe('re-analysis of an older session', () => {
     const confirm = await screen.findByRole('dialog', { name: 'Re-analyze the session' });
     await user.click(within(confirm).getByRole('button', { name: 'Re-analyze' }));
     expect(await within(confirm).findByRole('alert')).toHaveTextContent(
-      'An import, an addition of chunks or a re-analysis of this session is running.',
+      'An import, an addition of chunks, a re-analysis, a report or a PCAP export of this session is running.',
     );
     expect(within(confirm).getByRole('button', { name: 'Re-analyze' })).toBeDisabled();
   });
@@ -210,7 +219,7 @@ describe('re-analysis of an older session', () => {
     openSession(session({ outdated: OUTDATED, reanalyzing: true }));
     const running = await screen.findByTestId('reanalyze-running');
     await user.click(within(running).getByRole('button', { name: 'Show progress' }));
-    expect(await screen.findByRole('dialog', { name: 'Re-analysis of office-uplink' })).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: 'Re-analysis of the session' })).toBeInTheDocument();
     expect(m.streamImportEvents).toHaveBeenCalledWith(ID, expect.any(Function), expect.any(AbortSignal));
   });
 
@@ -227,6 +236,11 @@ describe('re-analysis of an older session', () => {
     expect(within(table).getByRole('img', { name: 'Analyzed by an older version: some analyses are missing' })).toBeInTheDocument();
     expect(within(table).getByRole('img', { name: 'Re-analysis in progress' })).toBeInTheDocument();
     expect(within(table).getAllByRole('img', { name: /analys/ })).toHaveLength(2);
+    // The session re-analyzed says so in its state, and takes neither chunks nor a deletion.
+    const row = within(table).getByRole('row', { name: /dmz-tap/ });
+    expect(within(row).getByText('Re-analysis')).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Delete dmz-tap' })).toBeDisabled();
+    expect(within(row).getByRole('button', { name: 'Add chunks to dmz-tap' })).toBeDisabled();
   });
 });
 
@@ -247,6 +261,18 @@ describe('re-analysis helpers', () => {
         new ApiError(409, 'urn:netsift:problem:reanalyze-sources', 'x', null, { chunks: [{ name: 'a.pcap' }, 3, null] }),
       ),
     ).toEqual({ chunks: [{ name: 'a.pcap' }], total: 1 });
+  });
+
+  it('counts the missing analyses past the first ones', () => {
+    const t = ((key: string, o?: { n: number }) => (o === undefined ? key : `${key}:${o.n}`)) as never;
+    const features = Array.from({ length: 15 }, (_, i) => `f${i}`);
+    const modules = features.map((f) => `m${f}`);
+    const summary = missingSummary(t, { version: null, modules, features: [] });
+    expect(summary.text.split(', ')).toHaveLength(MAX_LISTED_MISSING);
+    expect(summary.text.endsWith(' views.reanalyze.missingMore:9')).toBe(true);
+    expect(summary.full.split(', ')).toHaveLength(15);
+    const short = missingSummary(t, { version: null, modules: ['a', 'b'], features: [] });
+    expect(short).toEqual({ text: 'a, b', full: 'a, b' });
   });
 
   it('names unknown modules and features without dropping them', () => {

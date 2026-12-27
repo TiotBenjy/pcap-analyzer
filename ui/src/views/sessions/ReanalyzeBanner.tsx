@@ -16,7 +16,7 @@ import { ErrorNote } from '../../components/ErrorNote';
 import { en } from '../../i18n/en';
 import { formatCount } from '../../lib/format';
 import { visibleText } from '../../lib/visibleText';
-import { bannerKey, canReanalyze, hideBanner, isBannerHidden, missingLabels, reanalyzeSources } from './reanalyze';
+import { bannerKey, canReanalyze, hideBanner, isBannerHidden, missingSummary, reanalyzeSources } from './reanalyze';
 
 /** Follows the re-analysis of `session` in the progress dialog (tracked again if needed). */
 function showProgress(session: SessionSummary): void {
@@ -70,7 +70,7 @@ export function ReanalyzeBanner({ session }: { session: SessionSummary }) {
 
   const watching = session.watch?.active === true;
   const unavailable = readOnly ? t('views.reanalyze.readOnly') : watching ? t('views.reanalyze.watching') : null;
-  const list = missingLabels(t, status).join(', ');
+  const missing = missingSummary(t, status);
   return (
     <>
       <Frame
@@ -87,9 +87,12 @@ export function ReanalyzeBanner({ session }: { session: SessionSummary }) {
               ? t('views.reanalyze.bannerUnknown')
               : t('views.reanalyze.banner', { version: status.version })}
           </p>
-          {list !== '' && (
-            <p className="break-words text-meta text-muted [overflow-wrap:anywhere]">
-              {t('views.reanalyze.missing', { list })}
+          {missing.text !== '' && (
+            <p
+              className="break-words text-meta text-muted [overflow-wrap:anywhere]"
+              {...(missing.full === missing.text ? {} : { title: missing.full })}
+            >
+              {t('views.reanalyze.missing', { list: missing.text })}
             </p>
           )}
         </div>

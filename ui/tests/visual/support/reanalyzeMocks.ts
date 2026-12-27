@@ -13,6 +13,12 @@ export const OUTDATED: AnalysisStatus = {
   modules: ['connections', 'ftp', 'openPorts'],
   features: ['starttls', 'tls_sessions'],
 };
+/** What a session analyzed long ago lacks: more than the banner names. */
+export const OUTDATED_LONG: AnalysisStatus = {
+  version: '0.2.0',
+  modules: ['arp', 'connections', 'credentials', 'documents', 'ethernet', 'ftp', 'ibmMq', 'mqtt', 'openPorts', 'pictures', 'sip', 'smb'],
+  features: ['starttls', 'tls_sessions', 'sip_auth_rtp'],
+};
 export const REANALYZING_SESSION = 'branch-office-tap';
 const REANALYZING_ID = '01JZZZZZZZZZZZZZZZZZZZZZZX';
 const T0 = Date.UTC(2026, 10, 8, 12) * 1000;
@@ -21,8 +27,17 @@ function sse(events: ImportEvent[]): string {
   return events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join('');
 }
 
+interface OutdatedOptions {
+  /** What the sessions lack. */
+  status?: AnalysisStatus;
+  /** The session opened is being re-analyzed. */
+  reanalyzing?: boolean;
+}
+
 /** Writable server; the summaries of the sessions say what they lack (and one is re-analyzed). */
-export async function mockOutdated(page: Page): Promise<void> {
+export async function mockOutdated(page: Page, options: OutdatedOptions = {}): Promise<void> {
+  const status = options.status ?? OUTDATED;
+  const extra = options.reanalyzing === true ? { reanalyzing: true } : {};
   await page.route('**/api/v1/server-info', async (route) => {
     const res = await route.fetch();
     return route.fulfill({ response: res, json: { ...((await res.json()) as object), read_only: false } });
@@ -33,7 +48,7 @@ export async function mockOutdated(page: Page): Promise<void> {
       if (route.request().method() !== 'GET') return route.continue();
       const res = await route.fetch();
       const body = (await res.json()) as SessionSummary;
-      await route.fulfill({ response: res, json: { ...body, outdated: OUTDATED } });
+      await route.fulfill({ response: res, json: { ...body, outdated: status, ...extra } });
     },
   );
   await page.route(
@@ -57,7 +72,7 @@ export async function mockOutdated(page: Page): Promise<void> {
         anomaly_count: 0,
         reanalyzing: true,
       };
-      const items = body.items.map((s) => ({ ...s, outdated: OUTDATED }));
+      const items = body.items.map((s) => ({ ...s, outdated: status, ...extra }));
       return route.fulfill({ response: res, json: { ...body, items: [running, ...items] } });
     },
   );
@@ -87,7 +102,7 @@ export async function mockReanalysis(page: Page): Promise<void> {
       steps_total: 0,
       warnings_found: 0,
     },
-    { type: 'done', state: 'ready', packets: 48_200, flows: 3_100, anomalies: 2, duration_s: 4 },
+    { type: 'done', state: 'ready', packets: 48_200, flows: 3_100, anomalies: 0, duration_s: 4 },
   ];
   await page.route('**/api/v1/sessions/*/events', (route) =>
     route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' }, body: sse(events) }),
@@ -114,4 +129,49 @@ export async function mockRefusedReanalysis(page: Page): Promise<void> {
       },
     }),
   );
+}
+
+/**
+ * The re-analysis starts and stays in progress: its event stream sends one progress event and
+ * stays open (a mocked route always ends its body, so `fetch` is replaced for this stream).
+ */
+export async function mockLiveReanalysis(page: Page): Promise<void> {
+  await mockOutdated(page);
+  await page.route('**/api/v1/sessions/*/reanalyze', (route) => {
+    const id = new URL(route.request().url()).pathname.split('/')[4] ?? '';
+    return route.fulfill({ status: 202, json: { session_id: id } });
+  });
+  const body = sse([
+    {
+      type: 'progress',
+      bytes_done: 1_932_735_283,
+      bytes_total: 4_294_967_296,
+      chunk_index: 5,
+      chunk_count: 12,
+      chunk_name: 'office-uplink_00006_20261108125000.pcapng',
+      packets: 2_480_000,
+      rate_bps: 96 * 1024 * 1024,
+      eta_s: 24,
+      phase: 'reading',
+      step: null,
+      steps_done: 0,
+      steps_total: 0,
+      warnings_found: 0,
+    },
+  ]);
+  await page.addInitScript((text: string) => {
+    const original = window.fetch.bind(window);
+    window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (!/\/api\/v1\/sessions\/[^/]+\/events$/.test(new URL(url, window.location.href).pathname)) {
+        return original(input, init);
+      }
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(text));
+        },
+      });
+      return Promise.resolve(new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } }));
+    };
+  }, body);
 }

@@ -56,6 +56,22 @@ export function missingLabels(t: TFunction, status: AnalysisStatus): string[] {
   return [...new Set([...views, ...features])];
 }
 
+/** Missing analyses named by the banner; the others are counted ("and N others"). */
+export const MAX_LISTED_MISSING = 6;
+
+/**
+ * Line of the banner: the first [`MAX_LISTED_MISSING`] missing analyses and the count of the
+ * others, and the whole list (tooltip).
+ */
+export function missingSummary(t: TFunction, status: AnalysisStatus): { text: string; full: string } {
+  const labels = missingLabels(t, status);
+  const full = labels.join(', ');
+  if (labels.length <= MAX_LISTED_MISSING) return { text: full, full };
+  const more = labels.length - MAX_LISTED_MISSING;
+  const shown = labels.slice(0, MAX_LISTED_MISSING).join(', ');
+  return { text: `${shown} ${t('views.reanalyze.missingMore', { count: more, n: more })}`, full };
+}
+
 /** True when the session can be re-analyzed now (ready or incomplete, nothing running on it). */
 export function canReanalyze(session: SessionSummary): boolean {
   return (

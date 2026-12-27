@@ -254,7 +254,12 @@ function SessionTable({ sessions, readOnly, onRename, onDelete }: ListProps) {
         header: t('views.captures.col.state'),
         size: 96,
         cell: ({ row }) => (
-          <SessionStateBadge state={row.original.state} detail={row.original.state_detail} problem={row.original.problem} />
+          <SessionStateBadge
+            state={row.original.state}
+            detail={row.original.state_detail}
+            problem={row.original.problem}
+            reanalyzing={row.original.reanalyzing}
+          />
         ),
       },
       {
@@ -320,7 +325,7 @@ function SessionCards({ sessions, readOnly, onRename, onDelete }: ListProps) {
             >
               <CaptureText value={s.name} />
             </button>
-            <SessionStateBadge state={s.state} detail={s.state_detail} problem={s.problem} />
+            <SessionStateBadge state={s.state} detail={s.state_detail} problem={s.problem} reanalyzing={s.reanalyzing} />
           </div>
           <Period session={s} />
           <dl className="grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-x-4 gap-y-1 text-table">
@@ -387,6 +392,9 @@ function SessionActions({ session, readOnly, onOpen, onRename, onDelete }: Actio
   const appendable = (session.state === 'ready' || session.state === 'incomplete') && session.problem === undefined;
   const name = session.name;
   const icon = { 'aria-hidden': true, size: 16, strokeWidth: 1.75 } as const;
+  // Its database is replaced at the end (ADR-069): no chunk added, no deletion meanwhile.
+  const reanalyzing = session.reanalyzing === true;
+  const busyTitle = (label: string) => (reanalyzing ? `${label} (${t('views.reanalyze.busyAction')})` : label);
 
   const showProgress = () => {
     // (Re)connect unless this import is already followed live (a lost stream reconnects).
@@ -431,9 +439,9 @@ function SessionActions({ session, readOnly, onOpen, onRename, onDelete }: Actio
         <Button
           variant="ghost"
           icon
-          disabled={readOnly}
+          disabled={readOnly || reanalyzing}
           aria-label={t('views.captures.addChunks', { name })}
-          title={t('views.captures.addChunks', { name })}
+          title={busyTitle(t('views.captures.addChunks', { name }))}
           onClick={() => {
             openAppendWizard({ sessionId: session.id, name: session.name });
           }}
@@ -458,9 +466,9 @@ function SessionActions({ session, readOnly, onOpen, onRename, onDelete }: Actio
         <Button
           variant="ghost"
           icon
-          disabled={readOnly}
+          disabled={readOnly || reanalyzing}
           aria-label={t('views.captures.delete', { name })}
-          title={t('views.captures.delete', { name })}
+          title={busyTitle(t('views.captures.delete', { name }))}
           onClick={() => {
             onDelete(session);
           }}

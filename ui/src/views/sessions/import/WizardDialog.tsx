@@ -24,7 +24,7 @@ export function WizardDialog({ step, kind, children, footer }: WizardDialogProps
   const title =
     step === 3
       ? reanalysis
-        ? t('views.reanalyze.progressTitle', { name: current.name })
+        ? t('views.reanalyze.progressTitle')
         : t('views.import.titleProgress')
       : appendTo !== null
         ? t('views.import.titleAppend', { name: appendTo.name })

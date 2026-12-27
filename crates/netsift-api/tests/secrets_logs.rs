@@ -79,6 +79,8 @@ fn scenario() -> Scenario {
     sc.advance(NS_PER_SEC);
     sip_oauth::sip_oauth_showcase(&mut sc);
     sc.advance(NS_PER_SEC);
+    sip_oauth::bearer_secrets_elsewhere(&mut sc);
+    sc.advance(NS_PER_SEC);
     telnet::telnet_showcase(&mut sc);
     sc.advance(NS_PER_SEC);
     ftp::ftp_showcase(&mut sc);
@@ -105,6 +107,10 @@ fn fixture_secrets() -> Vec<String> {
     out.push(sip_oauth::dave_token());
     out.push(sip_oauth::erin_token());
     out.push(sip_oauth::OPAQUE_TOKEN.to_owned());
+    // Out of the authorization headers: quoted in an error description, percent-encoded in a URI.
+    out.push(sip_oauth::quoted_token());
+    out.push(sip_oauth::PLUS_TOKEN.to_owned());
+    out.push(sip_oauth::PLUS_TOKEN_ENCODED.to_owned());
     out
 }
 
@@ -352,6 +358,7 @@ fn assert_not_stored_in_clear(catalog: &Catalog, id: &str) {
         ("mqtt_connections", "ws_path"),
         ("sip_messages", "raw"),
         ("sip_messages", "bearer"),
+        ("sip_messages", "bearer_challenge"),
         ("sip_dialogs", "auth_info"),
         ("credentials", "username"),
         ("credentials", "details"),

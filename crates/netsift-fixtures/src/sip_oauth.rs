@@ -48,6 +48,11 @@ pub const SHARED_FIRST_PACKETS: usize = 25;
 pub const SHARED_SECOND_PACKETS: usize = 12;
 /// Opaque bearer token of [`REGISTER_OPAQUE`] (a fixture value).
 pub const OPAQUE_TOKEN: &str = "op4que-f1xture-t0ken-9d8c7b6a5f4e";
+/// Opaque bearer token of [`bearer_secrets_elsewhere`], with the `+`, `/` and `=` that RFC 6750
+/// allows (sent percent-encoded in a URI).
+pub const PLUS_TOKEN: &str = "pl+s/f1xture=t0ken+4b3a2918";
+/// [`PLUS_TOKEN`] percent-encoded, as in the URI of [`bearer_secrets_elsewhere`].
+pub const PLUS_TOKEN_ENCODED: &str = "pl%2Bs%2Ff1xture%3Dt0ken%2B4b3a2918";
 /// Issue time of the fixture tokens (seconds, 2026-01-01T00:00:00Z).
 pub const TOKEN_IAT: i64 = 1_767_225_600;
 
@@ -419,6 +424,44 @@ pub fn shared_rtp_calls(sc: &mut Scenario) {
         });
         sc.advance(20_000 * NS_PER_MS);
     }
+}
+
+/// The JWT that [`bearer_secrets_elsewhere`] quotes in an error description.
+pub fn quoted_token() -> String {
+    fake_jwt(
+        &format!("https://{SSO_HOST}/realms/corp"),
+        "frank",
+        "deskphone",
+    )
+}
+
+/// Bearer tokens out of the authorization headers, over UDP (not in the showcase): a 401 whose
+/// `error_description` quotes a JWT, then a REGISTER with [`PLUS_TOKEN`] in
+/// `Authorization: Bearer`, percent-encoded in an `access_token` URI parameter and in a custom
+/// header. Every one of them must be masked before storage.
+pub fn bearer_secrets_elsewhere(sc: &mut Scenario) {
+    let phone = dave_phone();
+    let pbx = sip::pbx_party();
+    let call_id = "bearer-elsewhere-6f5e@10.20.0.40";
+    let refused = answer(&phone, call_id, 1, 401, "Unauthorized").header(
+        "WWW-Authenticate",
+        format!(
+            "Bearer realm=\"{}\", error=\"insufficient_scope\", \
+             error_description=\"token {} lacks sip\"",
+            sip::REALM,
+            quoted_token()
+        ),
+    );
+    sc.udp(pbx.host, phone.host, sip::PORT, sip::PORT, &refused.bytes());
+    sc.advance(10 * NS_PER_MS);
+    let again = register(&phone, call_id, 2)
+        .header("Authorization", format!("Bearer {PLUS_TOKEN}"))
+        .header("X-Auth-Token", PLUS_TOKEN)
+        .header(
+            "Reply-To",
+            format!("<sip:dave@dave.invalid?access_token={PLUS_TOKEN_ENCODED}>"),
+        );
+    sc.udp(phone.host, pbx.host, sip::PORT, sip::PORT, &again.bytes());
 }
 
 /// Every case above (the bearer scenarios a few hundred milliseconds apart).

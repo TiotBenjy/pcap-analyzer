@@ -563,3 +563,39 @@ fn digest_and_bearer_together_give_both_credentials_and_no_token_stays_in_the_te
     assert!(raw.contains("X-Auth-Token: <masked>"), "{raw}");
     assert!(raw.contains("access_token=<masked>"), "{raw}");
 }
+
+#[test]
+fn tokens_out_of_the_authorization_headers_are_masked() {
+    use netsift_fixtures::sip_oauth as ox;
+    let mut sc = Scenario::new();
+    ox::bearer_secrets_elsewhere(&mut sc);
+    let (sip, creds) = run(&sc);
+    assert_eq!(sip.len(), 2);
+    let quoted = ox::quoted_token();
+    let signature = quoted.rsplit('.').next().unwrap();
+    let challenge = sip[0].message.bearer_challenge.as_ref().unwrap();
+    assert_eq!(challenge.error.as_deref(), Some("insufficient_scope"));
+    assert_eq!(
+        challenge.error_description.as_deref(),
+        Some("token <masked> lacks sip")
+    );
+    for r in &sip {
+        let raw = &r.message.raw;
+        for secret in [
+            signature,
+            ox::PLUS_TOKEN,
+            ox::PLUS_TOKEN_ENCODED,
+            "4b3a2918",
+        ] {
+            assert!(!raw.contains(secret), "{secret} in {raw}");
+        }
+    }
+    assert!(
+        sip[1].message.raw.contains("access_token=<masked>>"),
+        "{}",
+        sip[1].message.raw
+    );
+    // The token stays the secret of its credential, whole.
+    assert_eq!(creds.len(), 1);
+    assert_eq!(creds[0].secret.as_deref(), Some(ox::PLUS_TOKEN));
+}

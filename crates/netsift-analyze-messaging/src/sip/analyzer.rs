@@ -20,6 +20,7 @@
 //! Per-flow state (TCP buffers, credential counters) is dropped at the end of the flow, so memory
 //! is bounded by the active flows. SIP over TLS (5061) and WSS are not decrypted.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 
@@ -28,6 +29,7 @@ use netsift_analyze_core::classify::{AppProto, flow_app_proto};
 use netsift_analyze_core::credential::MAX_PER_FLOW;
 use netsift_analyze_core::credential::jwt::{self, JwtClaims};
 use netsift_analyze_core::credential::text::{MAX_IDENTITY, MAX_SECRET, clip};
+use netsift_analyze_core::credential::uri;
 use netsift_analyze_core::detect::{SniffTable, Sniffed, UdpTries};
 use netsift_dissect::Decoded;
 use netsift_dissect::sip::{self, AuthHeader, SipMessage};
@@ -338,10 +340,16 @@ pub(super) fn record(
         None => (None, None),
     };
     // Defense in depth: the token, or any JWT, elsewhere in the kept text (body, URI, custom
-    // header) is masked too; the authorization headers already are (`sip::redact_auth`).
+    // header) or in a field read from an authentication header is masked too, as are the
+    // sensitive URI parameters of the start line and headers; the authorization headers
+    // already are (`sip::redact_auth`).
+    if let Some(raw) = mask_raw_uris(&message.raw) {
+        message.raw = raw;
+    }
     if let Some(raw) = jwt::mask_tokens(&message.raw, token.as_deref(), sip::MASK) {
         message.raw = raw;
     }
+    mask_auth_fields(&mut message, token.as_deref());
     let provider = message
         .bearer_challenge
         .as_ref()
@@ -366,6 +374,69 @@ pub(super) fn record(
         provider,
     };
     (record, token)
+}
+
+/// The fields read from authentication headers (Bearer challenge, Digest parameters), with every
+/// copy of `token` and every JWT masked: an `error_description` may quote the refused token.
+fn mask_auth_fields(message: &mut SipMessage, token: Option<&str>) {
+    let mask = |v: &mut Option<String>| {
+        if let Some(m) = v
+            .as_deref()
+            .and_then(|t| jwt::mask_tokens(t, token, sip::MASK))
+        {
+            *v = Some(m);
+        }
+    };
+    if let Some(c) = message.bearer_challenge.as_mut() {
+        for f in [
+            &mut c.realm,
+            &mut c.scope,
+            &mut c.authz_server,
+            &mut c.error,
+            &mut c.error_description,
+        ] {
+            mask(f);
+        }
+    }
+    if let Some(a) = message.auth.as_mut() {
+        for f in [
+            &mut a.username,
+            &mut a.realm,
+            &mut a.uri,
+            &mut a.algorithm,
+            &mut a.qop,
+        ] {
+            mask(f);
+        }
+    }
+    mask(&mut message.challenge_realm);
+}
+
+/// `raw` with the values of the sensitive URI parameters of its start line and headers masked
+/// (`?access_token=`, `;sid=`), as the URIs of HTTP are ([`uri::mask_header_uri`]); `None` when
+/// nothing changes. The body (after the first empty line) is left to [`jwt::mask_tokens`].
+fn mask_raw_uris(raw: &str) -> Option<String> {
+    let mut out = String::with_capacity(raw.len());
+    let mut changed = false;
+    let mut rest = raw;
+    while !rest.is_empty() {
+        let (line, next) = rest.split_at(rest.find('\n').map_or(rest.len(), |i| i + 1));
+        let text = line.trim_end_matches(['\r', '\n']);
+        if text.is_empty() {
+            out.push_str(rest);
+            break;
+        }
+        match uri::mask_header_uri(text) {
+            Cow::Owned(masked) => {
+                changed = true;
+                out.push_str(&masked);
+                out.push_str(line.get(text.len()..).unwrap_or_default());
+            }
+            Cow::Borrowed(_) => out.push_str(line),
+        }
+        rest = next;
+    }
+    changed.then_some(out)
 }
 
 /// `sip-bearer` credential of a request carrying `Authorization` / `Proxy-Authorization: Bearer`

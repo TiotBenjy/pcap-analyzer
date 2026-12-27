@@ -16,13 +16,17 @@ API : `/connections/stats` (top pays source/destination en octets), `/connection
 ## Mise en page
 
 1. Deux cartes géographiques côte à côte (empilées sous 1024 px) : « Sources de téléchargement » et
-   « Destinations » — choroplèthe (P7.12) : octets par pays sur les cinq paliers de la palette séquentielle
-   (`SEQUENTIAL`, `SEQUENTIAL_DARK` en thème sombre), échelle logarithmique, pays sans trafic dans un gris neutre
-   distinct de tous les paliers ; légende sous la carte (borne basse de chaque palier, « Aucun trafic ») ; survol =
-   pays, octets et part, nb d'hôtes ; hauteur proportionnelle à la largeur (375 à 1920 px). Sous la carte, top 5
-   pays en liste, pays inconnu / adresses privées comptés à part (texte), puis, comme équivalent texte de la carte,
-   le tableau repliable de tous les pays (pays, octets, part, hôtes). Pas de carte sans hôte géolocalisé
-   (« Aucun hôte géolocalisé »). Mêmes données que la liste : filtre temporel respecté (ADR-030).
+   « Destinations » — choroplèthe (P7.12) : octets par pays sur quatre paliers bleus (`CHOROPLETH`,
+   `CHOROPLETH_DARK` en thème sombre), en échelle logarithmique du plus petit au plus grand pays de la carte (un
+   seul pays : palier le plus fort) ; pays sans trafic dans un gris neutre bordé (`NO_DATA`, `NO_DATA_DARK`), à au
+   moins 2:1 du premier palier dans les deux thèmes ; légende sous la carte (borne basse de chaque palier, « Aucun
+   trafic ») ; survol = pays, octets et part, nb d'hôtes ; hauteur proportionnelle à la largeur (375 à 1920 px).
+   Sous la carte, top 5 pays en liste, pays inconnu / adresses privées comptés à part (texte), puis, comme
+   équivalent texte de la carte, le tableau repliable de tous les pays (pays, octets, part, hôtes ; en-tête
+   collant, boîte défilante à partir de 768 px seulement, noms tronqués avec leur titre, part non nulle sous
+   0,1 % écrite « < 0,1 % »). Sans hôte géolocalisé : état vide (icône, « Aucun hôte géolocalisé » et la raison),
+   pas de carte. Les deux cartes sont alignées en haut. Mêmes données que la liste : filtre temporel respecté
+   (ADR-030).
 2. Carte « Répartition du trafic entre extrémités » : sélecteur Top 10 / 20 / 50, bascule « Inclure DNS »,
    légende des catégories (Privé, Public, Broadcast, Multicast, Link-local, Loopback).
    - ≥ 768 px : diagramme chord (d3-chord, SVG), max 15 nœuds affichés (au-delà de 15 : top 15 + « Autres »),

@@ -2991,10 +2991,13 @@ acceptée : la remplacer par une nouvelle qui la référence.
     relu) ;
   - l'**API écrit le fichier** : `POST /sessions/{id}/exports/graph?format=png|svg`, corps = l'image, au plus
     16 Mio (413 au-delà), refusé par un serveur `--read-only` (403), session inconnue 404 ; PNG reconnu par sa
-    signature, SVG accepté seulement s'il commence par la racine écrite par l'UI et ne contient que les éléments
-    et attributs de la liste (aucun script, gestionnaire d'événement, lien, style, document embarqué ni
-    déclaration) ; nom choisi par le serveur `netsift-<session>-graph-<aléa>.png|svg`, écrit en `.part`,
-    synchronisé puis renommé (un `.part` laissé par un arrêt brutal est supprimé au démarrage) ;
+    signature et son bloc `IHDR` (côtés de 1 à 16 384 px), SVG accepté seulement s'il commence par la racine
+    écrite par l'UI et ne contient que les éléments et attributs de la liste (aucun script, gestionnaire
+    d'événement, lien, style, document embarqué ni déclaration ; `xmlns` sur la racine seulement et seulement
+    l'espace SVG ; dans une valeur d'attribut, seules les cinq références XML `&quot;`, `&amp;`, `&lt;`, `&gt;`,
+    `&apos;`, aucune référence numérique qui écrirait `url(` ou `javascript:` après le contrôle) ; nom choisi par
+    le serveur `netsift-<session>-graph-<aléa>.png|svg`, écrit en `.part`, synchronisé puis renommé (au démarrage,
+    seuls les noms exacts `netsift-<8>-graph-<8>.png|svg.part` sont supprimés) ;
   - les images sont des fichiers du dossier d'exports (ADR-047, types `graph_png` et `graph_svg`), listées dans
     « Paramètres > Fichiers exportés » ; après l'enregistrement, le bureau propose d'ouvrir le dossier (plugin
     `opener`, portée inchangée), le web un téléchargement par `GET /export-files/{name}` (pièce jointe, CSP

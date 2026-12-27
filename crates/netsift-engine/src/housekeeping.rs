@@ -3,6 +3,9 @@
 //! (`thumbs/<aa>/.<sha256>.png.<pid>.<n>.tmp`, [`crate::thumbs`]), each written then renamed, so
 //! that one survives only if the process stopped in between.
 //!
+//! The temporary database of a re-analysis (`reanalyze-<pid>.db`, ADR-069) is left in the session
+//! folder the same way.
+//!
 //! [`remove_orphan_temp_files`] removes them, and nothing else: only regular files (a link is
 //! never followed nor removed) named exactly like those temporaries, in the two-hex-digit folders
 //! of `blobs/` and `thumbs/` of each session. A file is never removed while it may still be
@@ -36,6 +39,7 @@ pub fn remove_orphan_temp_files(data_dir: &Path, now: SystemTime) -> usize {
         for kind in [BLOBS_DIR, THUMBS_DIR] {
             removed += clean_objects_dir(&session.path().join(kind), own, now);
         }
+        removed += clean_reanalysis(&session.path(), own, now);
     }
     removed
 }
@@ -67,14 +71,37 @@ fn clean_objects_dir(dir: &Path, own: u32, now: SystemTime) -> usize {
     removed
 }
 
+/// The temporary database of a re-analysis (`reanalyze-<pid>.db` and its `-wal`, `-shm`,
+/// `-journal`) left in the folder of a session by a crash (ADR-069).
+fn clean_reanalysis(dir: &Path, own: u32, now: SystemTime) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|e| is_orphan_with(e, own, now, netsift_store::reanalysis::temp_file_pid))
+        .filter(|e| std::fs::remove_file(e.path()).is_ok())
+        .count()
+}
+
 /// A real folder (`DirEntry::file_type` does not follow links).
 fn is_dir(entry: &DirEntry) -> bool {
     entry.file_type().is_ok_and(|t| t.is_dir())
 }
 
 fn is_orphan(entry: &DirEntry, own: u32, now: SystemTime) -> bool {
+    is_orphan_with(entry, own, now, temp_file_pid)
+}
+
+/// A regular file whose name `pid_of` recognizes, of another process, unchanged for [`MIN_AGE`].
+fn is_orphan_with(
+    entry: &DirEntry,
+    own: u32,
+    now: SystemTime,
+    pid_of: fn(&str) -> Option<u32>,
+) -> bool {
     let name = entry.file_name();
-    let Some(pid) = name.to_str().and_then(temp_file_pid) else {
+    let Some(pid) = name.to_str().and_then(pid_of) else {
         return false;
     };
     if pid == own {
@@ -238,5 +265,43 @@ mod tests {
         assert_eq!(remove_orphan_temp_files(data, later), 1);
         assert!(kept[0].exists());
         assert_eq!(remove_orphan_temp_files(&data.join("missing"), later), 0);
+    }
+    #[test]
+    fn the_temporary_database_of_a_crashed_reanalysis_is_removed() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let data = tmp.path();
+        let hour = Duration::from_hours(1);
+        let session = data.join(SESSIONS_DIR).join("01JABCDEFGHJKMNPQRSTVWXYZ0");
+        let other = std::process::id().wrapping_add(1);
+        let own = std::process::id();
+        let orphans = [
+            aged(&session, &format!("reanalyze-{other}.db"), hour),
+            aged(&session, &format!("reanalyze-{other}.db-wal"), hour),
+            aged(&session, &format!("reanalyze-{other}.db-shm"), hour),
+        ];
+        // Kept: the session database, this process's own, a recent one, other names.
+        let kept = [
+            aged(&session, "session.db", hour),
+            aged(&session, "session.db-wal", hour),
+            aged(&session, &format!("reanalyze-{own}.db"), hour),
+            aged(
+                &session,
+                &format!("reanalyze-{other}.db-journal"),
+                Duration::ZERO,
+            ),
+            aged(&session, &format!("reanalyze-{other}.db.bak"), hour),
+            aged(
+                &session.join("ranges"),
+                &format!("reanalyze-{other}.db"),
+                hour,
+            ),
+        ];
+        assert_eq!(remove_orphan_temp_files(data, SystemTime::now()), 3);
+        for path in &orphans {
+            assert!(!path.exists(), "{}", path.display());
+        }
+        for path in &kept {
+            assert!(path.exists(), "{}", path.display());
+        }
     }
 }

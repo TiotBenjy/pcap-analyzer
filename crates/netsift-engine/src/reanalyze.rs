@@ -1,0 +1,509 @@
+//! Re-analysis of a finished session by this build (P7.13, ADR-069).
+//!
+//! [`reanalyze`] reads again every chunk the session records (those of its import and of its
+//! appends, in the order of their ids) into a new database of the session folder
+//! ([`netsift_store::reanalysis::temp_db_name`]), end-of-import steps included, then substitutes
+//! it for `session.db` under the same identifier and name
+//! ([`netsift_store::reanalysis::replace_database`]). The old database stays intact until then:
+//! a refusal, a failure or a cancellation leaves the session as it was and removes the temporary
+//! database.
+//!
+//! 1. [`plan_reanalysis`]: the session is `ready` or `incomplete`, no append runs on it, and every
+//!    chunk it read is there and unchanged (size, modification time, first 64 KiB), or the refusal
+//!    lists those missing or modified ([`ReanalyzeRefusal::Sources`]);
+//! 2. the import pipeline ([`crate::ingest`]) over those chunks, with the options of the caller
+//!    (this build's analyzers), writing the temporary database;
+//! 3. the chunks checked again (one could have changed while it was read) and the catalog entry
+//!    compared with the one read first (an append from another process);
+//! 4. the swap, then the range databases of the session removed, its state and sizes updated, its
+//!    thumbnails made.
+//!
+//! The objects already extracted (`blobs/`, `thumbs/`, addressed by their SHA-256) are reused by
+//! the new database and never removed: an object only the old database referenced stays on disk.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use netsift_capture::chunkset::{
+    ChunkGroup, ChunkMember, EntryKind, GroupKind, InventoryEntry, MemberStatus, group_entries,
+    probe_file,
+};
+use netsift_store::append::{Tail, read_tail};
+use netsift_store::finalize::SESSION_FINALIZERS;
+use netsift_store::query::get_meta;
+use netsift_store::reanalysis::{
+    remove_temp, replace_database, restore_sequence_numbers, temp_db_name,
+};
+use netsift_store::{
+    Catalog, ChunkRow, ChunkStatus, Session, SessionId, SessionInfo, SessionState, Upgrade,
+};
+
+use crate::error::EngineError;
+use crate::ingest::{Base, IngestReport, RunCtx, dir_size, set_final_state};
+use crate::options::{CancelToken, IngestOptions, Progress};
+use crate::plan::{GroupSelection, kind_name};
+
+/// Source issues listed at most by a refusal (the total is counted).
+pub const MAX_LISTED_ISSUES: usize = 100;
+
+/// How long the swap waits for the other connections to the session to close.
+pub const SWAP_LIMIT: Duration = Duration::from_secs(30);
+
+/// What is wrong with a chunk the session read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceProblem {
+    /// Missing or unreadable.
+    Missing,
+    /// Changed since it was read (size, modification time or first 64 KiB).
+    Modified,
+}
+
+impl SourceProblem {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Missing => "missing",
+            Self::Modified => "modified",
+        }
+    }
+}
+
+/// A chunk of the session that cannot be read again as it was.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceIssue {
+    /// Chunk id in the session.
+    pub chunk: u32,
+    /// File name (never the path).
+    pub name: String,
+    pub problem: SourceProblem,
+}
+
+/// Why a re-analysis is refused before anything is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ReanalyzeRefusal {
+    /// The session is being imported or failed (only `ready` and `incomplete` are re-analyzed).
+    NotFinished { state: SessionState },
+    /// An append is writing the session.
+    Appending,
+    /// The session read no chunk (nothing to read again).
+    NoChunk,
+    /// Chunks missing or modified: the first [`MAX_LISTED_ISSUES`], and their total.
+    Sources {
+        issues: Vec<SourceIssue>,
+        total: usize,
+    },
+}
+
+impl ReanalyzeRefusal {
+    /// Stable identifier (API problem types, UI messages).
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::NotFinished { .. } => "not-finished",
+            Self::Appending => "busy",
+            Self::NoChunk => "no-chunk",
+            Self::Sources { .. } => "sources",
+        }
+    }
+}
+
+impl fmt::Display for ReanalyzeRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotFinished { state } => write!(
+                f,
+                "the session is {state}: only a ready or incomplete session is re-analyzed"
+            ),
+            Self::Appending => f.write_str("chunks are being appended to the session"),
+            Self::NoChunk => f.write_str("the session read no chunk"),
+            Self::Sources { issues, total } => {
+                write!(f, "{total} chunk(s) missing or modified")?;
+                if let Some(first) = issues.first() {
+                    write!(f, ", first: {} ({})", first.name, first.problem.code())?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// A checked re-analysis, ready to run ([`plan_reanalysis`]).
+#[derive(Debug)]
+pub struct ReanalysisPlan {
+    info: SessionInfo,
+    group: ChunkGroup,
+    root: PathBuf,
+    selection: GroupSelection,
+    recursive: bool,
+    /// Chunk rows read by the session, checked again after the run.
+    read: Vec<ChunkRow>,
+    /// Sequence numbers left out of the comparisons (`keep_comparable_numbers`), written back to
+    /// the rows of the new database.
+    numbers: Vec<(u32, i64)>,
+}
+
+impl ReanalysisPlan {
+    /// Chunk files that will be read.
+    pub fn chunks(&self) -> usize {
+        self.group.active().count()
+    }
+
+    /// Their total size in bytes.
+    pub fn bytes(&self) -> u64 {
+        self.group.total_bytes()
+    }
+}
+
+/// Summary of a re-analysis: the run over every chunk (`state` is the new state of the session).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReanalyzeReport {
+    pub report: IngestReport,
+}
+
+fn is_read(row: &ChunkRow) -> bool {
+    matches!(row.status, ChunkStatus::Ok | ChunkStatus::Truncated) && row.format.is_some()
+}
+
+fn file_name(row: &ChunkRow) -> String {
+    Path::new(&row.path)
+        .file_name()
+        .map_or_else(|| row.path.clone(), |n| n.to_string_lossy().into_owned())
+}
+
+/// What is wrong with the file of `row` now, `None` when it is as the session read it.
+fn problem(row: &ChunkRow, entry: &InventoryEntry) -> Option<SourceProblem> {
+    if matches!(entry.kind, EntryKind::Unreadable { .. }) {
+        return Some(SourceProblem::Missing);
+    }
+    let same = entry.size == row.file_size
+        && (row.mtime_ns.is_none() || entry.mtime_ns == row.mtime_ns)
+        && (row.head_hash.is_none() || entry.fingerprint.map(|f| f.to_hex()) == row.head_hash)
+        && entry.capture().is_some();
+    (!same).then_some(SourceProblem::Modified)
+}
+
+/// A member never opened (duplicate or ignored file), from its row when its file changed.
+fn placeholder(row: &ChunkRow) -> InventoryEntry {
+    InventoryEntry {
+        path: PathBuf::from(&row.path),
+        name: file_name(row),
+        size: row.file_size,
+        mtime_ns: row.mtime_ns,
+        fingerprint: None,
+        kind: EntryKind::Unrecognized,
+    }
+}
+
+fn group_kind(name: Option<&str>) -> GroupKind {
+    [
+        GroupKind::Dumpcap,
+        GroupKind::DumpcapNameTimeNum,
+        GroupKind::TcpdumpRotation,
+        GroupKind::CommonPrefix,
+        GroupKind::Folder,
+    ]
+    .into_iter()
+    .find(|k| Some(kind_name(*k)) == name)
+    .unwrap_or(GroupKind::Merged)
+}
+
+fn parse_selection(text: Option<&str>) -> GroupSelection {
+    match text {
+        Some("merge_all") => GroupSelection::MergeAll,
+        Some(t) => t
+            .strip_prefix("index:")
+            .and_then(|i| i.parse().ok())
+            .map_or(GroupSelection::Single, GroupSelection::Index),
+        None => GroupSelection::Single,
+    }
+}
+
+/// Drops the sequence numbers of the members outside the named set of the first chunk: chunks
+/// appended from another set (another folder or naming) carry numbers that do not follow those
+/// of the import, and an import of every chunk compares them (holes, reuses) only within a set,
+/// as the append did (ADR-040). Chunks appended from the same set (a watched folder) keep theirs.
+/// Returns the numbers dropped, by chunk id.
+fn keep_comparable_numbers(members: &mut [ChunkMember]) -> Vec<(u32, i64)> {
+    let mut dropped = Vec::new();
+    let Some(first) = members.first().map(|m| m.entry.path.clone()) else {
+        return dropped;
+    };
+    let entries = members.iter().map(|m| m.entry.clone()).collect();
+    let set: std::collections::HashSet<PathBuf> = group_entries(entries)
+        .groups
+        .into_iter()
+        .find(|g| g.members.iter().any(|m| m.entry.path == first))
+        .map(|g| g.members.into_iter().map(|m| m.entry.path).collect())
+        .unwrap_or_default();
+    for (index, member) in members.iter_mut().enumerate() {
+        if !set.contains(&member.entry.path)
+            && let Some(seq) = member.seq.take()
+            && let (Ok(chunk), Ok(seq)) = (u32::try_from(index), i64::try_from(seq))
+        {
+            dropped.push((chunk, seq));
+        }
+    }
+    dropped
+}
+
+/// The chunk set of the session, members in the order of their ids, each read chunk probed and
+/// compared with its row.
+fn chunk_group(tail: &Tail) -> Result<(ChunkGroup, Vec<(u32, i64)>), ReanalyzeRefusal> {
+    let mut members = Vec::with_capacity(tail.chunks.len());
+    let mut issues = Vec::new();
+    let mut total = 0usize;
+    for (index, row) in tail.chunks.iter().enumerate() {
+        // Ids follow each other from 0 (an import, then appends): a hole would shift them.
+        if usize::try_from(row.id).ok() != Some(index) {
+            return Err(ReanalyzeRefusal::NoChunk);
+        }
+        let seq = row.seq.and_then(|s| u64::try_from(s).ok());
+        let entry = probe_file(Path::new(&row.path));
+        let found = problem(row, &entry);
+        let member = if is_read(row) {
+            if let Some(problem) = found {
+                total += 1;
+                if issues.len() < MAX_LISTED_ISSUES {
+                    issues.push(SourceIssue {
+                        chunk: row.id,
+                        name: file_name(row),
+                        problem,
+                    });
+                }
+            }
+            ChunkMember {
+                entry,
+                seq,
+                status: MemberStatus::Active,
+            }
+        } else {
+            let entry = if found.is_none() {
+                entry
+            } else {
+                placeholder(row)
+            };
+            let status = match row.status {
+                ChunkStatus::Duplicate => tail
+                    .chunks
+                    .iter()
+                    .take(index)
+                    .find(|c| {
+                        is_read(c)
+                            && c.file_size == row.file_size
+                            && c.head_hash.is_some()
+                            && c.head_hash == row.head_hash
+                    })
+                    .map_or(MemberStatus::Skipped, |c| MemberStatus::Duplicate {
+                        of: c.id,
+                    }),
+                _ => MemberStatus::Skipped,
+            };
+            ChunkMember { entry, seq, status }
+        };
+        members.push(member);
+    }
+    if total > 0 {
+        return Err(ReanalyzeRefusal::Sources { issues, total });
+    }
+    let numbers = keep_comparable_numbers(&mut members);
+    let group = ChunkGroup {
+        kind: group_kind(tail.group_kind.as_deref()),
+        label: tail.group.clone().unwrap_or_default(),
+        members,
+    };
+    if group.active().next().is_none() {
+        return Err(ReanalyzeRefusal::NoChunk);
+    }
+    Ok((group, numbers))
+}
+
+/// Checks that `session` can be re-analyzed now (see the module) and returns what to read.
+/// Opening the session first applies its pending migrations and steps, as every opening by the
+/// API does (ADR-013); nothing else is written.
+pub fn plan_reanalysis(
+    catalog: &Catalog,
+    session: &SessionId,
+) -> Result<ReanalysisPlan, EngineError> {
+    let refused = |r| Err(EngineError::ReanalyzeRefused(r));
+    let Some(info) = catalog.get(session)? else {
+        return Err(EngineError::Store(
+            netsift_store::StoreError::SessionNotFound(session.to_string()),
+        ));
+    };
+    if !matches!(info.state, SessionState::Ready | SessionState::Incomplete) {
+        return refused(ReanalyzeRefusal::NotFinished { state: info.state });
+    }
+    let dir = catalog.session_dir(session);
+    let db = dir.join(netsift_store::session::SESSION_DB);
+    if !db.is_file() {
+        return Err(EngineError::Store(
+            netsift_store::StoreError::SessionFilesMissing { path: db },
+        ));
+    }
+    let opened = Session::open_finished(&dir, Upgrade::Apply, SESSION_FINALIZERS)?;
+    let conn = opened.conn();
+    if netsift_store::append::is_running(conn)? {
+        return refused(ReanalyzeRefusal::Appending);
+    }
+    let tail = read_tail(conn)?;
+    let root = get_meta(conn, "import.source")?
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| info.sources.first().cloned())
+        .unwrap_or_default();
+    let selection = parse_selection(get_meta(conn, "import.selection")?.as_deref());
+    let recursive = get_meta(conn, "import.recursive")?.as_deref() == Some("true");
+    drop(opened);
+    let (group, numbers) = match chunk_group(&tail) {
+        Ok(g) => g,
+        Err(r) => return refused(r),
+    };
+    let read = tail.chunks.into_iter().filter(is_read).collect();
+    Ok(ReanalysisPlan {
+        info,
+        group,
+        root,
+        selection,
+        recursive,
+        read,
+        numbers,
+    })
+}
+
+/// Re-analyzes `session` with `options` (see the module). `progress` is called as by
+/// [`crate::ingest`], over every chunk of the session.
+///
+/// Refusals ([`EngineError::ReanalyzeRefused`]) come before anything is written. A cancellation
+/// ([`EngineError::ReanalyzeCancelled`]) or a failure ([`EngineError::ReanalyzeFailed`]) leaves the
+/// session as it was, its temporary database removed.
+pub fn reanalyze(
+    catalog: &Catalog,
+    session: &SessionId,
+    options: &IngestOptions,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(&Progress),
+) -> Result<ReanalyzeReport, EngineError> {
+    let plan = plan_reanalysis(catalog, session)?;
+    run_plan(catalog, &plan, options, cancel, progress, SWAP_LIMIT)
+}
+
+pub(crate) fn run_plan(
+    catalog: &Catalog,
+    plan: &ReanalysisPlan,
+    options: &IngestOptions,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(&Progress),
+    swap_limit: Duration,
+) -> Result<ReanalyzeReport, EngineError> {
+    let started = Instant::now();
+    let session = &plan.info.id;
+    let dir = catalog.session_dir(session);
+    let temp = temp_db_name(std::process::id());
+    // Left by an earlier run of this process (its files carry the process id).
+    remove_temp(&dir, &temp);
+    let mut options = options.clone();
+    options.selection = plan.selection;
+    options.recursive = plan.recursive;
+    options.name = None;
+    let ctx = RunCtx {
+        catalog,
+        session,
+        root: &plan.root,
+        group: &plan.group,
+        options: &options,
+        cancel,
+        started,
+        base: Base::default(),
+        append: None,
+        begun: std::cell::Cell::new(false),
+        target: Some(&temp),
+    };
+    let fail = |reason: String| {
+        remove_temp(&dir, &temp);
+        if cancel.is_cancelled() {
+            EngineError::ReanalyzeCancelled {
+                session: session.clone(),
+            }
+        } else {
+            EngineError::ReanalyzeFailed {
+                session: session.clone(),
+                reason,
+            }
+        }
+    };
+    let mut report = ctx.run(progress).map_err(fail)?;
+    if cancel.is_cancelled() {
+        return Err(fail("cancelled".to_owned()));
+    }
+    // A chunk changed while it was read: the new database may hold part of the new content.
+    if let Some(row) = plan
+        .read
+        .iter()
+        .find(|row| problem(row, &probe_file(Path::new(&row.path))).is_some())
+    {
+        return Err(fail(format!(
+            "{} changed while it was read",
+            file_name(row)
+        )));
+    }
+    // An append (another process) or a deletion since the plan: the old database changed.
+    let current = catalog.get(session)?;
+    let unchanged = current.as_ref().is_some_and(|c| {
+        c.state == plan.info.state
+            && c.sources == plan.info.sources
+            && c.source_bytes == plan.info.source_bytes
+    });
+    if !unchanged {
+        return Err(fail(
+            "the session changed during the re-analysis".to_owned(),
+        ));
+    }
+    restore_sequence_numbers(&dir, &temp, &plan.numbers)
+        .map_err(|e| fail(format!("cannot write the chunk numbers: {e}")))?;
+    replace_database(&dir, &temp, swap_limit, &|| cancel.is_cancelled())
+        .map_err(|e| fail(format!("cannot replace the session database: {e}")))?;
+    // Range databases of the previous database (ADR-030): never read again (their fingerprint
+    // carries the run id); removed to free the space.
+    let _ = std::fs::remove_dir_all(dir.join(crate::append::RANGES_DIR));
+    set_final_state(catalog, session, report.state, None)?;
+    if let Err(e) = catalog.set_sizes(session, plan.group.total_bytes(), dir_size(&dir)) {
+        tracing::warn!(session = %session, "cannot record session sizes: {e}");
+    }
+    if !cancel.is_cancelled() {
+        match crate::thumbs::generate_pending(&dir, cancel, crate::thumbs::PASS_TIME_LIMIT) {
+            Ok(r) if r.left > 0 => {
+                tracing::info!(left = r.left, "thumbnails left for on-demand rendering");
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!("cannot generate thumbnails: {e}"),
+        }
+    }
+    report.name.clone_from(&plan.info.name);
+    report.duration = started.elapsed();
+    Ok(ReanalyzeReport { report })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_options_are_read_back() {
+        assert_eq!(parse_selection(Some("single")), GroupSelection::Single);
+        assert_eq!(parse_selection(Some("index:2")), GroupSelection::Index(2));
+        assert_eq!(parse_selection(Some("merge_all")), GroupSelection::MergeAll);
+        assert_eq!(parse_selection(Some("index:x")), GroupSelection::Single);
+        assert_eq!(parse_selection(None), GroupSelection::Single);
+        for kind in [
+            GroupKind::Dumpcap,
+            GroupKind::DumpcapNameTimeNum,
+            GroupKind::TcpdumpRotation,
+            GroupKind::CommonPrefix,
+            GroupKind::Folder,
+            GroupKind::Merged,
+        ] {
+            assert_eq!(group_kind(Some(kind_name(kind))), kind);
+        }
+        assert_eq!(group_kind(None), GroupKind::Merged);
+    }
+}

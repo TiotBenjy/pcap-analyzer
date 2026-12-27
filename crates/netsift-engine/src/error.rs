@@ -39,6 +39,15 @@ pub enum EngineError {
     /// An append refused before the session is touched ([`crate::append`], ADR-040).
     #[error("cannot append to the session: {0}")]
     AppendRefused(crate::append::AppendRefusal),
+    /// A re-analysis refused before anything is written ([`crate::reanalyze`], ADR-069).
+    #[error("cannot re-analyze the session: {0}")]
+    ReanalyzeRefused(crate::reanalyze::ReanalyzeRefusal),
+    /// A re-analysis cancelled: the session is unchanged.
+    #[error("re-analysis of session {session} cancelled")]
+    ReanalyzeCancelled { session: SessionId },
+    /// A re-analysis that failed: the session is unchanged.
+    #[error("re-analysis of session {session} failed: {reason}")]
+    ReanalyzeFailed { session: SessionId, reason: String },
     #[error(transparent)]
     Store(#[from] StoreError),
     #[error("import of session {session} failed: {reason}")]

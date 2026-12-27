@@ -1,7 +1,8 @@
 //! Ingestion pipeline orchestration: threads, progress, cancellation.
 //!
 //! [`ingest`] imports a capture file or a folder of chunks into a new session ([`append`] adds
-//! chunks to an existing one, ADR-040):
+//! chunks to an existing one, ADR-040; [`reanalyze`] reads the chunks of a session again with this
+//! build, ADR-069):
 //!
 //! 1. [`plan_input`]: inventory, grouping into chunk sets, [`GroupSelection`];
 //! 2. one reader thread (`ChunkSetSource`: ordering, k-way merge, continuity checks);
@@ -29,6 +30,7 @@ mod ingest;
 mod options;
 mod pipeline;
 mod plan;
+pub mod reanalyze;
 pub mod thumbs;
 pub mod translate;
 pub mod watch;
@@ -44,6 +46,10 @@ pub use netsift_capture::path::canonicalize as canonical_path;
 pub use options::{CancelToken, IngestOptions, MAX_SHARDS, Phase, Progress, default_shards};
 pub use pipeline::ANALYZER_PANICKED;
 pub use plan::{GroupSelection, GroupSummary, InputPlan, kind_name, plan_files, plan_input};
+pub use reanalyze::{
+    ReanalysisPlan, ReanalyzeRefusal, ReanalyzeReport, SourceIssue, SourceProblem, plan_reanalysis,
+    reanalyze,
+};
 
 /// Crate name, used by smoke tests and diagnostics.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");

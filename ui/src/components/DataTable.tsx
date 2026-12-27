@@ -43,6 +43,11 @@ declare module '@tanstack/react-table' {
      * actions). `wholeSessionHeader` carries its label itself.
      */
     label?: string;
+    /**
+     * Long text (a reason, a detail): in the cards, its "label value" pair takes a line of its own
+     * and wraps instead of being cut. The cell drops its own `truncate` below 768 px (`md:truncate`).
+     */
+    wrap?: boolean;
   }
 }
 
@@ -239,6 +244,11 @@ export function DataTable<T>({
                         <div key={c.id} className="min-w-0 basis-full">
                           <dt className="sr-only">{label}</dt>
                           <dd className="min-w-0">{renderCell(c)}</dd>
+                        </div>
+                      ) : c.column.columnDef.meta?.wrap === true ? (
+                        <div key={c.id} className="flex min-w-0 basis-full items-baseline gap-1.5">
+                          <dt className="shrink-0 text-muted">{label}</dt>
+                          <dd className="min-w-0 break-words">{renderCell(c)}</dd>
                         </div>
                       ) : (
                         <div key={c.id} className="flex max-w-full min-w-0 items-baseline gap-1.5">

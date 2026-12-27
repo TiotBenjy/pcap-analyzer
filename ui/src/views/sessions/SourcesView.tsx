@@ -323,10 +323,11 @@ function AnomalyTable({ query, oneDay, chunks }: TableProps<AnomalyInfo> & { chu
         header: t('views.sources.anomalyCol.detail'),
         size: 240,
         enableSorting: false,
+        meta: { wrap: true },
         cell: ({ getValue }) => {
           const detail = String(getValue());
           return (
-            <span data-testid="truncatable" title={visibleText(detail)} className="num block truncate text-muted">
+            <span data-testid="truncatable" title={visibleText(detail)} className="num block break-words text-muted md:truncate">
               <CaptureText value={detail} />
             </span>
           );

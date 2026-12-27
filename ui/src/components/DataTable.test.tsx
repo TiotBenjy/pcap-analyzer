@@ -55,6 +55,23 @@ describe('DataTable', () => {
     expect(onRowClick).toHaveBeenCalledWith(rows[0]);
   });
 
+  it('wraps a long value on a line of its own in the cards instead of cutting it', () => {
+    setViewportWide(false);
+    const wrapped: ColumnDef<Row, unknown>[] = [
+      { id: 'host', header: 'Host', meta: { card: 'title' }, cell: ({ row }) => row.original.host },
+      { id: 'bytes', header: 'Bytes', cell: ({ row }) => `${row.original.bytes} B` },
+      { id: 'secret', header: 'Detail', meta: { wrap: true }, cell: ({ row }) => row.original.secret },
+    ];
+    render(<DataTable columns={wrapped} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" cards />);
+    const card = within(within(screen.getByRole('list', { name: 'Flows' })).getAllByRole('listitem')[0] as HTMLElement);
+    const [bytes, detail] = card.getAllByRole('definition');
+    expect(bytes).toHaveClass('truncate');
+    expect(detail).toHaveTextContent('x');
+    expect(detail).not.toHaveClass('truncate');
+    expect(detail).toHaveClass('break-words');
+    expect(detail?.parentElement).toHaveClass('basis-full');
+  });
+
   it('leaves Enter and Space on a nested button to that button, in rows and cards', () => {
     for (const wide of [true, false]) {
       setViewportWide(wide);

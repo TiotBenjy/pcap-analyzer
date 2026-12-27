@@ -254,6 +254,14 @@ impl Registry {
         lock(&self.running).len()
     }
 
+    /// True while a report of the session `id` runs (it reads the session database: a re-analysis
+    /// could not replace it, ADR-069).
+    pub(crate) fn is_running_for(&self, id: &SessionId) -> bool {
+        lock(&self.jobs)
+            .iter()
+            .any(|(_, j)| j.session == id.as_str() && !j.is_finished())
+    }
+
     /// Names of the files that running reports are writing.
     pub(crate) fn running_files(&self) -> Vec<String> {
         lock(&self.jobs)

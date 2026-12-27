@@ -488,6 +488,9 @@ struct Job {
     files: Option<Vec<PathBuf>>,
     /// Watch started on the new session once imported (ADR-041).
     watch: Option<WatchSettings>,
+    /// The append reserved against a re-analysis of its session (ADR-069), for the life of the
+    /// job.
+    _reserved: Option<crate::reanalyze::AppendSlot>,
 }
 
 async fn start(
@@ -532,6 +535,7 @@ async fn start(
             append_to: None,
             files,
             watch,
+            _reserved: None,
         })
     })
     .await?;
@@ -585,11 +589,12 @@ async fn start_append(
             }));
         }
         // Its database is about to be replaced (ADR-069): rows appended now would be lost.
-        if s.reanalyses.is_running(&id) {
+        // Reserved until the job ends: a re-analysis cannot start meanwhile either.
+        let Some(reserved) = s.reanalyses.reserve_append(&id) else {
             return Err(ApiError::Conflict(
                 "the session is being re-analyzed".to_owned(),
             ));
-        }
+        };
         let root = fs::resolve_input(s, &req.path)?;
         let plan = plan_input(&root, req.recursive).map_err(|e| input_error(&e))?;
         let selection = selection(&req.group_ids, plan.grouping.groups.len())?;
@@ -604,6 +609,7 @@ async fn start_append(
             append_to: Some(id),
             files: None,
             watch: None,
+            _reserved: Some(reserved),
         })
     })
     .await?;

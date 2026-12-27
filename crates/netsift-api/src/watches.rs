@@ -413,7 +413,9 @@ fn run(
     let mut observer = Observer {
         state,
         handle,
+        session,
         running: None,
+        reserved: None,
         import: None,
     };
     let WatchOutcome { status, error } = Watch {
@@ -443,7 +445,10 @@ fn run(
 struct Observer<'a> {
     state: &'a Arc<ServerState>,
     handle: &'a WatchHandle,
+    session: &'a SessionId,
     running: Option<Running>,
+    /// The append reserved against a re-analysis of the session (ADR-069).
+    reserved: Option<crate::reanalyze::AppendSlot>,
     import: Option<Arc<ImportHandle>>,
 }
 
@@ -453,10 +458,14 @@ impl WatchObserver for Observer<'_> {
     }
 
     fn may_append(&mut self) -> bool {
-        // Waits for a free import slot: retried at the next pass.
+        // Waits for a free import slot, and for the end of a re-analysis: retried at the next pass.
+        let Some(reserved) = self.state.reanalyses.reserve_append(self.session) else {
+            return false;
+        };
         match Running::new(self.state, &self.handle.cancel) {
             Ok(running) => {
                 self.running = Some(running);
+                self.reserved = Some(reserved);
                 true
             }
             Err(_) => false,
@@ -489,6 +498,7 @@ impl WatchObserver for Observer<'_> {
             });
         }
         self.running = None;
+        self.reserved = None;
     }
 }
 

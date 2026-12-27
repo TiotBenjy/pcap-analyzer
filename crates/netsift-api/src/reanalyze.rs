@@ -10,7 +10,7 @@
 //! stays readable meanwhile; a cancelled or failed re-analysis ends with `failed` and leaves it
 //! unchanged (`cancelled` set for a cancellation).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use axum::extract::{Path as UrlPath, State};
@@ -38,19 +38,61 @@ pub(crate) fn routes() -> Router<Arc<ServerState>> {
     Router::new().route("/sessions/{id}/reanalyze", post(start))
 }
 
-/// Sessions being re-analyzed by this server.
+/// Re-analyses and appends of the sessions of this server, reserved under one lock: a session is
+/// never re-analyzed while an append of it (manual or by a watch) is starting or running, nor
+/// appended to while it is re-analyzed, whatever the order of their checks.
 #[derive(Debug, Default)]
-pub(crate) struct Registry(Mutex<HashSet<SessionId>>);
+struct Busy {
+    reanalyses: HashSet<SessionId>,
+    /// Appends reserved, by session.
+    appends: HashMap<SessionId, usize>,
+}
+
+impl Busy {
+    fn try_reanalyze(&mut self, id: &SessionId) -> bool {
+        !self.appends.contains_key(id) && self.reanalyses.insert(id.clone())
+    }
+
+    fn try_append(&mut self, id: &SessionId) -> bool {
+        if self.reanalyses.contains(id) {
+            return false;
+        }
+        *self.appends.entry(id.clone()).or_default() += 1;
+        true
+    }
+
+    fn end_append(&mut self, id: &SessionId) {
+        if let Some(n) = self.appends.get_mut(id) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                self.appends.remove(id);
+            }
+        }
+    }
+}
+
+/// Sessions being re-analyzed by this server, and their appends.
+#[derive(Debug, Default)]
+pub(crate) struct Registry(Arc<Mutex<Busy>>);
 
 impl Registry {
     pub(crate) fn is_running(&self, id: &SessionId) -> bool {
-        lock(&self.0).contains(id)
+        lock(&self.0).reanalyses.contains(id)
     }
 
-    /// Marks `id` as re-analyzed until the guard drops; `None` when it already is.
-    fn begin(state: &Arc<ServerState>, id: &SessionId) -> Option<Slot> {
-        lock(&state.reanalyses.0).insert(id.clone()).then(|| Slot {
-            state: Arc::clone(state),
+    /// Marks `id` as re-analyzed until the guard drops; `None` when it already is or an append of
+    /// it is reserved.
+    fn begin(&self, id: &SessionId) -> Option<Slot> {
+        lock(&self.0).try_reanalyze(id).then(|| Slot {
+            busy: Arc::clone(&self.0),
+            id: id.clone(),
+        })
+    }
+
+    /// Reserves an append of `id` until the guard drops; `None` while `id` is re-analyzed.
+    pub(crate) fn reserve_append(&self, id: &SessionId) -> Option<AppendSlot> {
+        lock(&self.0).try_append(id).then(|| AppendSlot {
+            busy: Arc::clone(&self.0),
             id: id.clone(),
         })
     }
@@ -58,13 +100,26 @@ impl Registry {
 
 /// A session marked as re-analyzed; unmarked when dropped.
 struct Slot {
-    state: Arc<ServerState>,
+    busy: Arc<Mutex<Busy>>,
     id: SessionId,
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        lock(&self.state.reanalyses.0).remove(&self.id);
+        lock(&self.busy).reanalyses.remove(&self.id);
+    }
+}
+
+/// An append reserved ([`Registry::reserve_append`]); released when dropped.
+#[derive(Debug)]
+pub(crate) struct AppendSlot {
+    busy: Arc<Mutex<Busy>>,
+    id: SessionId,
+}
+
+impl Drop for AppendSlot {
+    fn drop(&mut self) {
+        lock(&self.busy).end_append(&self.id);
     }
 }
 
@@ -104,7 +159,13 @@ fn check_server(state: &ServerState, id: &SessionId) -> Result<(), ApiError> {
             code: "not-finished",
         });
     }
-    if state.imports.is_running(id) || state.reanalyses.is_running(id) {
+    // An import, an append or a re-analysis writes the session; a report or a Save PCAP keeps its
+    // database open, which the swap would wait for.
+    if state.imports.is_running(id)
+        || state.reanalyses.is_running(id)
+        || state.reports.is_running_for(id)
+        || state.exports.is_running_for(id)
+    {
         return Err(ApiError::ReanalyzeRefused { code: "busy" });
     }
     if state.watches.is_watching(id) {
@@ -130,7 +191,7 @@ async fn start(
         Ok(())
     })
     .await?;
-    let Some(slot) = Registry::begin(&state, &id) else {
+    let Some(slot) = state.reanalyses.begin(&id) else {
         return Err(ApiError::ReanalyzeRefused { code: "busy" });
     };
     // Checked again now that the session is marked: an import or a watch may have started.
@@ -204,4 +265,32 @@ fn run(
         }
     };
     handle.finish(event);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn appends_and_reanalyses_of_a_session_exclude_each_other() {
+        let registry = Registry::default();
+        let a = SessionId::generate();
+        let b = SessionId::generate();
+        // An append reserved (starting, not yet in the import registry): no re-analysis.
+        let append = registry.reserve_append(&a).unwrap();
+        let second = registry.reserve_append(&a).unwrap();
+        assert!(registry.begin(&a).is_none());
+        drop(append);
+        assert!(registry.begin(&a).is_none());
+        drop(second);
+        // A re-analysis running: no append, no second re-analysis; other sessions are free.
+        let slot = registry.begin(&a).unwrap();
+        assert!(registry.is_running(&a));
+        assert!(registry.reserve_append(&a).is_none());
+        assert!(registry.begin(&a).is_none());
+        assert!(registry.reserve_append(&b).is_some());
+        drop(slot);
+        assert!(!registry.is_running(&a));
+        assert!(registry.reserve_append(&a).is_some());
+    }
 }

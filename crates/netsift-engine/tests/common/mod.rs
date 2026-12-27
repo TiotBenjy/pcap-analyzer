@@ -16,6 +16,9 @@ const RUN_META: &[&str] = &[
     "import.appends",
     // Objects charged to the budget: two shards storing the same new content at once both pay.
     "import.blob_bytes",
+    // What the import ran with (ADR-069): its own identifier and the time of its schema.
+    "import.run_id",
+    "import.schema_ns",
 ];
 
 /// Every table of a session, one sorted line per row (`quote()` of each column), without what

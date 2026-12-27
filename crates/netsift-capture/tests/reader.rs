@@ -5,7 +5,9 @@ use std::io::{Cursor, Read, Write};
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use netsift_capture::reader::{MAX_PACKET_LEN, MAX_WARNINGS, from_reader, open};
-use netsift_capture::{CaptureError, CaptureFormat, PacketSource, RawPacket, ReadWarning};
+use netsift_capture::{
+    CaptureError, CaptureFormat, PacketSource, RawPacket, ReadReason, ReadWarning,
+};
 use proptest::prelude::*;
 
 // ---------------------------------------------------------------------------------------------
@@ -536,7 +538,7 @@ fn pcapng_spb_at_file_start_is_skipped() {
         s.warnings(),
         &[ReadWarning::SkippedRecord {
             offset: u64::try_from(first).unwrap(),
-            reason: "simple packet block without a reference timestamp".into(),
+            reason: ReadReason::SimplePacketWithoutTimestamp,
         }]
     );
 }
@@ -797,7 +799,7 @@ fn warnings_are_bounded() {
     assert!(matches!(
         s.warnings().last(),
         Some(ReadWarning::SkippedRecord { reason, .. })
-            if reason == "warning limit reached; further warnings dropped"
+            if *reason == ReadReason::WarningLimit
     ));
 }
 

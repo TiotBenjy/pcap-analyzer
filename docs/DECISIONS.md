@@ -2961,3 +2961,60 @@ acceptée : la remplacer par une nouvelle qui la référence.
   antérieure : schéma `digest` retrouvé d'après l'identifiant Digest, compteurs exacts inconnus) ; nouveau type
   d'identifiant `sip-bearer`. Suggestion pour le rapport (hors périmètre de P7.11, `netsift-report`) : une règle
   de risque « jeton SIP Bearer transmis en clair » (SIP sur UDP, TCP ou WebSocket non chiffré).
+
+## ADR-068 — Codes de raison de lecture et image du graphe Network
+
+- Contexte : P7.12. Les raisons des anomalies `skipped_record`, `read_error` et `unreadable_chunk` étaient des
+  phrases anglaises du lecteur (`"timestamp out of range"`, message d'erreur système...) affichées telles quelles
+  par l'UI, en français comme en anglais. Par ailleurs le graphe Network (sigma.js, WebGL) ne pouvait pas être
+  enregistré : la webview n'ouvre pas de fenêtre, ne télécharge pas de `blob:` sous Tauri, et la CSP (ADR-006)
+  interdit tout autre chemin ; un SVG issu d'une capture ne doit jamais être rendu (ADR-016).
+- Décision (raisons) :
+  - `netsift_capture::ReadReason` : enum des raisons, **code stable** en snake case (`ReadReason::code`, jamais
+    modifié une fois publié ; une nouvelle raison a un nouveau code), **paramètres structurés**
+    (`ReadReason::params` : `len`, `limit`, `block_type`, `interface`, `major`, `codec`) et texte anglais
+    (`Display`, inchangé par rapport aux anciennes phrases) ; les erreurs système et les messages des
+    décompresseurs ne sont pas des paramètres, ils restent dans le texte (détail technique) ;
+  - le moteur range dans `anomalies.detail` le code (`reason_code`), les paramètres (`reason_params`) et le texte
+    (`reason`) : aucune colonne, aucune migration ; l'API retire les deux premiers du détail et les rend typés
+    (`AnomalyInfo.reason : ReadReasonInfo | null`, `ReadReasonCode` généré par ts-rs) ; l'UI traduit le code
+    (`anomalies.reasons.*`, en et fr) et ajoute entre parenthèses le message du système ou du décompresseur ;
+  - une session importée avant P7.12, ou un code inconnu de cette version (session d'une version ultérieure),
+    n'a pas de `reason` : l'UI affiche le texte stocké, comme avant (test dans `upgrade_tests.rs`) ;
+  - un test vérifie que chaque raison du lecteur (`ReadReason::EXAMPLES`) est un code du contrat de l'API.
+- Décision (image du graphe) :
+  - l'**UI produit l'image** du graphe tel qu'affiché : arêtes et nœuds visibles après les réducteurs (survol
+    exclu, sélection et voisinage compris), dans l'ordre de dessin, et **les libellés exactement placés par le
+    dessinateur de libellés** (relevés à chaque rendu) ; SVG écrit par l'application (éléments `svg`, `g`, `rect`,
+    `line`, `circle`, `text`, `title`, couleurs hexadécimales seulement, libellés rendus visibles (ADR-048) puis
+    échappés), PNG dessiné sur un canevas 2D à l'échelle 2 à partir de la même scène (le canevas WebGL n'est pas
+    relu) ;
+  - l'**API écrit le fichier** : `POST /sessions/{id}/exports/graph?format=png|svg`, corps = l'image, au plus
+    16 Mio (413 au-delà), refusé par un serveur `--read-only` (403), session inconnue 404 ; PNG reconnu par sa
+    signature et son bloc `IHDR` (côtés de 1 à 16 384 px), SVG accepté seulement s'il commence par la racine
+    écrite par l'UI et ne contient que les éléments et attributs de la liste (aucun script, gestionnaire
+    d'événement, lien, style, document embarqué ni déclaration ; `xmlns` sur la racine seulement et seulement
+    l'espace SVG ; dans une valeur d'attribut, seules les cinq références XML `&quot;`, `&amp;`, `&lt;`, `&gt;`,
+    `&apos;`, aucune référence numérique qui écrirait `url(` ou `javascript:` après le contrôle) ; nom choisi par
+    le serveur `netsift-<session>-graph-<aléa>.png|svg`, écrit en `.part`, synchronisé puis renommé (au démarrage,
+    seuls les noms exacts `netsift-<8>-graph-<8>.png|svg.part` sont supprimés) ;
+  - les images sont des fichiers du dossier d'exports (ADR-047, types `graph_png` et `graph_svg`), listées dans
+    « Paramètres > Fichiers exportés » ; après l'enregistrement, le bureau propose d'ouvrir le dossier (plugin
+    `opener`, portée inchangée), le web un téléchargement par `GET /export-files/{name}` (pièce jointe, CSP
+    `sandbox`).
+- Options écartées :
+  - **codes traduits côté moteur** ou dictionnaire de phrases anglaises dans l'UI : la langue de l'UI change sans
+    réimport, et une phrase reformulée casserait la traduction ;
+  - **colonne `reason_code`** : les raisons ne sont jamais filtrées en SQL, le détail JSON suffit et évite une
+    migration ;
+  - **`toDataURL` du canevas WebGL** : demande `preserveDrawingBuffer` (coût permanent) et ne contient pas les
+    libellés (canevas séparé) ; **lien `blob:` avec `download`** : sans effet dans la webview Tauri ;
+    **dialogue natif d'enregistrement** : il faudrait un droit d'écriture du frontend hors du dossier d'exports
+    (plugin `fs`), alors que l'API écrit déjà dans `exports/` avec ses garde-fous ;
+  - **rendu de l'image par le serveur** (resvg, rasterisation Rust) : nouvelle dépendance lourde pour refaire la
+    disposition et les libellés de sigma, au risque d'une image différente de l'écran.
+- Conséquences : `CaptureError::Malformed.reason`, `ReadWarning::SkippedRecord.reason`,
+  `AnomalyKind::ReadError.reason`, `AnomalyKind::UnreadableChunk.reason`, `ChunkStats::error` et
+  `CaptureMeta::read_error` deviennent des `ReadReason`. Le préfixe `chunk N:` des avertissements de la fusion
+  k-voies disparaît (le chunk est déjà celui de l'anomalie). L'image n'existe qu'à partir de 768 px avec WebGL
+  (la liste des paires la remplace sinon) ; un serveur `--read-only` ne la propose pas.

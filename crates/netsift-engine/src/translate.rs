@@ -9,7 +9,7 @@ use netsift_analyze::{
     SmbAnnounce, SmbFile, SmbRecord, SmbSession, TrafficRecord, TrafficSample, WebRecord,
 };
 use netsift_capture::chunkset::{Anomaly, AnomalyKind, ChunkGroup, ChunkStats, MemberStatus};
-use netsift_capture::{CaptureFormat, Compression, ReadWarning};
+use netsift_capture::{CaptureFormat, Compression, ReadReason, ReadWarning, ReasonParam};
 use netsift_store::http::{HttpMessageRow, HttpRow};
 use netsift_store::{
     AnomalyRow, ChunkCodec, ChunkFormat, ChunkRow, ChunkStatus, ConversationRow, FlowRow, HostRow,
@@ -561,10 +561,10 @@ pub fn anomaly_row_with(anomaly: &Anomaly, chunk_start: impl Fn(u32) -> Option<i
         ),
         AnomalyKind::EmptyChunk { last } => (None, json!({ "last": last })),
         AnomalyKind::UnreadableChunk { reason, last } => {
-            (None, json!({ "reason": reason, "last": last }))
+            (None, with_reason(json!({ "last": last }), reason))
         }
         AnomalyKind::Read(w) => read_warning(w, chunk_start),
-        AnomalyKind::ReadError { reason } => (chunk_start, json!({ "reason": reason })),
+        AnomalyKind::ReadError { reason } => (chunk_start, with_reason(json!({}), reason)),
         AnomalyKind::MergeFanoutLimit { limit } | AnomalyKind::LimitReached { limit } => {
             (None, json!({ "limit": limit }))
         }
@@ -599,10 +599,34 @@ fn read_warning(w: &ReadWarning, chunk_start: Option<i64>) -> (Option<i64>, Valu
             chunk_start,
             json!({ "offset": offset, "block_type": block_type }),
         ),
-        ReadWarning::SkippedRecord { offset, reason } => {
-            (chunk_start, json!({ "offset": offset, "reason": reason }))
-        }
+        ReadWarning::SkippedRecord { offset, reason } => (
+            chunk_start,
+            with_reason(json!({ "offset": offset }), reason),
+        ),
     }
+}
+
+/// Adds a read reason to anomaly details (ADR-068): its stable code (`reason_code`), the parameters
+/// of its translation (`reason_params`) and its English text (`reason`), kept as a technical detail
+/// and as the text shown by builds that do not know the code (sessions read by older versions).
+pub fn with_reason(mut detail: Value, reason: &ReadReason) -> Value {
+    if let Value::Object(map) = &mut detail {
+        let params: serde_json::Map<String, Value> = reason
+            .params()
+            .into_iter()
+            .map(|(name, value)| {
+                let value = match value {
+                    ReasonParam::Number(n) => Value::from(n),
+                    ReasonParam::Text(t) => Value::from(t),
+                };
+                (name.to_owned(), value)
+            })
+            .collect();
+        map.insert("reason".to_owned(), Value::from(reason.to_string()));
+        map.insert("reason_code".to_owned(), Value::from(reason.code()));
+        map.insert("reason_params".to_owned(), Value::Object(params));
+    }
+    detail
 }
 
 #[cfg(test)]
@@ -665,6 +689,65 @@ mod tests {
         assert_eq!((row.packets_fwd, row.packets_rev), (2, 1));
         assert_eq!(row.app_proto.as_deref(), Some("tls"));
         assert_eq!(row.tcp_state.as_deref(), Some("reset"));
+    }
+
+    #[test]
+    fn read_reasons_carry_a_stable_code_parameters_and_their_english_text() {
+        let row = anomaly_row(
+            &Anomaly {
+                chunk: Some(1),
+                kind: AnomalyKind::Read(ReadWarning::SkippedRecord {
+                    offset: 96,
+                    reason: ReadReason::BlockBadLength {
+                        len: 7,
+                        block_type: 6,
+                    },
+                }),
+            },
+            &[],
+        );
+        assert_eq!(row.kind, "skipped_record");
+        assert_eq!(
+            row.detail,
+            json!({
+                "offset": 96,
+                "reason": "invalid length 7 for block type 0x00000006",
+                "reason_code": "block_bad_length",
+                "reason_params": { "len": 7, "block_type": 6 },
+            })
+        );
+        let error = anomaly_row(
+            &Anomaly {
+                chunk: Some(0),
+                kind: AnomalyKind::ReadError {
+                    reason: ReadReason::StreamCutShort {
+                        codec: Compression::Zstd,
+                    },
+                },
+            },
+            &[],
+        );
+        assert_eq!(error.detail["reason_code"], "stream_cut_short");
+        assert_eq!(error.detail["reason_params"], json!({ "codec": "zstd" }));
+        let unreadable = anomaly_row(
+            &Anomaly {
+                chunk: Some(2),
+                kind: AnomalyKind::UnreadableChunk {
+                    reason: ReadReason::FileTooShort,
+                    last: true,
+                },
+            },
+            &[],
+        );
+        assert_eq!(
+            unreadable.detail,
+            json!({
+                "last": true,
+                "reason": "file too short to be a capture",
+                "reason_code": "file_too_short",
+                "reason_params": {},
+            })
+        );
     }
 
     #[test]

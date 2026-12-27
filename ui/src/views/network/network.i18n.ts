@@ -6,6 +6,20 @@ import { defineTexts } from '../../i18n/types';
 
 export const networkEn = {
   subtitle: 'Hosts and the traffic between them',
+  export: {
+    label: 'Export image',
+    png: 'PNG',
+    svg: 'SVG',
+    pngTitle: 'Save the graph as shown as a PNG image',
+    svgTitle: 'Save the graph as shown as an SVG image',
+    readOnly: 'Not available: the server is read-only',
+    saving: 'Saving the image…',
+    saved: 'Image saved',
+    failed: 'The image could not be saved',
+    openFolder: 'Open folder',
+    download: 'Download',
+    openError: 'The folder could not be opened',
+  },
   graph: {
     title: 'Communications',
     mode: 'Nodes',
@@ -104,6 +118,20 @@ export const networkEn = {
 
 export const networkFr: typeof networkEn = {
   subtitle: 'Hôtes et trafic échangé entre eux',
+  export: {
+    label: "Exporter l'image",
+    png: 'PNG',
+    svg: 'SVG',
+    pngTitle: 'Enregistrer le graphe affiché en image PNG',
+    svgTitle: 'Enregistrer le graphe affiché en image SVG',
+    readOnly: 'Indisponible\u00a0: le serveur est en lecture seule',
+    saving: "Enregistrement de l'image…",
+    saved: 'Image enregistrée',
+    failed: "L'image n'a pas pu être enregistrée",
+    openFolder: 'Ouvrir le dossier',
+    download: 'Télécharger',
+    openError: "Le dossier n'a pas pu être ouvert",
+  },
   graph: {
     title: 'Communications',
     mode: 'Nœuds',

@@ -228,7 +228,7 @@ describe('anomaly texts', () => {
   });
 
   it('describes details and summarizes', () => {
-    expect(anomalyDetail(t, anomaly('missing_sequence', 3, { first: 4, last: 6 }))).toBe('Numbers 4 to 6');
+    expect(anomalyDetail(t, anomaly('missing_sequence', 3, { first: 4, last: 6 }))).toBe('Numbers 4 to 6 absent from the series');
     expect(anomalyDetail(t, anomaly('time_gap', 3, { gap_us: 43e6 }))).toBe('43 s without packets');
     expect(anomalyDetail(t, anomaly('overlap', 3, { previous: 2, overlap_us: 2.5e6 }))).toBe(
       '2.5 s overlap with chunk 2',
@@ -299,7 +299,7 @@ describe('Sources view', () => {
 
     const anomalyTable = screen.getByRole('table', { name: 'Anomalies' });
     expect(within(anomalyTable).getByText('1 missing file')).toBeInTheDocument();
-    expect(within(anomalyTable).getByText('Number 5')).toBeInTheDocument();
+    expect(within(anomalyTable).getByText('Number 5 absent from the series')).toBeInTheDocument();
     expect(within(anomalyTable).getByText('Time gap')).toBeInTheDocument();
   });
 

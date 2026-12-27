@@ -2,6 +2,7 @@
 
 use super::group::{ChunkGroup, MemberStatus};
 use super::inventory::EntryKind;
+use crate::reason::ReadReason;
 use crate::source::ReadWarning;
 
 const NANOS_PER_SEC: i64 = 1_000_000_000;
@@ -74,11 +75,11 @@ pub enum AnomalyKind {
     EmptyChunk { last: bool },
     /// Member that cannot be read as a capture (too short, unrecognized, corrupt header),
     /// ignored. `last` as for [`AnomalyKind::EmptyChunk`].
-    UnreadableChunk { reason: String, last: bool },
+    UnreadableChunk { reason: ReadReason, last: bool },
     /// Warning reported by the file reader (truncated tail, timestamps going backwards...).
     Read(ReadWarning),
     /// Reading stopped early on an error; the packets read before it are kept.
-    ReadError { reason: String },
+    ReadError { reason: ReadReason },
     /// More chunks overlap than readers may be open at once (`ReadOptions::max_open`, or fewer
     /// when their memory budget is reached first): some packets are delivered out of timestamp
     /// order. `limit` is the number of readers open when it happened. Group-level.
@@ -186,12 +187,13 @@ pub(crate) fn static_checks(group: &ChunkGroup) -> Vec<Anomaly> {
     out
 }
 
-fn skip_reason(kind: &EntryKind) -> String {
+fn skip_reason(kind: &EntryKind) -> ReadReason {
     match kind {
-        EntryKind::Capture(_) => "capture".into(),
-        EntryKind::Empty => "empty file".into(),
-        EntryKind::TooShort => "file too short to be a capture".into(),
-        EntryKind::Unrecognized => "not a pcap or pcapng file".into(),
+        // A capture is skipped only when it cannot be read past its header.
+        EntryKind::Capture(meta) => meta.read_error.clone().unwrap_or(ReadReason::NotACapture),
+        EntryKind::Empty => ReadReason::EmptyFile,
+        EntryKind::TooShort => ReadReason::FileTooShort,
+        EntryKind::Unrecognized => ReadReason::NotACapture,
         EntryKind::Unreadable { reason } => reason.clone(),
     }
 }

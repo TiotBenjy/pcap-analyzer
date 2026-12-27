@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../i18n';
 import { setViewportWide } from '../test/renderApp';
 import { setupUser } from '../test/user';
-import { DataTable } from './DataTable';
+import { DataTable, RESIZE_STEP, RESIZE_STEP_LARGE } from './DataTable';
+import { wholeSessionHeader } from './wholeSessionHeader';
 
 interface Row {
   id: string;
@@ -52,6 +53,23 @@ describe('DataTable', () => {
     expect(first.queryByText('x')).toBeNull();
     await setupUser().click(first.getByText('a.test'));
     expect(onRowClick).toHaveBeenCalledWith(rows[0]);
+  });
+
+  it('wraps a long value on a line of its own in the cards instead of cutting it', () => {
+    setViewportWide(false);
+    const wrapped: ColumnDef<Row, unknown>[] = [
+      { id: 'host', header: 'Host', meta: { card: 'title' }, cell: ({ row }) => row.original.host },
+      { id: 'bytes', header: 'Bytes', cell: ({ row }) => `${row.original.bytes} B` },
+      { id: 'secret', header: 'Detail', meta: { wrap: true }, cell: ({ row }) => row.original.secret },
+    ];
+    render(<DataTable columns={wrapped} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" cards />);
+    const card = within(within(screen.getByRole('list', { name: 'Flows' })).getAllByRole('listitem')[0] as HTMLElement);
+    const [bytes, detail] = card.getAllByRole('definition');
+    expect(bytes).toHaveClass('truncate');
+    expect(detail).toHaveTextContent('x');
+    expect(detail).not.toHaveClass('truncate');
+    expect(detail).toHaveClass('break-words');
+    expect(detail?.parentElement).toHaveClass('basis-full');
   });
 
   it('leaves Enter and Space on a nested button to that button, in rows and cards', () => {
@@ -207,5 +225,82 @@ describe('DataTable', () => {
     setViewportWide(false);
     render(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" />);
     expect(screen.getByRole('table', { name: 'Flows' })).toBeInTheDocument();
+  });
+
+  it('resizes a column from the keyboard and announces its width', async () => {
+    setViewportWide(true);
+    const user = setupUser();
+    const sized: ColumnDef<Row, unknown>[] = [
+      { id: 'host', header: 'Host', size: 200, minSize: 80, maxSize: 400, cell: ({ row }) => row.original.host },
+      { id: 'bytes', header: 'Bytes', size: 120, cell: ({ row }) => `${row.original.bytes} B` },
+    ];
+    render(<DataTable columns={sized} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" />);
+    const handle = screen.getByRole('separator', { name: 'Resize column Host' });
+    expect(handle).toHaveAttribute('aria-orientation', 'vertical');
+    expect(handle).toHaveAttribute('aria-valuenow', '200');
+    const th = screen.getByRole('columnheader', { name: /Host/ });
+    // Reached by Tab (the columns have no accessor: no sort button before it).
+    await user.tab();
+    expect(handle).toHaveFocus();
+    await user.keyboard('{ArrowRight}');
+    expect(handle).toHaveAttribute('aria-valuenow', String(200 + RESIZE_STEP));
+    expect(th).toHaveStyle({ width: `${200 + RESIZE_STEP}px` });
+    expect(screen.getByTestId('datatable-announcement')).toHaveTextContent(`Host: ${200 + RESIZE_STEP} px`);
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(handle).toHaveAttribute('aria-valuenow', String(200 + RESIZE_STEP - RESIZE_STEP_LARGE));
+    // Bounded by the column's own limits.
+    await user.keyboard('{Home}');
+    expect(handle).toHaveAttribute('aria-valuenow', '80');
+    await user.keyboard('{ArrowLeft}');
+    expect(handle).toHaveAttribute('aria-valuenow', '80');
+    await user.keyboard('{End}');
+    expect(handle).toHaveAttribute('aria-valuenow', '400');
+    // Other keys and the sorting are left alone.
+    await user.keyboard('{Enter}');
+    expect(th).toHaveAttribute('aria-sort', 'none');
+  });
+
+  it('gives each resize handle a default range', () => {
+    setViewportWide(true);
+    render(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" />);
+    const handle = screen.getByRole('separator', { name: 'Resize column Bytes' });
+    expect(handle).toHaveAttribute('aria-valuemin', '48');
+    expect(handle).toHaveAttribute('aria-valuemax', '960');
+    fireEvent.keyDown(handle, { key: 'End' });
+    expect(handle).toHaveAttribute('aria-valuenow', '960');
+  });
+
+  it('names every resize handle after its visible header, never after the column id', () => {
+    setViewportWide(true);
+    const named: ColumnDef<Row, unknown>[] = [
+      { id: 'host', header: 'Host', cell: ({ row }) => row.original.host },
+      // A header drawn by a function names its column with `meta.label`.
+      { id: 'sent', header: () => <span title="Bytes sent">Sent</span>, meta: { label: 'Sent' }, cell: () => '1' },
+      // The "Whole session" header of a time range carries its label.
+      { id: 'packets', header: wholeSessionHeader('Packets', true), cell: () => '2' },
+      // Icons and actions have no visible name: not resizable.
+      { id: 'actions', header: () => <span className="sr-only">Actions</span>, enableResizing: false, cell: () => '' },
+    ];
+    render(<DataTable columns={named} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" />);
+    const handles = screen.getAllByRole('separator');
+    expect(handles.map((h) => h.getAttribute('aria-label'))).toEqual([
+      'Resize column Host',
+      'Resize column Sent',
+      'Resize column Packets',
+    ]);
+    for (const handle of handles) {
+      const name = handle.getAttribute('data-column-name') ?? '';
+      expect(name).not.toBe('');
+      expect(handle.closest('th')?.textContent).toContain(name);
+    }
+  });
+
+  it('gives an unnamed resizable column an empty name, refused by the shots, not its id', () => {
+    setViewportWide(true);
+    const unnamed: ColumnDef<Row, unknown>[] = [{ id: 'bytes_fwd', header: () => <span>Sent</span>, cell: () => '1' }];
+    render(<DataTable columns={unnamed} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" />);
+    const handle = screen.getByRole('separator');
+    expect(handle).toHaveAttribute('data-column-name', '');
+    expect(handle.getAttribute('aria-label')).not.toContain('bytes_fwd');
   });
 });

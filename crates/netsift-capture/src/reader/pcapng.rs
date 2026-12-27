@@ -21,6 +21,7 @@ use std::ops::Range;
 use bytes::Bytes;
 
 use super::{Core, Endian, MAX_BLOCK_LEN, MAX_PACKET_LEN};
+use crate::reason::ReadReason;
 use crate::source::{CaptureError, CaptureInfo, PacketSource, RawPacket, ReadWarning};
 
 const SHB_MAGIC: [u8; 4] = [0x0a, 0x0d, 0x0d, 0x0a];
@@ -139,10 +140,10 @@ impl PcapNgReader {
         // The first section header must be valid for the file to open at all.
         let mut head = [0u8; 8];
         if reader.core.input.read_full(&mut head)? < head.len() {
-            return Err(reader.core.malformed(0, "truncated section header block"));
+            return Err(reader.core.malformed(0, ReadReason::SectionHeaderTruncated));
         }
         if let Step::Truncated = reader.read_shb(0, head)? {
-            return Err(reader.core.malformed(0, "truncated section header block"));
+            return Err(reader.core.malformed(0, ReadReason::SectionHeaderTruncated));
         }
         reader.pending = reader.read_next().transpose();
         Ok(reader)
@@ -193,15 +194,13 @@ impl PcapNgReader {
             return Ok(Step::Truncated);
         }
         let Some(endian) = byte_order(&bom) else {
-            return Err(self
-                .core
-                .malformed(start, "invalid pcapng byte-order magic"));
+            return Err(self.core.malformed(start, ReadReason::PcapngBadMagic));
         };
         let total = endian.u32_at(&head, 4).unwrap_or(0);
         if total < MIN_SHB_LEN || !total.is_multiple_of(4) || total > MAX_BLOCK_LEN {
             return Err(self
                 .core
-                .malformed(start, format!("invalid section header length {total}")));
+                .malformed(start, ReadReason::SectionHeaderBadLength { len: total }));
         }
         let mut version = [0u8; 4];
         if self.core.input.read_full(&mut version)? < version.len() {
@@ -211,7 +210,7 @@ impl PcapNgReader {
         if major != 1 {
             return Err(self
                 .core
-                .malformed(start, format!("unsupported pcapng major version {major}")));
+                .malformed(start, ReadReason::PcapngVersionUnsupported { major }));
         }
         // Section length and options are not needed.
         let skip = u64::from(total - 20);
@@ -223,8 +222,7 @@ impl PcapNgReader {
             return Ok(Step::Truncated);
         }
         if endian.u32_at(&trailer, 0) != Some(total) {
-            self.core
-                .skipped(start, "section header trailing length mismatch");
+            self.core.skipped(start, ReadReason::SectionTrailerMismatch);
         }
         self.endian = endian;
         self.interfaces.clear();
@@ -240,7 +238,10 @@ impl PcapNgReader {
         if total < MIN_BLOCK_LEN || !total.is_multiple_of(4) || total > MAX_BLOCK_LEN {
             return Err(self.core.malformed(
                 start,
-                format!("invalid length {total} for block type {block_type:#010x}"),
+                ReadReason::BlockBadLength {
+                    len: total,
+                    block_type,
+                },
             ));
         }
         // Body plus trailing length.
@@ -251,10 +252,8 @@ impl PcapNgReader {
                 return Ok(Step::Truncated);
             }
             if is_known {
-                self.core.skipped(
-                    start,
-                    format!("block of {total} bytes exceeds the size limit"),
-                );
+                self.core
+                    .skipped(start, ReadReason::BlockTooLarge { len: total });
             } else if !IGNORED_BLOCKS.contains(&block_type) {
                 self.core.warn(ReadWarning::UnknownBlock {
                     offset: start,
@@ -275,7 +274,7 @@ impl PcapNgReader {
             return Ok(Step::Truncated);
         };
         if e.u32_at(trailer, 0) != Some(total) {
-            self.core.skipped(start, "block trailing length mismatch");
+            self.core.skipped(start, ReadReason::BlockTrailerMismatch);
             return Ok(Step::Continue);
         }
         Ok(match block_type {
@@ -293,14 +292,15 @@ impl PcapNgReader {
         if self.interfaces.len() >= MAX_INTERFACES {
             self.core.skipped(
                 start,
-                format!("more than {MAX_INTERFACES} interfaces in one section"),
+                ReadReason::TooManyInterfaces {
+                    limit: u32::try_from(MAX_INTERFACES).unwrap_or(u32::MAX),
+                },
             );
             return;
         }
         let e = self.endian;
         let (Some(linktype), Some(snaplen)) = (e.u16_at(body, 0), e.u32_at(body, 4)) else {
-            self.core
-                .skipped(start, "interface description block too short");
+            self.core.skipped(start, ReadReason::InterfaceBlockTooShort);
             self.interfaces.push(None);
             return;
         };
@@ -335,7 +335,7 @@ impl PcapNgReader {
         );
         let (Some(iface_id), Some(ts_high), Some(ts_low), Some(cap_len), Some(orig_len)) = fields
         else {
-            self.core.skipped(start, "packet block too short");
+            self.core.skipped(start, ReadReason::PacketBlockTooShort);
             return Step::Continue;
         };
         let data = usize::try_from(cap_len)
@@ -343,7 +343,7 @@ impl PcapNgReader {
             .and_then(|len| sub(body, 20..20usize.checked_add(len)?));
         let Some(data) = data else {
             self.core
-                .skipped(start, "captured length exceeds the block size");
+                .skipped(start, ReadReason::CapturedLengthExceedsBlock);
             return Step::Continue;
         };
         let ts = (u64::from(ts_high) << 32) | u64::from(ts_low);
@@ -351,7 +351,7 @@ impl PcapNgReader {
             return Step::Continue;
         };
         let Some(ts_ns) = to_ns(ts, iface.resol, iface.offset_s) else {
-            self.core.skipped(start, "timestamp out of range");
+            self.core.skipped(start, ReadReason::TimestampOutOfRange);
             return Step::Continue;
         };
         let data = detach(data, body.len());
@@ -367,7 +367,8 @@ impl PcapNgReader {
     /// Simple Packet Block: interface 0, no timestamp (see the module documentation).
     fn on_spb(&mut self, start: u64, body: &Bytes) -> Step {
         let Some(orig_len) = self.endian.u32_at(body, 0) else {
-            self.core.skipped(start, "simple packet block too short");
+            self.core
+                .skipped(start, ReadReason::SimplePacketBlockTooShort);
             return Step::Continue;
         };
         let Some(iface) = self.interface(start, 0) else {
@@ -382,7 +383,7 @@ impl PcapNgReader {
         }
         let Some(ts_ns) = self.section_last_ts.or(self.core.previous_ts) else {
             self.core
-                .skipped(start, "simple packet block without a reference timestamp");
+                .skipped(start, ReadReason::SimplePacketWithoutTimestamp);
             return Step::Continue;
         };
         let data = detach(sub(body, 4..4 + len).unwrap_or_default(), body.len());
@@ -400,10 +401,8 @@ impl PcapNgReader {
             .ok()
             .and_then(|i| self.interfaces.get(i).copied().flatten());
         if found.is_none() {
-            self.core.skipped(
-                start,
-                format!("interface {id} is not described in this section"),
-            );
+            self.core
+                .skipped(start, ReadReason::InterfaceUndescribed { interface: id });
         }
         found
     }

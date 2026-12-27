@@ -331,7 +331,10 @@ fn small_truncated_zstd_file_is_malformed_not_unknown() {
     let cut = bytes[..bytes.len() - 6].to_vec();
     match from_reader(Cursor::new(cut)) {
         Err(CaptureError::Malformed { reason, .. }) => {
-            assert!(reason.contains("zstd stream cut short"), "{reason}");
+            assert!(
+                reason.to_string().contains("zstd stream cut short"),
+                "{reason}"
+            );
         }
         Ok(mut s) => {
             // Or the header got out: then the end is a truncated tail.
@@ -362,7 +365,9 @@ fn corrupt_streams_are_malformed_then_end() {
                 Some(CaptureError::Malformed { reason, .. }) => {
                     let name = if c == Compress::Zstd { "zstd" } else { "lz4" };
                     assert!(
-                        reason.starts_with(&format!("corrupt {name} stream")),
+                        reason
+                            .to_string()
+                            .starts_with(&format!("corrupt {name} stream")),
                         "{reason}"
                     );
                 }
@@ -490,7 +495,7 @@ fn lz4_empty_uncompressed_block_is_not_the_end_mark() {
     let (count, error) = read_until_error(src(bad).as_mut());
     assert_eq!(count, 3);
     assert!(
-        matches!(&error, Some(CaptureError::Malformed { reason, .. }) if reason.contains("block checksum")),
+        matches!(&error, Some(CaptureError::Malformed { reason, .. }) if reason.to_string().contains("block checksum")),
         "{error:?}"
     );
     // A frame that stops after an empty block, without its end mark: cut short.
@@ -540,7 +545,10 @@ fn lz4_uncompressed_blocks_feed_the_linked_history() {
     assert!(count < reference.len());
     match error {
         Some(CaptureError::Malformed { reason, .. }) => {
-            assert!(reason.starts_with("corrupt lz4 stream"), "{reason}");
+            assert!(
+                reason.to_string().starts_with("corrupt lz4 stream"),
+                "{reason}"
+            );
         }
         other => panic!("{other:?}"),
     }
@@ -567,7 +575,7 @@ fn lz4_content_size_mismatch() {
         match error {
             Some(CaptureError::Malformed { reason, .. }) => {
                 assert!(
-                    reason.contains("content size mismatch"),
+                    reason.to_string().contains("content size mismatch"),
                     "{declared}: {reason}"
                 );
             }
@@ -684,7 +692,7 @@ fn zstd_declared_content_size_is_checked() {
             match error {
                 Some(CaptureError::Malformed { reason, .. }) => {
                     assert!(
-                        reason.contains("content size mismatch"),
+                        reason.to_string().contains("content size mismatch"),
                         "{declared}: {reason}"
                     );
                 }
@@ -714,7 +722,7 @@ fn zstd_declared_content_size_is_checked() {
     let mut s = src(zstd_sized_frame(true, small_len + 1, &small, false));
     let (_, error) = read_until_error(s.as_mut());
     assert!(
-        matches!(&error, Some(CaptureError::Malformed { reason, .. }) if reason.contains("content size mismatch")),
+        matches!(&error, Some(CaptureError::Malformed { reason, .. }) if reason.to_string().contains("content size mismatch")),
         "{error:?}"
     );
     // Each frame of a concatenation is checked against its own size.
@@ -749,14 +757,15 @@ fn zstd_content_size_fields_of_two_and_four_bytes() {
                             assert!(single_segment && declared < len, "{case} {declared}");
                         }
                         Err(CaptureError::Malformed { reason, .. })
-                            if declared < len && reason.contains("content size mismatch") => {}
+                            if declared < len
+                                && reason.to_string().contains("content size mismatch") => {}
                         Err(other) => panic!("{case} {declared}: {other:?}"),
                         Ok(mut s) => {
                             let (count, error) = read_until_error(s.as_mut());
                             assert!(count <= reference.len(), "{case} {declared}");
                             assert!(
                                 matches!(&error, Some(CaptureError::Malformed { reason, .. })
-                                    if reason.contains("content size mismatch")),
+                                    if reason.to_string().contains("content size mismatch")),
                                 "{case} {declared}: {error:?}"
                             );
                         }
@@ -779,7 +788,9 @@ fn zstd_window_is_bounded() {
         match from_reader(Cursor::new(zstd_frame(descriptor, None, &raw))) {
             Err(CaptureError::Malformed { offset: 0, reason }) => {
                 assert!(
-                    reason.contains("unsupported zstd stream: window"),
+                    reason
+                        .to_string()
+                        .contains("unsupported zstd stream: window"),
                     "{reason}"
                 );
             }
@@ -793,7 +804,7 @@ fn zstd_window_is_bounded() {
     let (count, error) = read_until_error(s.as_mut());
     assert_eq!(count, 2);
     assert!(
-        matches!(&error, Some(CaptureError::Malformed { reason, .. }) if reason.contains("window")),
+        matches!(&error, Some(CaptureError::Malformed { reason, .. }) if reason.to_string().contains("window")),
         "{error:?}"
     );
 }
@@ -802,7 +813,9 @@ fn zstd_window_is_bounded() {
 fn dictionaries_and_legacy_lz4_are_not_supported() {
     let raw = plain(&traffic()[..2], false);
     match from_reader(Cursor::new(zstd_frame(15 << 3, Some(7), &raw))) {
-        Err(CaptureError::Malformed { reason, .. }) => assert!(reason.contains("dictionar")),
+        Err(CaptureError::Malformed { reason, .. }) => {
+            assert!(reason.to_string().contains("dictionar"));
+        }
         other => panic!("{:?}", other.map(|_| ())),
     }
     // LZ4 frame with a dictionary id: FLG 0x61 (version 1, independent, dict id).
@@ -814,7 +827,9 @@ fn dictionaries_and_legacy_lz4_are_not_supported() {
     frame.push(hc);
     frame.extend(0u32.to_le_bytes());
     match from_reader(Cursor::new(frame)) {
-        Err(CaptureError::Malformed { reason, .. }) => assert!(reason.contains("dictionar")),
+        Err(CaptureError::Malformed { reason, .. }) => {
+            assert!(reason.to_string().contains("dictionar"));
+        }
         other => panic!("{:?}", other.map(|_| ())),
     }
     // Legacy LZ4 (`lz4 -l`) is not detected as compressed.

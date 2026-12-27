@@ -126,7 +126,18 @@ fn only_the_names_the_server_gives_are_accepted() {
     assert_eq!(kind_of(HTML), Some(ExportFileKind::ReportHtml));
     assert_eq!(kind_of(PDF), Some(ExportFileKind::ReportPdf));
     assert_eq!(kind_of("netsift-a.pcapng"), Some(ExportFileKind::Pcap));
+    assert_eq!(
+        kind_of("netsift-01jabcde-graph-k2m3n4p5.png"),
+        Some(ExportFileKind::GraphPng)
+    );
+    assert_eq!(
+        kind_of("netsift-01jabcde-graph-k2m3n4p5.svg"),
+        Some(ExportFileKind::GraphSvg)
+    );
     for name in [
+        "netsift-a.png.part",
+        "netsift-a.SVG",
+        "netsift-a.jpg",
         "",
         ".",
         "..",

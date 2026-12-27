@@ -131,6 +131,7 @@ function FileList({
         meta: { card: 'action', align: 'right' },
         header: () => <span className="sr-only">{t('views.exportFiles.col.actions')}</span>,
         size: 88,
+        enableResizing: false,
         enableSorting: false,
         cell: ({ row }) => {
           const name = row.original.name;

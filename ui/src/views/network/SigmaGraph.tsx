@@ -1,11 +1,12 @@
 import type Graph from 'graphology';
 import { Maximize, ZoomIn, ZoomOut } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { type Ref, useEffect, useImperativeHandle, useRef } from 'react';
 import type Sigma from 'sigma';
 import type { NodeDisplayData, PartialButFor } from 'sigma/types';
 import type { Settings } from 'sigma/settings';
 import { Button } from '../../components/Button';
 import type { Theme } from '../../theme/theme';
+import type { GraphScene, SceneLabel } from './graphImage';
 import type { EdgeAttributes, NodeAttributes } from './graphModel';
 import { discHitsBox, type LabelBox } from './labelBox';
 
@@ -44,7 +45,11 @@ function labelX(ctx: CanvasRenderingContext2D, x: number, size: number, width: n
  * the other side of its node, or is left out when both sides are taken; the hover and the
  * selection still show it.
  */
-function labelDrawer(colors: (typeof THEME_COLORS)[Theme], covers: (key: string, box: LabelBox) => boolean) {
+function labelDrawer(
+  colors: (typeof THEME_COLORS)[Theme],
+  covers: (key: string, box: LabelBox) => boolean,
+  drawn: Map<string, SceneLabel>,
+) {
   return (ctx: CanvasRenderingContext2D, data: HoverData, settings: GraphSettings): void => {
     const label = data.label;
     if (label === null || label === '') return;
@@ -67,6 +72,8 @@ function labelDrawer(colors: (typeof THEME_COLORS)[Theme], covers: (key: string,
     ctx.strokeText(label, x, y);
     ctx.fillStyle = colors.label;
     ctx.fillText(label, x, y);
+    // Kept for the image of the graph: the labels exactly as drawn.
+    if (key !== undefined) drawn.set(key, { x, y, text: label });
   };
 }
 
@@ -107,6 +114,13 @@ interface SigmaGraphProps {
   onExpand: (id: string) => void;
   ariaLabel: string;
   labels: { zoomIn: string; zoomOut: string; reset: string };
+  /** Image of the graph as shown (`null` until sigma has drawn it). */
+  handleRef?: Ref<SigmaGraphHandle>;
+}
+
+export interface SigmaGraphHandle {
+  /** The scene as currently drawn, in CSS pixels of the canvas; `title` names the image. */
+  scene: (title: string) => GraphScene | null;
 }
 
 /**
@@ -114,8 +128,9 @@ interface SigmaGraphProps {
  * the large nodes at rest (size threshold and label grid), the neighborhood of the hovered or
  * selected node otherwise. Every text is drawn on the canvas, never as HTML.
  */
-export function SigmaGraph({ graph, theme, selected, focus, onSelect, onExpand, ariaLabel, labels }: SigmaGraphProps) {
+export function SigmaGraph({ graph, theme, selected, focus, onSelect, onExpand, ariaLabel, labels, handleRef }: SigmaGraphProps) {
   const container = useRef<HTMLDivElement>(null);
+  const drawnLabels = useRef(new Map<string, SceneLabel>());
   const renderer = useRef<Sigma<NodeAttributes, EdgeAttributes> | null>(null);
   const hovered = useRef<string | null>(null);
   const selectedRef = useRef(selected);
@@ -156,7 +171,7 @@ export function SigmaGraph({ graph, theme, selected, focus, onSelect, onExpand, 
         labelGridCellSize: 120,
         labelRenderedSizeThreshold: LABEL_THRESHOLD,
         defaultEdgeColor: colors.edge,
-        defaultDrawNodeLabel: labelDrawer(colors, covers),
+        defaultDrawNodeLabel: labelDrawer(colors, covers, drawnLabels.current),
         defaultDrawNodeHover: hoverDrawer(colors),
         stagePadding: 32,
         minCameraRatio: 0.1,
@@ -189,6 +204,9 @@ export function SigmaGraph({ graph, theme, selected, focus, onSelect, onExpand, 
       const refresh = () => {
         instance?.refresh({ skipIndexation: true });
       };
+      instance.on('beforeRender', () => {
+        drawnLabels.current.clear();
+      });
       instance.on('enterNode', ({ node }) => {
         hovered.current = node;
         refresh();
@@ -218,6 +236,19 @@ export function SigmaGraph({ graph, theme, selected, focus, onSelect, onExpand, 
       if (host !== null) delete host.dataset.ready;
     };
   }, [graph, theme]);
+
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      scene: (title: string) => {
+        const r = renderer.current;
+        const el = container.current;
+        if (r === null || el === null) return null;
+        return readScene(r, graph, THEME_COLORS[theme], drawnLabels.current, getComputedStyle(el).fontFamily, title);
+      },
+    }),
+    [graph, theme],
+  );
 
   useEffect(() => {
     selectedRef.current = selected;
@@ -295,4 +326,48 @@ export function SigmaGraph({ graph, theme, selected, focus, onSelect, onExpand, 
       </div>
     </div>
   );
+}
+
+/**
+ * Scene drawn by `r`: visible edges and nodes after the reducers (focus, selection), in viewport
+ * pixels, nodes in their drawing order (`zIndex`), and the labels the label drawer placed.
+ */
+function readScene(
+  r: Sigma<NodeAttributes, EdgeAttributes>,
+  graph: Graph<NodeAttributes, EdgeAttributes>,
+  colors: (typeof THEME_COLORS)[Theme],
+  drawn: ReadonlyMap<string, SceneLabel>,
+  font: string,
+  title: string,
+): GraphScene {
+  const { width, height } = r.getDimensions();
+  const edges: GraphScene['edges'] = [];
+  graph.forEachEdge((edge, _attrs, source, target) => {
+    const d = r.getEdgeDisplayData(edge);
+    const s = r.getNodeDisplayData(source);
+    const t = r.getNodeDisplayData(target);
+    if (d === undefined || d.hidden || s === undefined || s.hidden || t === undefined || t.hidden) return;
+    const a = r.framedGraphToViewport(s);
+    const b = r.framedGraphToViewport(t);
+    edges.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, color: d.color, width: Math.max(0.5, r.scaleSize(d.size)) });
+  });
+  const nodes: (GraphScene['nodes'][number] & { z: number })[] = [];
+  graph.forEachNode((node) => {
+    const d = r.getNodeDisplayData(node);
+    if (d === undefined || d.hidden) return;
+    const p = r.framedGraphToViewport(d);
+    nodes.push({ x: p.x, y: p.y, r: r.scaleSize(d.size), color: d.color, highlighted: d.highlighted, z: d.zIndex });
+  });
+  nodes.sort((a, b) => a.z - b.z);
+  return {
+    width,
+    height,
+    background: colors.surface,
+    ring: colors.label,
+    label: { color: colors.label, halo: colors.surface, font, size: 12, weight: '500' },
+    edges,
+    nodes: nodes.map(({ z: _z, ...n }) => n),
+    labels: [...drawn.values()],
+    title,
+  };
 }

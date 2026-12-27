@@ -8,5 +8,16 @@ import { WholeSessionHeader } from './WholeSession';
  */
 export function wholeSessionHeader(label: string, ranged: boolean): string | (() => ReactNode) {
   if (!ranged) return label;
-  return () => createElement(WholeSessionHeader, { label, ranged: true });
+  const header = () => createElement(WholeSessionHeader, { label, ranged: true });
+  // The name of the column for its resize handle (`columnName` in DataTable).
+  return Object.assign(header, { [LABEL]: label });
+}
+
+const LABEL = Symbol('column label');
+
+/** Label carried by a header made by `wholeSessionHeader`, if any. */
+export function labelOf(header: unknown): string | undefined {
+  if (typeof header !== 'function') return undefined;
+  const label: unknown = (header as { [LABEL]?: unknown })[LABEL];
+  return typeof label === 'string' ? label : undefined;
 }

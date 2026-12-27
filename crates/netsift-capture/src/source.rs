@@ -1,6 +1,7 @@
 //! Shared interface between the file readers (`reader`, task P1.1) and the chunk-set layer
 //! (`chunkset`, task P1.2). Frozen before both tasks start: change it only by agreement.
 
+use crate::reason::ReadReason;
 use bytes::Bytes;
 
 /// On-disk capture container, detected from the magic number (never from the extension).
@@ -102,7 +103,7 @@ pub enum ReadWarning {
     /// A pcapng block type that is not handled was skipped.
     UnknownBlock { offset: u64, block_type: u32 },
     /// A record was malformed but the reader could resynchronize and continue.
-    SkippedRecord { offset: u64, reason: String },
+    SkippedRecord { offset: u64, reason: ReadReason },
 }
 
 /// Errors that stop reading a file.
@@ -113,7 +114,7 @@ pub enum CaptureError {
     #[error("not a pcap or pcapng file")]
     UnknownFormat,
     #[error("malformed capture at offset {offset}: {reason}")]
-    Malformed { offset: u64, reason: String },
+    Malformed { offset: u64, reason: ReadReason },
 }
 
 /// A sequential source of packets: one capture file (P1.1) or a whole chunk set (P1.2).

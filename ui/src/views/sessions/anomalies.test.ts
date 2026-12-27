@@ -6,6 +6,7 @@ import {
   anomalySummary,
   backwardStepUs,
   groupAnomalies,
+  readReasonText,
   REPEAT_LIMIT,
   WARNINGS_PER_KIND,
 } from './anomalies';
@@ -73,7 +74,7 @@ describe('groupAnomalies', () => {
     ]);
     expect(groups.map((g) => g.detail)).toEqual([
       `Goes back up to 1.2${NBSP}ms`,
-      'Number 13',
+      'Number 13 absent from the series',
       `Goes back 5${NBSP}s`,
       '',
     ]);
@@ -152,5 +153,49 @@ describe('anomalySummary', () => {
       `1 trou temporel de 43${NBSP}s`,
       `3 horodatages qui reculent (jusqu'à 1,2${NBSP}ms)`,
     ]);
+  });
+});
+
+describe('read reasons', () => {
+  it('translates the stable code with its parameters', async () => {
+    const tooLong = anomaly(
+      'read_error',
+      2,
+      { reason: 'record length 300000 exceeds the 262144 byte limit' },
+      { code: 'record_too_long', params: { len: 300_000, limit: 262_144 } },
+    );
+    expect(anomalyDetail(t, tooLong)).toBe('Record of 300,000 bytes, above the 262,144-byte limit');
+    const block = anomaly(
+      'skipped_record',
+      0,
+      { offset: 96, reason: 'invalid length 7 for block type 0x00000006' },
+      { code: 'block_bad_length', params: { len: 7, block_type: 6 } },
+    );
+    expect(anomalyDetail(t, block)).toBe('Invalid length 7 for block type 0x00000006');
+    await i18n.changeLanguage('fr');
+    expect(anomalyDetail(t, tooLong)).toBe('Enregistrement de 300\u202f000 octets, au-delà de la limite de 262\u202f144 octets');
+    expect(anomalyDetail(t, anomaly('unreadable_chunk', 1, { reason: 'x' }, { code: 'file_too_short', params: {} }))).toBe(
+      'Fichier trop court pour être une capture',
+    );
+  });
+
+  it('keeps the message of the system or of the decoder as a technical detail', () => {
+    const io = anomaly('read_error', 0, { reason: 'No such file or directory (os error 2)' }, { code: 'io_error', params: {} });
+    expect(readReasonText(t, io)).toBe('System error (No such file or directory (os error 2))');
+    const corrupt = anomaly(
+      'read_error',
+      0,
+      { reason: 'corrupt gzip stream: invalid checksum' },
+      { code: 'stream_corrupt', params: { codec: 'gzip' } },
+    );
+    expect(readReasonText(t, corrupt)).toBe('Corrupt gzip data (invalid checksum)');
+    const cut = anomaly('read_error', 0, { reason: 'lz4 stream cut short' }, { code: 'stream_cut_short', params: { codec: 'lz4' } });
+    expect(readReasonText(t, cut)).toBe('Compressed lz4 data cut short before the capture header');
+  });
+
+  it('falls back to the stored text without a code', () => {
+    const old = anomaly('skipped_record', 0, { reason: 'bad length' });
+    expect(readReasonText(t, old)).toBeNull();
+    expect(anomalyDetail(t, old)).toBe('bad length');
   });
 });

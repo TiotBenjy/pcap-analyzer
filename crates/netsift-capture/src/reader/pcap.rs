@@ -6,6 +6,7 @@
 use bytes::Bytes;
 
 use super::{Core, Endian, MAX_PACKET_LEN};
+use crate::reason::ReadReason;
 use crate::source::{CaptureError, CaptureInfo, PacketSource, RawPacket, ReadWarning};
 
 const GLOBAL_HEADER_LEN: usize = 24;
@@ -26,19 +27,19 @@ impl PcapReader {
     pub(super) fn open(mut core: Core) -> Result<Self, CaptureError> {
         let mut header = [0u8; GLOBAL_HEADER_LEN];
         if core.input.read_full(&mut header)? < GLOBAL_HEADER_LEN {
-            return Err(core.malformed(0, "truncated pcap global header"));
+            return Err(core.malformed(0, ReadReason::PcapHeaderTruncated));
         }
         let (endian, frac_scale) = match header.first_chunk::<4>() {
             Some([0xd4, 0xc3, 0xb2, 0xa1]) => (Endian::Little, 1000),
             Some([0xa1, 0xb2, 0xc3, 0xd4]) => (Endian::Big, 1000),
             Some([0x4d, 0x3c, 0xb2, 0xa1]) => (Endian::Little, 1),
             Some([0xa1, 0xb2, 0x3c, 0x4d]) => (Endian::Big, 1),
-            _ => return Err(core.malformed(0, "invalid pcap magic")),
+            _ => return Err(core.malformed(0, ReadReason::PcapBadMagic)),
         };
         let (Some(snaplen), Some(network)) =
             (endian.u32_at(&header, 16), endian.u32_at(&header, 20))
         else {
-            return Err(core.malformed(0, "truncated pcap global header"));
+            return Err(core.malformed(0, ReadReason::PcapHeaderTruncated));
         };
         // Low 16 bits: link type; upper bits carry FCS information (ignored).
         let linktype = network & 0xffff;
@@ -103,7 +104,10 @@ impl PcapReader {
             if incl_len > MAX_PACKET_LEN {
                 return Err(self.core.malformed(
                     offset,
-                    format!("record length {incl_len} exceeds the {MAX_PACKET_LEN} byte limit"),
+                    ReadReason::RecordTooLong {
+                        len: incl_len,
+                        limit: MAX_PACKET_LEN,
+                    },
                 ));
             }
             let len = usize::try_from(incl_len).unwrap_or(usize::MAX);
@@ -118,7 +122,7 @@ impl PcapReader {
             else {
                 self.core.warn(ReadWarning::SkippedRecord {
                     offset,
-                    reason: "timestamp out of range".into(),
+                    reason: ReadReason::TimestampOutOfRange,
                 });
                 continue;
             };

@@ -1,6 +1,7 @@
 import type { AnomalyInfo } from '../api/types/AnomalyInfo';
 import type { ChunkInfo } from '../api/types/ChunkInfo';
 import type { Page } from '../api/types/Page';
+import type { ReadReasonInfo } from '../api/types/ReadReasonInfo';
 import type { ScanResponse } from '../api/types/ScanResponse';
 import type { SessionSummary } from '../api/types/SessionSummary';
 
@@ -60,8 +61,13 @@ export function chunks(n: number, skip: number[] = [], gapAfterSeq: number | nul
   return out;
 }
 
-export function anomaly(code: string, chunk: number | null, detail: Record<string, unknown> = {}): AnomalyInfo {
-  return { id: `${code}-${chunk ?? 'g'}`, code, chunk, ts_us: null, detail };
+export function anomaly(
+  code: string,
+  chunk: number | null,
+  detail: Record<string, unknown> = {},
+  reason: ReadReasonInfo | null = null,
+): AnomalyInfo {
+  return { id: `${code}-${chunk ?? 'g'}`, code, chunk, ts_us: null, detail, reason };
 }
 
 export function twoGroupScan(): ScanResponse {

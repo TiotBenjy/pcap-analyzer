@@ -34,7 +34,17 @@ repliées en fin d'import par l'étape `network`, migration `0900_network.sql`) 
 
 Bascules de protocole avec compteurs : DNS, HTTP, HTTPS, SSH, FTP, Telnet, RDP, SMB, TCP, UDP, Autres ;
 Tout activer / Tout désactiver ; Masquer les orphelins ; Résoudre les noms DNS ; Afficher IPv6 ;
-Exporter (PNG/SVG, **reporté** : pas encore livré) ; recherche IP ou nom. Sous 768 px, les bascules passent dans un menu « Filtres ».
+recherche IP ou nom. Sous 768 px, les bascules passent dans un menu « Filtres ».
+
+## Export de l'image (P7.12, ADR-068)
+
+Sous le graphe (à partir de 768 px, avec WebGL) : « Exporter l'image » PNG ou SVG, le graphe **tel qu'affiché**
+(cadrage et zoom courants, couleurs du thème, nœud sélectionné et son voisinage, libellés exactement placés par
+le dessinateur ; le survol n'est pas repris). L'UI produit l'image à partir de la scène de sigma (SVG écrit par
+l'application, PNG dessiné sur un canevas 2D à l'échelle 2), l'API l'écrit dans le dossier d'exports sous un nom
+à elle (`POST /sessions/{id}/exports/graph?format=png|svg`, 16 Mio au plus, SVG limité aux éléments et attributs
+que l'UI écrit). Ensuite : « Ouvrir le dossier » (bureau) ou « Télécharger » (web) ; le fichier est listé dans
+« Paramètres > Fichiers exportés ». Désactivé avec la raison sur un serveur en lecture seule.
 
 ## Panneau de détail (clic sur un nœud)
 
@@ -50,3 +60,6 @@ nb de pairs, premier/dernier vu ; liens vers les autres onglets filtrés sur cet
 - Aucun chevauchement de libellés au repos (seuls quelques libellés affichés) — vérifié visuellement par `ui-reviewer`.
 - Filtrer sur HTTPS ne laisse que les hôtes concernés ; « Masquer les orphelins » retire les nœuds isolés.
 - `./x.sh shots network` vert (pas de débordement ; le canvas sigma occupe la zone sans pousser la page).
+- Image du graphe : SVG sans autre balisage que celui accepté par l'API, libellés échappés (test Vitest) ; route
+  refusée en lecture seule, nom choisi par le serveur, bornes de taille (tests API) ; `./x.sh shots network-export`
+  vert (PNG envoyé, fichier proposé au téléchargement).

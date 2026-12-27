@@ -165,7 +165,14 @@ function onEvent(sessionId: string, ev: ImportEvent): void {
       break;
     }
     case 'warning': {
-      const warning: AnomalyInfo = { id: ev.id, code: ev.code, chunk: ev.chunk, ts_us: ev.ts_us, detail: ev.detail };
+      const warning: AnomalyInfo = {
+        id: ev.id,
+        code: ev.code,
+        chunk: ev.chunk,
+        ts_us: ev.ts_us,
+        detail: ev.detail,
+        reason: ev.reason,
+      };
       update(sessionId, (cur) => ({
         warnings: cur.warnings.length < MAX_WARNINGS ? [...cur.warnings, warning] : cur.warnings,
         warningCount: cur.warningCount + 1,

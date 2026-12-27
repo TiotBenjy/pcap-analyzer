@@ -7,14 +7,16 @@ import '../i18n';
 import { setViewportWide } from '../test/renderApp';
 import { DataTable, VIRTUALIZE_THRESHOLD } from './DataTable';
 
-// Counts the size resets of the table's virtualizer.
+// Counts the size resets of the table's virtualizer and keeps its last options.
 const measured = vi.fn();
+let lastOptions: { scrollMargin?: number } = {};
 vi.mock('@tanstack/react-virtual', async (importOriginal) => {
   const actual = await importOriginal<typeof ReactVirtual>();
   const wrapped = new WeakSet<object>();
   return {
     ...actual,
     useVirtualizer: (options: Parameters<typeof actual.useVirtualizer>[0]) => {
+      lastOptions = options;
       const v: Virtualizer<Element, Element> = actual.useVirtualizer(options);
       if (!wrapped.has(v)) {
         wrapped.add(v);
@@ -48,5 +50,20 @@ describe('DataTable virtualization', () => {
     rerender(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" cards />);
     // No reset while the mode stays the same.
     expect(measured.mock.calls.length).toBe(cards);
+  });
+
+  it('gives the height of the sticky header as scroll margin of the rows, none to cards', () => {
+    const rect = vi.spyOn(HTMLTableSectionElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 41));
+    try {
+      setViewportWide(true);
+      const { rerender } = render(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" cards />);
+      expect(lastOptions.scrollMargin).toBe(41);
+      setViewportWide(false);
+      rerender(<DataTable columns={columns} data={rows} getRowId={(r) => r.id} ariaLabel="Flows" cards />);
+      expect(lastOptions.scrollMargin).toBe(0);
+    } finally {
+      rect.mockRestore();
+      setViewportWide(true);
+    }
   });
 });

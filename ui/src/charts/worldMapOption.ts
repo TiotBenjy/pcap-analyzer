@@ -1,5 +1,5 @@
 import type { EChartsCoreOption } from 'echarts/core';
-import { CATEGORICAL, SEQUENTIAL } from './palette';
+import { CATEGORICAL, CHOROPLETH, CHOROPLETH_DARK, NO_DATA, NO_DATA_DARK, SEQUENTIAL } from './palette';
 import type { LonLat } from './geo';
 
 // Option of the world map (components/WorldMap.tsx): light choropleth of values per country
@@ -11,6 +11,9 @@ export const WORLD_MAP_NAME = 'netsift-world';
 
 /** Light choropleth: the three lightest steps of the sequential scale. */
 const STEPS = SEQUENTIAL.slice(0, 3);
+
+/** Countries without data under the light choropleth (points drawn over it). */
+const LIGHT_NO_DATA = { fill: 'rgba(115, 115, 115, 0.16)', border: 'rgba(115, 115, 115, 0.45)' };
 
 /**
  * Width / height of the map without Antarctica (360 by about 140 degrees, with the 0.75 aspect
@@ -31,6 +34,40 @@ export function stepOf(value: number, max: number): number {
   return Math.min(STEPS.length - 1, Math.floor(ratio * STEPS.length));
 }
 
+/** Steps of the full choropleth (`fullScale`). */
+export const FULL_STEPS = CHOROPLETH.length;
+/** Rounding slack of the logarithms: a bound computed by `fullStepBounds` falls in its step. */
+const LOG_SLACK = 1e-9;
+
+/**
+ * Step of the full choropleth (0..FULL_STEPS-1): logarithmic between the smallest and the largest
+ * value of the map, so that every step holds values whatever the range. A single value (or a
+ * single country) takes the strongest step.
+ */
+export function fullStepOf(value: number, min: number, max: number): number {
+  if (value <= 0 || min <= 0) return 0;
+  if (max <= min) return FULL_STEPS - 1;
+  const ratio = Math.log(value / min) / Math.log(max / min);
+  return Math.min(FULL_STEPS - 1, Math.max(0, Math.floor(ratio * FULL_STEPS + LOG_SLACK)));
+}
+
+/** Smallest value of each step of `fullStepOf`, rounded up to an integer (one bound when min = max). */
+export function fullStepBounds(min: number, max: number): number[] {
+  if (min <= 0) return [];
+  if (max <= min) return [min];
+  return Array.from({ length: FULL_STEPS }, (_, k) => (k === 0 ? min : Math.ceil(min * (max / min) ** (k / FULL_STEPS))));
+}
+
+/** Colors of the full choropleth (pale to strong in the light theme, dark to bright in the dark one). */
+export function fullScale(dark: boolean): readonly string[] {
+  return dark ? CHOROPLETH_DARK : CHOROPLETH;
+}
+
+/** Countries without data on the full choropleth. */
+export function noDataStyle(dark: boolean): { fill: string; border: string } {
+  return dark ? NO_DATA_DARK : NO_DATA;
+}
+
 export interface WorldMapData {
   /** Value per alpha-2 country code (only positive values are drawn). */
   values: ReadonlyMap<string, number>;
@@ -38,11 +75,24 @@ export interface WorldMapData {
   points: boolean;
   /** Tooltip HTML of a country (escape what comes from the data). */
   tooltip: (code: string, value: number | undefined) => string;
+  /**
+   * `light` (default): three pale steps under points. `full`: the four steps of `fullScale`
+   * between the smallest and the largest value, for a map read by its colors with a legend.
+   */
+  scale?: 'light' | 'full';
+  /** Dark theme (full scale only). */
+  dark?: boolean;
 }
 
 export function worldMapOption(data: WorldMapData, anchors: ReadonlyMap<string, LonLat>): EChartsCoreOption {
   const entries = [...data.values].filter(([, v]) => v > 0);
   const max = Math.max(1, ...entries.map(([, v]) => v));
+  const min = Math.min(max, ...entries.map(([, v]) => v));
+  const full = data.scale === 'full';
+  const dark = data.dark === true;
+  const colors = full ? fullScale(dark) : STEPS;
+  const noData = full ? noDataStyle(dark) : LIGHT_NO_DATA;
+  const step = (v: number) => (full ? fullStepOf(v, min, max) : stepOf(v, max));
   return {
     tooltip: {
       trigger: 'item',
@@ -57,10 +107,10 @@ export function worldMapOption(data: WorldMapData, anchors: ReadonlyMap<string, 
       top: 8,
       bottom: 8,
       label: { show: false },
-      itemStyle: { areaColor: 'rgba(115, 115, 115, 0.16)', borderColor: 'rgba(115, 115, 115, 0.45)', borderWidth: 0.5 },
+      itemStyle: { areaColor: noData.fill, borderColor: noData.border, borderWidth: full ? 0.6 : 0.5 },
       emphasis: { disabled: true },
       select: { disabled: true },
-      regions: entries.map(([code, v]) => ({ name: code, itemStyle: { areaColor: STEPS[stepOf(v, max)] } })),
+      regions: entries.map(([code, v]) => ({ name: code, itemStyle: { areaColor: colors[step(v)] } })),
     },
     series: data.points
       ? [

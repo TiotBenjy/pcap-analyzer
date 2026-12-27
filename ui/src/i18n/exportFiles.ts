@@ -1,9 +1,9 @@
 // Strings of Settings > Exported files (`views.exportFiles`): the files of the exports folder
-// (ADR-047). Same keys in both languages (i18n.test.ts).
+// (ADR-047, graph images ADR-068). Same keys in both languages (i18n.test.ts).
 
 export const exportFilesEn = {
   title: 'Exported files',
-  description: 'PCAP exports and reports saved by NetSift in its exports folder.',
+  description: 'PCAP exports, reports and graph images saved by NetSift in its exports folder.',
   listLabel: 'Exported files',
   empty: 'No exported file',
   loadError: 'The exported files could not be listed',
@@ -21,6 +21,8 @@ export const exportFilesEn = {
     pcap: 'PCAP',
     report_html: 'HTML report',
     report_pdf: 'PDF report',
+    graph_png: 'Graph image (PNG)',
+    graph_svg: 'Graph image (SVG)',
   },
   download: 'Download {{name}}',
   delete: 'Delete {{name}}',
@@ -41,7 +43,7 @@ export const exportFilesEn = {
 
 export const exportFilesFr: typeof exportFilesEn = {
   title: 'Fichiers exportés',
-  description: "Exports PCAP et rapports enregistrés par NetSift dans son dossier d'exports.",
+  description: "Exports PCAP, rapports et images du graphe enregistrés par NetSift dans son dossier d'exports.",
   listLabel: 'Fichiers exportés',
   empty: 'Aucun fichier exporté',
   loadError: "Les fichiers exportés n'ont pas pu être listés",
@@ -59,6 +61,8 @@ export const exportFilesFr: typeof exportFilesEn = {
     pcap: 'PCAP',
     report_html: 'Rapport HTML',
     report_pdf: 'Rapport PDF',
+    graph_png: 'Image du graphe (PNG)',
+    graph_svg: 'Image du graphe (SVG)',
   },
   download: 'Télécharger {{name}}',
   delete: 'Supprimer {{name}}',

@@ -1,6 +1,6 @@
 import { getRouteApi } from '@tanstack/react-router';
 import type { ColumnDef } from '@tanstack/react-table';
-import { Cable, Globe2, ListTree } from 'lucide-react';
+import { Cable, Globe2, ListTree, MapPinOff } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useConnectionStats, useConnectionTop, useConversations } from '../../api/connectionQueries';
@@ -38,6 +38,7 @@ import { Toggle } from '../../components/Toggle';
 import { formatBytes, formatCount, formatDuration, formatPercent, labelled } from '../../lib/format';
 import { MD_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
 import { ChordDiagram, type ChordNodeView } from './ChordDiagram';
+import { CountryMap, CountryTable } from './CountryMap';
 import { FlowsDialog } from './FlowsDialog';
 import { countryName } from '../../lib/countries';
 import { MAX_LABEL_CHARS, rankedPairs } from './chordLayout';
@@ -122,7 +123,7 @@ function CountryCards({ sessionId, enabled }: { sessionId: string; enabled: bool
     },
   ] as const;
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+    <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
       {sides.map((s) => (
         <Card key={s.key} title={s.title}>
           <p className="-mt-1 mb-3 text-meta text-muted">{s.hint}</p>
@@ -137,7 +138,7 @@ function CountryCards({ sessionId, enabled }: { sessionId: string; enabled: bool
           ) : stats.data === undefined ? (
             <Skeleton height={200} />
           ) : (
-            <CountryList side={stats.data[s.key]} label={t('views.connections.countries.listLabel', { title: s.title })} />
+            <CountryList side={stats.data[s.key]} title={s.title} />
           )}
         </Card>
       ))}
@@ -145,8 +146,9 @@ function CountryCards({ sessionId, enabled }: { sessionId: string; enabled: bool
   );
 }
 
-function CountryList({ side, label }: { side: CountrySide; label: string }) {
+function CountryList({ side, title }: { side: CountrySide; title: string }) {
   const { t, i18n } = useTranslation();
+  const label = t('views.connections.countries.listLabel', { title });
   if (side.total_bytes === 0) return <EmptyState icon={Globe2} title={t('views.connections.countries.empty')} />;
   const top = side.countries.slice(0, TOP_COUNTRIES);
   const share = (bytes: number) => (side.total_bytes > 0 ? bytes / side.total_bytes : 0);
@@ -157,8 +159,13 @@ function CountryList({ side, label }: { side: CountrySide; label: string }) {
   ].filter((g) => g.group.bytes > 0);
   return (
     <div className="flex flex-col gap-3">
+      {top.length > 0 && <CountryMap side={side} title={title} />}
       {top.length === 0 ? (
-        <p className="text-muted">{t('views.connections.countries.noCountry')}</p>
+        <EmptyState
+          icon={MapPinOff}
+          title={t('views.connections.countries.noCountry')}
+          description={t('views.connections.countries.noCountryHint')}
+        />
       ) : (
         <BarList
           ariaLabel={label}
@@ -191,6 +198,7 @@ function CountryList({ side, label }: { side: CountrySide; label: string }) {
           ))}
         </dl>
       )}
+      {top.length > 0 && <CountryTable side={side} title={title} />}
     </div>
   );
 }
@@ -352,6 +360,7 @@ function ConversationsCard({ sessionId, enabled }: { sessionId: string; enabled:
         meta: { card: 'action' },
         header: () => <span className="sr-only">{t('views.exportPcap.flows.title')}</span>,
         size: 60,
+        enableResizing: false,
         cell: ({ row }) => {
           const c = row.original;
           const label = t('views.exportPcap.flows.actionLabel', { from: c.src.names[0] ?? c.src.ip, to: c.dst.names[0] ?? c.dst.ip });
@@ -394,14 +403,14 @@ function ConversationsCard({ sessionId, enabled }: { sessionId: string; enabled:
         id: 'sent',
         header: () => <span title={t('views.connections.table.sentTitle')}>{t('views.connections.table.sent')}</span>,
         size: 96,
-        meta: { align: 'right', card: 'hidden' },
+        meta: { align: 'right', card: 'hidden', label: t('views.connections.table.sent') },
         cell: ({ row }) => <span className="num text-muted">{formatBytes(row.original.bytes_fwd, lang)}</span>,
       },
       {
         id: 'received',
         header: () => <span title={t('views.connections.table.receivedTitle')}>{t('views.connections.table.received')}</span>,
         size: 96,
-        meta: { align: 'right', card: 'hidden' },
+        meta: { align: 'right', card: 'hidden', label: t('views.connections.table.received') },
         cell: ({ row }) => <span className="num text-muted">{formatBytes(row.original.bytes_rev, lang)}</span>,
       },
       {

@@ -1,5 +1,6 @@
 //! Files of the exports folder (ADR-047): Save PCAP exports and reports written by the jobs of
-//! `exports` and `reports`, listed, downloaded and deleted from the UI.
+//! `exports` and `reports`, and images of the Network graph (`graph_images`, ADR-068), listed,
+//! downloaded and deleted from the UI.
 //!
 //! | Method | Path | Response |
 //! |---|---|---|
@@ -8,7 +9,7 @@
 //! | DELETE | `/export-files/{name}` | 204 |
 //!
 //! Only the files NetSift names itself are seen: a name `netsift-` then `[a-z0-9-]`, extension
-//! `.pcapng`, `.html` or `.pdf`, at most [`MAX_NAME_LEN`] bytes (no separator, no `..`, nothing
+//! `.pcapng`, `.html`, `.pdf`, `.png` or `.svg`, at most [`MAX_NAME_LEN`] bytes (no separator, no `..`, nothing
 //! the client chooses can reach another folder), a regular file directly in `<data_dir>/exports/`
 //! (a link is never followed: neither listed nor opened nor removed). Other files of the folder are
 //! left alone. A file that a running job is writing cannot be deleted (409). Deleting is refused by
@@ -57,6 +58,10 @@ pub enum ExportFileKind {
     ReportHtml,
     /// PDF report.
     ReportPdf,
+    /// PNG image of the Network graph.
+    GraphPng,
+    /// SVG image of the Network graph.
+    GraphSvg,
 }
 
 /// A file of the exports folder.
@@ -94,6 +99,8 @@ pub(crate) fn kind_of(name: &str) -> Option<ExportFileKind> {
         "pcapng" => ExportFileKind::Pcap,
         "html" => ExportFileKind::ReportHtml,
         "pdf" => ExportFileKind::ReportPdf,
+        "png" => ExportFileKind::GraphPng,
+        "svg" => ExportFileKind::GraphSvg,
         _ => return None,
     };
     let rest = stem.strip_prefix(PREFIX)?;

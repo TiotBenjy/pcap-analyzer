@@ -13,11 +13,11 @@ interface WorldMapProps extends WorldMapData {
 }
 
 /**
- * World map: light choropleth of a value per country (alpha-2 codes), optional proportional
- * points, tooltip per country. Its height follows its width (no stretched shapes). The shapes
+ * World map: choropleth of a value per country (alpha-2 codes), light (under points) or on the
+ * full sequential scale, optional proportional points, tooltip per country. Its height follows its width (no stretched shapes). The shapes
  * and the ECharts map modules are loaded on demand.
  */
-export function WorldMap({ values, points, tooltip, ariaLabel, errorText }: WorldMapProps) {
+export function WorldMap({ values, points, tooltip, scale, dark, ariaLabel, errorText }: WorldMapProps) {
   const [ref, width] = useElementWidth();
   const [map, setMap] = useState<LoadedMap | null>(null);
   const [failed, setFailed] = useState(false);
@@ -35,8 +35,14 @@ export function WorldMap({ values, points, tooltip, ariaLabel, errorText }: Worl
     };
   }, []);
   const option = useMemo(
-    () => (map === null ? null : worldMapOption({ values, points, tooltip }, map.anchors)),
-    [map, values, points, tooltip],
+    () =>
+      map === null
+        ? null
+        : worldMapOption(
+            { values, points, tooltip, ...(scale === undefined ? {} : { scale }), ...(dark === undefined ? {} : { dark }) },
+            map.anchors,
+          ),
+    [map, values, points, tooltip, scale, dark],
   );
   const height = worldMapHeight(width);
   let body;

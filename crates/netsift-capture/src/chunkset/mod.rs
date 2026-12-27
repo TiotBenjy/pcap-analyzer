@@ -39,6 +39,7 @@ pub use inventory::{
 };
 pub use merge::{ChunkSetSource, DEFAULT_READER_MEMORY, MAX_ANOMALIES, ReadOptions, reader_memory};
 
+use crate::reason::ReadReason;
 use crate::source::{CaptureError, PacketSource, RawPacket};
 
 /// Opens one capture file. The default is [`crate::reader::open`]; tests inject fakes.
@@ -72,7 +73,7 @@ pub struct ChunkStats {
     /// Largest timestamp.
     pub max_ts: Option<i64>,
     /// Error that stopped reading early, if any.
-    pub error: Option<String>,
+    pub error: Option<ReadReason>,
     /// True once the chunk has been read to its end (or to an error).
     pub complete: bool,
 }
@@ -97,7 +98,7 @@ impl ChunkStats {
                 Ok(Some(packet)) => self.record(&packet),
                 Ok(None) => break,
                 Err(e) => {
-                    self.error = Some(e.to_string());
+                    self.error = Some(ReadReason::of_error(&e));
                     break;
                 }
             }

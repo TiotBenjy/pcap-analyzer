@@ -82,7 +82,10 @@ suivre l'import et vérifier la continuité des chunks.
    rouge sous son repère), tableau des chunks (n°, fichier, état, début, fin, durée, paquets, taille, format,
    suivi du codec détecté par le contenu s'il est compressé, `ChunkInfo.codec`, ADR-059), anomalies. Un long trou temporel (au moins 10 % de la session et huit
    chunks de durée médiane) est raccourci sur l'axe à une largeur fixe, sa durée dans son infobulle, pour que les
-   chunks autour gardent leur largeur.
+   chunks autour gardent leur largeur. Les raisons d'un enregistrement ignoré, d'une erreur de lecture ou d'un
+   fichier illisible sont traduites à partir de leur code stable (`AnomalyInfo.reason`, ADR-068), avec le message
+   du système ou du décompresseur entre parenthèses ; une session antérieure (sans code) affiche le texte anglais
+   stocké.
 
 Responsive : sous 768 px, le tableau des sessions passe en cartes ; la frise reste lisible : un chunk de durée médiane
 garde au moins 6 px, la frise défilant horizontalement dans son conteneur au-delà.

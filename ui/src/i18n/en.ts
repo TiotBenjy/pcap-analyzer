@@ -8,6 +8,7 @@ import { exportsEn } from './exports';
 import { geoipPromptEn } from './geoipPrompt';
 import { macAddressEn } from './macAddress';
 import { onlineEn } from './online';
+import { reanalyzeEn } from './reanalyze';
 import { timeRangeEn } from './timeRange';
 import { updatesEn } from './updates';
 import type { Widen } from './types';
@@ -285,6 +286,7 @@ export const en = {
     exportPcap: exportsEn,
     geoipPrompt: geoipPromptEn,
     online: onlineEn,
+    reanalyze: reanalyzeEn,
     updates: updatesEn,
   }),
   captureText: captureTextEn,

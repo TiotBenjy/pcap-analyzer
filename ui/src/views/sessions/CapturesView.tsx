@@ -26,6 +26,7 @@ import { formatBytes, formatCount, formatPeriod, formatSpan, timeZoneLabel } fro
 import { LG_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
 import { DeleteDialog, RenameDialog } from './SessionDialogs';
 import { SessionStateBadge } from './SessionStateBadge';
+import { ReanalyzeMarker } from './ReanalyzeBanner';
 import { WatchMarker, WatchPanel } from './WatchPanel';
 import { CaptureText } from '../../components/CaptureText';
 import { visibleText } from '../../lib/visibleText';
@@ -201,6 +202,7 @@ function SessionTable({ sessions, readOnly, onRename, onDelete }: ListProps) {
         cell: ({ row }) => (
           <span className="flex min-w-0 items-center gap-1.5">
             <WatchMarker session={row.original} />
+            <ReanalyzeMarker session={row.original} />
             <span data-testid="truncatable" title={visibleText(row.original.name)} className="block min-w-0 truncate font-medium">
               <CaptureText value={row.original.name} />
             </span>
@@ -306,6 +308,7 @@ function SessionCards({ sessions, readOnly, onRename, onDelete }: ListProps) {
         <li key={s.id} className="flex min-w-0 flex-col gap-2 p-3">
           <div className="flex min-w-0 items-center gap-2">
             <WatchMarker session={s} />
+            <ReanalyzeMarker session={s} />
             <button
               type="button"
               onClick={() => {

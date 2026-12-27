@@ -45,6 +45,9 @@ export function ProgressStep({ imp }: { imp: TrackedImport }) {
   const finished = imp.result !== null;
 
   const readingOver = p !== null && (p.phase === 'finishing' || p.phase === 'finalizing');
+  // A re-analysis stops at any time, its steps included: its new database is dropped (ADR-069).
+  const reanalysis = imp.kind === 'reanalyze';
+  const cancelBlocked = readingOver && !reanalysis;
   const label =
     p === null
       ? t('views.import.waiting')
@@ -67,8 +70,8 @@ export function ProgressStep({ imp }: { imp: TrackedImport }) {
         <Button onClick={closeImportWizard}>{t('views.import.hide')}</Button>
         <Button
           variant="danger"
-          disabled={imp.status === 'cancelling' || readingOver}
-          {...(readingOver ? { title: t('views.import.cancelUnavailable') } : {})}
+          disabled={imp.status === 'cancelling' || cancelBlocked}
+          {...(cancelBlocked ? { title: t('views.import.cancelUnavailable') } : {})}
           onClick={() => {
             void cancelTrackedImport();
           }}
@@ -85,7 +88,7 @@ export function ProgressStep({ imp }: { imp: TrackedImport }) {
           <Button
             variant="primary"
             onClick={() => {
-              trackImport(imp.sessionId, imp.name);
+              trackImport(imp.sessionId, imp.name, imp.kind);
             }}
           >
             {t('views.import.reconnect')}
@@ -250,12 +253,21 @@ function Outcome({ imp }: { imp: TrackedImport }) {
       </div>
     );
   }
+  const reanalysis = imp.kind === 'reanalyze';
+  if (imp.status === 'failed' && reanalysis && imp.cancelled) {
+    return (
+      <div role="status" className="flex min-w-0 items-start gap-2">
+        <TriangleAlert aria-hidden size={16} strokeWidth={1.75} className="mt-0.5 shrink-0 text-warning" />
+        <p className="min-w-0 font-medium [overflow-wrap:anywhere]">{t('views.reanalyze.cancelled')}</p>
+      </div>
+    );
+  }
   if (imp.status === 'failed') {
     return (
       <div role="alert" className="flex min-w-0 items-start gap-2">
         <CircleAlert aria-hidden size={16} strokeWidth={1.75} className="mt-0.5 shrink-0 text-danger" />
         <div className="flex min-w-0 flex-col gap-0.5 [overflow-wrap:anywhere]">
-          <p className="font-medium">{t('views.import.failed')}</p>
+          <p className="font-medium">{reanalysis ? t('views.reanalyze.failed') : t('views.import.failed')}</p>
           {/* The backend message is technical and in English: the log has the details. */}
           {imp.error !== null && <p className="text-muted">{t('views.import.failedDetail')}</p>}
           {imp.streamError !== null && <ErrorNote error={imp.streamError} />}
@@ -274,7 +286,15 @@ function Outcome({ imp }: { imp: TrackedImport }) {
         ) : (
           <TriangleAlert aria-hidden size={16} strokeWidth={1.75} className="mt-0.5 shrink-0 text-warning" />
         )}
-        <p className="min-w-0 font-medium">{complete ? t('views.import.done') : t('views.import.doneIncomplete')}</p>
+        <p className="min-w-0 font-medium">
+          {reanalysis
+            ? complete
+              ? t('views.reanalyze.done')
+              : t('views.reanalyze.doneIncomplete')
+            : complete
+              ? t('views.import.done')
+              : t('views.import.doneIncomplete')}
+        </p>
       </div>
       <dl className="grid grid-cols-[repeat(auto-fill,minmax(9rem,1fr))] gap-x-4 gap-y-2">
         <Stat label={t('views.import.state')}>

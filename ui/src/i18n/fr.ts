@@ -5,6 +5,7 @@ import { exportsFr } from './exports';
 import { geoipPromptFr } from './geoipPrompt';
 import { macAddressFr } from './macAddress';
 import { onlineFr } from './online';
+import { reanalyzeFr } from './reanalyze';
 import { timeRangeFr } from './timeRange';
 import { updatesFr } from './updates';
 import { collectTexts, withOwnKeys } from './views';
@@ -288,6 +289,7 @@ export const fr: Dictionary = {
     exportPcap: exportsFr,
     geoipPrompt: geoipPromptFr,
     online: onlineFr,
+    reanalyze: reanalyzeFr,
     updates: updatesFr,
   } satisfies Omit<Dictionary['views'], keyof ViewTexts['views']>),
   captureText: captureTextFr,

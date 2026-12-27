@@ -95,6 +95,17 @@ export function stopWatch(id: string): Promise<void> {
   return apiSendEmpty('DELETE', `${sessionPath(id)}/watch`);
 }
 
+/**
+ * Re-analyzes a ready or incomplete session with this version (ADR-069): every chunk it recorded
+ * is read again into a new database, which replaces the old one under the same id and name once
+ * done. Follow it with `streamImportEvents`; `cancelImport` stops it without changing the session.
+ * Refusals are 409 `urn:netsift:problem:reanalyze-*` (the chunks of `reanalyze-sources`:
+ * `reanalyzeSources` of the Captures view).
+ */
+export function reanalyzeSession(id: string): Promise<ImportResponse> {
+  return apiSend('POST', `${sessionPath(id)}/reanalyze`);
+}
+
 export function cancelImport(id: string): Promise<void> {
   return apiSendEmpty('POST', `${sessionPath(id)}/cancel`);
 }

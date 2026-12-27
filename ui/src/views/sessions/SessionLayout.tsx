@@ -12,6 +12,7 @@ import { EmptyState } from '../../components/EmptyState';
 import { type HostLink, HostLinkContext } from '../../components/hostLink';
 import { PageHeader } from '../../components/PageHeader';
 import { hostPath } from '../hosts/hostPath';
+import { ReanalyzeBanner } from './ReanalyzeBanner';
 
 const route = getRouteApi('/sessions/$sessionId');
 
@@ -70,6 +71,8 @@ export default function SessionLayout() {
   }
   return (
     <HostLinkContext value={hostLink}>
+      {/* Analyzed by an older version: what it lacks and the re-analysis (ADR-069). */}
+      {session.data !== undefined && <ReanalyzeBanner session={session.data} />}
       <Outlet />
     </HostLinkContext>
   );

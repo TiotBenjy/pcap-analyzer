@@ -14,10 +14,10 @@ use crate::options::Lang;
 
 /// Style sheet of every report (no `url()`, no `@import`, no web font: system fonts only).
 const CSS: &str = r#"
-:root{--fg:#18181b;--muted:#52525b;--faint:#71717a;--line:#e4e4e7;--bg:#fff;--subtle:#f4f4f5;--accent:#2563eb;--high:#dc2626;--medium:#d97706;--low:#52525b}
+:root{--sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Liberation Sans","Noto Sans","DejaVu Sans",sans-serif;--fg:#18181b;--muted:#52525b;--faint:#71717a;--line:#e4e4e7;--bg:#fff;--subtle:#f4f4f5;--accent:#2563eb;--high:#dc2626;--medium:#d97706;--low:#52525b}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Liberation Sans","Noto Sans","DejaVu Sans",sans-serif}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 var(--sans)}
 .page{max-width:1080px;margin:0 auto;padding:32px 24px 48px}
 h1,h2,h3,h4{line-height:1.25;margin:0}
 .doc-title{font-size:22px;font-weight:600}
@@ -53,6 +53,20 @@ figcaption{font-size:13px;font-weight:600;margin-bottom:4px}
 svg.chart{display:block;width:100%;max-width:800px;height:auto;font-family:inherit}
 svg.chart.narrow{display:none;max-width:480px}
 @media (max-width:600px){svg.chart.wide{display:none}svg.chart.narrow{display:block}.page{padding:20px 16px 32px}}
+@media screen{
+td:not(.mono){overflow-wrap:break-word}
+.table-wrap{background:linear-gradient(to right,var(--bg) 30%,rgba(255,255,255,0)),linear-gradient(to left,var(--bg) 30%,rgba(255,255,255,0)) 100% 0,radial-gradient(farthest-side at 0 50%,rgba(0,0,0,.2),rgba(0,0,0,0)),radial-gradient(farthest-side at 100% 50%,rgba(0,0,0,.2),rgba(0,0,0,0)) 100% 0;background-repeat:no-repeat;background-size:40px 100%,40px 100%,12px 100%,12px 100%;background-attachment:local,local,scroll,scroll}
+}
+@media screen and (max-width:600px){
+.table-wrap.cards{overflow:visible;background:none}
+table.cards,table.cards tbody,table.cards tr,table.cards td,table.cards caption{display:block}
+table.cards thead{display:none}
+table.cards tr{border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:0 0 8px}
+table.cards td,table.cards td.num,table.cards td.nowrap{border:0;padding:1px 0 1px 7rem;line-height:18px;text-indent:-7rem;text-align:left;white-space:normal;overflow-wrap:anywhere}
+table.cards td::before{content:attr(data-label);display:inline-block;width:6.5rem;margin-right:.5rem;text-indent:0;vertical-align:top;color:var(--muted);font:12px/18px var(--sans);overflow-wrap:normal;word-break:normal}
+table.cards td.mono{word-break:break-all}
+table.cards td:empty{display:none}
+}
 .finding{border:1px solid var(--line);border-left-width:4px;border-radius:8px;padding:10px 14px;margin:12px 0}
 .finding.high{border-left-color:var(--high)}
 .finding.medium{border-left-color:var(--medium)}
@@ -306,6 +320,10 @@ fn cell_class(kind: CellKind) -> &'static str {
     }
 }
 
+/// Columns from which a table becomes a list of cards on a narrow screen (one card per row, each
+/// value after its column name): squeezed into a phone, such a table broke words in the middle.
+const CARD_COLUMNS: usize = 4;
+
 /// An address escaped, a line break allowed only before its port (`10.0.0.1<wbr>:443`,
 /// `[2001:db8::1]<wbr>:443`); a bare IPv6 address stays in one piece.
 fn address(s: &str) -> String {
@@ -323,12 +341,29 @@ fn table_html(out: &mut String, t: &Table) {
         let _ = writeln!(out, "<p class=\"empty\">{}</p>", escape(&t.empty));
         return;
     }
-    out.push_str("<div class=\"table-wrap\"><table>");
+    let cards = t.columns.len() >= CARD_COLUMNS;
+    out.push_str(if cards {
+        "<div class=\"table-wrap cards\"><table class=\"cards\">"
+    } else {
+        "<div class=\"table-wrap\"><table>"
+    });
     if let Some(c) = &t.caption {
         let _ = write!(out, "<caption>{}</caption>", escape(c));
     }
     out.push_str("<thead><tr>");
     let classes: Vec<&str> = t.columns.iter().map(|c| cell_class(c.kind)).collect();
+    // The column name of each cell, shown before its value in a card.
+    let labels: Vec<String> = t
+        .columns
+        .iter()
+        .map(|c| {
+            if cards {
+                format!(" data-label=\"{}\"", escape(&c.label))
+            } else {
+                String::new()
+            }
+        })
+        .collect();
     for c in &t.columns {
         let th_class = if c.kind == CellKind::Number {
             " class=\"num\""
@@ -342,11 +377,12 @@ fn table_html(out: &mut String, t: &Table) {
         out.push_str("<tr>");
         for (i, cell) in row.iter().enumerate() {
             let class = classes.get(i).copied().unwrap_or("");
+            let label = labels.get(i).map_or("", String::as_str);
             let text = match t.columns.get(i).map(|c| c.kind) {
                 Some(CellKind::Address) => address(cell),
                 _ => escape(cell),
             };
-            let _ = write!(out, "<td{class}>{text}</td>");
+            let _ = write!(out, "<td{class}{label}>{text}</td>");
         }
         out.push_str("</tr>");
     }

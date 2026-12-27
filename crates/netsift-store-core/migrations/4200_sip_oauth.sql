@@ -1,5 +1,6 @@
 -- SIP over WebSocket, OAuth 2.0 bearer authentication and exact RTP counts per call (task P7.11,
 -- range 4200-4299, ADR-067). The transport of a message may now be `ws` (no constraint to change).
+-- reanalyze: sip_auth_rtp
 
 -- Authentication of a message: scheme of its Authorization / Proxy-Authorization (`digest`,
 -- `bearer`...), distinct schemes of its challenges (comma separated, sorted), what its bearer token

@@ -204,78 +204,156 @@ fn is_b64url(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
 }
 
-/// Length of the compact JWT that starts `rest`, 0 when none (see [`mask_tokens`]).
-fn jwt_len(rest: &[u8]) -> usize {
-    if !rest.starts_with(b"eyJ") {
-        return 0;
-    }
-    let head = rest.iter().skip(3).take_while(|b| is_b64url(**b)).count();
-    let dot = 3usize.saturating_add(head);
-    if head < MIN_JWT_HEAD || rest.get(dot) != Some(&b'.') {
-        return 0;
-    }
-    let tail = rest
-        .iter()
-        .skip(dot)
-        .take_while(|b| is_b64url(**b) || **b == b'.')
-        .count();
-    dot.saturating_add(tail)
-}
-
 /// `text` with every copy of `token` and every compact JWT replaced by `mask`; `None` when
 /// nothing was found. Defense in depth for a text kept as evidence (the raw text of a SIP
-/// message): its authorization headers are masked when parsed, but a token may also travel in a
-/// body, an URI (`access_token=`) or a custom header (`X-Auth-Token`).
+/// message, the parameters of an authentication header): a token may travel in a body, an URI
+/// (`access_token=`), a custom header (`X-Auth-Token`) or an error description.
 ///
-/// - `token` (at least 8 bytes): every exact copy; an ASCII token of at least 16 bytes also when
-///   cut (its first 16 bytes, then as far as the text follows it), as at the end of a raw text
-///   kept to its first bytes.
+/// - `token` (at least 8 bytes): every copy, compared after percent-decoding of the text (`%2B`
+///   for `+`, either case), the encoded span masked whole; from its first 16 bytes on (decoded),
+///   as far as the text follows it, as at the end of a raw text kept to its first bytes.
 /// - JWT: `eyJ` (base64url of `{"`), at least 8 base64url characters, a dot, then every following
 ///   base64url character and dot (the payload and signature, even cut).
+///
+/// Linear in the length of the text (at most 17 comparisons per byte for the copies).
 #[must_use]
 pub fn mask_tokens(text: &str, token: Option<&str>, mask: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    // Byte spans to mask, found left to right, never overlapping.
-    let mut spans: Vec<(usize, usize)> = Vec::new();
-    let token = token.filter(|t| t.len() >= MIN_TOKEN).map(str::as_bytes);
-    let prefix = token.map(|t| {
-        if t.is_ascii() && t.len() >= TOKEN_PREFIX {
-            t.get(..TOKEN_PREFIX).unwrap_or(t)
-        } else {
-            t
-        }
-    });
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let rest = bytes.get(i..).unwrap_or_default();
-        // The longer of a copy of the token and a JWT (two JWTs of one issuer share their head).
-        let copy = match (token, prefix) {
-            (Some(t), Some(p)) if rest.starts_with(p) => {
-                rest.iter().zip(t).take_while(|(a, b)| a == b).count()
-            }
-            _ => 0,
-        };
-        let n = copy.max(jwt_len(rest));
-        if n > 0 {
-            spans.push((i, i.saturating_add(n)));
-            i = i.saturating_add(n);
-        } else {
-            i = i.saturating_add(1);
-        }
-    }
+    let mut steps = 0usize;
+    mask_counted(text, token, mask, &mut steps)
+}
+
+/// [`mask_tokens`], counting the bytes looked at in `steps` (tests of the bound).
+fn mask_counted(text: &str, token: Option<&str>, mask: &str, steps: &mut usize) -> Option<String> {
+    let mut spans = copies(text, token, steps);
+    spans.extend(jwts(text, steps));
     if spans.is_empty() {
         return None;
     }
+    spans.sort_unstable();
     let mut out = String::with_capacity(text.len());
     let mut at = 0usize;
     for (start, end) in spans {
-        // Spans start and end on ASCII bytes, or cover a whole UTF-8 token: char boundaries.
-        out.push_str(text.get(at..start).unwrap_or_default());
-        out.push_str(mask);
+        // A copy may stop inside a character where the text leaves the token: widened to the
+        // next boundary. Overlapping spans are merged.
+        let mut end = end.min(text.len());
+        while !text.is_char_boundary(end) {
+            end = end.saturating_add(1);
+        }
+        if end <= at {
+            continue;
+        }
+        if start >= at {
+            out.push_str(text.get(at..start).unwrap_or_default());
+            out.push_str(mask);
+        }
         at = end;
     }
     out.push_str(text.get(at..).unwrap_or_default());
     Some(out)
+}
+
+/// `text` with `%XX` decoded (anything else as is), and the offset in `text` of each decoded
+/// byte, plus the length of `text`.
+fn percent_decoded(text: &[u8]) -> (Vec<u8>, Vec<usize>) {
+    fn hex(b: u8) -> Option<u8> {
+        char::from(b)
+            .to_digit(16)
+            .and_then(|d| u8::try_from(d).ok())
+    }
+    let mut decoded = Vec::with_capacity(text.len());
+    let mut offsets = Vec::with_capacity(text.len().saturating_add(1));
+    let mut i = 0usize;
+    while let Some(&b) = text.get(i) {
+        offsets.push(i);
+        let pair = (b == b'%')
+            .then(|| {
+                Some((
+                    hex(*text.get(i.saturating_add(1))?)?,
+                    hex(*text.get(i.saturating_add(2))?)?,
+                ))
+            })
+            .flatten();
+        if let Some((hi, lo)) = pair {
+            decoded.push(hi.saturating_mul(16).saturating_add(lo));
+            i = i.saturating_add(3);
+        } else {
+            decoded.push(b);
+            i = i.saturating_add(1);
+        }
+    }
+    offsets.push(text.len());
+    (decoded, offsets)
+}
+
+/// Spans of `text` (offsets) holding a copy of `token`, see [`mask_tokens`].
+fn copies(text: &str, token: Option<&str>, steps: &mut usize) -> Vec<(usize, usize)> {
+    let Some(token) = token.filter(|t| t.len() >= MIN_TOKEN).map(str::as_bytes) else {
+        return Vec::new();
+    };
+    let Some(&first) = token.first() else {
+        return Vec::new();
+    };
+    let prefix = token.len().min(TOKEN_PREFIX);
+    let (decoded, offsets) = percent_decoded(text.as_bytes());
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while let Some(rest) = decoded.get(i..) {
+        let Some(skip) = rest.iter().position(|&b| b == first) else {
+            *steps = steps.saturating_add(rest.len());
+            break;
+        };
+        let start = i.saturating_add(skip);
+        let at = decoded.get(start..).unwrap_or_default();
+        let n = at.iter().zip(token).take_while(|(a, b)| a == b).count();
+        *steps = steps
+            .saturating_add(skip)
+            .saturating_add(n.min(prefix))
+            .saturating_add(1);
+        if n >= prefix {
+            let end = start.saturating_add(n);
+            if let (Some(&s), Some(&e)) = (offsets.get(start), offsets.get(end)) {
+                out.push((s, e));
+            }
+            // Past the copy: each byte of it is looked at once more at most.
+            *steps = steps.saturating_add(n);
+            i = end;
+        } else {
+            i = start.saturating_add(1);
+        }
+    }
+    out
+}
+
+/// Spans of `text` holding a compact JWT, see [`mask_tokens`]. After an `eyJ` that starts no
+/// JWT, the search resumes at the end of its base64url run: no `eyJ` inside it starts one either
+/// (same end, shorter head).
+fn jwts(text: &str, steps: &mut usize) -> Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut from = 0usize;
+    while let Some(found) = text.get(from..).and_then(|t| t.find("eyJ")) {
+        let i = from.saturating_add(found);
+        let rest = bytes.get(i..).unwrap_or_default();
+        let head = rest.iter().skip(3).take_while(|b| is_b64url(**b)).count();
+        let dot = 3usize.saturating_add(head);
+        *steps = steps.saturating_add(found).saturating_add(dot);
+        if head >= MIN_JWT_HEAD && rest.get(dot) == Some(&b'.') {
+            let tail = rest
+                .iter()
+                .skip(dot)
+                .take_while(|b| is_b64url(**b) || **b == b'.')
+                .count();
+            *steps = steps.saturating_add(tail);
+            let end = i.saturating_add(dot).saturating_add(tail);
+            out.push((i, end));
+            from = end;
+        } else {
+            // The run is ASCII: its end is a character boundary.
+            from = i.saturating_add(dot);
+        }
+    }
+    *steps = steps.saturating_add(bytes.len().saturating_sub(from));
+    out
 }
 
 #[cfg(test)]
@@ -428,6 +506,75 @@ mod tests {
         // Non-ASCII text and token never split a character.
         let out = mask_tokens("é tökén-tökén-x é", Some("tökén-tökén-x"), "<m>").unwrap();
         assert_eq!(out, "é <m> é");
+    }
+
+    #[test]
+    fn percent_encoded_copies_are_masked_whole() {
+        // `+`, `/` and `=` of an opaque token (RFC 6750 b64token), encoded in a query.
+        let token = "Ab+cd/efgh=ijkl+mnop/qrst";
+        for (encoded, prefix_encoded) in [
+            ("Ab%2Bcd%2Fefgh%3Dijkl%2Bmnop%2Fqrst", true),
+            ("Ab%2bcd%2fefgh%3dijkl%2bmnop%2fqrst", true),
+            ("Ab+cd/efgh=ijkl%2Bmnop%2Fqrst", false),
+        ] {
+            let text = format!("<sip:a@h?access_token={encoded}&x=1>");
+            assert_eq!(
+                mask_tokens(&text, Some(token), "<m>").as_deref(),
+                Some("<sip:a@h?access_token=<m>&x=1>"),
+                "{encoded} {prefix_encoded}"
+            );
+        }
+        // Cut after its first 16 decoded bytes, encoded: masked to the end of the text.
+        let text = "x=Ab%2Bcd%2Fefgh%3Dijkl%2B";
+        assert_eq!(
+            mask_tokens(text, Some(token), "<m>").as_deref(),
+            Some("x=<m>")
+        );
+        // A broken escape is text: `%2` alone, `%zz`.
+        assert_eq!(mask_tokens("a %2 b %zz", Some(token), "<m>"), None);
+    }
+
+    #[test]
+    fn masking_is_linear_on_hostile_texts() {
+        let max = netsift_dissect::sip::MAX_RAW;
+        // `eyJ` repeated without a dot, then a JWT at the end.
+        let jwt_at_end = "eyJhbGciOiJ.eyJzdWIi.c2ln";
+        let text = format!("{}{jwt_at_end}", "eyJ".repeat((max - jwt_at_end.len()) / 3));
+        let mut steps = 0;
+        let out = mask_counted(&text, None, "<m>", &mut steps).unwrap();
+        assert!(
+            out.ends_with("eyJ<m>") || out.ends_with("<m>"),
+            "{}",
+            &out[out.len() - 20..]
+        );
+        assert!(!out.contains("c2ln"));
+        assert!(
+            steps <= 3 * text.len(),
+            "{steps} steps for {} bytes",
+            text.len()
+        );
+        // A token whose first bytes repeat everywhere, never followed by the rest.
+        let token = format!("{}X-rest-of-the-token", "a".repeat(15));
+        let text = "a".repeat(max);
+        let mut steps = 0;
+        assert_eq!(mask_counted(&text, Some(&token), "<m>", &mut steps), None);
+        assert!(
+            steps <= 18 * text.len(),
+            "{steps} steps for {} bytes",
+            text.len()
+        );
+        // Percent escapes everywhere, and copies back to back.
+        let token = "Zx9-opaque+token/0123";
+        let enc = "Zx9-opaque%2Btoken%2F0123";
+        let text = enc.repeat(max / enc.len());
+        let mut steps = 0;
+        let out = mask_counted(&text, Some(token), "<m>", &mut steps).unwrap();
+        assert_eq!(out, "<m>".repeat(max / enc.len()));
+        assert!(
+            steps <= 18 * text.len(),
+            "{steps} steps for {} bytes",
+            text.len()
+        );
     }
 
     #[test]

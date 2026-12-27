@@ -474,14 +474,14 @@ fn time_ticks(from_s: i64, to_s: i64, width: u32, size: u32) -> (Vec<(i64, Strin
 
 const NS: i64 = 1_000_000_000;
 
-/// Draws a time axis under a plot from `x0` to `x1` whose baseline is `y`, for the instants
-/// `[from_ns, to_ns]`; returns its height.
+/// Draws a time axis under a plot whose instants `[from_ns, to_ns]` map to `x0`..`x1`, baseline
+/// `y`, with the caption (date and UTC) starting at `caption_x` when given; returns its height.
 fn time_axis(
     shapes: &mut Vec<Shape>,
     (x0, x1, y): (u32, u32, u32),
     (from_ns, to_ns): (i64, i64),
     box_width: u32,
-    with_caption: bool,
+    caption_x: Option<u32>,
 ) -> u32 {
     let plot_w = x1.saturating_sub(x0);
     let tick = sizes(box_width).1;
@@ -527,16 +527,16 @@ fn time_axis(
             &text,
         ));
     }
-    if !with_caption {
+    let Some(cx) = caption_x else {
         return 21;
-    }
+    };
     shapes.push(label(
-        x0,
+        cx,
         y + 31,
         tick,
         Anchor::Start,
         Color::Muted,
-        box_width.saturating_sub(x0),
+        box_width.saturating_sub(cx),
         &caption,
     ));
     36
@@ -921,7 +921,7 @@ fn time_series(
         (x0, x1, bottom),
         (from_ns, to_ns),
         width,
-        !caption_drawn,
+        (!caption_drawn).then_some(x0),
     );
     Geometry {
         width,
@@ -1030,7 +1030,10 @@ fn events(
         8
     };
     let x1 = width.saturating_sub(8).max(x0 + 1);
-    let plot_w = x1 - x0;
+    // Instants map inside the track: a mark at either end stays clear of the labels and of the
+    // edge, and a two-digit count fits right of the last one.
+    let (m0, m1) = event_domain(x0, x1, width, tick);
+    let plot_w = m1 - m0;
     let (from, to) = (from_ns.min(to_ns), from_ns.max(to_ns));
     let span = i128::from(to) - i128::from(from);
     for r in rows {
@@ -1071,10 +1074,10 @@ fn events(
             .filter(|t| **t >= from && **t <= to)
             .map(|t| {
                 if span <= 0 {
-                    x0 + plot_w / 2
+                    m0 + plot_w / 2
                 } else {
                     let off = (i128::from(*t) - i128::from(from)) * i128::from(plot_w) / span;
-                    x0 + u32::try_from(off.clamp(0, i128::from(plot_w))).unwrap_or(0)
+                    m0 + u32::try_from(off.clamp(0, i128::from(plot_w))).unwrap_or(0)
                 }
             })
             .collect();
@@ -1096,11 +1099,31 @@ fn events(
         y2: axis_y,
         color: Color::Axis,
     });
-    let h = time_axis(&mut shapes, (x0, x1, axis_y), (from, to), width, true);
+    let h = time_axis(&mut shapes, (m0, m1, axis_y), (from, to), width, Some(x0));
     Geometry {
         width,
         height: axis_y + h,
         shapes,
+    }
+}
+
+/// Units between the label column and the outer edge of a mark at the start of a track.
+pub const EVENT_GAP: u32 = 4;
+/// Half the side of the ringed mark of an instant.
+const EVENT_MARK: u32 = 6;
+
+/// The span of a track `x0..x1` where instants are placed: the start inset by a ringed mark and
+/// [`EVENT_GAP`], the end by enough for a mark and a two-digit count before the edge of the box
+/// (at least a mark and the gap).
+fn event_domain(x0: u32, x1: u32, width: u32, tick: u32) -> (u32, u32) {
+    let start = x0 + EVENT_MARK + EVENT_GAP;
+    let count = 9 + estimate("10", tick) + 1;
+    let end_room = count.saturating_sub(width.saturating_sub(x1));
+    let end = x1.saturating_sub(end_room.max(EVENT_MARK + EVENT_GAP));
+    if end > start {
+        (start, end)
+    } else {
+        (x0, x1.max(x0 + 1))
     }
 }
 
@@ -1112,7 +1135,7 @@ fn event_marks(shapes: &mut Vec<Shape>, groups: &[Cluster], track_y: u32, tone: 
         shapes.push(Shape::Mark {
             cx: g.x,
             cy: track_y,
-            r: 6,
+            r: EVENT_MARK,
             mark,
             color: Color::Surface,
         });

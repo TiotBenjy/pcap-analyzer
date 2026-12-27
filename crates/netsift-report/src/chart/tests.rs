@@ -768,3 +768,82 @@ fn bar_and_event_charts_cut_a_label_the_same_way() {
     let first = |g: &Geometry| texts(g).into_iter().next().map(|t| (t.0, t.4));
     assert_eq!(first(&bars), first(&events));
 }
+
+/// Proofs at the exact bounds of the period: each ringed mark stays whole inside the track, clear
+/// of the label column by at least [`EVENT_GAP`], and the count of the last group fits right of its
+/// mark inside the box (it goes left only when it must).
+#[test]
+fn proofs_at_the_bounds_stay_clear_of_labels_and_edge() {
+    let from = 1_700_000_000_000_000_000_i64;
+    let to = from + 794 * 1_000_000_000;
+    let rows = vec![
+        EventRow {
+            label: "Credentials sent in clear".to_owned(),
+            tone: Tone::High,
+            times_ns: vec![from],
+        },
+        EventRow {
+            label: "Password hashes that can be cracked".to_owned(),
+            tone: Tone::Medium,
+            times_ns: vec![from, to - 1, to - 1, to, to, to],
+        },
+    ];
+    let chart = Chart::Events {
+        title: String::new(),
+        from_ns: from,
+        to_ns: to,
+        legend: Vec::new(),
+        rows,
+    };
+    for width in [WIDTH, NARROW, 510] {
+        let g = geometry(&chart, Lang::En, width);
+        assert_readable(&g);
+        let labels = texts(&g);
+        // The right end of the label column (labels beside their track, anchored at their end).
+        let column_end = labels
+            .iter()
+            .filter(|t| t.3 == Anchor::End && !t.4.chars().all(|c| c.is_ascii_digit()))
+            .map(|t| t.0)
+            .max();
+        let marks: Vec<(u32, u32)> = g
+            .shapes
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Mark { cx, r, .. } => Some((*cx, *r)),
+                _ => None,
+            })
+            .collect();
+        assert_ne!(marks.len(), 0);
+        for (cx, r) in &marks {
+            if let Some(end) = column_end {
+                assert!(
+                    cx - r >= end + EVENT_GAP,
+                    "{width}: mark at {cx} touches the labels"
+                );
+            }
+            assert!(cx + r <= width, "{width}: mark at {cx} leaves the box");
+        }
+        // The last group's count is written right of its mark, inside the box.
+        let last = marks.iter().map(|m| m.0).max().unwrap_or(0);
+        let count = labels
+            .iter()
+            .find(|t| t.4.chars().all(|c| c.is_ascii_digit()) && t.0 > last)
+            .unwrap_or_else(|| panic!("{width}: count of the last group not right of it"));
+        assert_eq!(count.3, Anchor::Start);
+        assert!(extent(count.0, count.2, count.3, &count.4).1 <= i64::from(width));
+        // The time axis keeps its first and last graduations under the instants they name.
+        let axis: Vec<u32> = g
+            .shapes
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Line { x1, x2, y1, y2, .. } if x1 == x2 && y2 == &(y1 + 4) => Some(*x1),
+                _ => None,
+            })
+            .collect();
+        let first_mark = marks.iter().map(|m| m.0).min().unwrap_or(0);
+        assert!(
+            axis.iter().all(|x| *x >= first_mark && *x <= last + 1),
+            "{axis:?}"
+        );
+    }
+}

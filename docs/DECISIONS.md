@@ -3028,9 +3028,14 @@ acceptée : la remplacer par une nouvelle qui la référence.
   les tableaux de 4 colonnes et plus (identifiants à 11 colonnes, preuves, fichiers sources, annexe) coupaient
   les mots au milieu, et à toute largeur le tableau des identifiants coupait « Password » ou « CONNECT ».
 - Décision :
-  - **nature du secret** lue en SQL par le rapport (`collect::credentials`, `model::SecretKind`) : jeton
-    (`sip-bearer`, `oauth-token`, `mqtt` dont le secret est le nom d'utilisateur, détail `secret_field`), autre
-    secret partagé (`snmp`), sinon mot de passe. L'état d'un secret en clair se lit « Mot de passe en clair »
+  - **nature du secret** lue en SQL par le rapport (`collect::credentials`, `model::SecretKind`), d'après une liste
+    fermée des types émis par les analyseurs (`SECRET_KINDS`) : jeton (`sip-bearer`, `oauth-token`, `mqtt` dont le
+    secret est le nom d'utilisateur, détail `secret_field`), autre secret partagé (`snmp`), mot de passe pour les
+    types listés comme tels, et **inconnu** pour tout autre type, jamais imprimé (« secret, non imprimé ») : un
+    futur type de jeton (SASL OAUTHBEARER, `Authorization: Bearer` HTTP) n'est pas imprimé par défaut, et un test
+    échoue tant que le type émis par les fixtures n'est pas classé. Limite : un jeton qu'un client MQTT passe comme
+    mot de passe (un JWT, courant sur les plateformes IoT) n'est pas reconnu comme tel et reste classé mot de passe,
+    donc imprimé avec l'option. L'état d'un secret en clair se lit « Mot de passe en clair »
     pour un mot de passe seulement, « Secret en clair » sinon ; le total devient « Secrets en clair » et la
     synthèse dit « dont N avec un secret en clair ». Même texte en HTML et en PDF (même document) ;
   - **un jeton n'est jamais lu en base par le rapport**, même avec `show_credentials` (`CASE` dans la requête,

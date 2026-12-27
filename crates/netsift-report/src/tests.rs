@@ -371,6 +371,157 @@ fn access_tokens_are_never_printed() {
     }
 }
 
+/// Every credential showcase of the fixtures (the same as the API test of secrets in logs).
+fn every_credential() -> Scenario {
+    use netsift_fixtures::time::NS_PER_SEC;
+    use netsift_fixtures::{
+        credentials, ftp, http_mix, ibm_mq, mqtt, mqtt_ws, sip, sip_oauth, telnet,
+    };
+    let mut sc = Scenario::new();
+    credentials::credentials_showcase(&mut sc);
+    sc.advance(NS_PER_SEC);
+    http_mix::secret_queries(&mut sc);
+    sc.advance(NS_PER_SEC);
+    http_mix::secret_bodies(&mut sc);
+    sc.advance(NS_PER_SEC);
+    mqtt::mqtt_showcase(&mut sc);
+    sc.advance(NS_PER_SEC);
+    mqtt::token_sessions(
+        &mut sc,
+        mqtt::mqtt_hosts::sensor(),
+        mqtt::mqtt_hosts::broker(),
+        "tk-pass-fixture",
+    );
+    sc.advance(NS_PER_SEC);
+    mqtt_ws::authorizer_ws(
+        &mut sc,
+        mqtt_ws::ws_hosts::device(),
+        mqtt::mqtt_hosts::broker(),
+    );
+    sc.advance(NS_PER_SEC);
+    sip::sip_showcase(&mut sc);
+    sc.advance(NS_PER_SEC);
+    sip::sip_malformed_secrets(&mut sc, &sip::alice_phone(), &sip::pbx_party());
+    sc.advance(NS_PER_SEC);
+    sip_oauth::sip_oauth_showcase(&mut sc);
+    sc.advance(NS_PER_SEC);
+    telnet::telnet_showcase(&mut sc);
+    sc.advance(NS_PER_SEC);
+    ftp::ftp_showcase(&mut sc);
+    sc.advance(NS_PER_SEC);
+    ibm_mq::ibm_mq_showcase(&mut sc);
+    sc
+}
+
+/// Every type of credential the analyzers emit on the fixtures is listed by the report with its
+/// kind of secret, and every listed type is emitted: a new type (a new kind of token) fails here
+/// until it is classified, instead of being printed by default.
+#[test]
+fn every_emitted_credential_kind_is_classified() {
+    use crate::collect::credentials::SECRET_KINDS;
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (catalog, id) = import_scenario(tmp.path(), every_credential());
+    let session = catalog.open_session(&id, OpenMode::ReadOnly).unwrap();
+    let mut stmt = session
+        .conn()
+        .prepare("SELECT DISTINCT kind FROM credentials ORDER BY kind")
+        .unwrap();
+    let emitted: Vec<String> = stmt
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let mut listed: Vec<&str> = SECRET_KINDS.iter().map(|(k, _)| *k).collect();
+    listed.sort_unstable();
+    assert_eq!(emitted, listed, "credential types emitted and classified");
+}
+
+/// The kind of secret of each type, and what `show_credentials` prints: passwords and other
+/// shared secrets, never a token nor a type the report does not know.
+#[test]
+fn secret_kinds_decide_what_is_printed() {
+    use model::SecretKind::{Other, Password, Token, Unknown};
+    let (_t, s) = handmade();
+    s.conn().execute("DELETE FROM credentials", []).unwrap();
+    let expected = [
+        ("ftp", "[]", Password),
+        ("http-basic", "[]", Password),
+        ("http-digest", "[]", Password),
+        ("http-form", "[]", Password),
+        ("ibm-mq", "[]", Password),
+        ("ibm-mq-csp", "[]", Password),
+        ("kerberos", "[]", Password),
+        ("ldap", "[]", Password),
+        ("mail", "[]", Password),
+        ("mqtt", r#"[["version","3.1.1"]]"#, Password),
+        (
+            "mqtt",
+            r#"[["username","token"],["secret_field","username"]]"#,
+            Token,
+        ),
+        (
+            "mqtt",
+            r#"[["username","query"],["secret_field","username_query"]]"#,
+            Token,
+        ),
+        ("ntlm", "[]", Password),
+        ("ntlmv1", "[]", Password),
+        ("ntlmv2", "[]", Password),
+        ("oauth-token", "[]", Token),
+        ("sip-bearer", "[]", Token),
+        ("sip-digest", "[]", Password),
+        ("snmp", "[]", Other),
+        ("telnet", "[]", Password),
+        ("sasl-oauthbearer", "[]", Unknown),
+        ("http-bearer", "[]", Unknown),
+    ];
+    for (i, (kind, details, _)) in expected.iter().enumerate() {
+        s.conn()
+            .execute(
+                "INSERT INTO credentials (fingerprint, protocol, kind, secret_state, username, \
+                 secret, details, first_ts, last_ts) VALUES (?1, 'p', ?2, 'plaintext', ?3, ?4, ?5, \
+                 ?6, ?6)",
+                rusqlite::params![
+                    format!("f{i}"),
+                    kind,
+                    format!("user{i}"),
+                    format!("secret-{i}-value"),
+                    details,
+                    1000 + i64::try_from(i).unwrap()
+                ],
+            )
+            .unwrap();
+    }
+    let options = ReportOptions {
+        show_credentials: true,
+        ..ReportOptions::new(ReportKind::Technical, Lang::En)
+    };
+    let (report, html) = generate(s.conn(), &options);
+    let items = &report.credentials.as_ref().unwrap().items;
+    assert_eq!(items.len(), expected.len());
+    for (i, (kind, _, secret_kind)) in expected.iter().enumerate() {
+        let line = items
+            .iter()
+            .find(|c| c.username.as_deref() == Some(&format!("user{i}")))
+            .unwrap();
+        assert_eq!(line.secret_kind, *secret_kind, "{kind}");
+        let value = format!("secret-{i}-value");
+        assert_eq!(
+            line.secret.as_deref() == Some(value.as_str()),
+            secret_kind.printable(),
+            "{kind}: printed"
+        );
+        assert_eq!(
+            html.contains(&format!(">{value}<")),
+            secret_kind.printable(),
+            "{kind}"
+        );
+    }
+    let s_en = strings_en();
+    assert!(html.contains(s_en.secret_withheld));
+    assert!(html.contains(s_en.secret_unknown_withheld));
+}
+
 /// SMB files, MQTT over WebSocket and TLS, MQTT-SN and IBM MQ (P6.8): their figures and lists, and
 /// the findings of their rules.
 fn messaging_and_files() -> Scenario {

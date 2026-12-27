@@ -295,7 +295,7 @@ fn cleartext_tokens(conn: &Connection, w: Window) -> Result<u64> {
         &format!(
             "SELECT count(*) FROM credentials WHERE secret_state = 'plaintext' AND {} \
              AND first_ts < ?2 AND last_ts >= ?1",
-            crate::collect::credentials::TOKEN_SECRET
+            crate::collect::credentials::token_secret()
         ),
         w,
     )

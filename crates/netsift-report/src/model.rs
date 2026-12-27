@@ -669,15 +669,16 @@ pub struct CredentialLine {
     pub secret_kind: SecretKind,
     /// True when a secret was captured (plain text or recovery line).
     pub has_secret: bool,
-    /// The secret itself, only when the report was asked with `show_credentials`, and never an
-    /// access token ([`SecretKind::Token`]).
+    /// The secret itself, only when the report was asked with `show_credentials`, and only for a
+    /// printable kind ([`SecretKind::printable`]).
     pub secret: Option<String>,
     pub flow: Option<u64>,
     pub first_ns: i64,
     pub seen: u64,
 }
 
-/// What the secret of a credential is ([`crate::collect::credentials`] tells them apart).
+/// What the secret of a credential is ([`crate::collect::credentials`] tells them apart, from a
+/// fixed list of the types the analyzers emit).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SecretKind {
@@ -690,16 +691,34 @@ pub enum SecretKind {
     Token,
     /// Another shared secret (SNMP community string): printed with `show_credentials`.
     Other,
+    /// A type the report does not know (an analyzer newer than its list): never printed, so that
+    /// a new kind of token is not printed by default.
+    Unknown,
 }
 
 impl SecretKind {
     /// Code written by the credentials query.
     pub fn from_code(code: &str) -> Self {
         match code {
+            "password" => Self::Password,
             "token" => Self::Token,
             "other" => Self::Other,
-            _ => Self::Password,
+            _ => Self::Unknown,
         }
+    }
+
+    pub fn as_code(self) -> &'static str {
+        match self {
+            Self::Password => "password",
+            Self::Token => "token",
+            Self::Other => "other",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// Whether `show_credentials` prints a secret of this kind.
+    pub fn printable(self) -> bool {
+        matches!(self, Self::Password | Self::Other)
     }
 }
 

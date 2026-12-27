@@ -159,6 +159,7 @@ pub struct Strings {
     pub unknown: &'static str,
     pub secret_hidden: &'static str,
     pub secret_withheld: &'static str,
+    pub secret_unknown_withheld: &'static str,
     pub secret_none: &'static str,
     pub secrets_in_clear: &'static str,
     pub yes: &'static str,
@@ -308,6 +309,7 @@ pub const EN: Strings = Strings {
     unknown: "Unknown",
     secret_hidden: "hidden",
     secret_withheld: "token, not printed",
+    secret_unknown_withheld: "secret, not printed",
     secret_none: "none",
     secrets_in_clear: "Secrets in clear",
     yes: "yes",
@@ -457,6 +459,7 @@ pub const FR: Strings = Strings {
     unknown: "Inconnu",
     secret_hidden: "masqué",
     secret_withheld: "jeton, non imprimé",
+    secret_unknown_withheld: "secret, non imprimé",
     secret_none: "aucun",
     secrets_in_clear: "Secrets en clair",
     yes: "oui",
@@ -1590,6 +1593,10 @@ mod tests {
         assert_eq!(
             secret_state(Lang::Fr, "recoverable", SecretKind::Password),
             "Empreinte cassable hors ligne"
+        );
+        assert_eq!(
+            secret_state(Lang::Fr, "plaintext", SecretKind::Unknown),
+            "Secret en clair"
         );
         assert_eq!(credential_kind(Lang::Fr, "sip-bearer"), "Jeton Bearer SIP");
     }

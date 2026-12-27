@@ -1422,6 +1422,9 @@ fn credentials(
                     (None, true) if shown && x.secret_kind == SecretKind::Token => {
                         s.secret_withheld.to_owned()
                     }
+                    (None, true) if shown && !x.secret_kind.printable() => {
+                        s.secret_unknown_withheld.to_owned()
+                    }
                     (None, true) => s.secret_hidden.to_owned(),
                     (None, false) => s.secret_none.to_owned(),
                 };

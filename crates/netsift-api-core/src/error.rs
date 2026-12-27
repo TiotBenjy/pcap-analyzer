@@ -54,6 +54,18 @@ pub enum ApiError {
         code: &'static str,
         detail: Option<String>,
     },
+    /// Re-analysis refused (ADR-069): problem type `urn:netsift:problem:reanalyze-<code>`
+    /// (`not-finished`, `busy`, `watching`, `no-chunk`).
+    #[error("re-analysis refused: {code}")]
+    ReanalyzeRefused { code: &'static str },
+    /// Re-analysis refused because chunks of the session are missing or modified (ADR-069):
+    /// problem type `urn:netsift:problem:reanalyze-sources`, with the members `chunks` (the first
+    /// ones) and `total`.
+    #[error("re-analysis refused: {total} source file(s) missing or modified")]
+    ReanalyzeSources {
+        chunks: Vec<crate::contract::ReanalyzeSource>,
+        total: u32,
+    },
     /// Problem of an online feature (ADR-025), without a variant of its own: problem type
     /// `urn:netsift:problem:<kind>`, fixed title. See `OutboundError::into_problem`.
     #[error("{title}")]
@@ -74,6 +86,11 @@ struct Problem<'a> {
     status: u16,
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<String>,
+    /// `reanalyze-sources`: the chunks missing or modified, and their total.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chunks: Option<&'a [crate::contract::ReanalyzeSource]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total: Option<u32>,
 }
 
 impl ApiError {
@@ -155,6 +172,12 @@ impl ApiError {
                 "A capture file of the session changed since the import",
             ),
             Self::AppendRefused { code, .. } => append_parts(code),
+            Self::ReanalyzeRefused { code } => reanalyze_parts(code),
+            Self::ReanalyzeSources { .. } => (
+                StatusCode::CONFLICT,
+                "reanalyze-sources",
+                "Capture files of the session are missing or changed since they were read",
+            ),
             Self::Feature {
                 status,
                 kind,
@@ -201,6 +224,27 @@ fn append_parts(code: &str) -> (StatusCode, &'static str, &'static str) {
     (StatusCode::CONFLICT, kind, title)
 }
 
+/// Status, kind and title of a refused re-analysis, by refusal code.
+fn reanalyze_parts(code: &str) -> (StatusCode, &'static str, &'static str) {
+    let (kind, title) = match code {
+        "not-finished" => (
+            "reanalyze-not-finished",
+            "Only a ready or incomplete session can be re-analyzed",
+        ),
+        "busy" => (
+            "reanalyze-busy",
+            "An import, an append or a re-analysis of this session is running",
+        ),
+        "watching" => (
+            "reanalyze-watching",
+            "A folder is watched for this session; stop the watch first",
+        ),
+        "no-chunk" => ("reanalyze-no-chunk", "The session read no capture file"),
+        _ => ("reanalyze-refused", "The session cannot be re-analyzed"),
+    };
+    (StatusCode::CONFLICT, kind, title)
+}
+
 impl ApiError {
     /// Problem type URI (`urn:netsift:problem:<kind>`) and detail, as sent in the response.
     pub fn problem(&self) -> (String, Option<String>) {
@@ -232,11 +276,17 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, _, title) = self.parts();
         let (kind, detail) = self.problem();
+        let (chunks, total) = match &self {
+            Self::ReanalyzeSources { chunks, total } => (Some(chunks.as_slice()), Some(*total)),
+            _ => (None, None),
+        };
         let body = Problem {
             kind: &kind,
             title,
             status: status.as_u16(),
             detail,
+            chunks,
+            total,
         };
         let mut res = (status, Json(body)).into_response();
         res.headers_mut().insert(

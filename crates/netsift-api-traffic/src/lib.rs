@@ -14,6 +14,8 @@ mod servers;
 
 use std::sync::Arc;
 
+pub use overview::modules_of_tables;
+
 use axum::Router;
 use netsift_api_core::AppState;
 

@@ -89,7 +89,7 @@ const EN: Texts = Texts {
     repair_rebuild: "Rebuild the list",
     repair_quit: "Quit",
     close_title: "Work in progress",
-    close_body: "An import, a folder watch, a PCAP export or a report is running. If you quit now, it stops: an interrupted import keeps its session as incomplete, a folder watch is not restarted at the next launch, and an export or a report is cancelled without leaving a file.",
+    close_body: "An import, a re-analysis, a folder watch, a PCAP export or a report is running. If you quit now, it stops: an interrupted import keeps its session as incomplete, a re-analysis leaves its session unchanged, a folder watch is not restarted at the next launch, and an export or a report is cancelled without leaving a file.",
     close_quit: "Quit",
     close_keep: "Keep running",
 };
@@ -102,7 +102,7 @@ const FR: Texts = Texts {
     repair_rebuild: "Reconstruire la liste",
     repair_quit: "Quitter",
     close_title: "Travail en cours",
-    close_body: "Un import, une surveillance de dossier, un export PCAP ou un rapport est en cours. Si vous quittez maintenant, il s'arrête : un import interrompu laisse sa session incomplète, une surveillance n'est pas relancée au prochain démarrage, et un export ou un rapport est annulé sans laisser de fichier.",
+    close_body: "Un import, une réanalyse, une surveillance de dossier, un export PCAP ou un rapport est en cours. Si vous quittez maintenant, il s'arrête : un import interrompu laisse sa session incomplète, une réanalyse laisse sa session inchangée, une surveillance n'est pas relancée au prochain démarrage, et un export ou un rapport est annulé sans laisser de fichier.",
     close_quit: "Quitter",
     close_keep: "Continuer",
 };

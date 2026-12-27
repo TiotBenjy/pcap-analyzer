@@ -366,3 +366,15 @@ fn module_registry_is_sorted_and_unique() {
         assert!(pair[0].0 < pair[1].0, "{pair:?}");
     }
 }
+
+#[test]
+fn tables_added_after_the_import_name_their_modules() {
+    let (modules, unmapped) =
+        modules_of_tables(["mqttsn_sessions", "ftp_sessions", "mqtt_connections"]);
+    assert_eq!(modules, ["ftp", "mqtt"]);
+    assert!(!unmapped);
+    let (modules, unmapped) = modules_of_tables(["smb_files"]);
+    assert_eq!(modules, Vec::<&str>::new());
+    assert!(unmapped);
+    assert_eq!(modules_of_tables([]), (vec![], false));
+}

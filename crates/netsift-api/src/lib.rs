@@ -14,6 +14,7 @@ mod export_files;
 mod exports;
 mod graph_images;
 mod imports;
+mod reanalyze;
 mod reports;
 mod sessions;
 mod watches;
@@ -68,6 +69,8 @@ pub(crate) struct ServerState {
     pub(crate) reports: reports::Registry,
     /// Folder watches (ADR-041).
     pub(crate) watches: watches::Registry,
+    /// Sessions being re-analyzed (ADR-069); their threads count among the imports.
+    pub(crate) reanalyses: reanalyze::Registry,
     /// Options of every import (name, selection and recursion are set per request).
     pub(crate) ingest_template: IngestOptions,
     /// Figures of the sessions list, kept while their database is unchanged.
@@ -94,6 +97,7 @@ impl ServerState {
             exports: exports::Registry::new(),
             reports: reports::Registry::new(),
             watches: watches::Registry::new(),
+            reanalyses: reanalyze::Registry::default(),
             ingest_template,
             summaries: sessions::SummaryCache::default(),
         }
@@ -226,6 +230,7 @@ pub(crate) fn build(config: ApiConfig, ingest: IngestOptions) -> (Router, Arc<Se
                 .merge(exports::routes())
                 .merge(graph_images::routes())
                 .merge(imports::routes())
+                .merge(reanalyze::routes())
                 .merge(reports::routes())
                 .merge(sessions::routes())
                 .merge(watches::routes())
@@ -284,7 +289,7 @@ impl Server {
 pub struct ServerMonitor(Weak<ServerState>);
 
 impl ServerMonitor {
-    /// Number of imports running now (0 once the server is gone).
+    /// Number of imports running now, re-analyses included (0 once the server is gone).
     pub fn running_imports(&self) -> usize {
         self.0
             .upgrade()

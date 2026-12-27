@@ -289,6 +289,33 @@ const MODULE_EXTRAS: &[(&str, &str, ModuleRows)] = &[
     ("wifi", "wifi_probe_requests", ModuleRows::WifiProbeRequests),
 ];
 
+/// Modules of the overview that a table of `tables` belongs to (its table, or one of its
+/// extras), sorted, and whether a table of `tables` belongs to none: what a session lacks when
+/// `tables` were added after its import (ADR-013, ADR-069).
+pub fn modules_of_tables<'a>(
+    tables: impl IntoIterator<Item = &'a str>,
+) -> (Vec<&'static str>, bool) {
+    let mut modules = std::collections::BTreeSet::new();
+    let mut unmapped = false;
+    for table in tables {
+        let mut found = false;
+        for (module, t) in MODULES {
+            if *t == table {
+                modules.insert(*module);
+                found = true;
+            }
+        }
+        for (module, t, _) in MODULE_EXTRAS {
+            if *t == table {
+                modules.insert(*module);
+                found = true;
+            }
+        }
+        unmapped |= !found;
+    }
+    (modules.into_iter().collect(), unmapped)
+}
+
 /// Count over a time range of a module of [`MODULES`] read from the session; `None` for the
 /// aggregated views, counted in the range database ([`aggregated`], `/modules`). Sorted by id.
 fn ranged_rows(module: &str) -> Option<ModuleRows> {

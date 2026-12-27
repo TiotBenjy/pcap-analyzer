@@ -170,6 +170,13 @@ impl Registry {
             .map(|h| h.snapshot())
     }
 
+    /// True when a watch thread of the session runs (even stopping).
+    pub(crate) fn is_watching(&self, id: &SessionId) -> bool {
+        lock(&self.watches)
+            .get(id.as_str())
+            .is_some_and(|h| h.is_alive())
+    }
+
     /// Number of live watch threads (desktop: confirmation before quitting).
     pub(crate) fn running_count(&self) -> usize {
         *self.active.borrow()
@@ -477,6 +484,7 @@ impl WatchObserver for Observer<'_> {
                 },
                 Err(_) => ImportEvent::Failed {
                     message: FAILED_MESSAGE.to_owned(),
+                    cancelled: None,
                 },
             });
         }
@@ -505,6 +513,12 @@ async fn start(
             return Err(imports::refused(&AppendRefusal::NotAppendable {
                 state: session.state,
             }));
+        }
+        // Its appends would write a database about to be replaced (ADR-069).
+        if s.reanalyses.is_running(&id) {
+            return Err(ApiError::Conflict(
+                "the session is being re-analyzed".to_owned(),
+            ));
         }
         // Shown as the user knows it (without the Windows verbatim prefix), as an import does.
         let folder = netsift_engine::canonical_path(&fs::resolve_input(s, &req.path)?)

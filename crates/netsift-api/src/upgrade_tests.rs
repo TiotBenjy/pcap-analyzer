@@ -268,6 +268,39 @@ impl Env {
         assert!(differ.is_empty(), "{}", differ.join("\n"));
     }
 
+    async fn post(&self, uri: &str) -> (StatusCode, Option<String>, Value) {
+        let req = Request::post(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .body(Body::empty())
+            .unwrap();
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let kind = res
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .map(|v| v.to_str().unwrap().to_owned());
+        let bytes = axum::body::to_bytes(res.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let json = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap()
+        };
+        (status, kind, json)
+    }
+
+    /// Files of the range databases of a session (ADR-030).
+    fn range_files(&self, id: &SessionId) -> Vec<PathBuf> {
+        let dir = self
+            .catalog()
+            .session_dir(id)
+            .join(netsift_api_core::range::RANGES_DIR);
+        std::fs::read_dir(dir)
+            .map(|e| e.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default()
+    }
+
     /// Runs `sql` on the session database, as another build would have left it.
     fn tamper(&self, id: &SessionId, sql: &str) {
         let session = Session::open(self.catalog().session_dir(id), OpenMode::ReadWrite).unwrap();
@@ -1361,4 +1394,127 @@ fn every_read_reason_is_a_code_of_the_contract() {
         want.sort_unstable();
         assert_eq!(got_names, want, "{}", reason.code());
     }
+}
+
+#[tokio::test]
+async fn an_older_session_lists_what_it_lacks_until_it_is_reanalyzed() {
+    // P7.13, ADR-069: a session analyzed by 0.4.0 before connections existed.
+    let env = Env::new(false);
+    let id = env.import();
+    let uri = format!("/api/v1/sessions/{id}");
+    let (status, _, fresh) = env.get(&uri).await;
+    assert_eq!(status, StatusCode::OK, "{fresh}");
+    assert!(fresh.get("outdated").is_none(), "{fresh}");
+    let (_, _, before) = env.get(&format!("{uri}/summary")).await;
+    let ranged = format!(
+        "{uri}/connections/stats?from_us={}&to_us={}",
+        fresh["first_ts_us"].as_i64().unwrap() + 1,
+        fresh["last_ts_us"].as_i64().unwrap() - 1
+    );
+    let (status, _, json) = env.get(&ranged).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_ne!(env.range_files(&id), Vec::<PathBuf>::new());
+    env.tamper(
+        &id,
+        &format!("{BEFORE_0400} UPDATE meta SET value = '0.4.0' WHERE key = 'engine.version';"),
+    );
+
+    let (status, _, summary) = env.get(&uri).await;
+    assert_eq!(status, StatusCode::OK, "{summary}");
+    assert_eq!(
+        summary["outdated"],
+        serde_json::json!({
+            "version": "0.4.0",
+            "modules": ["connections", "openPorts"],
+            "features": [],
+        }),
+        "{summary}"
+    );
+    assert_eq!(summary["name"], "dns");
+
+    let (status, _, json) = env.post(&format!("{uri}/reanalyze")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{json}");
+    assert_eq!(json["session_id"], id.to_string());
+    let events = env.text(&format!("{uri}/events")).await;
+    assert!(events.contains("event: done"), "{events}");
+
+    let (status, _, summary) = env.get(&uri).await;
+    assert_eq!(status, StatusCode::OK, "{summary}");
+    assert!(summary.get("outdated").is_none(), "{summary}");
+    assert!(summary.get("reanalyzing").is_none(), "{summary}");
+    assert_eq!(summary["id"], id.to_string());
+    assert_eq!(summary["name"], "dns");
+    assert_eq!(summary["state"], "ready");
+    assert_eq!(env.catalog().list().unwrap().len(), 1);
+    let (_, _, after) = env.get(&format!("{uri}/summary")).await;
+    assert_eq!(module_ids(&after), module_ids(&before));
+    for field in [
+        "packets",
+        "bytes",
+        "flow_count",
+        "host_count",
+        "chunk_count",
+    ] {
+        assert_eq!(after[field], before[field], "{field}");
+    }
+    // The range databases of the previous database are gone; the views answer analyzed.
+    assert_eq!(env.range_files(&id), Vec::<PathBuf>::new());
+    let (status, _, json) = env.get(&ranged).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["analyzed"], true, "{json}");
+}
+
+#[tokio::test]
+async fn a_reanalysis_is_refused_when_its_sources_changed_or_in_read_only() {
+    let env = Env::new(false);
+    let id = env.import();
+    let uri = format!("/api/v1/sessions/{id}/reanalyze");
+    std::fs::remove_file(env.captures.join("dns.pcap")).unwrap();
+    let (status, kind, json) = env.post(&uri).await;
+    assert_problem(
+        status,
+        kind.as_deref(),
+        &json,
+        (StatusCode::CONFLICT, "reanalyze-sources"),
+    );
+    assert_eq!(
+        json["chunks"],
+        serde_json::json!([{ "chunk": 0, "name": "dns.pcap", "problem": "missing" }])
+    );
+    assert_eq!(json["total"], 1);
+    // Nothing started, nothing changed.
+    let (status, _, summary) = env.get(&format!("/api/v1/sessions/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(summary["state"], "ready");
+    assert!(summary.get("reanalyzing").is_none());
+
+    let catalog = env.catalog();
+    catalog.set_state(&id, StoreState::Importing, None).unwrap();
+    let (status, kind, json) = env.post(&uri).await;
+    assert_problem(
+        status,
+        kind.as_deref(),
+        &json,
+        (StatusCode::CONFLICT, "reanalyze-not-finished"),
+    );
+    catalog.set_state(&id, StoreState::Ready, None).unwrap();
+
+    let (status, kind, json) = env
+        .post("/api/v1/sessions/01JC0000000000000000000000/reanalyze")
+        .await;
+    assert_problem(
+        status,
+        kind.as_deref(),
+        &json,
+        (StatusCode::NOT_FOUND, "not-found"),
+    );
+
+    let read_only = Env::new(true);
+    let (status, kind, json) = read_only.post(&uri).await;
+    assert_problem(
+        status,
+        kind.as_deref(),
+        &json,
+        (StatusCode::FORBIDDEN, "read-only"),
+    );
 }

@@ -7,4 +7,8 @@ import type { SessionState } from "./SessionState";
  * Events of `GET /sessions/{id}/events`. The SSE event name is the `type` tag.
  * A client connecting after the end immediately receives the final `done` or `failed`.
  */
-export type ImportEvent = { "type": "progress" } & ImportProgress | { "type": "warning" } & AnomalyInfo | { "type": "done", state: SessionState, packets: number, flows: number, anomalies: number, duration_s: number, } | { "type": "failed", message: string, };
+export type ImportEvent = { "type": "progress" } & ImportProgress | { "type": "warning" } & AnomalyInfo | { "type": "done", state: SessionState, packets: number, flows: number, anomalies: number, duration_s: number, } | { "type": "failed", message: string, 
+/**
+ * `true` for a re-analysis cancelled (ADR-069): the session is unchanged.
+ */
+cancelled?: boolean, };

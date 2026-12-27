@@ -303,3 +303,28 @@ fn an_append_waits_for_the_write_lock_then_is_refused() {
     assert_eq!(after.state, SessionState::Ready);
     assert_eq!(after.sources, vec![first]);
 }
+
+#[test]
+fn a_touched_entry_refuses_the_appends_that_expected_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open(tmp.path()).unwrap();
+    let s = catalog
+        .create("s", &[PathBuf::from("/captures/a")], 10)
+        .unwrap();
+    catalog.set_state(&s.id, SessionState::Ready, None).unwrap();
+    let before = catalog.get(&s.id).unwrap().unwrap();
+    catalog.touch(&s.id).unwrap();
+    let after = catalog.get(&s.id).unwrap().unwrap();
+    assert!(after.updated_ns > before.updated_ns);
+    assert_eq!(after.state, before.state);
+    assert_eq!(after.sources, before.sources);
+    assert!(
+        !catalog
+            .begin_append(&before, &PathBuf::from("/captures/b"))
+            .unwrap()
+    );
+    assert!(matches!(
+        catalog.touch(&SessionId::generate()),
+        Err(StoreError::SessionNotFound(_))
+    ));
+}

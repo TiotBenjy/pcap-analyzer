@@ -21,7 +21,6 @@
 //! The objects already extracted (`blobs/`, `thumbs/`, addressed by their SHA-256) are reused by
 //! the new database and never removed: an object only the old database referenced stays on disk.
 
-use std::cell::RefCell;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -514,13 +513,12 @@ fn substitute(
     entry_unchanged()?;
     // Under the swap, once nothing of this process can open the session and no other connection
     // has it open: the write lock of the catalog is taken (another process starting an append
-    // waits, then sees the new entry and stops, `Catalog::begin_append`) and kept until the new
-    // state is recorded; the catalog entry and the end of the old database are compared with
-    // those the plan read. The database is what counts: an append of another process may have
-    // ended without its sizes recorded yet. Taken again at each cycle (a refused rename).
-    let lock: RefCell<Option<CatalogLock<'_>>> = RefCell::new(None);
-    let mut verify = || -> Result<(), String> {
-        lock.replace(None);
+    // waits, then sees the new entry and stops, `Catalog::begin_append`) for this cycle only;
+    // the catalog entry and the end of the old database are compared with those the plan read.
+    // The database is what counts: an append of another process may have ended without its sizes
+    // recorded yet. A refused rename releases the lock until the next cycle (other sessions write
+    // the catalog meanwhile).
+    let mut verify = || -> Result<CatalogLock<'_>, String> {
         let held = catalog
             .write_lock()
             .map_err(|e| format!("cannot lock the catalog: {e}"))?;
@@ -529,24 +527,26 @@ fn substitute(
         if end != plan.end {
             return Err("the session database changed during the re-analysis".to_owned());
         }
-        lock.replace(Some(held));
-        Ok(())
+        Ok(held)
     };
-    // Openings still waiting: the range databases of the previous database (ADR-030, never read
-    // again: their fingerprint carries the run id) are removed, the new state recorded and the
-    // catalog released. A failure to record the state (the catalog keeps the previous one, `ready`
-    // or `incomplete`) is not a failure of the re-analysis: the database is replaced.
+    // Right after the rename, openings still waiting: the new state is recorded and the catalog
+    // released at once, then the range databases of the previous database (ADR-030, never read
+    // again: their fingerprint carries the run id) are removed. A failure to record the state (the
+    // catalog keeps the previous one, `ready` or `incomplete`, with a new `updated_ns` if it can)
+    // is not a failure of the re-analysis: the database is replaced.
     let ranges = dir.join(crate::append::RANGES_DIR);
-    let mut swapped = || {
-        let _ = std::fs::remove_dir_all(&ranges);
+    let mut swapped = |held: CatalogLock<'_>| {
         if let Err(e) = set_final_state(catalog, session, state, None) {
             tracing::warn!(session = %session, "cannot record the state of a re-analyzed session: {e}");
+            // The entry read by an append of another process must still look outdated.
+            if let Err(e) = catalog.touch(session) {
+                tracing::warn!(session = %session, "cannot mark the catalog entry: {e}");
+            }
         }
-        if let Some(held) = lock.take()
-            && let Err(e) = held.commit()
-        {
+        if let Err(e) = held.commit() {
             tracing::warn!(session = %session, "cannot commit the catalog: {e}");
         }
+        let _ = std::fs::remove_dir_all(&ranges);
     };
     let swap = replace_database(
         dir,
@@ -558,8 +558,6 @@ fn substitute(
             swapped: &mut swapped,
         },
     );
-    // Rolled back if the swap stopped after a verification.
-    lock.replace(None);
     swap.map_err(|e| format!("cannot replace the session database: {e}"))
 }
 

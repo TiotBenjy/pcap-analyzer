@@ -288,6 +288,16 @@ impl Catalog {
         )
     }
 
+    /// Only changes `updated_ns` (later than the previous one): an entry read before is no longer
+    /// current, so a [`Catalog::begin_append`] that expects it is refused.
+    pub fn touch(&self, id: &SessionId) -> Result<()> {
+        self.update(
+            id,
+            "UPDATE sessions SET updated_ns = max(updated_ns + 1, ?2) WHERE id = ?1",
+            params![id.as_str(), now_ns()],
+        )
+    }
+
     /// Records the sizes of a session (sources, and the session directory on disk).
     pub fn set_sizes(&self, id: &SessionId, source_bytes: u64, session_bytes: u64) -> Result<()> {
         self.update(

@@ -202,8 +202,8 @@ fn an_older_session_lists_what_it_lacks() {
 
 /// [`replace_database`] with `limit` and `cancelled`, verifying nothing.
 fn swap(dir: &Path, temp: &str, limit: Duration, cancelled: bool) -> Result<()> {
-    let mut swapped = || {};
-    replace_database::<StoreError>(
+    let mut swapped = |()| {};
+    replace_database::<StoreError, ()>(
         dir,
         temp,
         Swap {
@@ -243,14 +243,14 @@ fn the_swap_replaces_the_database_under_its_name() {
     // A journal SQLite would have left next to the old database: never read with the new one.
     std::fs::write(dir.join(format!("{SESSION_DB}-journal")), b"").unwrap();
     let mut swapped = false;
-    replace_database::<String>(
+    replace_database::<String, ()>(
         dir,
         &temp,
         Swap {
             limit: Duration::from_secs(5),
             cancelled: &|| false,
             verify: &mut || Ok(()),
-            swapped: &mut || swapped = true,
+            swapped: &mut |()| swapped = true,
         },
     )
     .unwrap();
@@ -319,7 +319,7 @@ fn a_refused_verification_leaves_the_session_in_wal_mode() {
                 verified += 1;
                 Err("changed")
             },
-            swapped: &mut || swapped = true,
+            swapped: &mut |()| swapped = true,
         },
     )
     .unwrap_err();
@@ -342,7 +342,7 @@ fn a_failed_rename_leaves_the_session_in_wal_mode() {
     imported(dir, &temp, "new");
     // The temporary database disappears once checked: every rename fails until the limit.
     let held = dir.join("held.db");
-    let err = replace_database::<String>(
+    let err = replace_database::<String, ()>(
         dir,
         &temp,
         Swap {
@@ -352,7 +352,7 @@ fn a_failed_rename_leaves_the_session_in_wal_mode() {
                 let _ = std::fs::rename(dir.join(&temp), &held);
                 Ok(())
             },
-            swapped: &mut || {},
+            swapped: &mut |()| {},
         },
     )
     .unwrap_err();
@@ -405,7 +405,7 @@ fn a_refused_rename_starts_the_whole_cycle_again() {
                 std::fs::rename(dir.join(&temp), &held).unwrap();
                 Ok(())
             },
-            swapped: &mut || {},
+            swapped: &mut |()| {},
         },
     )
     .unwrap_err();
@@ -443,4 +443,70 @@ fn openings_wait_for_the_swap() {
     assert!(SwapGate::try_new(&db).is_none());
     drop(opening);
     assert!(SwapGate::try_new(&db).is_some());
+}
+
+/// The guard of a cycle (the write lock of the catalog) is released when its rename is refused:
+/// while the swap tries again (a reader of another process keeps the old file), the other
+/// sessions still write the catalog.
+#[test]
+fn the_catalog_is_written_while_a_refused_rename_is_tried_again() {
+    use crate::catalog::{Catalog, SessionState};
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    imported(dir, SESSION_DB, "old");
+    let temp = temp_db_name(12);
+    imported(dir, &temp, "new");
+    let held = dir.join("held.db");
+    let data = tempfile::tempdir().unwrap();
+    let catalog = Catalog::open(data.path()).unwrap();
+    let other = Catalog::open(data.path()).unwrap();
+    let session = other.create("other", &[], 0).unwrap();
+
+    let refused = std::sync::atomic::AtomicBool::new(false);
+    let written = std::thread::scope(|scope| {
+        let (refused, held, temp) = (&refused, &held, &temp);
+        let writer = scope.spawn(move || {
+            while !refused.load(std::sync::atomic::Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // A reader of another process keeps the old file meanwhile.
+            let reader = Connection::open(dir.join(SESSION_DB)).unwrap();
+            let started = Instant::now();
+            other
+                .set_state(&session.id, SessionState::Ready, None)
+                .unwrap();
+            let waited = started.elapsed();
+            std::thread::sleep(Duration::from_millis(1_500));
+            drop(reader);
+            std::fs::rename(held, dir.join(temp)).unwrap();
+            waited
+        });
+        let mut swapped = false;
+        replace_database::<String, _>(
+            dir,
+            temp,
+            Swap {
+                limit: Duration::from_secs(10),
+                cancelled: &|| false,
+                verify: &mut || {
+                    let lock = catalog.write_lock().map_err(|e| e.to_string())?;
+                    if !refused.load(std::sync::atomic::Ordering::SeqCst) {
+                        // The first rename is refused (the file held elsewhere).
+                        std::fs::rename(dir.join(temp), held).unwrap();
+                        refused.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    Ok(lock)
+                },
+                swapped: &mut |lock| {
+                    lock.commit().unwrap();
+                    swapped = true;
+                },
+            },
+        )
+        .unwrap();
+        assert!(swapped);
+        writer.join().unwrap()
+    });
+    assert!(written < Duration::from_secs(1), "{written:?}");
+    assert_eq!(marker(dir).as_deref(), Some("new"));
 }

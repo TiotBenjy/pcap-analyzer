@@ -397,18 +397,21 @@ fn sync_file(path: &Path) {
 }
 
 /// How [`replace_database`] runs.
-pub struct Swap<'a, E> {
+pub struct Swap<'a, E, G = ()> {
     /// How long it tries to obtain `session.db` alone.
     pub limit: Duration,
     /// Asked between two attempts: true stops the swap with [`StoreError::Cancelled`].
     pub cancelled: &'a dyn Fn() -> bool,
-    /// Called once no connection has `session.db` open and none can open it, just before the
-    /// rename: an error stops the swap ([`SwapError::Refused`]), the session unchanged. Checks
-    /// what another process may have changed meanwhile (the catalog entry of the session).
-    pub verify: &'a mut dyn FnMut() -> std::result::Result<(), E>,
-    /// Called after the rename, openings still waiting: removes what was derived from the
-    /// previous database (its range databases).
-    pub swapped: &'a mut dyn FnMut(),
+    /// Called at each cycle once no connection has `session.db` open and none can open it, just
+    /// before the rename: an error stops the swap ([`SwapError::Refused`]), the session unchanged.
+    /// Checks what another process may have changed meanwhile, and may return a guard (the write
+    /// lock of the catalog) held for this cycle only: dropped when the rename is refused or the
+    /// swap stops, given to [`Swap::swapped`] after a rename.
+    pub verify: &'a mut dyn FnMut() -> std::result::Result<G, E>,
+    /// Called right after the rename with the guard of its cycle, openings still waiting: records
+    /// the new state, releases the guard, removes what was derived from the previous database
+    /// (its range databases).
+    pub swapped: &'a mut dyn FnMut(G),
 }
 
 /// Why [`replace_database`] stopped, `session.db` unchanged.
@@ -448,20 +451,20 @@ impl<E: std::fmt::Display> std::fmt::Display for SwapError<E> {
 ///      cannot start an append until the end), then the files SQLite may have left next to
 ///      `session.db` (`-wal`, `-shm`, `-journal`) are removed;
 ///    - `temp_name` is renamed over `session.db` (atomic). A rename refused (a reader of another
-///      process holding the old file under Windows) puts `session.db` back in WAL mode and starts
-///      the whole cycle again: another process may have written it meanwhile, which only a new
-///      verification sees.
-/// 3. The new `session.db` is switched back to WAL mode, then [`Swap::swapped`] runs; the
-///    openings resume.
+///      process holding the old file under Windows) releases the guard of the cycle, puts
+///      `session.db` back in WAL mode and starts the whole cycle again: another process may have
+///      written it meanwhile, which only a new verification sees.
+/// 3. [`Swap::swapped`] runs with the guard of the cycle, then the new `session.db` is switched
+///    back to WAL mode; the openings resume.
 ///
 /// Until the rename, `session.db` is intact: a failure after it left WAL mode switches it back
 /// (best effort; leaving WAL mode changes nothing to its data). A crash leaves at worst the
 /// temporary database, removed at the next start. On an error the caller removes it
 /// ([`remove_temp`]).
-pub fn replace_database<E>(
+pub fn replace_database<E, G>(
     dir: &Path,
     temp_name: &str,
-    swap: Swap<'_, E>,
+    swap: Swap<'_, E, G>,
 ) -> std::result::Result<(), SwapError<E>> {
     let Swap {
         limit,
@@ -492,7 +495,8 @@ pub fn replace_database<E>(
                     db: &db,
                     armed: true,
                 };
-                verify().map_err(SwapError::Refused)?;
+                // Held for this cycle only (a refused rename releases it before the next attempt).
+                let guard = verify().map_err(SwapError::Refused)?;
                 // Out of WAL mode, `session.db` needs neither its log nor its shared memory, and
                 // a journal left by an interrupted transaction belongs to it: none must be read
                 // with the new database.
@@ -508,6 +512,7 @@ pub fn replace_database<E>(
                     Ok(()) => {
                         back.armed = false;
                         sync_file(dir);
+                        swapped(guard);
                         // Back to the mode of every session (best effort: a read-only connection
                         // reads either).
                         let wal = open_rw(&db).and_then(|conn| {
@@ -520,7 +525,6 @@ pub fn replace_database<E>(
                             );
                         }
                         crate::session::forget_failed_steps(&db);
-                        swapped();
                         drop(gate);
                         return Ok(());
                     }
@@ -529,6 +533,7 @@ pub fn replace_database<E>(
                     }
                     Err(e) => {
                         tracing::debug!("cannot rename a re-analyzed database yet: {e}");
+                        drop(guard);
                     }
                 }
             }

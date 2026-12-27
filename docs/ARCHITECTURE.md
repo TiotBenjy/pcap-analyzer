@@ -245,7 +245,7 @@ nouvelle base substituée à l'ancienne sous le même identifiant et le même no
   `-not-finished`, `-no-chunk`, `-chunk-ids`), sinon job du registre des imports (progression et fin sur le flux SSE de la
   session, annulation par `/cancel`, la session reste consultable) ; tous les chunks notés relus dans
   `reanalyze-<pid>.db`, puis base substituée quand plus aucune connexion n'est ouverte (essais courts : sortie du mode
-  WAL, verrou d'écriture du catalogue, entrée du catalogue et fin de l'ancienne base comparées de nouveau, renommage,
+  WAL, verrou d'écriture du catalogue le temps du cycle, entrée du catalogue et fin de l'ancienne base comparées de nouveau, renommage,
   tout le cycle repris si le renommage échoue), `ranges/` supprimé ; ajout, surveillance, suppression, rapport, Save
   PCAP et image du graphe refusés pendant ce temps.
 - Save PCAP : `POST /sessions/{id}/exports/pcap` -> job (202), polling `GET /exports/{job}`,

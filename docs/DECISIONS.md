@@ -3070,13 +3070,15 @@ acceptée : la remplacer par une nouvelle qui la référence.
     essais les ouvertures reprennent, si bien que la liste des sessions et les autres requêtes ne sont jamais
     bloquées plus d'un essai. Hors WAL, aucun `-wal` ancien ne peut s'appliquer à la nouvelle base. Ouvertures
     toujours suspendues : verrou d'écriture du catalogue pris (`Catalog::write_lock`, `BEGIN IMMEDIATE`, gardé
-    jusqu'au nouvel état : le `begin_append` d'un autre processus attend, puis voit l'entrée changée et refuse),
+    le temps d'un cycle : le `begin_append` d'un autre processus attend, puis voit l'entrée changée et refuse),
     entrée du catalogue (état, sources, octets) **et fin de l'ancienne base** (`SessionEnd` : nombre et dernier
     identifiant de chunks, `import.appends`, `import.next_frame`, ajout en cours ; lue par une connexion à part,
     fermée avant le renommage) comparées à celles du plan, car un ajout d'un autre processus peut avoir fini sans
     avoir encore noté ses tailles ; suppression des `-wal`, `-shm` et `-journal` de l'ancienne base, renommage
-    atomique sur `session.db`, retour en WAL, suppression de `ranges/`, nouvel état noté, verrou libéré. Un
-    renommage refusé (lecteur d'un autre processus sous Windows) remet l'ancienne base en WAL et reprend **tout**
+    atomique sur `session.db`, nouvel état noté (à défaut, `updated_ns` avancé, `Catalog::touch`), verrou libéré,
+    retour en WAL, suppression de `ranges/`. Un renommage refusé (lecteur d'un autre processus sous Windows) libère
+    le verrou du catalogue (les autres sessions y écrivent pendant les essais suivants), remet l'ancienne base en
+    WAL et reprend **tout**
     le cycle (sortie du WAL, comparaisons, renommage), jamais le renommage seul : un autre processus a pu écrire
     entre-temps. Un échec après la sortie du mode WAL (comparaison, renommage, annulation) remet l'ancienne base en
     WAL. L'entrée du catalogue est aussi comparée avant les essais, pour ne pas attendre si un ajout a déjà

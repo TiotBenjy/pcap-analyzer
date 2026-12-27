@@ -3019,6 +3019,76 @@ acceptée : la remplacer par une nouvelle qui la référence.
   k-voies disparaît (le chunk est déjà celui de l'anomalie). L'image n'existe qu'à partir de 768 px avec WebGL
   (la liste des paires la remplace sinon) ; un serveur `--read-only` ne la propose pas.
 
+## ADR-069 — Réanalyse d'une session analysée par une version antérieure
+
+- Contexte : P7.13. Une session créée par une version antérieure ne reçoit à l'ouverture que les migrations
+  manquantes (ADR-013) : les modules ajoutés depuis restent « non analysés », les colonnes ajoutées vides, et le
+  seul recours était un nouvel import, qui crée une autre session (constaté en passant de 0.4.0 à 0.5.0).
+- Décision :
+  - **savoir ce qui manque** (`netsift_store::reanalysis::status`) : l'import note dans `meta` le moment de son
+    schéma (`import.schema_ns`, plus grand `applied_ns` à l'ouverture d'import), sa version de schéma, une
+    **génération des analyseurs** (`import.analysis_generation`, constante `ANALYSIS_GENERATION`) et un
+    identifiant de passe (`import.run_id`) ; la version de l'application est celle déjà notée
+    (`engine.version`). Manquent : les tables ajoutées après l'import (`tables_added_after_import`, ADR-013), les
+    analyses des **migrations appliquées après l'import qui portent une note `-- reanalyze: <code>`** dans leur
+    SQL, et `analyzers` si la génération notée est inférieure à l'actuelle. Pour une session antérieure à ces clés,
+    le moment de l'import est déduit : première migration appliquée plus une minute (toutes le sont ensemble à la
+    création) ; sans génération notée, la génération 1 ;
+  - les migrations qui ajoutent une analyse à un module existant reçoivent une note de commentaire (`1901` IBM MQ
+    sur TLS, `2300` fichiers SMB, `3100` STARTTLS, `3200` masquage des secrets, `3900` sessions TLS, `3901`
+    serveurs DHCPv6 et NTP). Modifier un fichier de migration déjà fusionné est ici sans effet : une ligne de
+    commentaire, que SQLite ignore, et `schema_migrations` ne garde ni le texte ni son empreinte. Une prochaine
+    migration de ce type porte sa note dès sa création ; un changement d'analyseur sans migration incrémente
+    `ANALYSIS_GENERATION` ;
+  - **API** : `SessionSummary.outdated { version, modules, features }`, absent pour une session à jour, en cours
+    d'import, en échec ou illisible ; `modules` donne les modules de la vue d'ensemble des tables jamais analysées
+    (`netsift_api_traffic::modules_of_tables`), `other` une table qu'aucun module ne montre ; calculé avec les
+    chiffres de la liste et gardé dans le même cache (empreinte de la base) ; `SessionSummary.reanalyzing` pendant
+    une réanalyse ;
+  - **`POST /sessions/{id}/reanalyze`** : refus 409 avant tout (`reanalyze-not-finished`, `-busy` pendant un
+    import, un ajout ou une autre réanalyse, `-watching` pendant une surveillance de dossier, `-no-chunk`,
+    `-sources` avec les noms de fichiers des chunks absents ou modifiés : taille, date de modification, 64
+    premiers Kio, comme Save PCAP), 403 en `--read-only` ; sinon un job du registre des imports : progression et
+    fin sur le flux SSE de la session, annulation par `/cancel`, compté par `running_imports` (dialogue de
+    fermeture du desktop), annulé à l'arrêt et attendu `STOP_LIMIT` ; un ajout, une surveillance et une
+    suppression de la session sont refusés pendant ce temps. Une réanalyse annulée ou en échec finit par
+    `failed` (`cancelled` pour une annulation), la session inchangée ;
+  - **une passe d'import** (`netsift_engine::reanalyze`) sur **tous les chunks notés par la session** (import puis
+    ajouts, dans l'ordre de leurs identifiants, doublons et fichiers ignorés gardés comme tels), avec les options
+    notées (sélection, récursivité) et les analyseurs de cette version, dans `sessions/<id>/reanalyze-<pid>.db`.
+    Les numéros de séquence de chunks ajoutés depuis un autre jeu (autre dossier ou nommage) sont retirés des
+    contrôles de continuité, comme l'ajout les comparait, puis réécrits dans leurs lignes. La session reste
+    consultable et garde son état pendant la passe ;
+  - **substitution** (`replace_database`) : la base temporaire quitte le mode WAL (un seul fichier) ; les
+    ouvertures de la session dans ce processus attendent (30 s au plus) ; `session.db` quitte à son tour le mode
+    WAL, ce que SQLite ne fait que sans autre connexion ouverte (nouvel essai jusqu'à 30 s, sinon échec, session
+    inchangée), si bien qu'aucun `-wal` ancien ne peut s'appliquer à la nouvelle base ; puis renommage atomique
+    sur `session.db`, retour en WAL. Avant : chunks vérifiés de nouveau (un fichier modifié pendant la lecture fait
+    échouer la passe) et entrée du catalogue comparée à celle lue au départ (ajout par un autre processus).
+    Après : `ranges/` supprimé, l'identifiant de passe entre dans l'empreinte des bases de plages (ADR-030) pour
+    qu'une base de plage de l'ancienne base ne soit jamais relue, cache des résumés oublié, état et tailles du
+    catalogue mis à jour, miniatures générées ;
+  - **annulation** : le writer est abandonné (interruption SQLite, étapes de fin d'import sautées), la base
+    temporaire supprimée ; un arrêt brutal la laisse au pire, supprimée au démarrage suivant d'un serveur non
+    `--read-only` selon les règles d'ADR-047 (noms exacts `reanalyze-<pid>.db` et compagnons `-wal`, `-shm`,
+    `-journal`, fichiers réguliers, jamais ceux du processus, inchangés depuis 5 minutes) ;
+  - **objets** : `blobs/` et `thumbs/` sont adressés par SHA-256 et réutilisés tels quels ; rien n'y est supprimé ;
+  - **UI** : bandeau des vues d'une session (version, ce qui manque, « Réanalyser » avec confirmation), masquable
+    par session jusqu'à ce que la liste de ce qui manque change (préférence locale bornée), marque dans la liste
+    des sessions, dialogue de progression de l'import avec ses textes, refus listant les fichiers.
+- Options écartées :
+  - **réanalyse automatique à l'ouverture** : une session pèse jusqu'à plusieurs Go de captures et des minutes de
+    lecture ; les sources peuvent avoir été déplacées ; l'utilisateur doit choisir le moment. Le bandeau la propose ;
+  - **réanalyser seulement les modules manquants** : les analyseurs partagent flux, réassemblage et tables
+    communes (hôtes, flux, identifiants) ; une passe partielle donnerait une session qu'aucun import ne produit ;
+  - **nouvelle session puis suppression de l'ancienne** : change l'identifiant (liens, rapports, préférences) ;
+  - **réécrire `session.db` sur place** : l'ancienne base ne serait plus intacte en cas d'échec ;
+  - **supprimer les objets orphelins** : un objet n'est référencé que par la base ; un rapport ou un export en
+    cours de l'ancienne base peut encore le lire. À reprendre par un nettoyage explicite, plus tard.
+- Conséquences : une migration qui enrichit un module existant porte une note `-- reanalyze:` et son libellé
+  (`views.reanalyze.features.<code>` en et fr) ; un code inconnu de l'UI s'affiche « autres analyses ». Les sessions
+  créées avant P7.13 sans module manquant ni migration notée après leur import ne sont pas signalées.
+
 ## ADR-070 — Rapports : jetons d'accès jamais imprimés, nommés dans le constat, tableaux larges en cartes
 
 - Contexte : retouches des rapports avant la 1.0.0, après P7.10 (graphiques, ADR-066) et P7.11 (jetons Bearer SIP,

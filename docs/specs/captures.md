@@ -39,6 +39,18 @@ suivre l'import et vérifier la continuité des chunks.
   surveillance. L'état est dans `SessionSummary.watch` (`active`, dernier passage, ajouts, chunks ajoutés,
   fichiers en attente, fichier en cours d'écriture, `finishing`, erreur `{ code, file }`) ; les ajouts publient leur
   progression sur le flux SSE de la session. Refusé par un serveur `--read-only`.
+- `SessionSummary.outdated { version, modules, features }` : session terminée analysée par une version antérieure
+  à qui manquent des analyses (modules jamais analysés, analyses ajoutées à des modules existants, génération des
+  analyseurs ; ADR-069), absent pour une session à jour ; `SessionSummary.reanalyzing` pendant sa réanalyse.
+- `POST /api/v1/sessions/{id}/reanalyze` -> `{ session_id }` (202) : relit tous les chunks notés par une session
+  `ready` ou `incomplete` (import et ajouts) avec cette version dans une nouvelle base, substituée à l'ancienne sous
+  le même identifiant et le même nom à la fin (ADR-069) ; progression par le même flux SSE, annulation par
+  `POST /api/v1/sessions/{id}/cancel` ; une réanalyse annulée ou en échec finit par `failed` (`cancelled` pour une
+  annulation) et laisse la session inchangée. La session reste consultable et garde son état pendant la réanalyse.
+  Refus en 409 avant tout : `urn:netsift:problem:reanalyze-sources` (membres `chunks` : `{ chunk, name, problem }`
+  avec `problem` = `missing` ou `modified`, 100 au plus, et `total`), `-busy` (import, ajout ou réanalyse en
+  cours), `-watching` (surveillance active), `-not-finished`, `-no-chunk` ; 403 en `--read-only`. Pendant une
+  réanalyse, ajout, surveillance et suppression de la session sont refusés.
 - `DELETE /api/v1/sessions/{id}` (supprime la base et les blobs, jamais les captures sources ; arrête la
   surveillance de la session).
 - `GET /api/v1/sessions/{id}/chunks`, `GET /api/v1/sessions/{id}/anomalies`.
@@ -77,7 +89,18 @@ suivre l'import et vérifier la continuité des chunks.
    arrête, ADR-054) et « Arrêter » (ou « Effacer » une fois arrêtée ou terminée). Une icône discrète précède le nom de la session
    surveillée dans le tableau et les cartes. La liste est rafraîchie toutes les 3 s tant qu'une surveillance
    est active.
-5. Détail de session (onglet « Sources » accessible depuis l'Overview) : frise de couverture des chunks
+5. Réanalyse (ADR-069) : une icône discrète suit le nom d'une session analysée par une version antérieure dans le
+   tableau et les cartes (« Analysée par une version antérieure : certaines analyses manquent »), une autre celui
+   d'une session en cours de réanalyse. Les vues d'une telle session affichent au-dessus de leur en-tête le bandeau
+   « Analysée par NetSift X.Y.Z : certaines analyses manquent », la liste de ce qui manque (noms des vues, puis
+   analyses : « STARTTLS », « sessions TLS »...) et « Réanalyser » (désactivé en lecture seule et pendant une
+   surveillance) ; il se masque par session (la marque de la liste reste) jusqu'à ce que la liste de ce qui manque
+   change. « Réanalyser » demande confirmation (durée comparable à l'import, session consultable, remplacée à la
+   fin, inchangée sur annulation ou échec), puis ouvre la progression de l'assistant (« Réanalyse de <session> »,
+   annulable jusqu'à la fin, étapes comprises) ; pendant la réanalyse, le bandeau la signale et rouvre sa
+   progression. Un refus pour fichiers absents ou modifiés les liste par nom (« Absent », « Modifié », « et n autres
+   fichiers ») ; les autres refus sont expliqués dans la confirmation. Pas de réanalyse automatique à l'ouverture.
+6. Détail de session (onglet « Sources » accessible depuis l'Overview) : frise de couverture des chunks
    (un segment par chunk, trous en hachures, chevauchements en surbrillance, trou d'un fichier manquant encadré en
    rouge sous son repère), tableau des chunks (n°, fichier, état, début, fin, durée, paquets, taille, format,
    suivi du codec détecté par le contenu s'il est compressé, `ChunkInfo.codec`, ADR-059), anomalies. Un long trou temporel (au moins 10 % de la session et huit
@@ -97,6 +120,9 @@ garde au moins 6 px, la frise défilant horizontalement dans son conteneur au-de
 - Deux groupes de préfixes différents dans un dossier -> deux groupes proposés au scan.
 - Annulation à 50 % -> session `incomplete` consultable.
 - Supprimer une session ne touche pas aux fichiers sources (test).
+- Une session au schéma antérieur liste ce qui lui manque ; sa réanalyse garde son identifiant et son nom, analyse
+  ses modules et invalide ses bases de plages ; chunks absents ou modifiés, annulation, échec en cours, lecture
+  seule et conflits la laissent inchangée, sans fichier temporaire (ADR-069, tests).
 - Importer A puis ajouter B donne la même session qu'importer A+B (ADR-040, test d'équivalence) ; un ajout
   refusé ne modifie pas la session.
 - Surveiller un dossier qui grandit donne la session de l'import unique (ADR-041, une fois le dernier chunk

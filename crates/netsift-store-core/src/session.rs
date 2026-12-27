@@ -115,7 +115,8 @@ impl Session {
     pub fn open_at(dir: impl Into<PathBuf>, file: &str, mode: OpenMode) -> Result<Self> {
         let dir = dir.into();
         let db_path = dir.join(file);
-        crate::reanalysis::wait_swap(&db_path)?;
+        // Held until the connection is open: no swap of the database starts meanwhile.
+        let _opening = crate::reanalysis::wait_swap(&db_path)?;
         let conn = match mode {
             OpenMode::Import | OpenMode::Append | OpenMode::ReadWrite => {
                 for sub in [dir.clone(), dir.join(BLOBS_DIR), dir.join(THUMBS_DIR)] {
@@ -206,7 +207,8 @@ impl Session {
         steps: &[Finalizer],
     ) -> Result<Self> {
         let db_path = dir.join(SESSION_DB);
-        crate::reanalysis::wait_swap(&db_path)?;
+        // Held until the connection is open: no swap of the database starts meanwhile.
+        let _opening = crate::reanalysis::wait_swap(&db_path)?;
         if !db_path.is_file() {
             return Err(StoreError::io(
                 &db_path,

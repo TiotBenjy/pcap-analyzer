@@ -180,6 +180,101 @@ fn a_session_fed_by_appends_reads_all_its_chunks_again() {
 }
 
 #[test]
+fn chunks_appended_from_the_same_set_keep_their_numbers() {
+    let tmp = TempDir::new().unwrap();
+    let catalog = Catalog::open(tmp.path().join("data")).unwrap();
+    let first = tmp.path().join("first");
+    let later = tmp.path().join("later");
+    // Two chunks of one set, far apart in time (no flow continues from one to the other, which
+    // an append would split and an import of both would not).
+    let a = generate(Kind::Demo, 3, 7);
+    let span = a.last().unwrap().ts_ns - a[0].ts_ns;
+    let all = [a.clone(), shifted(&a, span + GAP)].concat();
+    let opts = SplitOptions::new(SplitBy::Packets(a.len()), Naming::Dumpcap);
+    let mut files = split_to_dir(&first, &all, &opts).unwrap().1;
+    assert_eq!(files.len(), 2);
+    // The last chunk of the set, written after the import (a watched folder): appended.
+    let last = files.pop().unwrap();
+    std::fs::create_dir_all(&later).unwrap();
+    std::fs::rename(&last, later.join(last.file_name().unwrap())).unwrap();
+    let id = import(&catalog, &first).session;
+    append(
+        &catalog,
+        &id,
+        &later,
+        &options(),
+        &CancelToken::new(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let before = tables(&catalog, &id);
+    assert_eq!(before["chunks"].len(), 2);
+
+    run(&catalog, &id, &options()).unwrap();
+    let actual = tables(&catalog, &id);
+    assert!(actual == before, "{}", diff(&before, &actual));
+    assert_eq!(meta(&catalog, &id, "import.appends").as_deref(), Some("1"));
+}
+
+#[test]
+fn an_append_during_the_reanalysis_fails_it_and_keeps_the_append() {
+    let tmp = TempDir::new().unwrap();
+    let data = tmp.path().join("data");
+    let catalog = Catalog::open(&data).unwrap();
+    let a = generate(Kind::Demo, 3, 7);
+    let span = a.last().unwrap().ts_ns - a[0].ts_ns;
+    let first = tmp.path().join("first");
+    let later = tmp.path().join("later");
+    chunks(&first, &a, 2);
+    let opts = SplitOptions::new(SplitBy::Packets(a.len()), Naming::Dumpcap).with_prefix("later");
+    split_to_dir(&later, &shifted(&a, span + GAP), &opts).unwrap();
+    let id = import(&catalog, &first).session;
+
+    // Once the plan is made (the first chunk opened by the re-analysis), an append of the same
+    // session ends: the old database and its catalog entry changed before the swap.
+    let appended = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let opener: Arc<Opener> = {
+        let (appended, data, id, later) =
+            (appended.clone(), data.clone(), id.clone(), later.clone());
+        Arc::new(move |path: &Path| {
+            if !appended.swap(true, Ordering::SeqCst) {
+                let catalog = Catalog::open(&data).unwrap();
+                append(
+                    &catalog,
+                    &id,
+                    &later,
+                    &options(),
+                    &CancelToken::new(),
+                    &mut |_| {},
+                )
+                .unwrap();
+            }
+            reader::open(path)
+        })
+    };
+    let opts = IngestOptions {
+        opener: Some(opener),
+        ..options()
+    };
+    let result = run(&catalog, &id, &opts);
+    assert!(
+        matches!(result, Err(EngineError::ReanalyzeFailed { .. })),
+        "{result:?}"
+    );
+    assert!(appended.load(Ordering::SeqCst));
+    // The append is there, nothing of the re-analysis.
+    assert_eq!(tables(&catalog, &id)["chunks"].len(), 3);
+    assert_eq!(catalog.get(&id).unwrap().unwrap().sources.len(), 2);
+    assert_eq!(temporaries(&catalog, &id), Vec::<String>::new());
+    let session = catalog.open_session(&id, OpenMode::ReadOnly).unwrap();
+    let mode: String = session
+        .conn()
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(mode, "wal");
+}
+
+#[test]
 fn missing_or_modified_chunks_are_refused_without_change() {
     let tmp = TempDir::new().unwrap();
     let catalog = Catalog::open(tmp.path().join("data")).unwrap();

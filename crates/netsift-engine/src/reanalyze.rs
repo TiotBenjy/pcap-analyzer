@@ -13,10 +13,10 @@
 //!    lists those missing or modified ([`ReanalyzeRefusal::Sources`]);
 //! 2. the import pipeline ([`crate::ingest`]) over those chunks, with the options of the caller
 //!    (this build's analyzers), writing the temporary database;
-//! 3. the chunks checked again (one could have changed while it was read) and the catalog entry
-//!    compared with the one read first (an append from another process);
-//! 4. the swap, then the range databases of the session removed, its state and sizes updated, its
-//!    thumbnails made.
+//! 3. the chunks checked again (one could have changed while it was read);
+//! 4. the swap, during which, once nothing else has the session open, the catalog entry is
+//!    compared with the one read first (an append) and the range databases of the session are
+//!    removed; then its state and sizes updated, its thumbnails made.
 //!
 //! The objects already extracted (`blobs/`, `thumbs/`, addressed by their SHA-256) are reused by
 //! the new database and never removed: an object only the old database referenced stays on disk.
@@ -33,7 +33,7 @@ use netsift_store::append::{Tail, read_tail};
 use netsift_store::finalize::SESSION_FINALIZERS;
 use netsift_store::query::get_meta;
 use netsift_store::reanalysis::{
-    remove_temp, replace_database, restore_sequence_numbers, temp_db_name,
+    Swap, remove_temp, replace_database, restore_appended, temp_db_name,
 };
 use netsift_store::{
     Catalog, ChunkRow, ChunkStatus, Session, SessionId, SessionInfo, SessionState, Upgrade,
@@ -88,6 +88,9 @@ pub enum ReanalyzeRefusal {
     Appending,
     /// The session read no chunk (nothing to read again).
     NoChunk,
+    /// The chunk ids of the session do not follow each other from 0 (its rows were altered): the
+    /// chunks would not get their ids back.
+    ChunkIds,
     /// Chunks missing or modified: the first [`MAX_LISTED_ISSUES`], and their total.
     Sources {
         issues: Vec<SourceIssue>,
@@ -102,6 +105,7 @@ impl ReanalyzeRefusal {
             Self::NotFinished { .. } => "not-finished",
             Self::Appending => "busy",
             Self::NoChunk => "no-chunk",
+            Self::ChunkIds => "chunk-ids",
             Self::Sources { .. } => "sources",
         }
     }
@@ -116,6 +120,7 @@ impl fmt::Display for ReanalyzeRefusal {
             ),
             Self::Appending => f.write_str("chunks are being appended to the session"),
             Self::NoChunk => f.write_str("the session read no chunk"),
+            Self::ChunkIds => f.write_str("the chunk ids of the session do not follow each other"),
             Self::Sources { issues, total } => {
                 write!(f, "{total} chunk(s) missing or modified")?;
                 if let Some(first) = issues.first() {
@@ -140,6 +145,8 @@ pub struct ReanalysisPlan {
     /// Sequence numbers left out of the comparisons (`keep_comparable_numbers`), written back to
     /// the rows of the new database.
     numbers: Vec<(u32, i64)>,
+    /// Appends counted by the session (`import.appends`), written back to the new database.
+    appends: u64,
 }
 
 impl ReanalysisPlan {
@@ -255,7 +262,7 @@ fn chunk_group(tail: &Tail) -> Result<(ChunkGroup, Vec<(u32, i64)>), ReanalyzeRe
     for (index, row) in tail.chunks.iter().enumerate() {
         // Ids follow each other from 0 (an import, then appends): a hole would shift them.
         if usize::try_from(row.id).ok() != Some(index) {
-            return Err(ReanalyzeRefusal::NoChunk);
+            return Err(ReanalyzeRefusal::ChunkIds);
         }
         let seq = row.seq.and_then(|s| u64::try_from(s).ok());
         let entry = probe_file(Path::new(&row.path));
@@ -358,6 +365,7 @@ pub fn plan_reanalysis(
         Ok(g) => g,
         Err(r) => return refused(r),
     };
+    let appends = tail.appends;
     let read = tail.chunks.into_iter().filter(is_read).collect();
     Ok(ReanalysisPlan {
         info,
@@ -367,6 +375,7 @@ pub fn plan_reanalysis(
         recursive,
         read,
         numbers,
+        appends,
     })
 }
 
@@ -446,26 +455,48 @@ pub(crate) fn run_plan(
             file_name(row)
         )));
     }
-    // An append (another process) or a deletion since the plan: the old database changed.
-    let current = catalog.get(session)?;
-    let unchanged = current.as_ref().is_some_and(|c| {
-        c.state == plan.info.state
-            && c.sources == plan.info.sources
-            && c.source_bytes == plan.info.source_bytes
-    });
-    if !unchanged {
-        return Err(fail(
-            "the session changed during the re-analysis".to_owned(),
-        ));
-    }
-    restore_sequence_numbers(&dir, &temp, &plan.numbers)
-        .map_err(|e| fail(format!("cannot write the chunk numbers: {e}")))?;
-    replace_database(&dir, &temp, swap_limit, &|| cancel.is_cancelled())
-        .map_err(|e| fail(format!("cannot replace the session database: {e}")))?;
+    restore_appended(&dir, &temp, &plan.numbers, plan.appends)
+        .map_err(|e| fail(format!("cannot write what the appends left: {e}")))?;
+    // Compared under the swap, once nothing of this process can open the session and no other
+    // connection has it open: an append (of another process, or of this one that started before
+    // the swap) or a deletion since the plan changed the old database or its entry.
+    let mut verify = || -> Result<(), String> {
+        let current = catalog
+            .get(session)
+            .map_err(|e| format!("cannot read the catalog: {e}"))?;
+        let unchanged = current.as_ref().is_some_and(|c| {
+            c.state == plan.info.state
+                && c.sources == plan.info.sources
+                && c.source_bytes == plan.info.source_bytes
+        });
+        if unchanged {
+            Ok(())
+        } else {
+            Err("the session changed during the re-analysis".to_owned())
+        }
+    };
     // Range databases of the previous database (ADR-030): never read again (their fingerprint
-    // carries the run id); removed to free the space.
-    let _ = std::fs::remove_dir_all(dir.join(crate::append::RANGES_DIR));
-    set_final_state(catalog, session, report.state, None)?;
+    // carries the run id); removed while openings still wait.
+    let ranges = dir.join(crate::append::RANGES_DIR);
+    let mut swapped = || {
+        let _ = std::fs::remove_dir_all(&ranges);
+    };
+    replace_database(
+        &dir,
+        &temp,
+        Swap {
+            limit: swap_limit,
+            cancelled: &|| cancel.is_cancelled(),
+            verify: &mut verify,
+            swapped: &mut swapped,
+        },
+    )
+    .map_err(|e| fail(format!("cannot replace the session database: {e}")))?;
+    // The session is re-analyzed from here: a failure to record its state (the catalog keeps the
+    // previous one, `ready` or `incomplete`) is not a failure of the re-analysis.
+    if let Err(e) = set_final_state(catalog, session, report.state, None) {
+        tracing::warn!(session = %session, "cannot record the state of a re-analyzed session: {e}");
+    }
     if let Err(e) = catalog.set_sizes(session, plan.group.total_bytes(), dir_size(&dir)) {
         tracing::warn!(session = %session, "cannot record session sizes: {e}");
     }

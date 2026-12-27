@@ -56,6 +56,37 @@ fn notes_are_read_from_the_sql_of_a_migration() {
     assert_eq!(unique.len(), codes.len());
 }
 
+/// Keys of the `features` block of each language of `ui/src/i18n/reanalyze.ts`.
+fn ui_feature_labels() -> Vec<(&'static str, BTreeSet<String>)> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/src/i18n/reanalyze.ts");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let (en, fr) = text.split_once("export const reanalyzeFr").unwrap();
+    let keys = |block: &str| -> BTreeSet<String> {
+        let start = block.find("  features: {").unwrap();
+        let body = &block[start..];
+        let body = &body[..body.find("\n  },").unwrap()];
+        body.lines()
+            .skip(1)
+            .filter_map(|line| Some(line.trim().split_once(':')?.0.to_owned()))
+            .collect()
+    };
+    vec![("en", keys(en)), ("fr", keys(fr))]
+}
+
+#[test]
+fn every_note_has_a_label_in_the_ui() {
+    let mut codes: BTreeSet<&str> = SESSION_SCHEMA.migrations.iter().filter_map(note).collect();
+    codes.insert(GENERATION_FEATURE);
+    for (lang, labels) in ui_feature_labels() {
+        for code in &codes {
+            assert!(
+                labels.contains(*code),
+                "`-- reanalyze: {code}` has no label in ui/src/i18n/reanalyze.ts ({lang})"
+            );
+        }
+    }
+}
+
 #[test]
 fn temporary_database_names_are_exact() {
     assert_eq!(temp_db_name(42), "reanalyze-42.db");
@@ -169,6 +200,32 @@ fn an_older_session_lists_what_it_lacks() {
     );
 }
 
+/// [`replace_database`] with `limit` and `cancelled`, verifying nothing.
+fn swap(dir: &Path, temp: &str, limit: Duration, cancelled: bool) -> Result<()> {
+    let mut swapped = || {};
+    replace_database::<StoreError>(
+        dir,
+        temp,
+        Swap {
+            limit,
+            cancelled: &|| cancelled,
+            verify: &mut || Ok(()),
+            swapped: &mut swapped,
+        },
+    )
+    .map_err(|e| match e {
+        SwapError::Store(e) | SwapError::Refused(e) => e,
+    })
+}
+
+fn journal_mode(dir: &Path) -> String {
+    Session::open(dir, OpenMode::ReadOnly)
+        .unwrap()
+        .conn()
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap()
+}
+
 #[test]
 fn the_swap_replaces_the_database_under_its_name() {
     let dir = tempfile::tempdir().unwrap();
@@ -183,18 +240,29 @@ fn the_swap_replaces_the_database_under_its_name() {
             r.get::<_, String>(0)
         })
         .unwrap();
-    replace_database(dir, &temp, Duration::from_secs(5), &|| false).unwrap();
+    // A journal SQLite would have left next to the old database: never read with the new one.
+    std::fs::write(dir.join(format!("{SESSION_DB}-journal")), b"").unwrap();
+    let mut swapped = false;
+    replace_database::<String>(
+        dir,
+        &temp,
+        Swap {
+            limit: Duration::from_secs(5),
+            cancelled: &|| false,
+            verify: &mut || Ok(()),
+            swapped: &mut || swapped = true,
+        },
+    )
+    .unwrap();
+    assert!(swapped);
     assert_eq!(marker(dir).as_deref(), Some("new"));
     for path in temp_files(dir, &temp) {
         assert!(!path.exists(), "{}", path.display());
     }
+    assert!(!dir.join(format!("{SESSION_DB}-journal")).exists());
     let session = Session::open(dir, OpenMode::ReadOnly).unwrap();
     assert_ne!(meta(session.conn(), RUN_ID_KEY), Some(old_run));
-    let mode: String = session
-        .conn()
-        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(mode, "wal");
+    assert_eq!(journal_mode(dir), "wal");
 }
 
 #[test]
@@ -206,7 +274,7 @@ fn an_open_connection_keeps_the_old_database() {
     imported(dir, &temp, "new");
     // A reader that stays open (a long request, a range build attached to the session).
     let reader = Session::open(dir, OpenMode::ReadOnly).unwrap();
-    let err = replace_database(dir, &temp, Duration::from_millis(300), &|| false).unwrap_err();
+    let err = swap(dir, &temp, Duration::from_millis(300), false).unwrap_err();
     assert!(matches!(err, StoreError::SessionBusy), "{err}");
     assert_eq!(meta(reader.conn(), "marker").as_deref(), Some("old"));
     drop(reader);
@@ -214,10 +282,11 @@ fn an_open_connection_keeps_the_old_database() {
     assert!(dir.join(&temp).is_file());
     // Cancelled while it waits: unchanged too; then the caller removes the temporary database.
     let reader = Session::open(dir, OpenMode::ReadOnly).unwrap();
-    let err = replace_database(dir, &temp, Duration::from_secs(5), &|| true).unwrap_err();
+    let err = swap(dir, &temp, Duration::from_secs(5), true).unwrap_err();
     assert!(matches!(err, StoreError::Cancelled), "{err}");
     drop(reader);
     assert_eq!(marker(dir).as_deref(), Some("old"));
+    assert_eq!(journal_mode(dir), "wal");
     assert!(remove_temp(dir, &temp));
     for path in temp_files(dir, &temp) {
         assert!(!path.exists());
@@ -225,13 +294,84 @@ fn an_open_connection_keeps_the_old_database() {
 }
 
 #[test]
+fn a_refused_verification_leaves_the_session_in_wal_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    imported(dir, SESSION_DB, "old");
+    let temp = temp_db_name(9);
+    imported(dir, &temp, "new");
+    // A reader closes while the swap waits; then the verification sees a change (an append of
+    // another process finished meanwhile): nothing is replaced.
+    let reader = Session::open(dir, OpenMode::ReadOnly).unwrap();
+    let closer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(250));
+        drop(reader);
+    });
+    let mut verified = 0;
+    let mut swapped = false;
+    let err = replace_database(
+        dir,
+        &temp,
+        Swap {
+            limit: Duration::from_secs(5),
+            cancelled: &|| false,
+            verify: &mut || {
+                verified += 1;
+                Err("changed")
+            },
+            swapped: &mut || swapped = true,
+        },
+    )
+    .unwrap_err();
+    closer.join().unwrap();
+    assert!(matches!(err, SwapError::Refused("changed")), "{err}");
+    assert_eq!(verified, 1);
+    assert!(!swapped);
+    assert_eq!(marker(dir).as_deref(), Some("old"));
+    // Back in WAL mode, as every session.
+    assert_eq!(journal_mode(dir), "wal");
+    assert!(dir.join(&temp).is_file());
+}
+
+#[test]
+fn a_failed_rename_leaves_the_session_in_wal_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    imported(dir, SESSION_DB, "old");
+    let temp = temp_db_name(10);
+    imported(dir, &temp, "new");
+    // The temporary database disappears once checked: the rename fails.
+    let err = replace_database::<String>(
+        dir,
+        &temp,
+        Swap {
+            limit: Duration::from_millis(300),
+            cancelled: &|| false,
+            verify: &mut || {
+                std::fs::remove_file(dir.join(&temp)).unwrap();
+                Ok(())
+            },
+            swapped: &mut || {},
+        },
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, SwapError::Store(StoreError::Io { .. })),
+        "{err}"
+    );
+    assert_eq!(marker(dir).as_deref(), Some("old"));
+    assert_eq!(journal_mode(dir), "wal");
+}
+
+#[test]
 fn openings_wait_for_the_swap() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join(SESSION_DB);
     imported(dir.path(), SESSION_DB, "old");
-    let gate = SwapGate::new(db.clone()).unwrap();
-    // A second swap of the same database is refused.
-    assert!(SwapGate::new(db.clone()).is_none());
+    let gate = SwapGate::try_new(&db).unwrap();
+    // A second swap of the same database waits.
+    assert!(SwapGate::try_new(&db).is_none());
+    assert!(is_swapping(&db));
     let opener = std::thread::spawn({
         let dir = dir.path().to_path_buf();
         move || {
@@ -243,5 +383,10 @@ fn openings_wait_for_the_swap() {
     std::thread::sleep(Duration::from_millis(200));
     drop(gate);
     assert!(opener.join().unwrap() >= Duration::from_millis(150));
-    assert!(SwapGate::new(db).is_some());
+    assert!(!is_swapping(&db));
+    // An opening in progress keeps a swap out until its connection is open.
+    let opening = wait_swap(&db).unwrap();
+    assert!(SwapGate::try_new(&db).is_none());
+    drop(opening);
+    assert!(SwapGate::try_new(&db).is_some());
 }

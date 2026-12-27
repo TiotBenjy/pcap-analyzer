@@ -11,7 +11,7 @@
 //! [`crate::OpenMode::Import`]): the time its migrations were applied, the latest migration, the
 //! generation of the analyzers and an identifier of the run.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -218,45 +218,87 @@ pub fn remove_temp(dir: &Path, name: &str) -> bool {
 /// with [`StoreError::SessionBusy`].
 pub const SWAP_WAIT: Duration = Duration::from_secs(30);
 
-/// Databases being replaced in this process: their openings wait ([`wait_swap`]).
-static SWAPPING: LazyLock<(Mutex<HashSet<PathBuf>>, Condvar)> =
-    LazyLock::new(|| (Mutex::new(HashSet::new()), Condvar::new()));
+/// Swaps and openings of session databases in this process.
+#[derive(Default)]
+struct Swaps {
+    /// Databases being replaced: their openings wait ([`wait_swap`]).
+    swapping: HashSet<PathBuf>,
+    /// Openings in progress, by database: a swap does not start during one ([`Opening`]).
+    openings: HashMap<PathBuf, usize>,
+}
 
-/// Waits, at most [`SWAP_WAIT`], while the database `db` is being replaced in this process.
-pub(crate) fn wait_swap(db: &Path) -> Result<()> {
-    let (set, cond) = &*SWAPPING;
+static SWAPS: LazyLock<(Mutex<Swaps>, Condvar)> =
+    LazyLock::new(|| (Mutex::new(Swaps::default()), Condvar::new()));
+
+fn swaps() -> std::sync::MutexGuard<'static, Swaps> {
+    SWAPS.0.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// An opening of a database in progress: until it drops (the opening holds its connection, whose
+/// SQLite locks then keep a swap out), no swap of the database starts.
+#[must_use]
+pub(crate) struct Opening(PathBuf);
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        let mut swaps = swaps();
+        if let Some(n) = swaps.openings.get_mut(&self.0) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                swaps.openings.remove(&self.0);
+            }
+        }
+        drop(swaps);
+        SWAPS.1.notify_all();
+    }
+}
+
+/// Waits, at most [`SWAP_WAIT`], while the database `db` is being replaced in this process, then
+/// counts an opening of it until the returned guard drops.
+pub(crate) fn wait_swap(db: &Path) -> Result<Opening> {
     let deadline = Instant::now() + SWAP_WAIT;
-    let mut swapping = set.lock().unwrap_or_else(PoisonError::into_inner);
-    while swapping.contains(db) {
+    let mut swaps = swaps();
+    while swaps.swapping.contains(db) {
         let now = Instant::now();
         if now >= deadline {
             return Err(StoreError::SessionBusy);
         }
-        swapping = cond
-            .wait_timeout(swapping, deadline - now)
+        swaps = SWAPS
+            .1
+            .wait_timeout(swaps, deadline - now)
             .unwrap_or_else(PoisonError::into_inner)
             .0;
     }
-    Ok(())
+    *swaps.openings.entry(db.to_path_buf()).or_default() += 1;
+    Ok(Opening(db.to_path_buf()))
+}
+
+/// True while the database `db` is being replaced in this process (an opening would wait).
+pub fn is_swapping(db: &Path) -> bool {
+    swaps().swapping.contains(db)
 }
 
 /// Openings of `db` wait while it lives.
 struct SwapGate(PathBuf);
 
 impl SwapGate {
-    fn new(db: PathBuf) -> Option<Self> {
-        let mut swapping = SWAPPING.0.lock().unwrap_or_else(PoisonError::into_inner);
-        swapping.insert(db.clone()).then(|| Self(db))
+    /// `None` while another swap of `db` or an opening of it is in progress.
+    fn try_new(db: &Path) -> Option<Self> {
+        let mut swaps = swaps();
+        if swaps.openings.get(db).is_some_and(|n| *n > 0) {
+            return None;
+        }
+        swaps
+            .swapping
+            .insert(db.to_path_buf())
+            .then(|| Self(db.to_path_buf()))
     }
 }
 
 impl Drop for SwapGate {
     fn drop(&mut self) {
-        let (set, cond) = &*SWAPPING;
-        set.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.0);
-        cond.notify_all();
+        swaps().swapping.remove(&self.0);
+        SWAPS.1.notify_all();
     }
 }
 
@@ -272,11 +314,17 @@ fn open_rw(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
-/// Writes back, in the temporary database `temp_name` of `dir`, the sequence numbers of chunks
-/// (`(chunk id, number)`) that the re-analysis left out of its comparisons (chunks appended from
-/// another set): their rows keep the number of their file.
-pub fn restore_sequence_numbers(dir: &Path, temp_name: &str, numbers: &[(u32, i64)]) -> Result<()> {
-    if numbers.is_empty() {
+/// Writes back, in the temporary database `temp_name` of `dir`, what the appends of the session
+/// left that an import of all its chunks does not: the sequence numbers of chunks (`(chunk id,
+/// number)`) that the re-analysis left out of its comparisons (chunks appended from another set,
+/// whose rows keep the number of their file), and the count of appends (`import.appends`).
+pub fn restore_appended(
+    dir: &Path,
+    temp_name: &str,
+    numbers: &[(u32, i64)],
+    appends: u64,
+) -> Result<()> {
+    if numbers.is_empty() && appends == 0 {
         return Ok(());
     }
     let mut conn = open_rw(&dir.join(temp_name))?;
@@ -284,8 +332,15 @@ pub fn restore_sequence_numbers(dir: &Path, temp_name: &str, numbers: &[(u32, i6
     {
         let mut update = tx.prepare("UPDATE chunks SET seq = ?2 WHERE id = ?1")?;
         for (chunk, seq) in numbers {
-            update.execute(rusqlite::params![chunk, seq])?;
+            update.execute(params![chunk, seq])?;
         }
+    }
+    if appends > 0 {
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) \
+             ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            params![crate::append::APPENDS_KEY, appends.to_string()],
+        )?;
     }
     tx.commit()?;
     Ok(())
@@ -311,9 +366,71 @@ fn leave_wal(path: &Path) -> Result<bool> {
     }
 }
 
+/// Switches the database `path` back to WAL mode, the mode of every session.
+fn enter_wal(path: &Path) -> Result<()> {
+    let conn = open_rw(path)?;
+    let _: String = conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get(0))?;
+    Ok(())
+}
+
+/// Puts `session.db` back in WAL mode when the swap stops after it left it (the session as it
+/// was), unless disarmed.
+struct BackToWal<'a> {
+    db: &'a Path,
+    armed: bool,
+}
+
+impl Drop for BackToWal<'_> {
+    fn drop(&mut self) {
+        if self.armed
+            && let Err(e) = enter_wal(self.db)
+        {
+            tracing::warn!("cannot switch a session back to WAL mode: {e}");
+        }
+    }
+}
+
 fn sync_file(path: &Path) {
     if let Ok(f) = std::fs::File::open(path) {
         let _ = f.sync_all();
+    }
+}
+
+/// How [`replace_database`] runs.
+pub struct Swap<'a, E> {
+    /// How long it tries to obtain `session.db` alone.
+    pub limit: Duration,
+    /// Asked between two attempts: true stops the swap with [`StoreError::Cancelled`].
+    pub cancelled: &'a dyn Fn() -> bool,
+    /// Called once no connection has `session.db` open and none can open it, just before the
+    /// rename: an error stops the swap ([`SwapError::Refused`]), the session unchanged. Checks
+    /// what another process may have changed meanwhile (the catalog entry of the session).
+    pub verify: &'a mut dyn FnMut() -> std::result::Result<(), E>,
+    /// Called after the rename, openings still waiting: removes what was derived from the
+    /// previous database (its range databases).
+    pub swapped: &'a mut dyn FnMut(),
+}
+
+/// Why [`replace_database`] stopped, `session.db` unchanged.
+#[derive(Debug)]
+pub enum SwapError<E> {
+    Store(StoreError),
+    /// [`Swap::verify`] refused.
+    Refused(E),
+}
+
+impl<E> From<StoreError> for SwapError<E> {
+    fn from(e: StoreError) -> Self {
+        Self::Store(e)
+    }
+}
+
+impl<E: std::fmt::Display> std::fmt::Display for SwapError<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Store(e) => e.fmt(f),
+            Self::Refused(e) => e.fmt(f),
+        }
     }
 }
 
@@ -321,71 +438,87 @@ fn sync_file(path: &Path) {
 /// re-analysis, ADR-069), under the same name: the session keeps its identifier and catalog entry.
 ///
 /// 1. The temporary database leaves WAL mode (its log folded into it): it is one file.
-/// 2. The openings of the session in this process wait ([`SWAP_WAIT`] at most).
-/// 3. `session.db` leaves WAL mode too, which SQLite only does once no other connection has it
-///    open; tried again until `limit`, or until `cancelled` says so. A connection that stays open
-///    (a long range build) makes the swap fail with [`StoreError::SessionBusy`], the session
-///    unchanged. Once out of WAL mode, `session.db` has no log a new database could inherit.
-/// 4. `temp_name` is renamed over `session.db` (atomic), then switched back to WAL mode.
+/// 2. In short attempts until [`Swap::limit`] (or [`Swap::cancelled`]): the openings of the
+///    session in this process wait (none may be in progress), and `session.db` leaves WAL mode
+///    too, which SQLite only does once no other connection has it open; between two attempts the
+///    openings go on. A connection that stays open (a long range build) makes the swap fail with
+///    [`StoreError::SessionBusy`]. Once out of WAL mode, `session.db` has no log a new database
+///    could inherit.
+/// 3. [`Swap::verify`], then the files SQLite may have left next to `session.db` (`-wal`, `-shm`,
+///    `-journal`) are removed.
+/// 4. `temp_name` is renamed over `session.db` (atomic) and switched back to WAL mode, then
+///    [`Swap::swapped`] runs; the openings resume.
 ///
-/// Until the rename, `session.db` is intact (out of WAL mode, which changes nothing to its data);
-/// a crash leaves at worst the temporary database, removed at the next start. On an error the
-/// caller removes it ([`remove_temp`]).
-pub fn replace_database(
+/// Until the rename, `session.db` is intact: a failure after step 2 switches it back to WAL mode
+/// (best effort; leaving WAL mode changes nothing to its data). A crash leaves at worst the
+/// temporary database, removed at the next start. On an error the caller removes it
+/// ([`remove_temp`]).
+pub fn replace_database<E>(
     dir: &Path,
     temp_name: &str,
-    limit: Duration,
-    cancelled: &dyn Fn() -> bool,
-) -> Result<()> {
+    swap: Swap<'_, E>,
+) -> std::result::Result<(), SwapError<E>> {
+    let Swap {
+        limit,
+        cancelled,
+        verify,
+        swapped,
+    } = swap;
     let temp = dir.join(temp_name);
     let db = dir.join(SESSION_DB);
     if !temp.is_file() {
-        return Err(StoreError::io(
-            &temp,
-            std::io::Error::from(std::io::ErrorKind::NotFound),
-        ));
+        return Err(
+            StoreError::io(&temp, std::io::Error::from(std::io::ErrorKind::NotFound)).into(),
+        );
     }
     if !leave_wal(&temp)? {
-        return Err(StoreError::SessionBusy);
+        return Err(StoreError::SessionBusy.into());
     }
     sync_file(&temp);
     let deadline = Instant::now() + limit;
-    let Some(_gate) = SwapGate::new(db.clone()) else {
-        // Another swap of the same session in this process.
-        return Err(StoreError::SessionBusy);
-    };
-    loop {
+    let _gate = loop {
         if cancelled() {
-            return Err(StoreError::Cancelled);
+            return Err(StoreError::Cancelled.into());
         }
-        if leave_wal(&db)? {
-            break;
+        if let Some(gate) = SwapGate::try_new(&db) {
+            if leave_wal(&db)? {
+                break gate;
+            }
+            drop(gate);
         }
         if Instant::now() >= deadline {
-            return Err(StoreError::SessionBusy);
+            return Err(StoreError::SessionBusy.into());
         }
         std::thread::sleep(SWAP_RETRY);
-    }
-    // Out of WAL mode, `session.db` needs neither its log nor its shared memory: a file left by
-    // SQLite must not be read with the new database.
-    for companion in ["-wal", "-shm"] {
+    };
+    // Declared after the gate: dropped before it, openings still waiting.
+    let mut back = BackToWal {
+        db: &db,
+        armed: true,
+    };
+    verify().map_err(SwapError::Refused)?;
+    // Out of WAL mode, `session.db` needs neither its log nor its shared memory, and a journal
+    // left by an interrupted transaction belongs to it: none must be read with the new database.
+    for companion in COMPANIONS {
         let path = dir.join(format!("{SESSION_DB}{companion}"));
         if let Err(e) = std::fs::remove_file(&path)
             && e.kind() != std::io::ErrorKind::NotFound
         {
-            return Err(StoreError::io(path, e));
+            return Err(StoreError::io(path, e).into());
         }
     }
-    // A reader may hold the old file open (Windows refuses the rename then): tried again.
+    // A reader of another process may hold the old file open (Windows refuses the rename then):
+    // tried again.
     loop {
         match std::fs::rename(&temp, &db) {
             Ok(()) => break,
             Err(_) if Instant::now() < deadline && !cancelled() => {
                 std::thread::sleep(SWAP_RETRY);
             }
-            Err(e) => return Err(StoreError::io(&db, e)),
+            Err(e) => return Err(StoreError::io(&db, e).into()),
         }
     }
+    back.armed = false;
     sync_file(dir);
     // Back to the mode of every session (best effort: a read-only connection reads either).
     let wal = open_rw(&db).and_then(|conn| {
@@ -396,6 +529,7 @@ pub fn replace_database(
         tracing::warn!("cannot switch a re-analyzed session back to WAL mode: {e}");
     }
     crate::session::forget_failed_steps(&db);
+    swapped();
     Ok(())
 }
 

@@ -3036,7 +3036,7 @@ acceptée : la remplacer par une nouvelle qui la référence.
     création) ; sans génération notée, la génération 1 ;
   - les migrations qui ajoutent une analyse à un module existant reçoivent une note de commentaire (`1901` IBM MQ
     sur TLS, `2300` fichiers SMB, `3100` STARTTLS, `3200` masquage des secrets, `3900` sessions TLS, `3901`
-    serveurs DHCPv6 et NTP). Modifier un fichier de migration déjà fusionné est ici sans effet : une ligne de
+    serveurs DHCPv6 et NTP, `4200` authentification SIP et RTP par appel). Modifier un fichier de migration déjà fusionné est ici sans effet : une ligne de
     commentaire, que SQLite ignore, et `schema_migrations` ne garde ni le texte ni son empreinte. Une prochaine
     migration de ce type porte sa note dès sa création ; un changement d'analyseur sans migration incrémente
     `ANALYSIS_GENERATION` ;
@@ -3046,9 +3046,12 @@ acceptée : la remplacer par une nouvelle qui la référence.
     chiffres de la liste et gardé dans le même cache (empreinte de la base) ; `SessionSummary.reanalyzing` pendant
     une réanalyse ;
   - **`POST /sessions/{id}/reanalyze`** : refus 409 avant tout (`reanalyze-not-finished`, `-busy` pendant un
-    import, un ajout ou une autre réanalyse, `-watching` pendant une surveillance de dossier, `-no-chunk`,
-    `-sources` avec les noms de fichiers des chunks absents ou modifiés : taille, date de modification, 64
-    premiers Kio, comme Save PCAP), 403 en `--read-only` ; sinon un job du registre des imports : progression et
+    import, un ajout, une autre réanalyse, un rapport ou un Save PCAP de la session (qui gardent sa base ouverte),
+    `-watching` pendant une surveillance de dossier, `-no-chunk`, `-chunk-ids` si les identifiants des chunks ne se
+    suivent pas depuis 0, `-sources` avec les noms de fichiers des chunks absents ou modifiés : taille, date de
+    modification, 64 premiers Kio, comme Save PCAP), 403 en `--read-only` ; réanalyse et ajouts (manuels ou d'une
+    surveillance) d'une même session se réservent sous un même verrou avant leur thread, si bien qu'aucun ajout
+    ne peut commencer entre la vérification et la substitution ; sinon un job du registre des imports : progression et
     fin sur le flux SSE de la session, annulation par `/cancel`, compté par `running_imports` (dialogue de
     fermeture du desktop), annulé à l'arrêt et attendu `STOP_LIMIT` ; un ajout, une surveillance et une
     suppression de la session sont refusés pendant ce temps. Une réanalyse annulée ou en échec finit par
@@ -3057,25 +3060,32 @@ acceptée : la remplacer par une nouvelle qui la référence.
     ajouts, dans l'ordre de leurs identifiants, doublons et fichiers ignorés gardés comme tels), avec les options
     notées (sélection, récursivité) et les analyseurs de cette version, dans `sessions/<id>/reanalyze-<pid>.db`.
     Les numéros de séquence de chunks ajoutés depuis un autre jeu (autre dossier ou nommage) sont retirés des
-    contrôles de continuité, comme l'ajout les comparait, puis réécrits dans leurs lignes. La session reste
+    contrôles de continuité, comme l'ajout les comparait, puis réécrits dans leurs lignes, avec le nombre d'ajouts
+    (`import.appends`). La session reste
     consultable et garde son état pendant la passe ;
-  - **substitution** (`replace_database`) : la base temporaire quitte le mode WAL (un seul fichier) ; les
-    ouvertures de la session dans ce processus attendent (30 s au plus) ; `session.db` quitte à son tour le mode
-    WAL, ce que SQLite ne fait que sans autre connexion ouverte (nouvel essai jusqu'à 30 s, sinon échec, session
-    inchangée), si bien qu'aucun `-wal` ancien ne peut s'appliquer à la nouvelle base ; puis renommage atomique
-    sur `session.db`, retour en WAL. Avant : chunks vérifiés de nouveau (un fichier modifié pendant la lecture fait
-    échouer la passe) et entrée du catalogue comparée à celle lue au départ (ajout par un autre processus).
-    Après : `ranges/` supprimé, l'identifiant de passe entre dans l'empreinte des bases de plages (ADR-030) pour
-    qu'une base de plage de l'ancienne base ne soit jamais relue, cache des résumés oublié, état et tailles du
-    catalogue mis à jour, miniatures générées ;
+  - **substitution** (`replace_database`) : la base temporaire quitte le mode WAL (un seul fichier) ; puis, par
+    essais courts toutes les 100 ms pendant 30 s au plus, les ouvertures de la session dans ce processus sont
+    suspendues (aucune ne doit être en cours : elles sont comptées jusqu'à ce que leur connexion soit ouverte) et
+    `session.db` quitte à son tour le mode WAL, ce que SQLite ne fait que sans autre connexion ouverte ; entre deux
+    essais les ouvertures reprennent, si bien que la liste des sessions et les autres requêtes ne sont jamais
+    bloquées plus d'un essai. Hors WAL, aucun `-wal` ancien ne peut s'appliquer à la nouvelle base. Ouvertures
+    toujours suspendues : entrée du catalogue comparée à celle lue au départ (un ajout d'un autre processus fini
+    pendant l'attente fait échouer la passe), suppression des `-wal`, `-shm` et `-journal` de l'ancienne base,
+    renommage atomique sur `session.db`, retour en WAL, suppression de `ranges/`. Un échec après la sortie du mode
+    WAL (comparaison, renommage refusé, annulation) remet l'ancienne base en WAL. Avant : chunks vérifiés de nouveau
+    (un fichier modifié pendant la lecture fait échouer la passe). Après : l'identifiant de passe entre dans
+    l'empreinte des bases de plages (ADR-030) pour qu'une base de plage de l'ancienne base ne soit jamais relue,
+    cache des résumés oublié, état et tailles du catalogue mis à jour (un échec de cette mise à jour est seulement
+    journalisé : la base est déjà remplacée), miniatures générées ;
   - **annulation** : le writer est abandonné (interruption SQLite, étapes de fin d'import sautées), la base
     temporaire supprimée ; un arrêt brutal la laisse au pire, supprimée au démarrage suivant d'un serveur non
     `--read-only` selon les règles d'ADR-047 (noms exacts `reanalyze-<pid>.db` et compagnons `-wal`, `-shm`,
     `-journal`, fichiers réguliers, jamais ceux du processus, inchangés depuis 5 minutes) ;
   - **objets** : `blobs/` et `thumbs/` sont adressés par SHA-256 et réutilisés tels quels ; rien n'y est supprimé ;
-  - **UI** : bandeau des vues d'une session (version, ce qui manque, « Réanalyser » avec confirmation), masquable
-    par session jusqu'à ce que la liste de ce qui manque change (préférence locale bornée), marque dans la liste
-    des sessions, dialogue de progression de l'import avec ses textes, refus listant les fichiers.
+  - **UI** : bandeau des vues d'une session (version, ce qui manque, six analyses au plus puis leur nombre,
+    « Réanalyser » avec confirmation), masquable par session jusqu'à ce que la liste de ce qui manque change
+    (préférence locale bornée), marque et état « Réanalyse » dans la liste des sessions (ajout de chunks et
+    suppression désactivés), dialogue de progression de l'import avec ses textes, refus listant les fichiers.
 - Options écartées :
   - **réanalyse automatique à l'ouverture** : une session pèse jusqu'à plusieurs Go de captures et des minutes de
     lecture ; les sources peuvent avoir été déplacées ; l'utilisateur doit choisir le moment. Le bandeau la propose ;
@@ -3086,7 +3096,8 @@ acceptée : la remplacer par une nouvelle qui la référence.
   - **supprimer les objets orphelins** : un objet n'est référencé que par la base ; un rapport ou un export en
     cours de l'ancienne base peut encore le lire. À reprendre par un nettoyage explicite, plus tard.
 - Conséquences : une migration qui enrichit un module existant porte une note `-- reanalyze:` et son libellé
-  (`views.reanalyze.features.<code>` en et fr) ; un code inconnu de l'UI s'affiche « autres analyses ». Les sessions
+  (`views.reanalyze.features.<code>` en et fr, vérifié par un test du store) ; un code inconnu de l'UI s'affiche
+  « autres analyses ». Les sessions
   créées avant P7.13 sans module manquant ni migration notée après leur import ne sont pas signalées.
 
 ## ADR-070 — Rapports : jetons d'accès jamais imprimés, nommés dans le constat, tableaux larges en cartes

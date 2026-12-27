@@ -48,8 +48,9 @@ suivre l'import et vérifier la continuité des chunks.
   `POST /api/v1/sessions/{id}/cancel` ; une réanalyse annulée ou en échec finit par `failed` (`cancelled` pour une
   annulation) et laisse la session inchangée. La session reste consultable et garde son état pendant la réanalyse.
   Refus en 409 avant tout : `urn:netsift:problem:reanalyze-sources` (membres `chunks` : `{ chunk, name, problem }`
-  avec `problem` = `missing` ou `modified`, 100 au plus, et `total`), `-busy` (import, ajout ou réanalyse en
-  cours), `-watching` (surveillance active), `-not-finished`, `-no-chunk` ; 403 en `--read-only`. Pendant une
+  avec `problem` = `missing` ou `modified`, 100 au plus, et `total`), `-busy` (import, ajout, réanalyse,
+  rapport ou Save PCAP de la session en cours), `-watching` (surveillance active), `-not-finished`, `-no-chunk`,
+  `-chunk-ids` (identifiants de chunks qui ne se suivent pas) ; 403 en `--read-only`. Pendant une
   réanalyse, ajout, surveillance et suppression de la session sont refusés.
 - `DELETE /api/v1/sessions/{id}` (supprime la base et les blobs, jamais les captures sources ; arrête la
   surveillance de la session).
@@ -91,13 +92,15 @@ suivre l'import et vérifier la continuité des chunks.
    est active.
 5. Réanalyse (ADR-069) : une icône discrète suit le nom d'une session analysée par une version antérieure dans le
    tableau et les cartes (« Analysée par une version antérieure : certaines analyses manquent »), une autre celui
-   d'une session en cours de réanalyse. Les vues d'une telle session affichent au-dessus de leur en-tête le bandeau
-   « Analysée par NetSift X.Y.Z : certaines analyses manquent », la liste de ce qui manque (noms des vues, puis
-   analyses : « STARTTLS », « sessions TLS »...) et « Réanalyser » (désactivé en lecture seule et pendant une
+   d'une session en cours de réanalyse, dont la colonne d'état affiche « Réanalyse » et dont l'ajout de chunks et la
+   suppression sont désactivés (infobulle). Les vues d'une telle session affichent au-dessus de leur en-tête le bandeau
+   « Analysée par NetSift X.Y.Z : certaines analyses manquent », la liste de ce qui manque (« Analyses manquantes : »
+   noms des vues, puis analyses : « STARTTLS », « Sessions TLS »... ; six au plus, puis « et n autres », liste
+   complète en infobulle) et « Réanalyser » (désactivé en lecture seule et pendant une
    surveillance) ; il se masque par session (la marque de la liste reste) jusqu'à ce que la liste de ce qui manque
    change. « Réanalyser » demande confirmation (durée comparable à l'import, session consultable, remplacée à la
-   fin, inchangée sur annulation ou échec), puis ouvre la progression de l'assistant (« Réanalyse de <session> »,
-   annulable jusqu'à la fin, étapes comprises) ; pendant la réanalyse, le bandeau la signale et rouvre sa
+   fin, inchangée sur annulation ou échec), puis ouvre la progression de l'assistant (« Réanalyse de la session »,
+   annulable jusqu'à la fin, étapes comprises, sans « Ouvrir la session » quand on y est déjà) ; pendant la réanalyse, le bandeau la signale et rouvre sa
    progression. Un refus pour fichiers absents ou modifiés les liste par nom (« Absent », « Modifié », « et n autres
    fichiers ») ; les autres refus sont expliqués dans la confirmation. Pas de réanalyse automatique à l'ouverture.
 6. Détail de session (onglet « Sources » accessible depuis l'Overview) : frise de couverture des chunks

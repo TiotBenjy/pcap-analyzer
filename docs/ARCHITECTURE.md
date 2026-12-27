@@ -242,10 +242,10 @@ nouvelle base substituée à l'ancienne sous le même identifiant et le même no
   progression sur le même flux, arrêt avec le serveur, pas de reprise au lancement suivant (ADR-041).
 - Réanalyse d'une session analysée par une version antérieure : `POST /sessions/{id}/reanalyze` (ADR-069) ; refus
   409 avant tout (`reanalyze-sources` avec les noms des chunks absents ou modifiés, `-busy`, `-watching`,
-  `-not-finished`, `-no-chunk`), sinon job du registre des imports (progression et fin sur le flux SSE de la
+  `-not-finished`, `-no-chunk`, `-chunk-ids`), sinon job du registre des imports (progression et fin sur le flux SSE de la
   session, annulation par `/cancel`, la session reste consultable) ; tous les chunks notés relus dans
-  `reanalyze-<pid>.db`, puis base substituée quand plus aucune connexion n'est ouverte (sortie du mode WAL, puis
-  renommage), `ranges/` supprimé ; ajout, surveillance et suppression refusés pendant ce temps.
+  `reanalyze-<pid>.db`, puis base substituée quand plus aucune connexion n'est ouverte (essais courts : sortie du mode
+  WAL, entrée du catalogue comparée de nouveau, renommage), `ranges/` supprimé ; ajout, surveillance et suppression refusés pendant ce temps.
 - Save PCAP : `POST /sessions/{id}/exports/pcap` -> job (202), polling `GET /exports/{job}`,
   annulation `POST /exports/{job}/cancel`, fichier `GET /exports/{job}/file` (web) ; le fichier est
   écrit par un thread dédié dans `<données>/exports/` sous un nom choisi par le serveur (ADR-021).

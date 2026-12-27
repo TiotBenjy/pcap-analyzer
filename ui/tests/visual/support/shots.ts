@@ -350,7 +350,13 @@ export function defineShots(shots: Record<string, Shot>, options: ShotOptions = 
       for (const theme of lang === 'en' ? THEMES : (['light'] as const)) {
         for (const width of WIDTHS) {
           test(`${view} ${width}px ${theme}${lang === 'en' ? '' : ` ${lang}`}`, async ({ page }) => {
-            await capture(page, { view, shot, lang, theme, width, secrets: options.secrets ?? [] });
+            try {
+              await capture(page, { view, shot, lang, theme, width, secrets: options.secrets ?? [] });
+            } finally {
+              // A polled request can still be in a mock handler when the page closes; without
+              // this its `route.fetch()` answer is disposed and fails a shot that passed.
+              await page.unrouteAll({ behavior: 'ignoreErrors' });
+            }
           });
         }
       }

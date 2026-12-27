@@ -8,7 +8,15 @@ yanked = "deny"
 # "unmaintained" ne vise que nos dépendances directes : les transitives de Tauri (gtk-rs, zbus)
 # ne sont pas sous notre contrôle. Les vulnérabilités restent bloquantes quelle que soit la profondeur.
 unmaintained = "workspace"
-ignore = []
+ignore = [
+  # zbus 5.19 (Linux seulement, client du bus de session) tiré par tauri-plugin-opener 2.7 et
+  # tauri-plugin-single-instance 2.5 : le correctif n'existe qu'en zbus >= 6.9, que seules les versions
+  # 3.0 alpha de ces plugins utilisent. Effet : un processus du même utilisateur sur le bus de session
+  # peut couper l'application du bus (ouverture du dossier d'exports et retour au premier plan de la
+  # fenêtre existante en échec) ; ni exécution de code ni lecture de données, rien côté analyse des
+  # captures. À retirer dès qu'une version stable des plugins passe à zbus >= 6.9.
+  { id = "RUSTSEC-2026-0724", reason = "zbus 5.x sans correctif, déni de service local sur le bus de session ; plugins Tauri stables encore en zbus 5" },
+]
 
 [licenses]
 version = 2

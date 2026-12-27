@@ -900,7 +900,7 @@ P7.6 3700).
       `tokio` en dev-dependency, override `minimatch` retiré, borne propre au téléchargement de mise à jour, pièges
       dans `GIT_WORKFLOW.md`, campagne de fuzz de 20 min par cible sans crash, trois tests instables corrigés.
 
-### Vague 7.D — Avant la 1.0.0 : rapports, SIP et composants (parallèle, après 7.C) — en cours
+### Vague 7.D — Avant la 1.0.0 : rapports, SIP et composants (parallèle, après 7.C) — terminée
 
 Demandée le 2026-12-26 avant la publication de la 1.0.0. Numéros réservés : ADR-066 (P7.10), ADR-067 (P7.11),
 ADR-068 (P7.12), ADR-069 (P7.13) ; migrations 4100 (P7.10), 4200 (P7.11), 4300 (P7.12), 4400 (P7.13).
@@ -914,7 +914,10 @@ ADR-068 (P7.12), ADR-069 (P7.13) ; migrations 4100 (P7.10), 4200 (P7.11), 4300 (
       par protocole dans tout le rapport, reprise des familles de l'application et réglée pour rester distincte en
       niveaux de gris ; légendes complètes en grille, preuves proches groupées sous un repère compté ; synthèse
       sur 2 pages en PDF et en HTML imprimé ; `./x.sh report-shots` rend les rapports, y compris les pages PDF en
-      PNG couleur et gris (`poppler-utils` dans l'image). Suites : retouches des rapports (`fix/report-touchups`).
+      PNG couleur et gris (`poppler-utils` dans l'image). Retouches (`fix/report-touchups`, ADR-070) : « Secret en
+      clair » pour les jetons, constat des identifiants en clair qui compte les jetons d'accès, aucun jeton imprimé
+      même avec l'option (liste fermée des types : un type inconnu n'est jamais imprimé), tableaux du HTML en cartes
+      sous 600 px, aucun mot coupé dans les tableaux du PDF, marques de la frise des preuves dégagées des bords.
 - [x] **P7.11** `feat/sip-websocket-oauth` — SIP sur WebSocket (RFC 7118) ; authentification SIP par jeton OAuth 2.0
       délivré par un fournisseur OIDC comme Keycloak (RFC 8898 : défi `Bearer` avec `authz_server`, `Authorization:
       Bearer`), revendications non secrètes du JWT, jeton masqué comme les autres secrets (ADR-057), lien vers les
@@ -930,11 +933,18 @@ ADR-068 (P7.12), ADR-069 (P7.13) ; migrations 4100 (P7.10), 4200 (P7.11), 4300 (
       colonne (contrôlé sur toutes les captures) ; choroplèthe à quatre paliers logarithmiques distincts de « sans
       trafic » ; image du graphe écrite par le serveur dans `exports/` après contrôle strict du SVG (références,
       espace de noms) et du PNG (IHDR, côtés bornés) ; `meta.wrap` des cartes de `DataTable`.
-- [~] **P7.13** `feat/session-reanalyze` — Sessions créées par une version antérieure (constaté par l'utilisateur de 0.4.0
+- [x] **P7.13** `feat/session-reanalyze` — Sessions créées par une version antérieure (constaté par l'utilisateur de 0.4.0
       à 0.5.0) : aujourd'hui seules les migrations sont appliquées (ADR-013), les modules ajoutés depuis restent
       « non analysés » et les compléments des analyseurs existants vides, sans autre recours qu'un nouvel import à la
       main. Version de l'application qui a analysé la session enregistrée, bandeau « analysée par une version
       antérieure » avec la liste de ce qui manque, action « Réanalyser » qui relit les chunks sources (vérifiés
       inchangés) dans une nouvelle base puis la substitue à l'ancienne sous le même identifiant et le même nom,
       l'ancienne restant intacte jusqu'au succès ; progression, annulation, arrêt de l'application.
+      Fait (ADR-069) : `meta` note le schéma, la génération d'analyseurs et un `run_id` de l'import ; ce qui manque =
+      tables ajoutées après l'import + migrations postérieures marquées `-- reanalyze: <code>` (libellé en/fr exigé
+      par un test) ; bandeau, marque et état « Réanalyse » dans la liste ; `POST /sessions/{id}/reanalyze` relit
+      tous les chunks enregistrés dans une base temporaire, puis substitution sous verrou : sortie du WAL, comparaison
+      du catalogue et de la fin de l'ancienne base, verrou d'écriture du catalogue le temps d'un cycle, renommage,
+      `ranges/` purgé ; un ajout d'un autre processus pendant la réanalyse la fait échouer sans perte ; rapports,
+      Save PCAP et image du graphe refusés pendant une réanalyse. Pas de réanalyse automatique à l'ouverture.
 

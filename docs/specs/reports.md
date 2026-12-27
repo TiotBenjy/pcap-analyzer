@@ -49,7 +49,7 @@ la session (le rapport le dit). Une plage qui couvre la session est abandonnée 
 | `messaging` | MQTT (dont WebSocket et sessions TLS : port 8883 ou ALPN `mqtt`, brokers joints en TLS), MQTT-SN (sessions, passerelles, clients, messages, refus, sans connexion, topics), IBM MQ (connexions en clair, refus, messages, sessions TLS : port 1414 ou canal annoncé par SNI, canaux, gestionnaires, files), SIP, Telnet | technique |
 | `local` | ARP, Ethernet, SSDP | technique |
 | `indicators` | adresses publiques, noms DNS, noms TLS, hôtes HTTP, JA3, JA4, certificats (SHA-256, sujet, émetteur, expiration), fichiers extraits (SHA-256, nom, format, taille) | technique |
-| `credentials` | totaux (en clair, récupérables), par protocole (nombres seulement, jamais un secret), 50 identifiants (protocole, type, état, client, serveur, utilisateur, domaine, secret, flux) | technique |
+| `credentials` | totaux (secrets en clair, récupérables), par protocole (nombres seulement, jamais un secret), 50 identifiants (protocole, type, état, client, serveur, utilisateur, domaine, secret, flux) ; état « Mot de passe en clair » pour un mot de passe, « Secret en clair » pour un jeton d'accès, une communauté SNMP ou un type inconnu du rapport ; avec l'option, seuls les mots de passe et la communauté SNMP sont imprimés, jamais un jeton ni un type que le rapport ne connaît pas (liste fermée `SECRET_KINDS`, ADR-070) | technique |
 | `appendix` | règles appliquées (identifiant, nom, gravité, condition exacte), méthode, limites, numérotation des trames | technique |
 
 Une section par protocole est déclarée comme des données (`collect/modules.rs` : table principale,
@@ -125,7 +125,7 @@ quand aucune de ses tables n'a été analysée (`cleartext-remote-access` lit Te
 
 | Identifiant | Gravité | Condition | Preuve |
 |---|---|---|---|
-| `cleartext-credentials` | élevée | identifiant `plaintext` | flux, client, serveur, protocole, utilisateur |
+| `cleartext-credentials` | élevée | identifiant `plaintext` : mot de passe, communauté ou jeton d'accès (Bearer SIP, réponse de jeton OAuth, jeton envoyé comme nom d'utilisateur MQTT) ; les jetons sont comptés à part (« 73 identifiants, dont 8 jetons d'accès ») et changent l'explication et la recommandation (révoquer les jetons exposés, protocoles chiffrés dont SIPS et WSS ; s'il n'y a que des jetons, raccourcir aussi leur durée de vie), sans règle à part (ADR-070) | flux, client, serveur, protocole, type, utilisateur |
 | `crackable-hashes` | moyenne | identifiant `recoverable` (NTLM...) | flux, utilisateur, type |
 | `cleartext-remote-access` | moyenne | session Telnet, FTP jamais passée en TLS, ou connexion IBM MQ lue en clair (hors TLS, quelle que soit son issue) | flux, protocole, utilisateur, résultat, canal (IBM MQ) |
 | `obsolete-tls` | moyenne | version négociée < TLS 1.2, ou DTLS 1.0 | flux, nom du serveur, version |
@@ -161,7 +161,11 @@ commence à 1) ; un flux porte le numéro de la trame de son premier paquet (ADR
   reste lisible de 375 px au plein écran (au plus 800 px de large), aucun débordement ; à l'impression, la large,
   à la largeur de la page, jamais coupée.
 - Tableaux : adresses sur une ligne (coupure permise seulement avant `:port`), numéros de trame et de flux
-  sur une ligne, seule la colonne des détails passe à la ligne ; en-têtes explicites (« Type / Anomalies »,
+  sur une ligne, seule la colonne des détails passe à la ligne ; à l'écran, le texte ne se coupe qu'entre les
+  mots (colonnes à chasse fixe, empreintes et secrets, n'importe où) et un tableau trop large défile dans son
+  cadre, signalé par une ombre sur le bord où des colonnes sont cachées ; sous 600 px, un tableau de 4 colonnes
+  ou plus devient une liste de cartes (une par ligne, chaque valeur après le nom de sa colonne, cellules vides
+  omises), jamais à l'impression (ADR-070) ; en-têtes explicites (« Type / Anomalies »,
   « Nom / Requêtes »...) ; codes traduits (anomalies, états des fichiers, types d'identifiants, problèmes de
   certificats). Secrets imprimés avec l'option : jusqu'à 4 096 caractères (une ligne NetNTLMv2 entière).
 - Impression : `@page` A4, tailles en points, en-têtes de tableaux répétés, pas de coupure dans une ligne
@@ -178,9 +182,12 @@ commence à 1) ; un flux porte le numéro de la trame de son premier paquet (ADR
   se copie tel qu'il est écrit. Un caractère absent des polices (CJK, arabe, emoji...) est écrit `[U+XXXX]`,
   comme les caractères invisibles (déjà neutralisés à la composition).
 - Tableaux : largeurs calculées sur le contenu (numéros, chiffres, adresses et heures entiers, colonnes de texte
-  avec le reste, petites colonnes de texte servies d'abord) ; un tableau trop large réduit son texte (jusqu'à
-  76 %) avant de couper un identifiant ; même règle de coupure que le HTML (adresse seulement avant `:port`,
-  heure entre la date et l'heure, texte entre les mots puis n'importe où) ; en-tête répété en haut de chaque
+  au moins aussi larges que leur plus long mot, aux dépens des colonnes à chasse fixe qui se coupent n'importe
+  où (empreintes, secrets, fichiers), petites colonnes de texte servies d'abord) ; un tableau trop large réduit
+  son texte (jusqu'à 76 %) avant de couper un mot, et ne coupe un mot qu'en dernier recours : les colonnes aux
+  plus longs mots d'abord, le moins de colonnes possible, ramenées à 44 points (ADR-070) ; même règle de
+  coupure que le HTML au-dessus de 600 px (adresse seulement avant `:port`, heure entre la date et l'heure,
+  texte entre les mots) ; en-tête répété en haut de chaque
   page ; une ligne passe entière à la page suivante, ou se coupe entre deux pages si elle est plus haute
   qu'une page (secret de 4 096 caractères).
 - Constats : badge de gravité, barre de couleur sur toute la hauteur (un segment par page) ; dans la synthèse,
@@ -281,7 +288,8 @@ système (un navigateur), le web le télécharge en pièce jointe.
   rendu, aucun attribut `style`, `src`, `on*`, lien externe ou URL absolue dans une balise, une seule
   feuille de style, CSP avant le titre et le style (`crates/netsift-report/src/tests.rs`).
 - Identifiants masqués par défaut (absents du modèle et du fichier), imprimés avec l'option, jamais dans
-  la synthèse.
+  la synthèse ; jetons d'accès jamais imprimés, même avec l'option : aucun `eyJ` ni jeton des fixtures SIP OAuth
+  et MQTT dans le HTML, le texte du PDF et le modèle (`access_tokens_are_never_printed`).
 - Instantané `insta` du modèle technique sur la session de démonstration
   (`crates/netsift-cli/src/snapshots/`).
 - PDF (`crates/netsift-report/src/pdf/`, `src/tests.rs`) : fichier relu par `lopdf` (dev-dependency) et
@@ -308,13 +316,14 @@ système (un navigateur), le web le télécharge en pièce jointe.
   chevauchement ni sortie du cadre, taille minimale, entrées hostiles (valeurs extrêmes, largeur nulle ou
   maximale, libellés très longs) bornées ; instantanés SVG ; en PDF, texte ≥ 7 pt, graphiques dans la page,
   jamais coupés, titre gardé avec son graphique ; document de stress (noms longs, cyrillique, grec, CJK, hangul,
-  IPv6) rendu dans les deux formats (`src/tests.rs`) ; la synthèse de la démo tient en deux pages
+  IPv6) rendu dans les deux formats (`src/tests.rs`) ; la synthèse PDF de la démo tient en deux pages en `en` et en `fr`
   (`crates/netsift-cli/src/report.rs`).
 - Relecture visuelle : `./x.sh report-shots` (`scripts/ct/report-shots.sh`) crée la session de démonstration,
   rend synthèse et rapport technique en `en` et `fr`, HTML et PDF, plus le document de stress, dans
   `.artifacts/reports/` ; Playwright (projet `reports`, `ui/tests/reports/`) photographie chaque HTML à 375, 768,
   1280 et 1920 px et vérifie qu'il n'y a ni débordement, ni graphique plus large que sa figure, ni libellé hors
-  de son SVG ou superposé, puis l'imprime en A4 ; `pdftoppm` (poppler-utils, image de dev) met les pages des PDF
+  de son SVG ou superposé, ni mot d'une cellule de texte coupé sur deux lignes, ni valeur de carte plus large que
+  son tableau, puis l'imprime en A4 ; `pdftoppm` (poppler-utils, image de dev) met les pages des PDF
   en PNG dans `.artifacts/reports/png/`, en couleur et en niveaux de gris (`*-pdf-gray-*.png`, pour l'impression
   en noir et blanc). L'image n'a que les polices Liberation et la police par défaut de fontconfig y est à chasse
   fixe : le script donne au Chromium de Playwright une configuration qui lui substitue Liberation Sans, pour que

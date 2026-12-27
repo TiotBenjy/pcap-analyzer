@@ -36,6 +36,7 @@ pub const EXECUTABLE_EXTENSIONS: [&str; 17] = [
 pub const EXTENSION_TAIL: usize = 16;
 
 type Eval = fn(&Connection, Window) -> Result<(u64, Vec<Evidence>)>;
+type Tokens = fn(&Connection, Window) -> Result<u64>;
 
 pub struct Rule {
     pub id: RuleId,
@@ -44,6 +45,8 @@ pub struct Rule {
     /// created after the import is empty and counts nothing).
     pub tables: &'static [&'static str],
     eval: Eval,
+    /// Items whose secret is an access token, for the rules that tell them apart.
+    tokens: Option<Tokens>,
 }
 
 impl Rule {
@@ -60,96 +63,112 @@ pub static RULES: &[Rule] = &[
         severity: Severity::High,
         tables: &["credentials"],
         eval: cleartext_credentials,
+        tokens: Some(cleartext_tokens),
     },
     Rule {
         id: RuleId::CrackableHashes,
         severity: Severity::Medium,
         tables: &["credentials"],
         eval: crackable_hashes,
+        tokens: None,
     },
     Rule {
         id: RuleId::CleartextRemoteAccess,
         severity: Severity::Medium,
         tables: &["telnet_sessions", "ftp_sessions", "mq_connections"],
         eval: cleartext_remote_access,
+        tokens: None,
     },
     Rule {
         id: RuleId::ObsoleteTls,
         severity: Severity::Medium,
         tables: &["tls_sessions"],
         eval: obsolete_tls,
+        tokens: None,
     },
     Rule {
         id: RuleId::WeakCipher,
         severity: Severity::Medium,
         tables: &["tls_sessions"],
         eval: weak_cipher,
+        tokens: None,
     },
     Rule {
         id: RuleId::CertificateIssues,
         severity: Severity::Low,
         tables: &["tls_sessions"],
         eval: certificate_issues,
+        tokens: None,
     },
     Rule {
         id: RuleId::PortScan,
         severity: Severity::High,
         tables: &["flows"],
         eval: port_scan,
+        tokens: None,
     },
     Rule {
         id: RuleId::SipScanner,
         severity: Severity::Medium,
         tables: &["sip_messages"],
         eval: sip_scanner,
+        tokens: None,
     },
     Rule {
         id: RuleId::UnusualPort,
         severity: Severity::Low,
         tables: &["open_ports"],
         eval: unusual_port,
+        tokens: None,
     },
     Rule {
         id: RuleId::MqttNoAuth,
         severity: Severity::Medium,
         tables: &["mqtt_connections"],
         eval: mqtt_no_auth,
+        tokens: None,
     },
     Rule {
         id: RuleId::MqttSnPublic,
         severity: Severity::Medium,
         tables: &["mqttsn_sessions"],
         eval: mqtt_sn_public,
+        tokens: None,
     },
     Rule {
         id: RuleId::IbmMqSystemChannel,
         severity: Severity::Medium,
         tables: &["mq_connections"],
         eval: ibm_mq_system_channel,
+        tokens: None,
     },
     Rule {
         id: RuleId::MisleadingDocument,
         severity: Severity::Medium,
         tables: &["documents"],
         eval: misleading_document,
+        tokens: None,
     },
     Rule {
         id: RuleId::Smb1,
         severity: Severity::Medium,
         tables: &["smb_sessions"],
         eval: smb1,
+        tokens: None,
     },
     Rule {
         id: RuleId::SmbExecutableWrite,
         severity: Severity::Medium,
         tables: &["smb_files"],
         eval: smb_executable_write,
+        tokens: None,
     },
     Rule {
         id: RuleId::ArpConflict,
         severity: Severity::Medium,
         tables: &["arp_bindings"],
         eval: arp_conflict,
+        tokens: None,
     },
 ];
 
@@ -166,10 +185,15 @@ pub fn evaluate(conn: &Connection, w: Window) -> Result<Vec<Finding>> {
         }
         let (total, evidence) = (rule.eval)(conn, w)?;
         if total > 0 {
+            let tokens = match rule.tokens {
+                Some(tokens) => tokens(conn, w)?,
+                None => 0,
+            };
             out.push(Finding {
                 rule: rule.id,
                 severity: rule.severity,
                 total,
+                tokens,
                 evidence,
             });
         }
@@ -260,6 +284,21 @@ fn credential_rule(conn: &Connection, w: Window, state: &str) -> Result<(u64, Ve
 
 fn cleartext_credentials(conn: &Connection, w: Window) -> Result<(u64, Vec<Evidence>)> {
     credential_rule(conn, w, "plaintext")
+}
+
+/// Plain-text credentials whose secret is an access token (SIP bearer, OAuth, MQTT user name):
+/// the SIP analyzer only reads unencrypted SIP (UDP, TCP, WebSocket), and the others unencrypted
+/// HTTP or MQTT, so each one crossed the network in clear.
+fn cleartext_tokens(conn: &Connection, w: Window) -> Result<u64> {
+    count(
+        conn,
+        &format!(
+            "SELECT count(*) FROM credentials WHERE secret_state = 'plaintext' AND {} \
+             AND first_ts < ?2 AND last_ts >= ?1",
+            crate::collect::credentials::token_secret()
+        ),
+        w,
+    )
 }
 
 fn crackable_hashes(conn: &Connection, w: Window) -> Result<(u64, Vec<Evidence>)> {

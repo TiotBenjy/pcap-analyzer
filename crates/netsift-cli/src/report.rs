@@ -283,6 +283,7 @@ mod tests {
         .unwrap();
         insta::assert_json_snapshot!("demo_technical_model", report);
         html_snapshots(&session, &input, &report);
+        no_word_cut_in_pdf_tables(&session, &input);
         let ids: Vec<&str> = report.findings.iter().map(|f| f.rule.as_str()).collect();
         for rule in ["cleartext-credentials", "crackable-hashes", "sip-scanner"] {
             assert!(ids.contains(&rule), "{rule} missing: {ids:?}");
@@ -371,14 +372,51 @@ mod tests {
             "demo_summary_fr_html",
             netsift_report::render_html(&summary)
         );
-        // The summary fits on two pages (docs/specs/reports.md), with every finding of the demo.
-        let pdf = netsift_report::render_pdf(&summary).unwrap();
-        let xmp = String::from_utf8_lossy(&pdf);
-        let pages = xmp
-            .split_once("<xmpTPg:NPages>")
-            .and_then(|(_, rest)| rest.split_once('<'))
-            .map(|(n, _)| n.to_owned());
-        assert_eq!(pages.as_deref(), Some("2"), "pages of the summary");
+        // The summary fits on two pages (docs/specs/reports.md), with every finding of the demo,
+        // in both languages.
+        let en = netsift_report::build(
+            session.conn(),
+            input,
+            &ReportOptions::new(ReportKind::Summary, Lang::En),
+            "NetSift test",
+            &CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+        for report in [&summary, &en] {
+            let pdf = netsift_report::render_pdf(report).unwrap();
+            let xmp = String::from_utf8_lossy(&pdf);
+            let pages = xmp
+                .split_once("<xmpTPg:NPages>")
+                .and_then(|(_, rest)| rest.split_once('<'))
+                .map(|(n, _)| n.to_owned());
+            assert_eq!(
+                pages.as_deref(),
+                Some("2"),
+                "pages of the summary ({:?})",
+                report.lang
+            );
+        }
+    }
+
+    /// No word of a table cell is cut across lines in the PDF of the demo reports (hashes,
+    /// secrets and file names aside): the columns widen to their longest word.
+    fn no_word_cut_in_pdf_tables(session: &netsift_store::Session, input: &SessionInput) {
+        for kind in [ReportKind::Summary, ReportKind::Technical] {
+            for lang in [Lang::En, Lang::Fr] {
+                let report = netsift_report::build(
+                    session.conn(),
+                    input,
+                    &ReportOptions::new(kind, lang),
+                    "NetSift test",
+                    &CancelFlag::new(),
+                    &mut |_| {},
+                )
+                .unwrap();
+                let cut = netsift_report::pdf_cut_words(&report).unwrap();
+                assert!(cut.is_empty(), "{kind:?} {lang:?}: words cut {cut:?}");
+            }
+        }
     }
 
     /// The same report in PDF, for both kinds.

@@ -82,6 +82,42 @@ fn credentials_in_clear_and_crackable() {
     );
 }
 
+/// Access tokens in clear (SIP bearer, OAuth, token sent as an MQTT user name) are plain-text
+/// credentials, counted apart for the texts of the finding; an MQTT password is not a token.
+#[test]
+fn tokens_in_clear_are_counted_apart() {
+    let (_t, s) = session();
+    s.conn()
+        .execute_batch(
+            r#"INSERT INTO credentials (fingerprint, protocol, kind, secret_state, flow_id, username,
+                 secret, details, first_ts, last_ts) VALUES
+             ('a', 'ftp', 'ftp', 'plaintext', 1, 'alice', 'pw', '[]', 100, 100),
+             ('b', 'sip', 'sip-bearer', 'plaintext', 2, 'dave', 'eyJx', '[["method","REGISTER"]]', 200, 200),
+             ('c', 'http', 'oauth-token', 'plaintext', 3, NULL, 'at', '[["token_field","access_token"]]', 300, 300),
+             ('d', 'mqtt', 'mqtt', 'plaintext', 4, NULL, 'tk', '[["username","token"],["secret_field","username"]]', 400, 400),
+             ('e', 'mqtt', 'mqtt', 'plaintext', 5, 'eve', 'pw', '[["client_id","[\"secret_field\","]]', 500, 500),
+             ('f', 'sip', 'sip-bearer', 'metadata-only', 6, 'erin', NULL, '[]', 600, 600);"#,
+        )
+        .unwrap();
+    let findings = evaluate(s.conn(), Window::new(None)).unwrap();
+    let f = findings
+        .iter()
+        .find(|f| f.rule == RuleId::CleartextCredentials)
+        .unwrap();
+    assert_eq!((f.total, f.tokens), (5, 3));
+    // In the period of the SIP token only.
+    let findings = evaluate(s.conn(), Window::new(TimeRange::new(150, 250))).unwrap();
+    assert_eq!((findings[0].total, findings[0].tokens), (1, 1));
+    // The other rules never count tokens.
+    assert!(
+        evaluate(s.conn(), Window::new(None))
+            .unwrap()
+            .iter()
+            .filter(|f| f.rule != RuleId::CleartextCredentials)
+            .all(|f| f.tokens == 0)
+    );
+}
+
 #[test]
 fn telnet_and_ftp_without_tls() {
     let (_t, s) = session();

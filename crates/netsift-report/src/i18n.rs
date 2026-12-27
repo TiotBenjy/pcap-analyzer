@@ -7,7 +7,7 @@
 // Translation tables: the same word for several keys, and long `match`es.
 #![allow(clippy::match_same_arms, clippy::too_many_lines)]
 
-use crate::model::{FactKey, ListKey, MetricKey, Module, RuleId, Severity};
+use crate::model::{FactKey, Finding, ListKey, MetricKey, Module, RuleId, SecretKind, Severity};
 use crate::options::{Lang, Section};
 use crate::rules::{SCAN_MAX_REPLIES, SCAN_MAX_SENT, SCAN_MIN_TARGETS};
 
@@ -158,7 +158,10 @@ pub struct Strings {
     // Values.
     pub unknown: &'static str,
     pub secret_hidden: &'static str,
+    pub secret_withheld: &'static str,
+    pub secret_unknown_withheld: &'static str,
     pub secret_none: &'static str,
+    pub secrets_in_clear: &'static str,
     pub yes: &'static str,
     pub no: &'static str,
     pub empty_table: &'static str,
@@ -236,7 +239,7 @@ pub const EN: Strings = Strings {
     certificates: "Server certificates",
     extracted_files: "Extracted files",
     credentials_hidden: "Secrets are hidden. Generate the report with the option to show credentials to print them.",
-    credentials_shown: "This report prints secrets in clear: share it with care.",
+    credentials_shown: "This report prints secrets in clear, except access tokens: share it with care.",
     rules_applied: "Rules applied",
     method: "Method",
     method_text: "NetSift read the capture files offline, rebuilt the flows and analyzed each protocol. The figures come from the session database; lists are limited to their first items. Findings come from fixed rules, each tied to frames or flows of the capture so that they can be checked in the application or in Wireshark.",
@@ -305,7 +308,10 @@ pub const EN: Strings = Strings {
     c_fingerprint: "Fingerprint",
     unknown: "Unknown",
     secret_hidden: "hidden",
+    secret_withheld: "token, not printed",
+    secret_unknown_withheld: "secret, not printed",
     secret_none: "none",
+    secrets_in_clear: "Secrets in clear",
     yes: "yes",
     no: "no",
     empty_table: "None.",
@@ -383,7 +389,7 @@ pub const FR: Strings = Strings {
     certificates: "Certificats des serveurs",
     extracted_files: "Fichiers extraits",
     credentials_hidden: "Les secrets sont masqués. Générer le rapport avec l'option d'affichage des identifiants pour les imprimer.",
-    credentials_shown: "Ce rapport imprime des secrets en clair : à partager avec précaution.",
+    credentials_shown: "Ce rapport imprime des secrets en clair, sauf les jetons d'accès : à partager avec précaution.",
     rules_applied: "Règles appliquées",
     method: "Méthode",
     method_text: "NetSift a lu les fichiers de capture hors ligne, reconstitué les flux et analysé chaque protocole. Les chiffres proviennent de la base de la session ; les listes sont limitées à leurs premiers éléments. Les constats proviennent de règles fixes, chacune reliée à des trames ou des flux de la capture pour pouvoir être vérifiée dans l'application ou dans Wireshark.",
@@ -452,7 +458,10 @@ pub const FR: Strings = Strings {
     c_fingerprint: "Empreinte",
     unknown: "Inconnu",
     secret_hidden: "masqué",
+    secret_withheld: "jeton, non imprimé",
+    secret_unknown_withheld: "secret, non imprimé",
     secret_none: "aucun",
+    secrets_in_clear: "Secrets en clair",
     yes: "oui",
     no: "non",
     empty_table: "Aucun.",
@@ -812,13 +821,50 @@ pub fn rule(lang: Lang, id: RuleId) -> (&'static str, &'static str, &'static str
     }
 }
 
+/// Texts of a finding: those of its rule, except the explanation and recommendation of plain-text
+/// credentials that include access tokens (some or all of them).
+pub fn finding(lang: Lang, f: &Finding) -> (&'static str, &'static str, &'static str) {
+    let (title, explanation, recommendation) = rule(lang, f.rule);
+    if f.rule != RuleId::CleartextCredentials || f.tokens == 0 {
+        return (title, explanation, recommendation);
+    }
+    if f.tokens >= f.total {
+        return (
+            title,
+            tr(
+                lang,
+                "Access tokens were sent without encryption: anyone on the network path could read and reuse them until they expire.",
+                "Des jetons d'accès ont circulé sans chiffrement : toute personne sur le chemin réseau pouvait les lire et les réutiliser jusqu'à leur expiration.",
+            ),
+            tr(
+                lang,
+                "Revoke the exposed tokens, shorten their lifetime and send them only encrypted (HTTPS, SIPS for SIP over TLS, WSS).",
+                "Révoquer les jetons exposés, raccourcir leur durée de vie et ne les transmettre que chiffrés (HTTPS, SIPS pour SIP sur TLS, WSS).",
+            ),
+        );
+    }
+    (
+        title,
+        tr(
+            lang,
+            "Passwords and access tokens were sent without encryption: anyone on the network path could read them.",
+            "Des mots de passe et des jetons d'accès ont circulé sans chiffrement : toute personne sur le chemin réseau pouvait les lire.",
+        ),
+        tr(
+            lang,
+            "Change the exposed passwords, revoke the exposed tokens and switch to encrypted protocols (SFTP, HTTPS, IMAPS, SIPS, WSS...).",
+            "Changer les mots de passe, révoquer les jetons exposés et passer à des protocoles chiffrés (SFTP, HTTPS, IMAPS, SIPS, WSS…).",
+        ),
+    )
+}
+
 /// Exact condition of a rule (appendix of the technical report).
 pub fn rule_logic(lang: Lang, id: RuleId) -> String {
     match id {
         RuleId::CleartextCredentials => tr(
             lang,
-            "Credential whose secret was captured in plain text (state plaintext).",
-            "Identifiant dont le secret a été capturé en clair (état plaintext).",
+            "Credential whose secret was captured in plain text (state plaintext): password, community string or access token (SIP bearer, OAuth token response, token sent as an MQTT user name). Access tokens are counted apart and named in the finding.",
+            "Identifiant dont le secret a été capturé en clair (état plaintext) : mot de passe, communauté ou jeton d'accès (Bearer SIP, réponse de jeton OAuth, jeton envoyé comme nom d'utilisateur MQTT). Les jetons d'accès sont comptés à part et nommés dans le constat.",
         )
         .to_owned(),
         RuleId::CrackableHashes => tr(
@@ -956,6 +1002,26 @@ pub fn finding_total(lang: Lang, id: RuleId, n: u64) -> String {
         ),
     };
     format!("{c} {}", plural(lang, n, one, other))
+}
+
+/// Count of a finding, with its access tokens when some of its items are tokens: `5 credentials,
+/// 2 of them access tokens`.
+pub fn finding_total_with_tokens(lang: Lang, f: &Finding) -> String {
+    let total = finding_total(lang, f.rule, f.total);
+    if f.tokens == 0 {
+        return total;
+    }
+    let t = crate::text::count(lang, f.tokens);
+    match lang {
+        Lang::En => format!(
+            "{total}, {t} of them {}",
+            plural(lang, f.tokens, "an access token", "access tokens")
+        ),
+        Lang::Fr => format!(
+            "{total}, dont {t} {}",
+            plural(lang, f.tokens, "jeton d'accès", "jetons d'accès")
+        ),
+    }
 }
 
 pub fn fact(lang: Lang, k: FactKey) -> &'static str {
@@ -1125,10 +1191,13 @@ pub fn category(lang: Lang, c: &str) -> String {
     .to_owned()
 }
 
-/// Credential secret state label.
-pub fn secret_state(lang: Lang, s: &str) -> String {
+/// Credential secret state label: a plain-text secret is a password only when it is one.
+pub fn secret_state(lang: Lang, s: &str, kind: SecretKind) -> String {
     match s {
-        "plaintext" => tr(lang, "Password in clear", "Mot de passe en clair"),
+        "plaintext" if kind == SecretKind::Password => {
+            tr(lang, "Password in clear", "Mot de passe en clair")
+        }
+        "plaintext" => tr(lang, "Secret in clear", "Secret en clair"),
         "recoverable" => tr(
             lang,
             "Hash crackable offline",
@@ -1156,6 +1225,7 @@ pub fn credential_kind(lang: Lang, kind: &str) -> String {
         "ldap" => tr(lang, "Simple bind", "Bind simple"),
         "snmp" => tr(lang, "Community string", "Communauté"),
         "mqtt" => tr(lang, "CONNECT login", "Connexion CONNECT"),
+        "sip-bearer" => tr(lang, "SIP bearer token", "Jeton Bearer SIP"),
         "sip-digest" => tr(lang, "SIP Digest", "Digest SIP"),
         "telnet" => tr(lang, "Login prompt", "Invite de connexion"),
         "ibm-mq" => tr(lang, "User ID data", "Données d'identification"),
@@ -1384,11 +1454,11 @@ pub mod observed {
         let (c, p) = (count(lang, n), count(lang, plaintext));
         match lang {
             Lang::En => format!(
-                "{c} {} seen, {p} of them with a password in clear.",
+                "{c} {} seen, {p} of them with a secret in clear.",
                 plural(lang, n, "credential was", "credentials were")
             ),
             Lang::Fr => format!(
-                "{c} {}, dont {p} avec un mot de passe en clair.",
+                "{c} {}, dont {p} avec un secret en clair.",
                 plural(lang, n, "identifiant a été vu", "identifiants ont été vus")
             ),
         }
@@ -1431,6 +1501,12 @@ mod tests {
             texts.extend([a, b, c].map(str::to_owned));
             texts.push(rule_logic(Lang::Fr, id));
         }
+        for (total, tokens) in [(3, 1), (2, 2)] {
+            let f = token_finding(total, tokens);
+            let (a, b, c) = finding(Lang::Fr, &f);
+            texts.extend([a, b, c].map(str::to_owned));
+            texts.push(finding_total_with_tokens(Lang::Fr, &f));
+        }
         texts.extend(FR.limits_items.map(str::to_owned));
         texts.extend(
             [
@@ -1451,6 +1527,78 @@ mod tests {
             assert!(!t.contains('\u{2019}'), "typographic apostrophe: {t}");
             assert!(!t.contains("..."), "three dots instead of an ellipsis: {t}");
         }
+    }
+
+    fn token_finding(total: u64, tokens: u64) -> Finding {
+        Finding {
+            rule: RuleId::CleartextCredentials,
+            severity: Severity::High,
+            total,
+            tokens,
+            evidence: Vec::new(),
+        }
+    }
+
+    /// Plain-text credentials with access tokens say so, and recommend revoking them; without
+    /// tokens, the texts of the rule.
+    #[test]
+    fn tokens_change_the_texts_of_plaintext_credentials() {
+        let none = token_finding(4, 0);
+        assert_eq!(
+            finding(Lang::En, &none),
+            rule(Lang::En, RuleId::CleartextCredentials)
+        );
+        assert_eq!(finding_total_with_tokens(Lang::En, &none), "4 credentials");
+        let mixed = token_finding(4, 1);
+        let (_, explanation, recommendation) = finding(Lang::En, &mixed);
+        assert!(explanation.contains("Passwords and access tokens"));
+        assert!(recommendation.contains("revoke the exposed tokens"));
+        assert!(recommendation.contains("SIPS, WSS"));
+        assert_eq!(
+            finding_total_with_tokens(Lang::En, &mixed),
+            "4 credentials, 1 of them an access token"
+        );
+        let all = token_finding(2, 2);
+        let (_, explanation, recommendation) = finding(Lang::Fr, &all);
+        assert!(explanation.starts_with("Des jetons d'accès"));
+        assert!(recommendation.starts_with("Révoquer les jetons exposés"));
+        assert!(recommendation.contains("SIPS pour SIP sur TLS, WSS"));
+        assert_eq!(
+            finding_total_with_tokens(Lang::Fr, &all),
+            "2 identifiants, dont 2 jetons d'accès"
+        );
+        // Another rule keeps its texts whatever the field says.
+        let other = Finding {
+            rule: RuleId::Smb1,
+            ..token_finding(2, 2)
+        };
+        assert_eq!(finding(Lang::En, &other), rule(Lang::En, RuleId::Smb1));
+    }
+
+    /// The state of a plain-text secret names a password only for a password.
+    #[test]
+    fn plaintext_state_names_passwords_only() {
+        assert_eq!(
+            secret_state(Lang::En, "plaintext", SecretKind::Password),
+            "Password in clear"
+        );
+        assert_eq!(
+            secret_state(Lang::En, "plaintext", SecretKind::Token),
+            "Secret in clear"
+        );
+        assert_eq!(
+            secret_state(Lang::Fr, "plaintext", SecretKind::Other),
+            "Secret en clair"
+        );
+        assert_eq!(
+            secret_state(Lang::Fr, "recoverable", SecretKind::Password),
+            "Empreinte cassable hors ligne"
+        );
+        assert_eq!(
+            secret_state(Lang::Fr, "plaintext", SecretKind::Unknown),
+            "Secret en clair"
+        );
+        assert_eq!(credential_kind(Lang::Fr, "sip-bearer"), "Jeton Bearer SIP");
     }
 
     #[test]

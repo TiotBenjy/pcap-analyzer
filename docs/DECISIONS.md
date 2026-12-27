@@ -3018,3 +3018,58 @@ acceptée : la remplacer par une nouvelle qui la référence.
   `CaptureMeta::read_error` deviennent des `ReadReason`. Le préfixe `chunk N:` des avertissements de la fusion
   k-voies disparaît (le chunk est déjà celui de l'anomalie). L'image n'existe qu'à partir de 768 px avec WebGL
   (la liste des paires la remplace sinon) ; un serveur `--read-only` ne la propose pas.
+
+## ADR-070 — Rapports : jetons d'accès jamais imprimés, nommés dans le constat, tableaux larges en cartes
+
+- Contexte : retouches des rapports avant la 1.0.0, après P7.10 (graphiques, ADR-066) et P7.11 (jetons Bearer SIP,
+  ADR-067). Trois défauts : un identifiant `sip-bearer` se lisait « Mot de passe en clair » ; avec
+  `show_credentials`, la colonne des secrets imprimait les jetons (Bearer SIP, réponses de jeton OAuth, jeton
+  envoyé comme nom d'utilisateur MQTT), que les tables de vues masquent pourtant (ADR-057, ADR-067) ; à 375 px,
+  les tableaux de 4 colonnes et plus (identifiants à 11 colonnes, preuves, fichiers sources, annexe) coupaient
+  les mots au milieu, et à toute largeur le tableau des identifiants coupait « Password » ou « CONNECT ».
+- Décision :
+  - **nature du secret** lue en SQL par le rapport (`collect::credentials`, `model::SecretKind`), d'après une liste
+    fermée des types émis par les analyseurs (`SECRET_KINDS`) : jeton (`sip-bearer`, `oauth-token`, `mqtt` dont le
+    secret est le nom d'utilisateur, détail `secret_field`), autre secret partagé (`snmp`), mot de passe pour les
+    types listés comme tels, et **inconnu** pour tout autre type, jamais imprimé (« secret, non imprimé ») : un
+    futur type de jeton (SASL OAUTHBEARER, `Authorization: Bearer` HTTP) n'est pas imprimé par défaut, et un test
+    échoue tant que le type émis par les fixtures n'est pas classé. Limite : un jeton qu'un client MQTT passe comme
+    mot de passe (un JWT, courant sur les plateformes IoT) n'est pas reconnu comme tel et reste classé mot de passe,
+    donc imprimé avec l'option. L'état d'un secret en clair se lit « Mot de passe en clair »
+    pour un mot de passe seulement, « Secret en clair » sinon ; le total devient « Secrets en clair » et la
+    synthèse dit « dont N avec un secret en clair ». Même texte en HTML et en PDF (même document) ;
+  - **un jeton n'est jamais lu en base par le rapport**, même avec `show_credentials` (`CASE` dans la requête,
+    comme la colonne entière sans l'option) : la cellule dit « jeton, non imprimé » et l'avertissement « sauf
+    les jetons d'accès ». Un rapport part chez un tiers ; un jeton authentifie qui le détient jusqu'à son
+    expiration, et le révoquer ne demande pas sa valeur (identité, émetteur et flux suffisent, et l'application
+    le garde). Les mots de passe et lignes de récupération restent imprimés avec l'option ;
+  - **pas de règle à part** pour les jetons SIP en clair : `cleartext-credentials` les compte déjà (l'analyseur
+    SIP ne lit que SIP non chiffré, UDP, TCP ou WebSocket ; WSS et SIP sur TLS ne sont que comptés). Le constat
+    compte ses jetons (`Finding.tokens`, requête de la règle) : total « 73 identifiants, dont 8 jetons
+    d'accès », explication et recommandation propres quand il y a des jetons (révoquer les jetons exposés,
+    protocoles chiffrés dont SIPS et WSS ; seulement des jetons : raccourcir aussi leur durée de vie) ; l'annexe
+    écrit la condition. Une seconde règle aurait compté deux fois les mêmes identifiants ;
+  - **tableaux larges du HTML** : à partir de 4 colonnes, un tableau devient une liste de cartes sous 600 px
+    (écran seulement, comme `DataTable cards` de l'application) : une carte par ligne, chaque valeur après le
+    nom de sa colonne (attribut `data-label` lu par `content: attr()`, aucun script), cellules vides omises.
+    Au-delà, le texte d'une cellule ne se coupe plus qu'entre les mots (`overflow-wrap: break-word` ; colonnes à
+    chasse fixe, empreintes et secrets, toujours n'importe où), et un tableau trop large défile dans son cadre,
+    signalé par une ombre sur le bord où des colonnes sont cachées (dégradés `background-attachment: local`,
+    sans script ni ressource). L'impression et le PDF gardent leur mise en page. La colonne des secrets passe
+    en texte sans l'option (ses valeurs, « masqué », sont des mots) ;
+  - **tableaux du PDF** : la colonne Type des identifiants coupait « authenticatio-n », car un mot plus large
+    que 44 points pouvait toujours être coupé. Une colonne de texte est désormais au moins aussi large que son
+    plus long mot, aux dépens des colonnes à chasse fixe qui se coupent n'importe où ; le texte du tableau
+    rapetisse (jusqu'à 76 %) avant qu'un mot soit coupé ; en dernier recours (une URI de 100 caractères dans le
+    nom d'utilisateur MQTT), on retient la taille qui coupe le moins de colonnes, la plus large d'abord, et une
+    colonne coupée descend à 44 points pour que la largeur rendue serve d'abord aux colonnes aux mots courts.
+- Options écartées : défilement horizontal seul à 375 px (une ligne d'identifiant fait trois écrans de large ; les
+  règles UI demandent des cartes sous la largeur des tableaux) ; indication textuelle « faire défiler » (sans
+  script, elle s'afficherait aussi quand le tableau tient) ; imprimer les jetons avec l'option comme les mots de
+  passe.
+- Conséquences : instantanés du modèle et du HTML de la démo mis à jour (sans migration) ; test de bout en bout
+  sur les fixtures SIP OAuth et MQTT : aucun `eyJ` ni jeton des fixtures dans le HTML, le texte du PDF et le
+  modèle, avec l'option ; la relecture Playwright (`report-shots`) vérifie en plus qu'aucun mot d'une cellule
+  de texte n'est coupé, à chaque largeur, et le test de la CLI qu'aucun mot d'un tableau du PDF ne l'est (synthèse
+  et technique, en et fr, plus le document de stress ; sauf les mots plus larges que la moitié du tableau). La synthèse de la démo tient en deux pages en `en` et en `fr`
+  (vérifié dans les deux langues par le test de la CLI).

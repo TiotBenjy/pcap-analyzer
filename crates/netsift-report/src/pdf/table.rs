@@ -4,7 +4,7 @@
 //! when it is taller than a page (a long secret, a hostile text).
 
 use super::font::FontId;
-use super::layout::{BOTTOM, Flow, Op, TOP, baseline, color, count};
+use super::layout::{BOTTOM, Flow, MAX_CUT, Op, TOP, baseline, color, count};
 use super::wrap;
 use crate::doc::{CellKind, Table};
 
@@ -14,7 +14,8 @@ const HEAD_SIZE: f32 = 7.2;
 const PITCH: f32 = 9.8;
 const PAD_X: f32 = 4.0;
 const PAD_Y: f32 = 2.6;
-/// Narrowest text column (inner width), unless its longest word is narrower.
+/// Narrowest a text column gets when its words must be cut (inner width), unless its longest word
+/// is narrower; and the narrowest a column that breaks anywhere gets (hashes, secrets, file names).
 const MIN_TEXT: f32 = 44.0;
 /// Text sizes tried for a table with many columns, largest first.
 const SCALES: [f32; 4] = [1.0, 0.92, 0.84, SMALLEST];
@@ -62,16 +63,66 @@ fn fill(widths: &mut [f32], lack: &[f32], spare: f32, eligible: impl Fn(usize) -
     }
 }
 
+/// Narrows the widest of `min` (the columns where `cut` holds) to their `floor`, the widest first,
+/// until the columns sum to at most `inner`: only the longest words of the text columns are cut,
+/// the others stay whole. The columns narrowed, or `None` when even the floors do
+/// not fit.
+fn cut_widest(
+    min: &mut [f32],
+    floor: &[f32],
+    cut: impl Fn(usize) -> bool,
+    inner: f32,
+) -> Option<Vec<bool>> {
+    let mut narrowed = vec![false; min.len()];
+    let mut order: Vec<usize> = (0..min.len()).filter(|i| cut(*i)).collect();
+    order.sort_by(|a, b| {
+        min.get(*b)
+            .partial_cmp(&min.get(*a))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    // A hundredth short of `inner`: the sum of the narrowed widths must not exceed it by a rounding.
+    let mut excess = min.iter().sum::<f32>() - (inner - 0.01);
+    for i in order {
+        if excess <= 0.0 {
+            break;
+        }
+        if let (Some(m), Some(f)) = (min.get_mut(i), floor.get(i)) {
+            // Down to its floor: the width it gives back is shared fairly with the other columns,
+            // the shortest needs first, so that a column of short words is not squeezed for it.
+            let give = *m - f.min(*m);
+            *m -= give;
+            excess -= give;
+            if give > 0.0
+                && let Some(n) = narrowed.get_mut(i)
+            {
+                *n = true;
+            }
+        }
+    }
+    (excess <= 0.0).then_some(narrowed)
+}
+
+/// Text scale, inner widths of the columns, and the text columns narrowed below their longest
+/// word (where words are cut).
+struct Plan {
+    scale: f32,
+    widths: Vec<f32>,
+    narrowed: Vec<bool>,
+}
+
 /// Inner widths of the columns (padding excluded) for a table `width` wide, with its text at
-/// `scale`; `None` when the pieces that never break do not fit side by side.
+/// `scale`; `None` when the pieces that never break do not fit side by side. The words of the text
+/// columns stay whole, those columns widened at the expense of the ones that break anywhere
+/// (hashes, secrets, file names); with `cut_words`, the longest words are cut when they cannot all
+/// fit, down to [`MIN_TEXT`].
 fn widths(
     flow: &Flow<'_>,
     t: &Table,
     heads: &[String],
     cells: &[Vec<String>],
-    width: f32,
-    scale: f32,
-) -> Option<Vec<f32>> {
+    (width, scale): (f32, f32),
+    cut_words: bool,
+) -> Option<(Vec<f32>, Vec<bool>)> {
     let fonts = flow.fonts;
     let n = t.columns.len();
     let inner = width - 2.0 * PAD_X * count(n);
@@ -79,31 +130,47 @@ fn widths(
     let head_size = HEAD_SIZE * scale;
     let mut natural = Vec::with_capacity(n);
     let mut minimum = Vec::with_capacity(n);
+    // The narrowest a text column gets when its longest words are cut.
+    let mut floor = Vec::with_capacity(n);
     for (i, col) in t.columns.iter().enumerate() {
         let head = heads.get(i).map_or("", String::as_str);
         let (font, size) = cell_font(col.kind, scale);
         let face = fonts.get(font);
-        let flexible = matches!(col.kind, CellKind::Text | CellKind::Mono);
         let mut nat = bold.width(head, head_size);
         // A header breaks between its words only.
-        let mut min = head
+        let head_min = head
             .split(' ')
             .map(|w| bold.width(w, head_size))
             .fold(0.0, f32::max);
+        let mut min = head_min;
         for row in cells {
             let cell = row.get(i).map_or("", String::as_str);
             nat = nat.max(face.width(cell, size));
-            min = min.max(if flexible {
-                cell.split(' ')
+            min = min.max(match col.kind {
+                // Whole words, however long: cut only by `cut_widest`.
+                CellKind::Text => cell
+                    .split(' ')
+                    .map(|w| face.width(w, size))
+                    .fold(0.0, f32::max),
+                CellKind::Mono => cell
+                    .split(' ')
                     .map(|w| face.width(w, size).min(MIN_TEXT))
-                    .fold(0.0, f32::max)
-            } else {
-                wrap::unbreakable_width(fonts, font, col.kind, cell, size)
+                    .fold(0.0, f32::max),
+                _ => wrap::unbreakable_width(fonts, font, col.kind, cell, size),
             });
         }
         // A little slack: widths are sums of glyph advances.
         natural.push(nat + 0.5);
         minimum.push(min + 0.5);
+        floor.push(head_min.max(MIN_TEXT.min(min)) + 0.5);
+    }
+    let is_text = |i: usize| t.columns.get(i).map(|c| c.kind) == Some(CellKind::Text);
+    let mut narrowed = vec![false; n];
+    if minimum.iter().sum::<f32>() > inner {
+        if !cut_words {
+            return None;
+        }
+        narrowed = cut_widest(&mut minimum, &floor, is_text, inner)?;
     }
     let flexible = |i: usize| {
         matches!(
@@ -115,12 +182,13 @@ fn widths(
     if total_natural <= inner {
         // Everything on one line: the spare width goes to the columns in proportion.
         let spare = inner - total_natural;
-        return Some(
+        return Some((
             natural
                 .iter()
                 .map(|w| w + spare * w / total_natural.max(1.0))
                 .collect(),
-        );
+            narrowed,
+        ));
     }
     let lack: Vec<f32> = natural.iter().zip(&minimum).map(|(n, m)| n - m).collect();
     // Identifiers, figures, addresses and times whole, the text columns sharing the rest.
@@ -133,32 +201,52 @@ fn widths(
     let fixed: f32 = w.iter().sum();
     if fixed <= inner {
         fill(&mut w, &lack, inner - fixed, flexible);
-        return Some(w);
+        return Some((w, narrowed));
     }
     // Then the pieces that never break (an address before its port, a date above its time).
     let total_min: f32 = minimum.iter().sum();
     if total_min <= inner {
         let mut w = minimum;
         fill(&mut w, &lack, inner - total_min, |_| true);
-        return Some(w);
+        return Some((w, narrowed));
     }
     None
 }
 
-/// Text scale and column widths of a table: the largest text whose unbreakable pieces fit, or, for
+/// Text scale and column widths of a table: the largest text whose unbreakable pieces and whole
+/// words fit, then the text whose unbreakable pieces fit with the fewest columns of cut words (the
+/// largest among those), or, for
 /// a table too wide even at the smallest size, widths in proportion to the content where cells
 /// break anywhere rather than overflow.
-fn plan(
-    flow: &Flow<'_>,
-    t: &Table,
-    heads: &[String],
-    cells: &[Vec<String>],
-    width: f32,
-) -> (f32, Vec<f32>) {
+fn plan(flow: &Flow<'_>, t: &Table, heads: &[String], cells: &[Vec<String>], width: f32) -> Plan {
+    // Smaller text before cut words, cut words before broken identifiers.
     for scale in SCALES {
-        if let Some(w) = widths(flow, t, heads, cells, width, scale) {
-            return (scale, w);
+        if let Some((widths, narrowed)) = widths(flow, t, heads, cells, (width, scale), false) {
+            return Plan {
+                scale,
+                widths,
+                narrowed,
+            };
         }
+    }
+    let mut best: Option<Plan> = None;
+    for scale in SCALES {
+        if let Some((widths, narrowed)) = widths(flow, t, heads, cells, (width, scale), true) {
+            let cut = |p: &[bool]| p.iter().filter(|c| **c).count();
+            if best
+                .as_ref()
+                .is_none_or(|b| cut(&narrowed) < cut(&b.narrowed))
+            {
+                best = Some(Plan {
+                    scale,
+                    widths,
+                    narrowed,
+                });
+            }
+        }
+    }
+    if let Some(plan) = best {
+        return plan;
     }
     let scale = SMALLEST;
     let n = t.columns.len();
@@ -184,13 +272,14 @@ fn plan(
     let floor = MIN_COLUMN.min(inner / count(n.max(1)));
     let spare = inner - floor * count(n);
     let total: f32 = natural.iter().sum();
-    (
+    Plan {
         scale,
-        natural
+        widths: natural
             .iter()
             .map(|w| floor + spare * w / total.max(1.0))
             .collect(),
-    )
+        narrowed: vec![true; n],
+    }
 }
 
 struct Layout {
@@ -313,6 +402,60 @@ fn draw_rows(flow: &mut Flow<'_>, layout: &Layout, rows: &[Vec<Vec<String>>]) {
     }
 }
 
+/// Notes in [`Flow::cut`] the words of prose cut across lines, except those wider than half the
+/// table (a long URI, a hostile run: no room beside the other columns), and the figures and
+/// identifiers cut (hashes, secrets, file names, addresses and times have their own break points).
+fn note_cut_words(
+    flow: &mut Flow<'_>,
+    (kinds, scale, inner): (&[CellKind], f32, f32),
+    cells: &[Vec<String>],
+    rows: &[Vec<Vec<String>>],
+) {
+    let fonts = flow.fonts;
+    for (cells, lines) in cells.iter().zip(rows) {
+        for ((kind, cell), lines) in kinds.iter().zip(cells).zip(lines) {
+            if flow.cut.len() >= MAX_CUT {
+                return;
+            }
+            match kind {
+                CellKind::Text => {
+                    let (font, size) = cell_font(*kind, scale);
+                    let kept: Vec<&str> = lines.iter().flat_map(|l| l.split_whitespace()).collect();
+                    for word in cell.split_whitespace() {
+                        let short = fonts.get(font).width(word, size) <= inner / 2.0;
+                        if short && !kept.contains(&word) && flow.cut.len() < MAX_CUT {
+                            flow.cut.push(word.to_owned());
+                        }
+                    }
+                }
+                CellKind::Id | CellKind::Number if lines.len() > 1 => flow.cut.push(cell.clone()),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The cells of a table, one per column (a missing cell is empty, an extra one is dropped), their
+/// characters missing from the fonts written `[U+XXXX]`.
+fn covered_cells(flow: &Flow<'_>, t: &Table, kinds: &[CellKind]) -> Vec<Vec<String>> {
+    t.rows
+        .iter()
+        .map(|row| {
+            kinds
+                .iter()
+                .enumerate()
+                .map(|(i, kind)| {
+                    let (font, _) = cell_font(*kind, 1.0);
+                    flow.fonts
+                        .get(font)
+                        .cover(row.get(i).map_or("", String::as_str))
+                        .into_owned()
+                })
+                .collect()
+        })
+        .collect()
+}
+
 /// Lays out a table at `x`, `width` wide.
 pub(crate) fn table(flow: &mut Flow<'_>, t: &Table, x: f32, width: f32) {
     let fonts = flow.fonts;
@@ -331,25 +474,8 @@ pub(crate) fn table(flow: &mut Flow<'_>, t: &Table, x: f32, width: f32) {
         .iter()
         .map(|c| fonts.get(FontId::Bold).cover(&c.label).into_owned())
         .collect();
-    // One cell per column: a missing cell is empty, an extra one is dropped.
-    let cells: Vec<Vec<String>> = t
-        .rows
-        .iter()
-        .map(|row| {
-            kinds
-                .iter()
-                .enumerate()
-                .map(|(i, kind)| {
-                    let (font, _) = cell_font(*kind, 1.0);
-                    fonts
-                        .get(font)
-                        .cover(row.get(i).map_or("", String::as_str))
-                        .into_owned()
-                })
-                .collect()
-        })
-        .collect();
-    let (scale, widths) = plan(flow, t, &heads, &cells, width);
+    let cells = covered_cells(flow, t, &kinds);
+    let Plan { scale, widths, .. } = plan(flow, t, &heads, &cells, width);
     let pitch = PITCH * scale;
     let head: Vec<Vec<String>> = heads
         .iter()
@@ -385,6 +511,12 @@ pub(crate) fn table(flow: &mut Flow<'_>, t: &Table, x: f32, width: f32) {
                 .collect()
         })
         .collect();
+    note_cut_words(
+        flow,
+        (&layout.kinds, scale, width - 2.0 * PAD_X),
+        &cells,
+        &rows,
+    );
     let row_lines = |r: &Vec<Vec<String>>| r.iter().map(Vec::len).max().unwrap_or(1);
 
     // Caption, header and the first row together.
@@ -484,9 +616,15 @@ mod tests {
                 }
             }
         }
-        // The address is whole: the column is wide enough for it.
+        // The long word of the details stays whole (narrower than the page), the address breaks
+        // only before its port.
         let all: Vec<&str> = flow.pages.iter().flat_map(|p| texts(p)).collect();
-        assert!(all.contains(&"[2001:db8::1234:5678]:44321"));
+        assert!(
+            all.contains(&"[2001:db8::1234:5678]:44321")
+                || (all.contains(&"[2001:db8::1234:5678]") && all.contains(&":44321")),
+            "{all:?}"
+        );
+        assert_eq!(flow.cut, Vec::<String>::new());
         assert!(all.contains(&"200 of 4,000 shown."));
     }
 
@@ -534,7 +672,7 @@ mod tests {
         let row = vec![
             "TELNET".to_owned(),
             "Basic authentication".to_owned(),
-            "Password in clear".to_owned(),
+            "Secret in clear".to_owned(),
             "[2001:db8::1:31]:49780".to_owned(),
             "192.168.100.200:8080".to_owned(),
             "anonymous".to_owned(),
@@ -618,6 +756,67 @@ mod tests {
         let all = texts(&flow.pages[0]);
         assert!(all.contains(&"intranet.example.test"), "{all:?}");
         assert!(all.contains(&"printer.example.test"), "{all:?}");
+    }
+
+    /// A credentials table: the kind keeps its words whole, the hash column takes the lines; a
+    /// word wider than the page is cut, alone (last resort).
+    #[test]
+    fn words_stay_whole_unless_wider_than_the_page() {
+        let fonts = Fonts::load().unwrap();
+        let mut flow = Flow::new(&fonts);
+        let t = Table {
+            caption: None,
+            columns: vec![
+                Column::id("Frame"),
+                Column::address("Client"),
+                Column::address("Server"),
+                Column::text("Protocol"),
+                Column::text("Kind"),
+                Column::text("State"),
+                Column::text("User"),
+                Column::text("Domain"),
+                Column::mono("Secret"),
+            ],
+            rows: vec![vec![
+                "12345".to_owned(),
+                "192.168.100.200:49152".to_owned(),
+                "203.0.113.250:445".to_owned(),
+                "SMB".to_owned(),
+                "NTLMv2 authentication".to_owned(),
+                "Hash to crack".to_owned(),
+                "administrator".to_owned(),
+                "WORKGROUP".to_owned(),
+                format!("administrator::WORKGROUP:{}", "a1b2c3d4".repeat(24)),
+            ]],
+            empty: String::new(),
+            more: None,
+        };
+        table(&mut flow, &t, LEFT, WIDTH);
+        assert_eq!(flow.cut, Vec::<String>::new());
+        let all = texts(&flow.pages[0]);
+        for word in ["authentication", "administrator", "WORKGROUP"] {
+            assert!(
+                all.iter().any(|l| l.split(' ').any(|w| w == word)),
+                "{word}: {all:?}"
+            );
+        }
+        // A word wider than the page is cut: the words of the other columns stay whole, and a
+        // long word narrower than the page too.
+        let mut flow = Flow::new(&fonts);
+        let mut wide = t.clone();
+        if let Some(row) = wide.rows.first_mut() {
+            row[6] = "w".repeat(200);
+            row[7] = "a-rather-long-domain-name.example.test".to_owned();
+        }
+        table(&mut flow, &wide, LEFT, WIDTH);
+        assert_eq!(flow.cut, Vec::<String>::new());
+        let all = texts(&flow.pages[0]);
+        for word in ["authentication", "a-rather-long-domain-name.example.test"] {
+            assert!(
+                all.iter().any(|l| l.split(' ').any(|w| w == word)),
+                "{word}: {all:?}"
+            );
+        }
     }
 
     /// Found by the proptest of `pdf::tests::hostile`: a header and cells of thousands of characters

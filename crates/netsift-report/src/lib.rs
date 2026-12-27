@@ -135,6 +135,13 @@ pub fn render_pdf(report: &Report) -> Result<Vec<u8>> {
     Ok(pdf::render(&compose::compose(report))?)
 }
 
+/// Words of table cells cut across lines in the PDF of a report (prose, figures, identifiers):
+/// empty unless a word is wider than the page allows. For the tests of the reports.
+#[doc(hidden)]
+pub fn pdf_cut_words(report: &Report) -> Result<Vec<String>> {
+    Ok(pdf::cut_words(&compose::compose(report))?)
+}
+
 /// The file of a report in a format.
 pub fn render(report: &Report, format: Format) -> Result<Vec<u8>> {
     match format {

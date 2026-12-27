@@ -15,7 +15,7 @@ use crate::doc::{
 use crate::i18n::{self, Strings, observed, strings};
 use crate::model::{
     Count, CredentialsData, Evidence, FactKey, Finding, HostsData, Indicators, ListKey, ModuleData,
-    Report, Severity, Sources, TrafficData,
+    Report, SecretKind, Severity, Sources, TrafficData,
 };
 use crate::options::{Lang, ReportKind, Section};
 use crate::text;
@@ -456,7 +456,7 @@ fn evidence_chart(r: &Report, s: &Strings) -> Option<Block> {
 fn finding_block(r: &Report, f: &Finding, with_evidence: bool) -> FindingBlock {
     let l = r.lang;
     let s = strings(l);
-    let (title, explanation, recommendation) = i18n::rule(l, f.rule);
+    let (title, explanation, recommendation) = i18n::finding(l, f);
     FindingBlock {
         severity: f.severity,
         severity_label: i18n::severity(l, f.severity).to_owned(),
@@ -464,7 +464,7 @@ fn finding_block(r: &Report, f: &Finding, with_evidence: bool) -> FindingBlock {
         explanation: explanation.to_owned(),
         recommendation: with_evidence
             .then(|| (s.recommendation.to_owned(), recommendation.to_owned())),
-        total: i18n::finding_total(l, f.rule, f.total),
+        total: i18n::finding_total_with_tokens(l, f),
         evidence: with_evidence.then(|| evidence_table(l, s, f)),
     }
 }
@@ -591,7 +591,7 @@ fn summary(r: &Report, s: &Strings, out: &mut Vec<Block>) {
     out.push(h(1, s.recommendations, Some("recommendations")));
     let mut recs: Vec<String> = Vec::new();
     for f in &r.findings {
-        let rec = i18n::rule(l, f.rule).2.to_owned();
+        let rec = i18n::finding(l, f).2.to_owned();
         if !recs.contains(&rec) {
             recs.push(rec);
         }
@@ -1369,12 +1369,9 @@ fn credentials(
             i18n::section(l, Section::Credentials).to_owned(),
             text::count(l, c.total),
         ),
+        (s.secrets_in_clear.to_owned(), text::count(l, c.plaintext)),
         (
-            i18n::secret_state(l, "plaintext"),
-            text::count(l, c.plaintext),
-        ),
-        (
-            i18n::secret_state(l, "recoverable"),
+            i18n::secret_state(l, "recoverable", SecretKind::Password),
             text::count(l, c.recoverable),
         ),
     ]));
@@ -1406,7 +1403,12 @@ fn credentials(
             Column::address(s.c_server),
             Column::text(s.c_user),
             Column::text(s.c_domain),
-            Column::mono(s.c_secret),
+            // Without the option, every value is a word (hidden, none): plain text, never cut.
+            if shown {
+                Column::mono(s.c_secret)
+            } else {
+                Column::text(s.c_secret)
+            },
             Column::id(s.c_flow),
             Column::time(s.c_time),
             Column::number(s.c_seen),
@@ -1417,13 +1419,19 @@ fn credentials(
             .map(|x| {
                 let secret = match (&x.secret, x.has_secret) {
                     (Some(v), _) => v.clone(),
+                    (None, true) if shown && x.secret_kind == SecretKind::Token => {
+                        s.secret_withheld.to_owned()
+                    }
+                    (None, true) if shown && !x.secret_kind.printable() => {
+                        s.secret_unknown_withheld.to_owned()
+                    }
                     (None, true) => s.secret_hidden.to_owned(),
                     (None, false) => s.secret_none.to_owned(),
                 };
                 vec![
                     protocol_name(&x.protocol),
                     i18n::credential_kind(l, &x.kind),
-                    i18n::secret_state(l, &x.state),
+                    i18n::secret_state(l, &x.state, x.secret_kind),
                     x.client.clone().unwrap_or_default(),
                     x.server.clone().unwrap_or_default(),
                     x.username.clone().unwrap_or_default(),

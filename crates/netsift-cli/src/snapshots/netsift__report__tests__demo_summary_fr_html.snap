@@ -6,15 +6,15 @@ expression: "netsift_report::render_html(&summary)"
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;sha256-HByiOp0T5kMNbRQmIfThXLWL/J79GkRXzJHA5CLYeZ0=&#39;; img-src &#39;none&#39;; font-src &#39;none&#39;; script-src &#39;none&#39;; connect-src &#39;none&#39;; object-src &#39;none&#39;; media-src &#39;none&#39;; frame-src &#39;none&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;">
+<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;sha256-hoeRi9+wDb7z6TYv5hCI7GMsXGpfTuFgyl1CB/LNr1w=&#39;; img-src &#39;none&#39;; font-src &#39;none&#39;; script-src &#39;none&#39;; connect-src &#39;none&#39;; object-src &#39;none&#39;; media-src &#39;none&#39;; frame-src &#39;none&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Synthèse de la capture réseau</title>
 <style>
-:root{--fg:#18181b;--muted:#52525b;--faint:#71717a;--line:#e4e4e7;--bg:#fff;--subtle:#f4f4f5;--accent:#2563eb;--high:#dc2626;--medium:#d97706;--low:#52525b}
+:root{--sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Liberation Sans","Noto Sans","DejaVu Sans",sans-serif;--fg:#18181b;--muted:#52525b;--faint:#71717a;--line:#e4e4e7;--bg:#fff;--subtle:#f4f4f5;--accent:#2563eb;--high:#dc2626;--medium:#d97706;--low:#52525b}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Liberation Sans","Noto Sans","DejaVu Sans",sans-serif}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 var(--sans)}
 .page{max-width:1080px;margin:0 auto;padding:32px 24px 48px}
 h1,h2,h3,h4{line-height:1.25;margin:0}
 .doc-title{font-size:22px;font-weight:600}
@@ -50,6 +50,20 @@ figcaption{font-size:13px;font-weight:600;margin-bottom:4px}
 svg.chart{display:block;width:100%;max-width:800px;height:auto;font-family:inherit}
 svg.chart.narrow{display:none;max-width:480px}
 @media (max-width:600px){svg.chart.wide{display:none}svg.chart.narrow{display:block}.page{padding:20px 16px 32px}}
+@media screen{
+td:not(.mono){overflow-wrap:break-word}
+.table-wrap{background:linear-gradient(to right,var(--bg) 30%,rgba(255,255,255,0)),linear-gradient(to left,var(--bg) 30%,rgba(255,255,255,0)) 100% 0,radial-gradient(farthest-side at 0 50%,rgba(0,0,0,.2),rgba(0,0,0,0)),radial-gradient(farthest-side at 100% 50%,rgba(0,0,0,.2),rgba(0,0,0,0)) 100% 0;background-repeat:no-repeat;background-size:40px 100%,40px 100%,12px 100%,12px 100%;background-attachment:local,local,scroll,scroll}
+}
+@media screen and (max-width:600px){
+.table-wrap.cards{overflow:visible;background:none}
+table.cards,table.cards tbody,table.cards tr,table.cards td,table.cards caption{display:block}
+table.cards thead{display:none}
+table.cards tr{border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin:0 0 8px}
+table.cards td,table.cards td.num,table.cards td.nowrap{border:0;padding:1px 0 1px 7rem;line-height:18px;text-indent:-7rem;text-align:left;white-space:normal;overflow-wrap:anywhere}
+table.cards td::before{content:attr(data-label);display:inline-block;width:6.5rem;margin-right:.5rem;text-indent:0;vertical-align:top;color:var(--muted);font:12px/18px var(--sans);overflow-wrap:normal;word-break:normal}
+table.cards td.mono{word-break:break-all}
+table.cards td:empty{display:none}
+}
 .finding{border:1px solid var(--line);border-left-width:4px;border-radius:8px;padding:10px 14px;margin:12px 0}
 .finding.high{border-left-color:var(--high)}
 .finding.medium{border-left-color:var(--medium)}
@@ -112,15 +126,15 @@ h2.h1,h3.h2,h4.h3{break-after:avoid}
 </section>
 <section class="s1">
 <h2 class="h1" id="observed">Ce qui a été observé</h2>
-<ul><li>26 619 paquets (13,3 Mio) ont été capturés en 13 min 21 s.</li><li>90 machines y ont participé, dont 5 sur Internet (adresses publiques), dans 1 698 connexions.</li><li>L&#39;essentiel du trafic était du HTTP, SMB, TCP.</li><li>6 noms de domaine distincts ont été recherchés et 36 noms de serveurs distincts joints (web et connexions chiffrées).</li><li>51 documents (4,3 Mio) ont été extraits des transferts.</li><li>92 identifiants ont été vus, dont 73 avec un mot de passe en clair.</li><li>Protocoles analysés en détail : DNS, HTTP, TLS, SMB, Fichiers SMB, FTP, Documents, MQTT, MQTT-SN, IBM MQ, SIP, Telnet, ARP, Ethernet, SSDP.</li><li>3 anomalies des fichiers de capture (trous, fichiers manquants ou qui se chevauchent) ont été relevées : une partie du trafic peut manquer.</li></ul>
+<ul><li>26 619 paquets (13,3 Mio) ont été capturés en 13 min 21 s.</li><li>90 machines y ont participé, dont 5 sur Internet (adresses publiques), dans 1 698 connexions.</li><li>L&#39;essentiel du trafic était du HTTP, SMB, TCP.</li><li>6 noms de domaine distincts ont été recherchés et 36 noms de serveurs distincts joints (web et connexions chiffrées).</li><li>51 documents (4,3 Mio) ont été extraits des transferts.</li><li>92 identifiants ont été vus, dont 73 avec un secret en clair.</li><li>Protocoles analysés en détail : DNS, HTTP, TLS, SMB, Fichiers SMB, FTP, Documents, MQTT, MQTT-SN, IBM MQ, SIP, Telnet, ARP, Ethernet, SSDP.</li><li>3 anomalies des fichiers de capture (trous, fichiers manquants ou qui se chevauchent) ont été relevées : une partie du trafic peut manquer.</li></ul>
 </section>
 <section class="s1">
 <h2 class="h1" id="risks">Risques</h2>
 <p>Les risques sont classés par gravité. Chacun provient d&#39;une règle explicite appliquée à la capture.</p>
 <figure><figcaption>Risques par gravité</figcaption><svg class="chart wide" role="img" aria-label="Risques par gravité" viewBox="0 0 640 46" width="640" height="46" preserveAspectRatio="xMinYMin meet"><title>Risques par gravité</title><rect x="0" y="2" width="48" height="14" fill="#a71b1b"/><rect x="49" y="2" width="491" height="14" fill="#f2a600"/><rect x="541" y="2" width="99" height="14" fill="#8a8a93"/><circle cx="5" cy="31" r="4" fill="#a71b1b"/><text x="14" y="35" font-size="11" fill="#18181b">Élevée 1</text><polygon points="110,26 115,31 110,36 105,31" fill="#f2a600"/><text x="119" y="35" font-size="11" fill="#18181b">Moyenne 10</text><rect x="212" y="28" width="6" height="6" fill="#8a8a93"/><text x="224" y="35" font-size="11" fill="#18181b">Faible 2</text></svg><svg class="chart narrow" role="img" aria-label="Risques par gravité" viewBox="0 0 360 47" width="360" height="47" preserveAspectRatio="xMinYMin meet"><title>Risques par gravité</title><rect x="0" y="2" width="26" height="14" fill="#a71b1b"/><rect x="27" y="2" width="276" height="14" fill="#f2a600"/><rect x="304" y="2" width="56" height="14" fill="#8a8a93"/><circle cx="5" cy="32" r="4" fill="#a71b1b"/><text x="14" y="36" font-size="12" fill="#18181b">Élevée 1</text><polygon points="116,27 121,32 116,37 111,32" fill="#f2a600"/><text x="125" y="36" font-size="12" fill="#18181b">Moyenne 10</text><rect x="224" y="29" width="6" height="6" fill="#8a8a93"/><text x="236" y="36" font-size="12" fill="#18181b">Faible 2</text></svg></figure>
 <article class="finding high compact">
-<div class="finding-head"><span class="badge high">Élevée</span><h4 class="finding-title">Identifiants transmis en clair</h4><span class="total">73 identifiants</span></div>
-<p>Des mots de passe ont circulé sans chiffrement : toute personne sur le chemin réseau pouvait les lire.</p>
+<div class="finding-head"><span class="badge high">Élevée</span><h4 class="finding-title">Identifiants transmis en clair</h4><span class="total">73 identifiants, dont 8 jetons d&#39;accès</span></div>
+<p>Des mots de passe et des jetons d&#39;accès ont circulé sans chiffrement : toute personne sur le chemin réseau pouvait les lire.</p>
 </article>
 <article class="finding medium compact">
 <div class="finding-head"><span class="badge medium">Moyenne</span><h4 class="finding-title">Accès distant, transfert de fichiers ou messagerie sans chiffrement</h4><span class="total">210 sessions</span></div>
@@ -174,7 +188,7 @@ h2.h1,h3.h2,h4.h3{break-after:avoid}
 </section>
 <section class="s1">
 <h2 class="h1" id="recommendations">Recommandations</h2>
-<ul><li>Changer les mots de passe exposés et remplacer ces protocoles par des versions chiffrées (SFTP, HTTPS, IMAPS…).</li><li>Remplacer Telnet par SSH et FTP par SFTP ou FTPS ; activer TLS sur les canaux IBM MQ.</li><li>Retirer les suites de chiffrement faibles de la configuration des serveurs.</li><li>Désactiver SSL 3.0, TLS 1.0 et TLS 1.1 sur les serveurs concernés et exiger TLS 1.2 ou plus.</li><li>Imposer des mots de passe robustes, préférer Kerberos, désactiver NTLMv1 et LM.</li><li>Exiger une authentification sur le broker et chiffrer les connexions (MQTT sur TLS).</li><li>Désactiver ou restreindre les canaux SYSTEM.* (règles d&#39;authentification de canal) et utiliser des canaux dédiés.</li><li>Analyser ces fichiers dans un environnement isolé et vérifier les machines qui les ont reçus.</li><li>Vérifier les machines derrière ces adresses MAC et activer l&#39;inspection ARP dynamique sur les commutateurs.</li><li>Bloquer la source, restreindre SIP aux correspondants connus et vérifier les comptes téléphoniques.</li><li>Garder les passerelles MQTT-SN sur un réseau fermé (ou derrière un VPN) et filtrer leurs ports au pare-feu.</li><li>Renouveler les certificats concernés auprès d&#39;une autorité de confiance, avec des clés d&#39;au moins 2048 bits (RSA).</li><li>Vérifier que chacun de ces services est attendu et documenté ; fermer les autres.</li><li>Conserver cette capture et ce rapport : ils servent de base à toute investigation ultérieure.</li></ul>
+<ul><li>Changer les mots de passe, révoquer les jetons exposés et passer à des protocoles chiffrés (SFTP, HTTPS, IMAPS, SIPS, WSS…).</li><li>Remplacer Telnet par SSH et FTP par SFTP ou FTPS ; activer TLS sur les canaux IBM MQ.</li><li>Retirer les suites de chiffrement faibles de la configuration des serveurs.</li><li>Désactiver SSL 3.0, TLS 1.0 et TLS 1.1 sur les serveurs concernés et exiger TLS 1.2 ou plus.</li><li>Imposer des mots de passe robustes, préférer Kerberos, désactiver NTLMv1 et LM.</li><li>Exiger une authentification sur le broker et chiffrer les connexions (MQTT sur TLS).</li><li>Désactiver ou restreindre les canaux SYSTEM.* (règles d&#39;authentification de canal) et utiliser des canaux dédiés.</li><li>Analyser ces fichiers dans un environnement isolé et vérifier les machines qui les ont reçus.</li><li>Vérifier les machines derrière ces adresses MAC et activer l&#39;inspection ARP dynamique sur les commutateurs.</li><li>Bloquer la source, restreindre SIP aux correspondants connus et vérifier les comptes téléphoniques.</li><li>Garder les passerelles MQTT-SN sur un réseau fermé (ou derrière un VPN) et filtrer leurs ports au pare-feu.</li><li>Renouveler les certificats concernés auprès d&#39;une autorité de confiance, avec des clés d&#39;au moins 2048 bits (RSA).</li><li>Vérifier que chacun de ces services est attendu et documenté ; fermer les autres.</li><li>Conserver cette capture et ce rapport : ils servent de base à toute investigation ultérieure.</li></ul>
 </section>
 </main>
 <footer>Généré hors ligne par NetSift à partir d&#39;une capture réseau. Peut contenir des informations sensibles. NetSift test</footer>

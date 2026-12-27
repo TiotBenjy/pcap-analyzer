@@ -9,7 +9,7 @@
 //! (flow, session, binding) when its span overlaps the period. Source files and anomalies are
 //! never filtered.
 
-mod credentials;
+pub(crate) mod credentials;
 mod indicators;
 pub(crate) mod modules;
 mod overview;

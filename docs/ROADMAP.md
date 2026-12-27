@@ -905,24 +905,36 @@ P7.6 3700).
 Demandée le 2026-12-26 avant la publication de la 1.0.0. Numéros réservés : ADR-066 (P7.10), ADR-067 (P7.11),
 ADR-068 (P7.12), ADR-069 (P7.13) ; migrations 4100 (P7.10), 4200 (P7.11), 4300 (P7.12), 4400 (P7.13).
 
-- [~] **P7.10** `feat/report-charts` — Rapports HTML et PDF avec de vrais graphiques, lisibles dans les deux formats :
+- [x] **P7.10** `feat/report-charts` — Rapports HTML et PDF avec de vrais graphiques, lisibles dans les deux formats :
       trafic dans le temps par protocole, répartition des protocoles, principaux hôtes et conversations, pays,
       constats par gravité et dans le temps, graphiques des sections par protocole ; axes, unités, légendes, palette
       lisible en impression et pour les daltoniens, graphiques jamais coupés par une page. Relecture visuelle des
       deux rapports rendus (en et fr, HTML et PDF).
-- [~] **P7.11** `feat/sip-websocket-oauth` — SIP sur WebSocket (RFC 7118) ; authentification SIP par jeton OAuth 2.0
+      Fait : une géométrie commune (`chart.rs`) dessinée en SVG pour le HTML et par krilla pour le PDF ; une couleur
+      par protocole dans tout le rapport, reprise des familles de l'application et réglée pour rester distincte en
+      niveaux de gris ; légendes complètes en grille, preuves proches groupées sous un repère compté ; synthèse
+      sur 2 pages en PDF et en HTML imprimé ; `./x.sh report-shots` rend les rapports, y compris les pages PDF en
+      PNG couleur et gris (`poppler-utils` dans l'image). Suites : retouches des rapports (`fix/report-touchups`).
+- [x] **P7.11** `feat/sip-websocket-oauth` — SIP sur WebSocket (RFC 7118) ; authentification SIP par jeton OAuth 2.0
       délivré par un fournisseur OIDC comme Keycloak (RFC 8898 : défi `Bearer` avec `authz_server`, `Authorization:
       Bearer`), revendications non secrètes du JWT, jeton masqué comme les autres secrets (ADR-057), lien vers les
       échanges avec le fournisseur (HTTP en clair, sinon SNI TLS) ; octets RTP au compte exact par appel.
-- [~] **P7.12** `feat/ui-foundations` — Codes de raison stables envoyés par le moteur et traduits par l'UI, refonte de
+      Fait : SIP sur WebSocket en clair et après TLS, messages fragmentés recollés ; défis et jetons Bearer, deux
+      identifiants quand une requête porte Digest et Bearer ; toute copie du jeton et tout JWT masqués dans le
+      message brut et dans les champs des défis, y compris encodés en pourcent, en temps linéaire ; `aud` lu au
+      premier niveau seulement ; index partiel des sessions TLS SIP ; vue SIP et Identifiants (« non vérifié »).
+- [x] **P7.12** `feat/ui-foundations` — Codes de raison stables envoyés par le moteur et traduits par l'UI, refonte de
       `DataTable` (en-tête collant des listes virtualisées, redimensionnement des colonnes au clavier), cartes
       choroplèthes des pays (Connections), export PNG/SVG du graphe Network.
-- [ ] **P7.13** `feat/session-reanalyze` — Sessions créées par une version antérieure (constaté par l'utilisateur de 0.4.0
+      Fait : `ReadReason` exhaustif et traduit ; poignées de redimensionnement nommées par le libellé traduit de leur
+      colonne (contrôlé sur toutes les captures) ; choroplèthe à quatre paliers logarithmiques distincts de « sans
+      trafic » ; image du graphe écrite par le serveur dans `exports/` après contrôle strict du SVG (références,
+      espace de noms) et du PNG (IHDR, côtés bornés) ; `meta.wrap` des cartes de `DataTable`.
+- [~] **P7.13** `feat/session-reanalyze` — Sessions créées par une version antérieure (constaté par l'utilisateur de 0.4.0
       à 0.5.0) : aujourd'hui seules les migrations sont appliquées (ADR-013), les modules ajoutés depuis restent
       « non analysés » et les compléments des analyseurs existants vides, sans autre recours qu'un nouvel import à la
       main. Version de l'application qui a analysé la session enregistrée, bandeau « analysée par une version
       antérieure » avec la liste de ce qui manque, action « Réanalyser » qui relit les chunks sources (vérifiés
       inchangés) dans une nouvelle base puis la substitue à l'ancienne sous le même identifiant et le même nom,
-      l'ancienne restant intacte jusqu'au succès ; progression, annulation, arrêt de l'application. Lancée dès
-      qu'un worktree de la vague est libéré (disque).
+      l'ancienne restant intacte jusqu'au succès ; progression, annulation, arrêt de l'application.
 

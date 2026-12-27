@@ -380,6 +380,7 @@ async fn start(
     ApiJson(request): ApiJson<ReportRequest>,
 ) -> Result<(StatusCode, Json<ReportJob>), ApiError> {
     let id = parse_id(&id)?;
+    crate::reanalyze::refuse_while_reanalyzed(&state, &id)?;
     let params = RangeParams {
         from_us: request.from_us,
         to_us: request.to_us,

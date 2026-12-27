@@ -272,6 +272,7 @@ async fn save(
         return Err(ApiError::ReadOnly);
     }
     let id = parse_id(&id)?;
+    crate::reanalyze::refuse_while_reanalyzed(&state, &id)?;
     if body.len() > MAX_IMAGE_BYTES {
         return Err(ApiError::Feature {
             status: StatusCode::PAYLOAD_TOO_LARGE,

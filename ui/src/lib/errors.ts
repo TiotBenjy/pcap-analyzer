@@ -20,6 +20,7 @@ export const PROBLEM = {
   sessionUpgradeFailed: 'urn:netsift:problem:session-upgrade-failed',
   sessionUpgradeNeeded: 'urn:netsift:problem:session-upgrade-needed',
   sessionBusy: 'urn:netsift:problem:session-busy',
+  reanalyzeRunning: 'urn:netsift:problem:reanalyze-running',
   internal: 'urn:netsift:problem:internal',
 } as const;
 
@@ -78,6 +79,7 @@ export function describeError(t: TFunction, error: unknown): DescribedError {
     case 409:
       if (error.kind === PROBLEM.tooManyImports) return { message: t('errors.tooManyImports'), detail: null };
       if (error.kind === PROBLEM.tooManyExports) return { message: t('errors.tooManyExports'), detail: null };
+      if (error.kind === PROBLEM.reanalyzeRunning) return { message: t('errors.reanalyzeRunning'), detail: null };
       if (error.kind === PROBLEM.exportSourceMissing) return { message: t('errors.exportSourceMissing'), detail };
       if (error.kind === PROBLEM.exportSourceModified) return { message: t('errors.exportSourceModified'), detail };
       return { message: t('errors.conflict'), detail };

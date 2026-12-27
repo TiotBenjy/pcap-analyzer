@@ -43,6 +43,13 @@ describe('describeError', () => {
     );
   });
 
+  it('says a job waits for the end of a re-analysis', () => {
+    expect(describeError(t, new ApiError(409, urn('reanalyze-running'), 'x'))).toEqual({
+      message: 'The session is being re-analyzed; try again once it ends.',
+      detail: null,
+    });
+  });
+
   it('explains sessions created by another version', () => {
     expect(describeError(t, new ApiError(409, urn('session-too-new'), 'newer'))).toEqual({
       message: 'This session was created by a newer version of NetSift. Update the application to open it.',

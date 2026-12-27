@@ -391,6 +391,7 @@ async fn start(
     ApiJson(request): ApiJson<ExportRequest>,
 ) -> Result<(StatusCode, Json<ExportJob>), ApiError> {
     let id = parse_id(&id)?;
+    crate::reanalyze::refuse_while_reanalyzed(&state, &id)?;
     let selection = selection(&request)?;
     let cancel = CancelToken::new();
     let running = Running::new(&state, &cancel)?;

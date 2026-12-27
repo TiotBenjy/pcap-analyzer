@@ -1760,6 +1760,15 @@ async fn a_running_reanalysis_blocks_its_session_and_a_cancellation_changes_noth
     assert_eq!(status, StatusCode::CONFLICT, "{json}");
     let (status, json) = env.call("DELETE", &uri, &Value::Null).await;
     assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    // Nor a job that would keep its database open at the swap.
+    for (path, body) in [
+        ("exports/pcap", json!({ "scope": "session" })),
+        ("reports", json!({ "kind": "summary", "lang": "en" })),
+    ] {
+        let (status, json) = env.call("POST", &format!("{uri}/{path}"), &body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{path}: {json}");
+        assert_eq!(json["type"], "urn:netsift:problem:reanalyze-running");
+    }
     // The session stays readable, with its own figures.
     let (status, summary) = env.call("GET", &uri, &Value::Null).await;
     assert_eq!(status, StatusCode::OK);

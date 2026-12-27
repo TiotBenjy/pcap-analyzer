@@ -123,6 +123,19 @@ impl Drop for AppendSlot {
     }
 }
 
+/// Refuses (409 `reanalyze-running`) a report, a Save PCAP or a graph image of a session being
+/// re-analyzed: its database is replaced at the end, which a job reading it would make wait.
+pub(crate) fn refuse_while_reanalyzed(state: &ServerState, id: &SessionId) -> Result<(), ApiError> {
+    if state.reanalyses.is_running(id) {
+        return Err(ApiError::Feature {
+            status: StatusCode::CONFLICT,
+            kind: "reanalyze-running",
+            title: "The session is being re-analyzed",
+        });
+    }
+    Ok(())
+}
+
 fn refused(r: &ReanalyzeRefusal) -> ApiError {
     match r {
         ReanalyzeRefusal::Sources { issues, total } => ApiError::ReanalyzeSources {

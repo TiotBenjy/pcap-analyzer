@@ -345,6 +345,7 @@ export const fr: Dictionary = {
     conflict: 'Conflit avec une opération en cours',
     tooManyImports: "Trop d'imports en cours\u00a0; attendez la fin de l'un d'eux.",
     tooManyExports: "Trop d'exports en cours\u00a0; attendez la fin de l'un d'eux.",
+    reanalyzeRunning: 'La session est en cours de réanalyse\u00a0; réessayez quand elle sera terminée.',
     exportSourceMissing: "Un fichier de capture de la session est absent ou illisible\u00a0: remettez-le à l'endroit d'où il a été importé.",
     exportSourceModified: "Un fichier de capture de la session a changé depuis l'import\u00a0: l'export ne correspondrait plus à l'analyse.",
     sessionTooNew: "Cette session a été créée par une version plus récente de NetSift. Mettez l'application à jour pour l'ouvrir.",

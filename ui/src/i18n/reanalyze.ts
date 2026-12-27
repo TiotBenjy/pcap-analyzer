@@ -22,7 +22,7 @@ export const reanalyzeEn = {
     error: 'The re-analysis could not start: {{message}}',
   },
   sources: {
-    title: 'Capture files missing or changed',
+    title: 'Files missing or changed',
     text_one: '{{n}} capture file of the session is missing or changed since it was read. Restore it, then re-analyze.',
     text_other: '{{n}} capture files of the session are missing or changed since they were read. Restore them, then re-analyze.',
     more_one: 'and {{n}} other file',
@@ -42,6 +42,13 @@ export const reanalyzeEn = {
   doneIncomplete: 'Re-analysis finished with unreadable data',
   cancelled: 'Re-analysis cancelled: the session is unchanged.',
   failed: 'Re-analysis failed: the session is unchanged.',
+  indicator: {
+    running: 'Re-analysis {{percent}}',
+    done: 'Re-analysis finished',
+    failed: 'Re-analysis failed',
+    cancelled: 'Re-analysis cancelled',
+    label: 'Show the re-analysis progress',
+  },
   features: {
     analyzers: 'improved analyzers',
     dhcpv6_ntp: 'DHCPv6 and NTP servers',
@@ -74,7 +81,7 @@ export const reanalyzeFr: typeof reanalyzeEn = {
     error: "La réanalyse n'a pas pu démarrer\u00a0: {{message}}",
   },
   sources: {
-    title: 'Fichiers de capture absents ou modifiés',
+    title: 'Fichiers absents ou modifiés',
     text_one: '{{n}} fichier de capture de la session est absent ou a changé depuis sa lecture. Restaurez-le, puis réanalysez.',
     text_other: '{{n}} fichiers de capture de la session sont absents ou ont changé depuis leur lecture. Restaurez-les, puis réanalysez.',
     more_one: 'et {{n}} autre fichier',
@@ -94,6 +101,13 @@ export const reanalyzeFr: typeof reanalyzeEn = {
   doneIncomplete: 'Réanalyse terminée avec des données illisibles',
   cancelled: 'Réanalyse annulée\u00a0: la session est inchangée.',
   failed: 'Échec de la réanalyse\u00a0: la session est inchangée.',
+  indicator: {
+    running: 'Réanalyse {{percent}}',
+    done: 'Réanalyse terminée',
+    failed: 'Échec de la réanalyse',
+    cancelled: 'Réanalyse annulée',
+    label: 'Afficher la progression de la réanalyse',
+  },
   features: {
     analyzers: 'analyseurs améliorés',
     dhcpv6_ntp: 'serveurs DHCPv6 et NTP',

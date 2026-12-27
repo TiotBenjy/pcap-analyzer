@@ -52,7 +52,7 @@ export async function mockOutdated(page: Page): Promise<void> {
         first_ts_us: T0,
         last_ts_us: T0 + 6 * 3_600_000_000,
         source_bytes: 12 * 512 * 1024 * 1024,
-        packets: 6_100_000,
+        packets: 610_000,
         chunk_count: 12,
         anomaly_count: 0,
         reanalyzing: true,

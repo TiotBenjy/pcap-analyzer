@@ -21,7 +21,9 @@ export function ImportIndicator() {
   const lost = current.status === 'lost';
   const fraction = importFraction(current.progress?.bytes_done ?? 0, current.progress?.bytes_total ?? 0);
   const percent = formatPercent(fraction, 0, i18n.language);
-  let text: string = t('views.import.indicatorDone');
+  // A re-analysis (ADR-069) says so: its session is not new, and a cancellation changes nothing.
+  const re = current.kind === 'reanalyze';
+  let text: string = re ? t('views.reanalyze.indicator.done') : t('views.import.indicatorDone');
   let short: string | null = null;
   let Icon = CircleCheck;
   const progress = current.progress;
@@ -30,25 +32,30 @@ export function ImportIndicator() {
     short = `${stepNumber(progress)}/${progress.steps_total}`;
     Icon = LoaderCircle;
   } else if (active) {
-    text = t('views.import.indicator', { percent });
+    text = re ? t('views.reanalyze.indicator.running', { percent }) : t('views.import.indicator', { percent });
     short = percent;
     Icon = LoaderCircle;
   } else if (lost) {
     text = t('views.import.indicatorLost');
     Icon = Unplug;
   } else if (failed) {
-    text = t('views.import.indicatorFailed');
+    text = re
+      ? current.cancelled
+        ? t('views.reanalyze.indicator.cancelled')
+        : t('views.reanalyze.indicator.failed')
+      : t('views.import.indicatorFailed');
     Icon = CircleAlert;
   }
 
-  const label = labelled(t('views.import.indicatorLabel'), text, i18n.language);
+  const title = re ? t('views.reanalyze.indicator.label') : t('views.import.indicatorLabel');
+  const label = labelled(title, text, i18n.language);
   const shown = wide ? text : short;
   return (
     <button
       type="button"
       onClick={reopenImportProgress}
       aria-label={label}
-      title={wide ? t('views.import.indicatorLabel') : label}
+      title={wide ? title : label}
       data-testid="import-indicator"
       // Compact, the figure is never cut: the view name of the header gives way instead.
       className={cn(

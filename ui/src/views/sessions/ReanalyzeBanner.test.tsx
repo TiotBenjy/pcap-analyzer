@@ -127,6 +127,7 @@ describe('re-analysis of an older session', () => {
     expect(m.cancelImport).toHaveBeenCalledWith(ID);
     stream.emit({ type: 'failed', message: 're-analysis cancelled', cancelled: true });
     expect(within(progress).getByRole('status')).toHaveTextContent('Re-analysis cancelled: the session is unchanged.');
+    expect(screen.getByTestId('import-indicator')).toHaveTextContent('Re-analysis cancelled');
     // The banner shows the re-analysis running while the session says so.
     await user.click(within(progress).getAllByRole('button', { name: 'Close' }).at(-1) as HTMLElement);
     expect(await screen.findByTestId('reanalyze-running')).toHaveTextContent('Re-analysis in progress');
@@ -147,7 +148,7 @@ describe('re-analysis of an older session', () => {
     await user.click(await screen.findByRole('button', { name: 'Re-analyze' }));
     const confirm = await screen.findByRole('dialog', { name: 'Re-analyze the session' });
     await user.click(within(confirm).getByRole('button', { name: 'Re-analyze' }));
-    const refusal = await screen.findByRole('dialog', { name: 'Capture files missing or changed' });
+    const refusal = await screen.findByRole('dialog', { name: 'Files missing or changed' });
     expect(refusal).toHaveTextContent('5 capture files of the session are missing or changed');
     const items = within(within(refusal).getByRole('list')).getAllByRole('listitem');
     expect(items[0]).toHaveTextContent('ring_00001.pcapngMissing');

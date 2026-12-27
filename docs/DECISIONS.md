@@ -3056,7 +3056,13 @@ acceptée : la remplacer par une nouvelle qui la référence.
     chasse fixe, empreintes et secrets, toujours n'importe où), et un tableau trop large défile dans son cadre,
     signalé par une ombre sur le bord où des colonnes sont cachées (dégradés `background-attachment: local`,
     sans script ni ressource). L'impression et le PDF gardent leur mise en page. La colonne des secrets passe
-    en texte sans l'option (ses valeurs, « masqué », sont des mots).
+    en texte sans l'option (ses valeurs, « masqué », sont des mots) ;
+  - **tableaux du PDF** : la colonne Type des identifiants coupait « authenticatio-n », car un mot plus large
+    que 44 points pouvait toujours être coupé. Une colonne de texte est désormais au moins aussi large que son
+    plus long mot, aux dépens des colonnes à chasse fixe qui se coupent n'importe où ; le texte du tableau
+    rapetisse (jusqu'à 76 %) avant qu'un mot soit coupé ; en dernier recours (une URI de 100 caractères dans le
+    nom d'utilisateur MQTT), on retient la taille qui coupe le moins de colonnes, la plus large d'abord, et une
+    colonne coupée descend à 44 points pour que la largeur rendue serve d'abord aux colonnes aux mots courts.
 - Options écartées : défilement horizontal seul à 375 px (une ligne d'identifiant fait trois écrans de large ; les
   règles UI demandent des cartes sous la largeur des tableaux) ; indication textuelle « faire défiler » (sans
   script, elle s'afficherait aussi quand le tableau tient) ; imprimer les jetons avec l'option comme les mots de
@@ -3064,5 +3070,6 @@ acceptée : la remplacer par une nouvelle qui la référence.
 - Conséquences : instantanés du modèle et du HTML de la démo mis à jour (sans migration) ; test de bout en bout
   sur les fixtures SIP OAuth et MQTT : aucun `eyJ` ni jeton des fixtures dans le HTML, le texte du PDF et le
   modèle, avec l'option ; la relecture Playwright (`report-shots`) vérifie en plus qu'aucun mot d'une cellule
-  de texte n'est coupé, à chaque largeur. La synthèse de la démo tient en deux pages en `en` et en `fr`
+  de texte n'est coupé, à chaque largeur, et le test de la CLI qu'aucun mot d'un tableau du PDF ne l'est (synthèse
+  et technique, en et fr, plus le document de stress ; sauf les mots plus larges que la moitié du tableau). La synthèse de la démo tient en deux pages en `en` et en `fr`
   (vérifié dans les deux langues par le test de la CLI).

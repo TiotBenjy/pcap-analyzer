@@ -52,6 +52,15 @@ pub fn render(doc: &Document) -> Result<Vec<u8>, PdfError> {
     write(doc, &fonts, &flow)
 }
 
+/// Words of table cells cut across lines in the PDF of the document (prose, figures and
+/// identifiers; hashes, secrets and file names break anywhere and are not listed).
+pub fn cut_words(doc: &Document) -> Result<Vec<String>, PdfError> {
+    let fonts = Fonts::load().ok_or(PdfError::Fonts)?;
+    let mut flow = Flow::new(&fonts);
+    blocks::document(&mut flow, doc);
+    Ok(flow.cut)
+}
+
 fn paint(c: Rgb) -> krilla::paint::Paint {
     rgb::Color::new(c.0, c.1, c.2).into()
 }

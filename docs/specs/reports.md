@@ -182,9 +182,12 @@ commence à 1) ; un flux porte le numéro de la trame de son premier paquet (ADR
   se copie tel qu'il est écrit. Un caractère absent des polices (CJK, arabe, emoji...) est écrit `[U+XXXX]`,
   comme les caractères invisibles (déjà neutralisés à la composition).
 - Tableaux : largeurs calculées sur le contenu (numéros, chiffres, adresses et heures entiers, colonnes de texte
-  avec le reste, petites colonnes de texte servies d'abord) ; un tableau trop large réduit son texte (jusqu'à
-  76 %) avant de couper un identifiant ; même règle de coupure que le HTML (adresse seulement avant `:port`,
-  heure entre la date et l'heure, texte entre les mots puis n'importe où) ; en-tête répété en haut de chaque
+  au moins aussi larges que leur plus long mot, aux dépens des colonnes à chasse fixe qui se coupent n'importe
+  où (empreintes, secrets, fichiers), petites colonnes de texte servies d'abord) ; un tableau trop large réduit
+  son texte (jusqu'à 76 %) avant de couper un mot, et ne coupe un mot qu'en dernier recours : les colonnes aux
+  plus longs mots d'abord, le moins de colonnes possible, ramenées à 44 points (ADR-070) ; même règle de
+  coupure que le HTML au-dessus de 600 px (adresse seulement avant `:port`, heure entre la date et l'heure,
+  texte entre les mots) ; en-tête répété en haut de chaque
   page ; une ligne passe entière à la page suivante, ou se coupe entre deux pages si elle est plus haute
   qu'une page (secret de 4 096 caractères).
 - Constats : badge de gravité, barre de couleur sur toute la hauteur (un segment par page) ; dans la synthèse,

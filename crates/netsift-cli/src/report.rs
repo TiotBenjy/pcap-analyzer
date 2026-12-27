@@ -283,6 +283,7 @@ mod tests {
         .unwrap();
         insta::assert_json_snapshot!("demo_technical_model", report);
         html_snapshots(&session, &input, &report);
+        no_word_cut_in_pdf_tables(&session, &input);
         let ids: Vec<&str> = report.findings.iter().map(|f| f.rule.as_str()).collect();
         for rule in ["cleartext-credentials", "crackable-hashes", "sip-scanner"] {
             assert!(ids.contains(&rule), "{rule} missing: {ids:?}");
@@ -395,6 +396,26 @@ mod tests {
                 "pages of the summary ({:?})",
                 report.lang
             );
+        }
+    }
+
+    /// No word of a table cell is cut across lines in the PDF of the demo reports (hashes,
+    /// secrets and file names aside): the columns widen to their longest word.
+    fn no_word_cut_in_pdf_tables(session: &netsift_store::Session, input: &SessionInput) {
+        for kind in [ReportKind::Summary, ReportKind::Technical] {
+            for lang in [Lang::En, Lang::Fr] {
+                let report = netsift_report::build(
+                    session.conn(),
+                    input,
+                    &ReportOptions::new(kind, lang),
+                    "NetSift test",
+                    &CancelFlag::new(),
+                    &mut |_| {},
+                )
+                .unwrap();
+                let cut = netsift_report::pdf_cut_words(&report).unwrap();
+                assert!(cut.is_empty(), "{kind:?} {lang:?}: words cut {cut:?}");
+            }
         }
     }
 

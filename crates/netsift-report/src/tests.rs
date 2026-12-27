@@ -1367,6 +1367,8 @@ fn stress_charts_render_in_both_formats() {
         let pdf = pdf::render(&doc).unwrap();
         let text = crate::pdf::tests::squeezed(&crate::pdf::tests::inspect(&pdf).text);
         assert!(text.contains("Traffic"), "{text}");
+        let cut = pdf::cut_words(&doc).unwrap();
+        assert!(cut.is_empty(), "{lang:?}: words cut {cut:?}");
         if let Ok(dir) = std::env::var("NETSIFT_REPORT_RENDER_DIR") {
             let dir = Path::new(&dir);
             std::fs::write(dir.join(format!("stress-{}.html", lang.as_str())), html).unwrap();

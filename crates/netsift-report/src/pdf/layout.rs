@@ -120,8 +120,14 @@ pub(crate) struct Flow<'f> {
     pub(crate) anchors: HashMap<String, (usize, f32)>,
     /// Level-1 headings with an anchor: label, anchor (bookmarks of the PDF).
     pub(crate) outline: Vec<(String, String)>,
+    /// Words of table cells cut across lines, at most [`MAX_CUT`] (checked by the tests: a word
+    /// is cut only when it cannot fit whole).
+    pub(crate) cut: Vec<String>,
     bars: Vec<Bar>,
 }
+
+/// Cut words kept by [`Flow::cut`].
+pub(crate) const MAX_CUT: usize = 64;
 
 impl<'f> Flow<'f> {
     pub(crate) fn new(fonts: &'f Fonts) -> Self {
@@ -131,6 +137,7 @@ impl<'f> Flow<'f> {
             y: TOP,
             anchors: HashMap::new(),
             outline: Vec::new(),
+            cut: Vec::new(),
             bars: Vec::new(),
         }
     }

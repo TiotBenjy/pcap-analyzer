@@ -236,7 +236,19 @@ pub struct Finding {
     pub severity: Severity,
     /// Items that matched (flows, sessions, objects, sources...), all of them.
     pub total: u64,
+    /// Items among them whose secret is an access token (rule `cleartext-credentials`; 0 for the
+    /// other rules): the finding then says so and recommends revoking the tokens.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub tokens: u64,
     pub evidence: Vec<Evidence>,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "signature of serde's skip_serializing_if"
+)]
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// One proof: where to look in the capture (frame, flow) and what was seen.
@@ -653,13 +665,42 @@ pub struct CredentialLine {
     pub server: Option<String>,
     pub username: Option<String>,
     pub domain: Option<String>,
+    /// What the secret is: its label, and whether the report may print it.
+    pub secret_kind: SecretKind,
     /// True when a secret was captured (plain text or recovery line).
     pub has_secret: bool,
-    /// The secret itself, only when the report was asked with `show_credentials`.
+    /// The secret itself, only when the report was asked with `show_credentials`, and never an
+    /// access token ([`SecretKind::Token`]).
     pub secret: Option<String>,
     pub flow: Option<u64>,
     pub first_ns: i64,
     pub seen: u64,
+}
+
+/// What the secret of a credential is ([`crate::collect::credentials`] tells them apart).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SecretKind {
+    /// A password typed by someone (FTP, HTTP Basic, forms, mail, LDAP, MQTT, Telnet...), or the
+    /// recovery line of one (NTLM): printed with `show_credentials`.
+    Password,
+    /// An access token (SIP bearer, OAuth token response, token sent as an MQTT user name): never
+    /// printed, even with `show_credentials`. Whoever holds it is authenticated until it expires,
+    /// and revoking it needs no copy of it (ADR-070).
+    Token,
+    /// Another shared secret (SNMP community string): printed with `show_credentials`.
+    Other,
+}
+
+impl SecretKind {
+    /// Code written by the credentials query.
+    pub fn from_code(code: &str) -> Self {
+        match code {
+            "token" => Self::Token,
+            "other" => Self::Other,
+            _ => Self::Password,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

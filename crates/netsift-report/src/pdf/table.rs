@@ -534,7 +534,7 @@ mod tests {
         let row = vec![
             "TELNET".to_owned(),
             "Basic authentication".to_owned(),
-            "Password in clear".to_owned(),
+            "Secret in clear".to_owned(),
             "[2001:db8::1:31]:49780".to_owned(),
             "192.168.100.200:8080".to_owned(),
             "anonymous".to_owned(),

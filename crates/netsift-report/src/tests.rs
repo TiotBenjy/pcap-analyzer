@@ -268,6 +268,109 @@ fn credentials_are_masked_unless_asked() {
     assert!(!html.contains(PASSWORD));
 }
 
+/// SIP over WebSocket with bearer tokens and their OAuth token responses (P7.11), plus tokens
+/// passed elsewhere in SIP and an MQTT token sent as the user name.
+fn token_capture(dir: &Path) -> (Catalog, netsift_store::SessionId) {
+    use netsift_fixtures::{mqtt, sip_oauth};
+    let mut sc = Scenario::new();
+    sip_oauth::sip_oauth_showcase(&mut sc);
+    sc.advance(netsift_fixtures::time::NS_PER_SEC);
+    sip_oauth::bearer_secrets_elsewhere(&mut sc);
+    sc.advance(netsift_fixtures::time::NS_PER_SEC);
+    mqtt::token_sessions(
+        &mut sc,
+        mqtt::mqtt_hosts::sensor(),
+        mqtt::mqtt_hosts::broker(),
+        "tk-pass-fixture",
+    );
+    import_scenario(dir, sc)
+}
+
+/// Tokens of [`token_capture`], and the start of every JWT (`{"` in base64url).
+fn fixture_tokens() -> Vec<String> {
+    use netsift_fixtures::{mqtt, sip_oauth};
+    vec![
+        "eyJ".to_owned(),
+        sip_oauth::dave_token(),
+        sip_oauth::erin_token(),
+        sip_oauth::OPAQUE_TOKEN.to_owned(),
+        sip_oauth::quoted_token(),
+        sip_oauth::PLUS_TOKEN.to_owned(),
+        sip_oauth::PLUS_TOKEN_ENCODED.to_owned(),
+        mqtt::USERNAME_JWT.to_owned(),
+        mqtt::USERNAME_TOKEN.to_owned(),
+    ]
+}
+
+/// An access token is never printed, even with `show_credentials` (ADR-070), in HTML or PDF; a
+/// password still is. Plain-text tokens are named as secrets, not passwords, and the finding of
+/// plain-text credentials counts them and recommends revoking them.
+#[test]
+fn access_tokens_are_never_printed() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let (catalog, id) = token_capture(tmp.path());
+    let session = catalog.open_session(&id, OpenMode::ReadOnly).unwrap();
+    for kind in [ReportKind::Summary, ReportKind::Technical] {
+        for lang in [Lang::En, Lang::Fr] {
+            let options = ReportOptions {
+                show_credentials: true,
+                ..ReportOptions::new(kind, lang)
+            };
+            let (report, html) = generate(session.conn(), &options);
+            assert_safe(&html);
+            let body = html.split("</head>").nth(1).unwrap();
+            let (_, pdf) = pdf_text(&report);
+            let model = format!("{report:?}");
+            for token in fixture_tokens() {
+                assert!(!body.contains(&token), "token {token} in the HTML");
+                assert!(!pdf.contains(&token), "token {token} in the PDF");
+                assert!(!model.contains(&token), "token {token} in the model");
+            }
+            let f = report
+                .findings
+                .iter()
+                .find(|f| f.rule == model::RuleId::CleartextCredentials)
+                .expect("plain-text credentials");
+            assert!(f.tokens >= 4 && f.tokens < f.total, "{f:?}");
+            let (_, explanation, recommendation) = i18n::finding(lang, f);
+            let sq = crate::pdf::tests::squeezed;
+            assert!(body.contains(&html::escape(explanation)));
+            assert!(pdf.contains(&sq(explanation)));
+            if kind == ReportKind::Technical {
+                assert!(body.contains(&html::escape(recommendation)));
+                let s = i18n::strings(lang);
+                let secret = i18n::secret_state(lang, "plaintext", model::SecretKind::Token);
+                for text in [
+                    s.secret_withheld,
+                    s.credentials_shown,
+                    &secret,
+                    &i18n::credential_kind(lang, "sip-bearer"),
+                ] {
+                    assert!(body.contains(&html::escape(text)), "{text} missing");
+                    assert!(pdf.contains(&sq(text)), "{text} missing from the PDF");
+                }
+                let creds = report.credentials.as_ref().unwrap();
+                let tokens: Vec<_> = creds
+                    .items
+                    .iter()
+                    .filter(|c| c.secret_kind == model::SecretKind::Token)
+                    .collect();
+                assert!(
+                    tokens.iter().any(|c| c.kind == "sip-bearer")
+                        && tokens.iter().any(|c| c.kind == "oauth-token")
+                        && tokens.iter().any(|c| c.kind == "mqtt"),
+                    "{tokens:?}"
+                );
+                assert!(tokens.iter().all(|c| c.has_secret && c.secret.is_none()));
+                // The MQTT password sent besides a token is a password, printed with the option.
+                assert!(body.contains("tk-pass-fixture"));
+            } else {
+                assert!(body.contains(&html::escape(recommendation)));
+            }
+        }
+    }
+}
+
 /// SMB files, MQTT over WebSocket and TLS, MQTT-SN and IBM MQ (P6.8): their figures and lists, and
 /// the findings of their rules.
 fn messaging_and_files() -> Scenario {

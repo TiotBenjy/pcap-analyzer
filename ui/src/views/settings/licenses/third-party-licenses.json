@@ -32,7 +32,7 @@
   },
   {
    "name": "@tanstack/query-core",
-   "version": "5.108.10",
+   "version": "5.109.0",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
@@ -42,7 +42,7 @@
   },
   {
    "name": "@tanstack/react-query",
-   "version": "5.108.10",
+   "version": "5.109.0",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
@@ -62,7 +62,7 @@
   },
   {
    "name": "@tanstack/react-store",
-   "version": "0.11.2",
+   "version": "0.11.4",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
@@ -82,7 +82,7 @@
   },
   {
    "name": "@tanstack/react-virtual",
-   "version": "3.15.4",
+   "version": "3.15.5",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
@@ -102,7 +102,7 @@
   },
   {
    "name": "@tanstack/store",
-   "version": "0.11.2",
+   "version": "0.11.3",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
@@ -122,7 +122,7 @@
   },
   {
    "name": "@tanstack/virtual-core",
-   "version": "3.22.2",
+   "version": "3.22.3",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
@@ -979,7 +979,7 @@
   },
   {
    "name": "field-offset",
-   "version": "0.3.7",
+   "version": "0.3.8",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -999,7 +999,7 @@
   },
   {
    "name": "flate2",
-   "version": "1.1.11",
+   "version": "1.2.0",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -1710,7 +1710,7 @@
   },
   {
    "name": "isbot",
-   "version": "5.2.8",
+   "version": "5.2.10",
    "source": "npm",
    "declared": "Unlicense",
    "license": "Unlicense",
@@ -1891,7 +1891,7 @@
   },
   {
    "name": "lru",
-   "version": "0.19.2",
+   "version": "0.19.3",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -2084,7 +2084,7 @@
   },
   {
    "name": "num_enum",
-   "version": "0.7.6",
+   "version": "0.7.7",
    "source": "cargo",
    "declared": "BSD-3-Clause OR MIT OR Apache-2.0",
    "license": "MIT",
@@ -2474,7 +2474,7 @@
   },
   {
    "name": "proc-macro2",
-   "version": "1.0.109",
+   "version": "1.0.113",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -2484,7 +2484,7 @@
   },
   {
    "name": "pxfm",
-   "version": "0.2.4",
+   "version": "0.2.5",
    "source": "cargo",
    "declared": "BSD-3-Clause OR Apache-2.0",
    "license": "Apache-2.0",
@@ -2897,7 +2897,7 @@
   },
   {
    "name": "seroval",
-   "version": "1.9.9",
+   "version": "1.9.11",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
@@ -2907,7 +2907,7 @@
   },
   {
    "name": "seroval-plugins",
-   "version": "1.9.2",
+   "version": "1.9.4",
    "source": "npm",
    "declared": "MIT",
    "license": "MIT",
@@ -3098,7 +3098,7 @@
   },
   {
    "name": "syn",
-   "version": "3.0.10",
+   "version": "3.0.12",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -3229,7 +3229,7 @@
   },
   {
    "name": "thiserror",
-   "version": "2.0.24",
+   "version": "2.0.27",
    "source": "cargo",
    "declared": "MIT OR Apache-2.0",
    "license": "MIT",
@@ -3299,7 +3299,7 @@
   },
   {
    "name": "tokio",
-   "version": "1.55.0",
+   "version": "1.55.1",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
@@ -3943,7 +3943,7 @@
   },
   {
    "name": "zbus",
-   "version": "5.19.0",
+   "version": "5.19.1",
    "source": "cargo",
    "declared": "MIT",
    "license": "MIT",
